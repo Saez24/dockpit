@@ -1,11 +1,12 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { ApiService, ContainerInfo, ContainerStats } from '../api.service';
+import { ApiService, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 
 @Component({
+  styles: `.scroll-x { overflow-x: auto; }`,
   template: `
     <h2>Container</h2>
     @if (error()) { <p class="err">{{ error() }}</p> }
-    <div class="card" style="overflow-x:auto">
+    <div class="card scroll-x">
       <table>
         <thead><tr><th>Name</th><th>Image</th><th>Status</th><th>CPU</th><th>RAM</th><th>Ports</th><th></th></tr></thead>
         <tbody>

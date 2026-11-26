@@ -1,5 +1,5 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { ApiService, Metrics, SysInfo } from '../api.service';
+import { ApiService, Metrics, SysInfo } from '../../core/api/api.service';
 
 const fmt = (b: number) => {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -9,6 +9,7 @@ const fmt = (b: number) => {
 };
 
 @Component({
+  styles: `.section { margin-top: 1.5rem; }`,
   template: `
     <h2>Dashboard</h2>
     @if (error()) { <p class="err">{{ error() }}</p> }
@@ -32,7 +33,7 @@ const fmt = (b: number) => {
           <strong>↓ {{ fmt(rx()) }}/s · ↑ {{ fmt(tx()) }}/s</strong>
         </div>
       </div>
-      <h2 style="margin-top:1.5rem">Laufwerke</h2>
+      <h2 class="section">Laufwerke</h2>
       <div class="grid">
         @for (d of m.disks; track d.device) {
           <div class="card">
