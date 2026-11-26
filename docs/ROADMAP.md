@@ -40,7 +40,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–7 von 10 fertig)
+## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–8 von 10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
@@ -82,7 +82,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Bundle initial 79,86 → 82,45 kB Transfer. Gate: `ng build` grün, `ng test` 155/155 (vorher 124).
     - Elena: `280a997` und Nachprüfung `460f621` **freigegeben** (S1/K1 behoben, keine neue Schwachstelle). K2 (je Tab alle ~3 s Reconnect bei Serverausfall, max. eine Verbindung pro Tab) akzeptiert, dokumentiert in `FRONTEND.md` §3.
   - ⏳ Offen aus Schritt 6:
-    - Elena I3 (**Auflage**, Schritt 8): `isFrame()` erweitern, sobald Kacheln `cpu.threads[]`, `net.ifaces[]`, `power.note`/`sources` nutzen
+    - ✅ Elena I3 in Schritt 8 erledigt. `isFrame()` prüft die von den Kacheln benötigten verschachtelten Daten.
     - Elena I1 (optional): `monitor.reset()` zusätzlich synchron in `Shell.logout()`
     - Elena I2 (Funktion, fail-safe): Benutzerwechsel ohne Navigation (z. B. Login in anderem Tab) lässt das Dashboard bis zur nächsten Navigation in `idle` ohne Stream
     - Elena I4 (vorbestehend, Bedienung, keine Lücke): 401 einer Anfrage der alten Sitzung nach neuem Login beendet die neue Sitzung clientseitig (Interceptor)
@@ -99,12 +99,17 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - i18n (Jelena): 196 Schlüssel; neue Gruppe `units.*` (`bytes.*`, `rate.*`, `percent`, `watt`, `duration.*` – umbenannt von `dashboard.uptime.*`), `common.historyAria`, `tiles.net.rates`. Geschütztes Leerzeichen zwischen Zahl und Einheit, IEC KiB/MiB/GiB/TiB/PiB, „Tg.“ statt „T“.
     - Gate: `ng build` grün, initial 82,45 → 82,69 kB Transfer; `ng test` 214/214 (vorher 155).
   - ⏳ Offen aus Schritt 7:
-    - Schritt 8: alte `.bar` + `[style.width.%]` im Dashboard durch `<app-bar>` ersetzen, `.bar`-Regeln aus `styles.scss` entfernen; Sparkline erstmals in Kacheln nutzen
-    - Netz-Kachel: Pfeile ↓/↑ für Screenreader (`tiles.net.ratesAria` nutzen oder Pfeile `aria-hidden`) – Isabel
-    - Load average noch roh („0.5 0.4 0.3“, kein deutsches Komma) → Zahlformat in Schritt 8
-    - Jelena: geschütztes Leerzeichen auch in `tiles.net.utilization`, `tiles.cpu.freq`, `tiles.power.estimate`, `tiles.*Aria`, `common.historyLabel` und nach den Pfeilen in `tiles.net.rates`
+    - ✅ alte `.bar` + `[style.width.%]` durch `<app-bar>` ersetzt, `.bar`-Regeln entfernt, Sparkline in Kacheln (Schritt 8)
+    - ✅ Netz-Pfeile `aria-hidden` + `tiles.net.ratesAria` in `.visually-hidden` (Schritt 8)
+    - ✅ Load Average über neue Pipe `num` („Last 0,50 / 1,25 / 3,07“) (Schritt 8)
+    - ✅ Geschützte Leerzeichen in den genannten Schlüsseln gesetzt und von Jelena geprüft (Schritt 8)
     - Pure Pipes reagieren auf Sprachwechsel erst beim nächsten Wert (heute irrelevant, nur `de`)
-  - ⏳ Schritt 8 – Kacheln (als Nächstes): eigenständige Kachel-Komponenten, Thread-Raster nach `topology` + Topology-Komponententest (`FRONTEND.md` §8 Punkt 8).
+  - ✅ Schritt 8 – Kacheln (`ad65790`, 2026-11-26). Produktionsbuild erfolgreich, 280/280 Tests in 20 Dateien. Initial 309,36 kB roh und 83,32 kB geschätzter Transfer, Lazy-Chunk `dashboard` 10,18 kB geschätzter Transfer.
+    - Kilian hat sechs Standalone-Kacheln mit Signal-Inputs umgesetzt. Das Dashboard bündelt Kopfzeile, SSE und 30-s-Ressourcen. Die Pipes `num` und `linkSpeed` formatieren Load Average und Link-Geschwindigkeiten.
+    - Isabels Review führte zum CPU-Detailschalter für Tastatur und Touch, zu sichtbaren Sockel-IDs, einer beschrifteten Empfangskurve und einem sichtbaren Hinweis bei RAPL-Gesamtmessung. Jelenas Textreview ist eingearbeitet. Die Schlüssel `tiles.net.ratesAria` und `tiles.disks.usageAria` beschreiben gesendete Raten und die Belegung je Mount. `de.json` enthält 204 Schlüssel.
+    - Elena hat Schritte 7 und 8 statisch geprüft. I3 ist erledigt. `isFrame()` prüft Pflichtfelder einschließlich `t`/`dt`, verschachtelte Strukturen, Zahlen und optionale Felder. Obergrenzen greifen für SSE-Text, Arrays und Zeichenketten. Unbekannte Energiequelltypen und `null` führen zur Ablehnung des Frames. CPU-Werte über 100 bleiben bei Unstimmigkeiten der Kernel-Zähler zulässig.
+  - ⏳ Schritt 9 – Container-Seite. Danach Schritt 10 – Dokumentation.
+  - ⏳ Browser-Abnahme am Produktionsbuild über `dockpitd` gemäß `FRONTEND.md` §§5 und 9, einschließlich der offenen Dialog-/CSP-Prüfungen aus Schritt 5. Anschließend Frontend-Review durch Elena. Push und PR nach Freigabe durch den Nutzer.
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
     - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
