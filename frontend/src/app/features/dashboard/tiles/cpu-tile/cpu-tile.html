@@ -84,7 +84,6 @@
                 @if (compact()) {
                   <span class="off-bar" role="img" [attr.aria-label]="locale.format('tiles.cpu.threadOfflineAria', { cpu: cpuId })" [attr.title]="locale.format('tiles.cpu.threadOfflineAria', { cpu: cpuId })"></span>
                 } @else {
-                  <span class="tid" aria-hidden="true">{{ cpuId }}</span>
                   <span class="visually-hidden">{{ locale.format('tiles.cpu.threadOfflineAria', { cpu: cpuId }) }}</span>
                   <span class="off-bar" aria-hidden="true"></span>
                   <span class="val" aria-hidden="true">{{ locale.t('tiles.cpu.offline') }}</span>
@@ -93,7 +92,6 @@
                 <app-bar class="mini" [value]="v" [label]="locale.format('tiles.cpu.threadLabel', { cpu: cpuId })" [warnAt]="70" [badAt]="90"
                   [attr.title]="locale.format('tiles.cpu.threadAria', { cpu: cpuId, percent: rounded(v) })" />
               } @else {
-                <span class="tid" aria-hidden="true">{{ cpuId }}</span>
                 <app-bar [value]="v" [label]="locale.format('tiles.cpu.threadLabel', { cpu: cpuId })" [warnAt]="70" [badAt]="90" />
                 <span class="val" aria-hidden="true">{{ v | pct }}</span>
                 @if (hasFreq()) {

@@ -1,5 +1,5 @@
 import { isPlatformBrowser } from '@angular/common';
-import { Component, DestroyRef, Injector, PLATFORM_ID, afterNextRender, computed, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, Injector, PLATFORM_ID, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { containersResource, drivesResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { DashboardLayout } from '../../core/layout/dashboard-layout';
@@ -24,6 +24,27 @@ type DashboardTile = keyof typeof TILE_TITLES;
 const DEFAULT_ORDER = Object.keys(TILE_TITLES) as DashboardTile[];
 const LIVE_TILES: ReadonlySet<DashboardTile> = new Set(['cpu', 'ram', 'net']);
 const TILE_ORDER_STORAGE_KEY = 'dockpit-dashboard-order';
+/** Spaltenumbrüche in rem (Breite der Dashboard-Fläche). */
+const TWO_COLUMNS_REM = 45;
+const THREE_COLUMNS_REM = 68;
+
+/** Anzahl Spalten für eine Breite in px. */
+export function columnCountFor(widthPx: number, remPx: number): number {
+  if (widthPx >= THREE_COLUMNS_REM * remPx) return 3;
+  if (widthPx >= TWO_COLUMNS_REM * remPx) return 2;
+  return 1;
+}
+
+/**
+ * Verteilt die Kacheln der Reihe nach auf feste Spalten (von oben nach unten, dann nächste Spalte).
+ * Anders als CSS `column-count` hängt die Verteilung nicht von den Kachelhöhen ab – wird eine
+ * Kachel höher (z. B. aufgeklappte Lastaufschlüsselung), springen die anderen nicht in andere Spalten.
+ */
+export function splitIntoColumns<T>(items: readonly T[], columns: number): T[][] {
+  const count = Math.max(1, Math.min(columns, items.length || 1));
+  const size = Math.ceil(items.length / count);
+  return Array.from({ length: count }, (_, i) => items.slice(i * size, (i + 1) * size));
+}
 
 function isTile(value: unknown): value is DashboardTile {
   return typeof value === 'string' && Object.hasOwn(TILE_TITLES, value);
@@ -36,15 +57,10 @@ export const DASHBOARD_REFRESH_MS = 30_000;
 @Component({
   imports: [ContainersTile, CpuTile, DisksTile, MotherboardTile, NetTile, RamTile],
   styles: `
-    :host { display: block; container-type: inline-size; }
-    .board { column-count: 1; column-gap: 1rem; }
-    @container (min-width: 45rem) {
-      .board { column-count: 2; }
-    }
-    @container (min-width: 68rem) {
-      .board { column-count: 3; }
-    }
-    .tile-slot { display: inline-block; vertical-align: top; width: 100%; margin-bottom: 1rem; break-inside: avoid; border-radius: 20px; }
+    :host { display: block; }
+    .board { display: flex; align-items: flex-start; gap: 1rem; }
+    .column { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+    .tile-slot { border-radius: 20px; }
     .tile-slot.drop-target { outline: 2px solid var(--accent); outline-offset: 2px; }
     .tile-tools { display: flex; align-items: center; gap: .25rem; margin-bottom: .25rem; color: var(--muted); }
     .tile-tools button { min-width: 44px; min-height: 44px; padding: .25rem; }
@@ -55,8 +71,14 @@ export const DASHBOARD_REFRESH_MS = 30_000;
   template: `
     <p class="visually-hidden" role="status">{{ moveAnnouncement() }}</p>
     @let f = frame();
+    @let count = tileOrder().length;
     <div class="board">
-      @for (tile of tileOrder(); track tile; let index = $index, first = $first, last = $last, count = $count) {
+      @for (column of columns(); track $index) {
+      <div class="column">
+      @for (tile of column; track tile) {
+        @let index = tileOrder().indexOf(tile);
+        @let first = index === 0;
+        @let last = index === count - 1;
         @let liveTile = liveTiles.has(tile);
         @if (f || !liveTile || editing()) {
           <div class="tile-slot" [class.drop-target]="dropTarget() === tile"
@@ -99,6 +121,8 @@ export const DASHBOARD_REFRESH_MS = 30_000;
           </div>
         }
       }
+      </div>
+      }
     </div>`,
 })
 export class Dashboard {
@@ -114,6 +138,9 @@ export class Dashboard {
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
   private readonly injector = inject(Injector);
   protected readonly tileOrder = signal(this.storedOrder());
+  private readonly columnCount = signal(1);
+  /** Verteilung über die volle Reihenfolge, damit ausgeblendete Kacheln nichts verschieben. */
+  protected readonly columns = computed(() => splitIntoColumns(this.tileOrder(), this.columnCount()));
   protected readonly liveTiles = LIVE_TILES;
   protected readonly tileTitles = TILE_TITLES;
   protected readonly editing = this.layout.editing;
@@ -129,6 +156,7 @@ export class Dashboard {
       this.layout.unmount();
     });
     reloadEvery(DASHBOARD_REFRESH_MS, this.drives, this.containers);
+    this.observeWidth();
     effect(() => {
       if (!this.editing()) {
         this.moveAnnouncement.set('');
@@ -191,6 +219,19 @@ export class Dashboard {
       try { localStorage.setItem(TILE_ORDER_STORAGE_KEY, JSON.stringify(next)); } catch { /* Speicher gesperrt */ }
     }
     return true;
+  }
+
+  private observeWidth(): void {
+    if (!this.isBrowser || typeof ResizeObserver === 'undefined') return;
+    const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    const doc = host.ownerDocument;
+    const update = (width: number) => {
+      const rem = parseFloat(doc.defaultView?.getComputedStyle(doc.documentElement).fontSize ?? '') || 16;
+      this.columnCount.set(columnCountFor(width, rem));
+    };
+    const observer = new ResizeObserver((entries) => update(entries[0]?.contentRect.width ?? 0));
+    observer.observe(host);
+    inject(DestroyRef).onDestroy(() => observer.disconnect());
   }
 
   private storedOrder(): DashboardTile[] {
