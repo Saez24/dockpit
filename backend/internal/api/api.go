@@ -1,238 +1,284 @@
-// Package api stellt die HTTP-API (/api/...) bereit.
+// Package api provides the Dockpit HTTP API (/api/...) and serves the web UI.
 package api
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
-	"log"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"regexp"
-	"strconv"
 	"sync"
-	"time"
 
 	"github.com/Saez24/dockpit/internal/audit"
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/docker"
 	"github.com/Saez24/dockpit/internal/helperapi"
+	"github.com/Saez24/dockpit/internal/httpjson"
+	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/sysmon"
 	"github.com/Saez24/dockpit/internal/system"
 )
 
-var idRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+// containerIDRe accepts Docker container IDs and names.
+var containerIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
+// SetupHelper is the part of the root helper used by the setup endpoints.
+type SetupHelper interface {
+	SetupNeeded(ctx context.Context) (bool, error)
+	SetupCreate(ctx context.Context, req helperapi.SetupRequest) error
+}
+
+// Deps are the dependencies of a Server.
+type Deps struct {
+	Docker  *docker.Client
+	Auth    *auth.Manager
+	Audit   *audit.Logger
+	Helper  SetupHelper
+	Hub     *sysmon.Hub
+	Disks   *sysmon.DiskReader
+	Sysmon  sysmon.Config   // paths for /api/system/static
+	Logger  *slog.Logger    // required
+	Proxies reqinfo.Proxies // trusted reverse proxies (zero value: none)
+	Web     fs.FS           // built frontend, e.g. os.Root.FS(); nil = API only
+}
+
+// Server is the HTTP API. Create it with New.
 type Server struct {
-	Docker *docker.Client
-	Auth   *auth.Manager
-	Audit  *audit.Logger
-	Helper *helperapi.Client
-	Hub    *sysmon.Hub
-	static sysmon.Static
-	once   sync.Once
+	docker  *docker.Client
+	auth    *auth.Manager
+	audit   *audit.Logger
+	helper  SetupHelper
+	hub     *sysmon.Hub
+	disks   *sysmon.DiskReader
+	sysCfg  sysmon.Config
+	log     *slog.Logger
+	proxies reqinfo.Proxies
+	web     fs.FS
+
+	static     func() sysmon.Static
+	closeOnce  sync.Once
+	shutdownCh chan struct{}
 }
 
-func (s *Server) Routes() http.Handler {
-	pub := http.NewServeMux() // ohne Login erreichbar
-	pub.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	pub.HandleFunc("POST /api/auth/login", s.Auth.Login)
-	pub.HandleFunc("GET /api/setup/status", s.setupStatus)
-	pub.HandleFunc("POST /api/setup", s.setupCreate)
+// New returns a Server.
+func New(d Deps) *Server {
+	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, hub: d.Hub,
+		disks: d.Disks, sysCfg: d.Sysmon, log: d.Logger, proxies: d.Proxies, web: d.Web,
+		shutdownCh: make(chan struct{})}
+	s.static = sync.OnceValue(func() sysmon.Static { return sysmon.ReadStatic(s.sysCfg) })
+	return s
+}
 
-	mux := http.NewServeMux() // alles hier erfordert Session (und CSRF bei POST)
-	mux.HandleFunc("POST /api/auth/logout", s.Auth.Logout)
-	mux.HandleFunc("GET /api/auth/me", s.Auth.Me)
-	mux.HandleFunc("POST /api/auth/elevate", s.Auth.Elevate)
-	mux.HandleFunc("POST /api/auth/drop-elevation", s.Auth.DropElevation)
+// CloseStreams ends all running SSE streams (http.Server.Shutdown does not wait
+// for them to finish on their own). Safe to call more than once.
+func (s *Server) CloseStreams() { s.closeOnce.Do(func() { close(s.shutdownCh) }) }
 
-	// System
-	mux.HandleFunc("GET /api/system/info", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, system.GetInfo())
+// Handler returns the complete handler chain:
+// request ID → recover/access log → security headers → cross-origin protection → routes.
+func (s *Server) Handler() http.Handler {
+	protected := http.NewServeMux() // session required (plus CSRF token for non-GET)
+	protected.HandleFunc("POST /api/auth/logout", s.auth.Logout)
+	protected.HandleFunc("GET /api/auth/me", s.auth.Me)
+	protected.HandleFunc("POST /api/auth/elevate", s.auth.Elevate)
+	protected.HandleFunc("POST /api/auth/drop-elevation", s.auth.DropElevation)
+
+	protected.HandleFunc("GET /api/system/static", s.systemStatic)
+	protected.HandleFunc("GET /api/system/stream", s.systemStream)
+	protected.HandleFunc("GET /api/system/disks", s.systemDisks)
+	// Deprecated: replaced by static/stream/disks, removed after the frontend PR.
+	protected.HandleFunc("GET /api/system/info", func(w http.ResponseWriter, _ *http.Request) {
+		httpjson.Write(w, http.StatusOK, system.GetInfo())
 	})
-	mux.HandleFunc("GET /api/system/metrics", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"cpu":    system.GetCPU(),
-			"memory": system.GetMemory(),
-			"disks":  system.GetDisks(),
-			"net":    system.GetNet(),
+	protected.HandleFunc("GET /api/system/metrics", s.systemMetrics)
+
+	protected.HandleFunc("GET /api/docker/summary", s.dockerSummary)
+	protected.HandleFunc("GET /api/docker/containers", s.dockerContainers)
+	protected.HandleFunc("GET /api/docker/containers/{id}/stats", s.dockerStats)
+	for _, a := range []docker.Action{docker.Start, docker.Stop, docker.Restart} {
+		protected.Handle("POST /api/docker/containers/{id}/"+string(a), s.auth.RequireElevated(s.containerAction(a)))
+	}
+
+	root := http.NewServeMux()
+	root.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+		httpjson.Write(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	root.HandleFunc("POST /api/auth/login", s.auth.Login)
+	root.HandleFunc("GET /api/setup/status", s.setupStatus)
+	root.HandleFunc("POST /api/setup", s.setupCreate)
+	root.Handle("/api/", s.auth.Require(jsonFallback(protected)))
+	if s.web != nil {
+		root.Handle("/", newWeb(s, s.web))
+	} else {
+		root.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			httpjson.Error(w, http.StatusNotFound, httpjson.CodeNotFound)
 		})
-	})
+	}
 
-	// Echtzeit-Systemmonitor (Server-Sent Events) und statische Hardware-Infos
-	mux.HandleFunc("GET /api/system/stream", s.systemStream)
-	mux.HandleFunc("GET /api/system/static", func(w http.ResponseWriter, _ *http.Request) {
-		s.once.Do(func() { s.static = sysmon.ReadStatic(sysmon.Config{}) })
-		writeJSON(w, http.StatusOK, s.static)
-	})
-
-	// Docker
-	mux.HandleFunc("GET /api/docker/containers", func(w http.ResponseWriter, r *http.Request) {
-		list, err := s.Docker.Containers(r.Context())
-		if err != nil {
-			httpError(w, http.StatusBadGateway, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, list)
-	})
-	mux.HandleFunc("GET /api/docker/containers/{id}/stats", func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("id")
-		if !idRe.MatchString(id) {
-			http.Error(w, "ungültige ID", http.StatusBadRequest)
-			return
-		}
-		st, err := s.Docker.ContainerStats(r.Context(), id)
-		if err != nil {
-			httpError(w, http.StatusBadGateway, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, st)
-	})
-	// Zustandsändernde Aktionen erfordern Verwaltungszugriff.
-	mux.Handle("POST /api/docker/containers/{id}/{action}", s.Auth.RequireElevated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("id")
-		if !idRe.MatchString(id) {
-			http.Error(w, "ungültige ID", http.StatusBadRequest)
-			return
-		}
-		user, action := auth.UserFrom(r.Context()), r.PathValue("action")
-		if err := s.Docker.Do(r.Context(), id, docker.Action(action)); err != nil {
-			s.Audit.Event(r, user, "docker_"+action+"_failed", id)
-			httpError(w, http.StatusBadGateway, err)
-			return
-		}
-		s.Audit.Event(r, user, "docker_"+action, id)
-		w.WriteHeader(http.StatusNoContent)
-	})))
-
-	pub.Handle("/api/", s.Auth.Require(mux))
-	return securityHeaders(pub)
+	return withRequestInfo(s.proxies, observe(s.log, securityHeaders(crossOrigin(s.log, root))))
 }
 
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
-	})
+// ---- System ----
+
+func (s *Server) systemStatic(w http.ResponseWriter, _ *http.Request) {
+	httpjson.Write(w, http.StatusOK, s.static())
 }
 
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func httpError(w http.ResponseWriter, code int, err error) {
-	log.Printf("fehler: %v", err)
-	writeJSON(w, code, map[string]string{"error": err.Error()})
-}
-
-// ---- Ersteinrichtung (öffentlich, solange noch kein Administrator existiert) ----
-
-func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
-	needed, err := s.Helper.SetupNeeded(r.Context())
+func (s *Server) systemDisks(w http.ResponseWriter, r *http.Request) {
+	disks, err := s.disks.Disks(r.Context())
 	if err != nil {
-		httpError(w, http.StatusBadGateway, err)
+		s.log.ErrorContext(r.Context(), "list disks", "err", err)
+		httpjson.Error(w, http.StatusInternalServerError, httpjson.CodeInternal)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"needed": needed})
+	httpjson.Write(w, http.StatusOK, disks)
+}
+
+// systemMetrics is the deprecated polling endpoint. Disks come from the
+// timeout-protected DiskReader so a hanging network mount cannot block it.
+func (s *Server) systemMetrics(w http.ResponseWriter, r *http.Request) {
+	type legacyDisk struct {
+		Mount     string `json:"mount"`
+		Device    string `json:"device"`
+		FSType    string `json:"fsType"`
+		TotalByte uint64 `json:"totalBytes"`
+		FreeByte  uint64 `json:"freeBytes"`
+	}
+	disks := []legacyDisk{}
+	if list, err := s.disks.Disks(r.Context()); err == nil {
+		for _, d := range list {
+			if d.State == sysmon.DiskOK {
+				disks = append(disks, legacyDisk{d.Mount, d.Device, d.FSType, d.TotalBytes, d.AvailBytes})
+			}
+		}
+	} else {
+		s.log.WarnContext(r.Context(), "list disks", "err", err)
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{
+		"cpu": system.GetCPU(), "memory": system.GetMemory(), "disks": disks, "net": system.GetNet(),
+	})
+}
+
+// ---- Docker ----
+
+// dockerError maps Docker client errors to API errors; details go to the log only.
+func (s *Server) dockerError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, docker.ErrNotFound):
+		httpjson.Error(w, http.StatusNotFound, httpjson.CodeNotFound)
+	case errors.Is(err, docker.ErrUnavailable):
+		s.log.WarnContext(r.Context(), "docker unavailable", "err", err)
+		httpjson.Error(w, http.StatusServiceUnavailable, httpjson.CodeDockerUnavailable)
+	default:
+		s.log.ErrorContext(r.Context(), "docker error", "err", err)
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
+	}
+}
+
+func (s *Server) dockerSummary(w http.ResponseWriter, r *http.Request) {
+	sum, err := s.docker.Summary(r.Context())
+	if err != nil {
+		s.dockerError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, sum)
+}
+
+func (s *Server) dockerContainers(w http.ResponseWriter, r *http.Request) {
+	list, err := s.docker.Containers(r.Context())
+	if err != nil {
+		s.dockerError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, list)
+}
+
+func (s *Server) dockerStats(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !containerIDRe.MatchString(id) {
+		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
+		return
+	}
+	st, err := s.docker.ContainerStats(r.Context(), id)
+	if err != nil {
+		s.dockerError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, st)
+}
+
+// containerAction handles one fixed lifecycle action. The action comes from the
+// route, never from the request, and the ID is validated before audit and Docker.
+func (s *Server) containerAction(a docker.Action) http.Handler {
+	event := "docker_" + string(a)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !containerIDRe.MatchString(id) {
+			httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
+			return
+		}
+		user := auth.UserFrom(r.Context())
+		if err := s.docker.Do(r.Context(), id, a); err != nil {
+			s.audit.Event(r, user, event+"_failed", id)
+			s.dockerError(w, r, err)
+			return
+		}
+		s.audit.Event(r, user, event, id)
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// ---- Setup (public while no administrator exists) ----
+
+func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
+	needed, err := s.helper.SetupNeeded(r.Context())
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "setup status", "err", err)
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, map[string]bool{"needed": needed})
 }
 
 func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 	if !auth.SameOrigin(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		httpjson.Error(w, http.StatusForbidden, httpjson.CodeForbidden)
 		return
 	}
 	var req helperapi.SetupRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if err := httpjson.Decode(w, r, &req, 4096); err != nil {
+		httpjson.DecodeError(w, err)
 		return
 	}
-	tk, wait := s.Auth.Reserve(r, "setup", "")
+	tk, wait := s.auth.Reserve(r, "setup", "")
 	if tk == nil {
-		s.Audit.Event(r, req.Username, "setup_blocked", "zu viele Fehlversuche")
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Zu viele Versuche. Bitte später erneut versuchen."})
+		s.audit.Event(r, req.Username, "setup_blocked", "rate limit")
+		httpjson.RateLimited(w, wait)
 		return
 	}
-	err := s.Helper.SetupCreate(r.Context(), req)
-	var inv helperapi.InvalidInput
+	err := s.helper.SetupCreate(r.Context(), req)
 	switch {
 	case err == nil:
 		tk.Succeeded()
-		s.Audit.Event(r, req.Username, "setup_admin_created", "")
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		s.audit.Event(r, req.Username, "setup_admin_created", "")
+		httpjson.Write(w, http.StatusOK, map[string]bool{"ok": true})
 	case errors.Is(err, helperapi.ErrBadCode):
 		tk.Failed()
-		s.Audit.Event(r, req.Username, "setup_bad_code", "")
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Einrichtungscode ungültig oder abgelaufen"})
+		s.audit.Event(r, req.Username, "setup_bad_code", "")
+		httpjson.Error(w, http.StatusForbidden, httpjson.CodeInvalidSetupCode)
 	case errors.Is(err, helperapi.ErrAlreadySetup):
 		tk.Aborted()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "Dockpit ist bereits eingerichtet"})
-	case errors.As(err, &inv):
-		tk.Aborted()
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": string(inv)})
+		httpjson.Error(w, http.StatusConflict, httpjson.CodeAlreadySetUp)
 	default:
-		tk.Aborted()
-		s.Audit.Event(r, req.Username, "setup_error", err.Error())
-		httpError(w, http.StatusBadGateway, err)
-	}
-}
-
-// systemStream liefert Messwerte als Server-Sent Events. Alle Clients teilen sich einen Sampler,
-// der nur läuft, solange mindestens ein Stream offen ist. Query: every=N (nur jedes N-te Bild).
-func (s *Server) systemStream(w http.ResponseWriter, r *http.Request) {
-	every, _ := strconv.Atoi(r.URL.Query().Get("every"))
-	sub, cancel, err := s.Hub.Subscribe(auth.SessionID(r.Context()), every)
-	if err != nil {
-		http.Error(w, "zu viele gleichzeitige Streams", http.StatusServiceUnavailable)
-		return
-	}
-	defer cancel()
-	rc := http.NewResponseController(w)
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Accel-Buffering", "no") // nginx: nicht puffern
-	write := func(b ...[]byte) bool {
-		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second)) // WriteTimeout des Servers gilt nicht für Streams
-		for _, p := range b {
-			if _, err := w.Write(p); err != nil {
-				return false
-			}
-		}
-		return rc.Flush() == nil
-	}
-	if !write([]byte("retry: 3000\n\n")) {
-		return
-	}
-	ping := time.NewTicker(15 * time.Second)
-	defer ping.Stop()
-	check := time.NewTicker(30 * time.Second)
-	defer check.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
+		if inv, ok := errors.AsType[helperapi.InvalidInput](err); ok {
+			tk.Aborted()
+			// The helper's validation messages are fixed, user-facing strings.
+			httpjson.ErrorMessage(w, http.StatusUnprocessableEntity, httpjson.CodeInvalidInput, string(inv))
 			return
-		case frame := <-sub.C:
-			if !write([]byte("data: "), frame, []byte("\n\n")) {
-				return
-			}
-		case <-ping.C:
-			if !write([]byte(": ping\n\n")) {
-				return
-			}
-		case <-check.C:
-			if !s.Auth.SessionValid(r.Context()) { // Session abgelaufen: Stream beenden
-				write([]byte("event: session\ndata: expired\n\n"))
-				return
-			}
 		}
+		tk.Aborted()
+		s.log.ErrorContext(r.Context(), "setup create", "err", err)
+		s.audit.Event(r, req.Username, "setup_error", "helper_unavailable")
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
 	}
 }
