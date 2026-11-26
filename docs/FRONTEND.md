@@ -18,7 +18,7 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
 ```
 
 - **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
-  - `core/api/` (`api.service.ts`), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec) – app-weite Services, nur hier `HttpClient`
+  - `core/api/` (`api.service.ts`, `api-error.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec) – app-weite Services, nur hier `HttpClient`
   - `shared/` – wiederverwendbare Bausteine (bisher `placeholder`)
   - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>` (später ggf. als Layout-Route)
   - `features/{dashboard,containers,login,setup}/` – je eine Seite
@@ -135,11 +135,20 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 
 ## 7. i18n
 
-Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln in `src/i18n/de.json` (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`. Schlüsselgruppen: `dashboard.*`, `tiles.cpu.*`, `tiles.mem.*`, `tiles.net.*`, `tiles.disks.*`, `tiles.power.*`, `tiles.docker.*`, `stream.state.*`, `errors.<code>` (ein Schlüssel je API-Fehlercode). Texte liefert Jelena.
+Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`, kein `i18n="@@id"`. Stand `21b3b38`:
+
+- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 176 Schlüssel. Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
+- **`LocaleService`** (`core/i18n/locale.service.ts`): `currentLang`-Signal, `t(key)`, `format(key, {name: …})` für Platzhalter `{name}`. Geladen per `provideAppInitializer` (`init()`), bevor die App rendert.
+- **Lazy Chunk über Whitelist:** Jede Sprache ist ein eigener, mitgebündelter Chunk (kein Abruf zur Laufzeit von außen). Die erlaubten Sprachen stehen explizit in `DICTIONARIES` (`core/i18n/locale-messages.ts`) – **kein** Template-Literal im Importpfad, nur Codes aus dieser Liste werden geladen; ein unbekannter oder manipulierter Code (z. B. aus `localStorage`) fällt auf `de` zurück.
+- `localStorage` speichert nur den Sprachcode (`dockpit-lang`); `<html lang>` wird gesetzt. `registerLocaleData(de)` + `LOCALE_ID` `'de'` für Zahlen/Datum.
+- **Keine `TranslatePipe`:** Templates rufen `locale.t()` / `locale.format()` direkt auf (Signal-basiert, zoneless).
+- **Fehlertexte:** `errorText(err)` verzweigt nur über den `error`-Code (Regexp-Whitelist, siehe §3): `invalid_input` → `message` als Text, `rate_limited` + `Retry-After` → `errors.rate_limited_wait`, Status `0` → `errors.network`, sonst `errors.<code>` bzw. `errors.unknown`. Typen in `core/api/api-error.ts` (`ApiError`, `isApiError`). Templates zeigen nie rohe Server-Codes.
+- **Schlüssel-Prüfung:** `core/i18n/i18n-keys.spec.ts` scannt den Quelltext statisch – jeder verwendete Schlüssel und jeder Fehlercode aus `API.md` muss in `de.json` stehen.
+- Weitere Sprache = neue `<lang>.json` + Eintrag in `DICTIONARIES`. Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) wandern mit den Pipes (§8 Punkt 4, Kilian-Schritt 7) aus dem Code.
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur fertig) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
+Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n fertig) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
