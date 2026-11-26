@@ -168,7 +168,7 @@ Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Sc
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Das letzte Frontend-Gate bestand mit Produktionsbuild und 281 Tests. Die Browser-Abnahme am Produktionsbuild über `dockpitd` und das abschließende Sicherheitsreview stehen aus. Den aktuellen Stand hält `docs/ROADMAP.md` unter „Frontend – Dashboard & Design“ fest.
+Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Das letzte Frontend-Gate bestand mit Produktionsbuild und 281 Tests. Der statische Sicherheitsreview und ein Chromium-Kurztest über `dockpitd` sind abgeschlossen. Die Ergebnisse und die noch offenen Browserfälle stehen unter „Frontend – Dashboard & Design“ in `docs/ROADMAP.md`.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
