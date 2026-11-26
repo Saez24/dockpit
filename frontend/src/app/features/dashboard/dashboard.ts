@@ -3,13 +3,7 @@ import { reloadEvery, disksResource, dockerSummaryResource } from '../../core/ap
 import { DiskInfo } from '../../core/api/types';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { MonitorService, MonitorState } from '../../core/monitor/monitor.service';
-
-const fmt = (b: number) => {
-  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-  return `${b.toFixed(i ? 1 : 0)} ${u[i]}`;
-};
+import { BytesPerSecPipe, BytesPipe, KibPipe, PctPipe, UptimePipe, WattPipe } from '../../shared/format/unit-pipes';
 
 const STATE_KEYS: Record<MonitorState, string> = {
   idle: 'stream.state.idle',
@@ -25,6 +19,7 @@ const STATE_KEYS: Record<MonitorState, string> = {
 export const DASHBOARD_REFRESH_MS = 30_000;
 
 @Component({
+  imports: [BytesPipe, BytesPerSecPipe, KibPipe, PctPipe, UptimePipe, WattPipe],
   styles: `
     .section { margin-top: 1.5rem; }
     .stale { opacity: .55; }
@@ -40,7 +35,7 @@ export const DASHBOARD_REFRESH_MS = 30_000;
       <p class="muted">{{ s.hostname }} · {{ s.osPrettyName }} · {{ locale.format('dashboard.kernel', { version: s.kernel }) }}
         @if (s.cpuModel) { · {{ s.cpuModel }} }
         @if (frame(); as f) {
-          · {{ locale.format('dashboard.uptimeLabel', { value: uptime(f.uptime) }) }}
+          · {{ locale.format('dashboard.uptimeLabel', { value: (f.uptime | uptime) }) }}
           · {{ locale.format('dashboard.load', { value: f.cpu.load.join(' ') }) }}
         }
       </p>
@@ -49,22 +44,22 @@ export const DASHBOARD_REFRESH_MS = 30_000;
       <div class="grid" [class.stale]="stale()" aria-live="off">
         <div class="card">
           <div class="muted">{{ locale.t('tiles.cpu.title') }}</div>
-          <strong>{{ f.cpu.total.toFixed(0) }} %</strong>
+          <strong>{{ f.cpu.total | pct }}</strong>
           <div class="bar" [class.warn]="f.cpu.total > 70" [class.bad]="f.cpu.total > 90"><span [style.width.%]="f.cpu.total"></span></div>
         </div>
         <div class="card">
           <div class="muted">{{ locale.t('tiles.mem.title') }}</div>
-          <strong>{{ locale.format('tiles.mem.summary', { used: fmt(f.mem.usedKB * 1024), total: fmt(f.mem.totalKB * 1024) }) }}</strong>
+          <strong>{{ locale.format('tiles.mem.summary', { used: (f.mem.usedKB | kib), total: (f.mem.totalKB | kib) }) }}</strong>
           <div class="bar" [class.warn]="memPct() > 70" [class.bad]="memPct() > 90"><span [style.width.%]="memPct()"></span></div>
         </div>
         <div class="card">
           <div class="muted">{{ locale.t('tiles.net.title') }} · {{ locale.t('tiles.net.total') }}</div>
-          <strong>↓ {{ fmt(f.net.rxBps) }}/s · ↑ {{ fmt(f.net.txBps) }}/s</strong>
+          <strong>{{ locale.format('tiles.net.rates', { rx: (f.net.rxBps | bytesPerSec), tx: (f.net.txBps | bytesPerSec) }) }}</strong>
         </div>
         <div class="card">
           <div class="muted">{{ locale.t('tiles.power.title') }}</div>
           @if (f.power.available && f.power.totalW !== undefined) {
-            <strong>{{ f.power.totalW.toFixed(1) }} W</strong>
+            <strong>{{ f.power.totalW | watt }}</strong>
           } @else {
             <strong>{{ locale.t('tiles.power.unavailableTitle') }}</strong>
             <p class="muted">{{ f.power.note || locale.t('tiles.power.unavailableHint') }}</p>
@@ -94,7 +89,7 @@ export const DASHBOARD_REFRESH_MS = 30_000;
             <div class="muted">{{ d.mount }} · {{ d.fsType }}</div>
             @switch (d.state) {
               @case ('ok') {
-                <strong>{{ locale.format('tiles.disks.usage', { used: fmt(d.usedBytes), total: fmt(d.usedBytes + d.availBytes) }) }}</strong>
+                <strong>{{ locale.format('tiles.disks.usage', { used: (d.usedBytes | bytes), total: (d.usedBytes + d.availBytes | bytes) }) }}</strong>
                 <div class="bar" [class.warn]="pct(d) > 80" [class.bad]="pct(d) > 92"><span [style.width.%]="pct(d)"></span></div>
               }
               @case ('timeout') { <p class="muted">{{ locale.t('tiles.disks.timeout') }}</p> }
@@ -110,7 +105,6 @@ export const DASHBOARD_REFRESH_MS = 30_000;
 export class Dashboard {
   protected readonly monitor = inject(MonitorService);
   protected readonly locale = inject(LocaleService);
-  protected readonly fmt = fmt;
   protected readonly disks = disksResource();
   protected readonly summary = dockerSummaryResource();
   protected readonly frame = this.monitor.frame;
@@ -134,13 +128,6 @@ export class Dashboard {
     const lease = this.monitor.start();
     inject(DestroyRef).onDestroy(() => lease.stop());
     reloadEvery(DASHBOARD_REFRESH_MS, this.disks, this.summary);
-  }
-
-  protected uptime(s: number) {
-    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), min = Math.floor((s % 3600) / 60);
-    if (d > 0) return this.locale.format('dashboard.uptime.daysHours', { d, h });
-    if (h > 0) return this.locale.format('dashboard.uptime.hoursMinutes', { h, min });
-    return this.locale.format('dashboard.uptime.minutes', { min });
   }
 
   /** Belegung wie `df`: used / (used + avail). */

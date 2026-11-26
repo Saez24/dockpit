@@ -22,6 +22,7 @@ const KEY_PATTERNS = [
   /\blocale\.t\([^'"\n]*?\?\s*'([^']+)'\s*:\s*'([^']+)'/g, // locale.t(busy() ? 'a' : 'b')
   /\b(?:labelKey|titleKey):\s*'([^']+)'/g, // Navigations- und Routendaten
   /\bmessage:\s*'([a-z]\w*\.[\w.]+)'/g, // Signal-Forms-Validatoren: required(p.x, { message: 'form.required' })
+  /'(units\.[a-z][\w.]*)'/g, // Einheiten-Tabellen und ctx.format('units.…') in shared/format
 ];
 
 function sourceFiles(dir: string): string[] {
@@ -62,7 +63,7 @@ describe('i18n-Schlüssel', () => {
     const keys = usedKeys();
     expect(keys.size).toBeGreaterThan(50);
     // Stichproben für jedes Muster (direkt, Ternär, Routendaten)
-    for (const k of ['containers.title', 'login.submitBusy', 'shell.elevation.tooltipEnd', 'nav.shares', 'setup.passwordsMismatch']) {
+    for (const k of ['containers.title', 'login.submitBusy', 'shell.elevation.tooltipEnd', 'nav.shares', 'setup.passwordsMismatch', 'units.bytes.pb', 'units.rate.kb', 'units.duration.minutes', 'common.historyAria', 'tiles.net.rates']) {
       expect(keys.has(k), k).toBe(true);
     }
   });

@@ -1,6 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { registerLocaleData } from '@angular/common';
+import localeDe from '@angular/common/locales/de';
+import { LOCALE_ID, provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import de from '../../../i18n/de.json';
@@ -8,6 +10,8 @@ import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { EVENT_SOURCE_FACTORY, EventSourceLike } from '../../core/monitor/monitor.service';
 import { DASHBOARD_REFRESH_MS, Dashboard } from './dashboard';
+
+registerLocaleData(localeDe);
 
 describe('Dashboard', () => {
   let fixture: ComponentFixture<Dashboard>;
@@ -31,6 +35,7 @@ describe('Dashboard', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: LOCALE_ID, useValue: 'de' },
         { provide: LOCALE_LOADER, useValue: async () => de },
         { provide: Router, useValue: { navigate: vi.fn() } },
         {
@@ -77,6 +82,29 @@ describe('Dashboard', () => {
 
     fixture.destroy();
     expect(sources[0].closed).toBe(true);
+  });
+
+  it('formatiert Frame-Werte über die Einheiten-Pipes (Zahlen de, Einheiten aus i18n)', async () => {
+    ctrl.expectOne('/api/system/static').flush({ hostname: 'nas', osPrettyName: 'D', kernel: '6', cpuModel: '', threads: 1, cores: 1, packages: 1, memTotalKB: 1, topology: [] });
+    ctrl.expectOne('/api/system/disks').flush([{ mount: '/', device: 'x', fsType: 'ext4', totalBytes: 0, usedBytes: 1536, availBytes: 1024 ** 3 - 1536, state: 'ok' }]);
+    ctrl.expectOne('/api/docker/summary').flush({ running: 0, paused: 0, stopped: 0, unhealthy: 0, total: 0 });
+    const es = sources[0] as unknown as { onmessage: ((e: { data: string }) => void) | null };
+    es.onmessage?.({ data: JSON.stringify({
+      uptime: 3 * 86400 + 4 * 3600,
+      cpu: { total: 42.6, threads: [], load: [0.5, 0.4, 0.3] },
+      mem: { totalKB: 16 * 1024 ** 2, usedKB: 4 * 1024 ** 2 },
+      net: { rxBps: 1536, txBps: 2.5 * 1024 ** 2, ifaces: [] },
+      power: { available: true, totalW: 12.34 },
+    }) });
+    await settle();
+    const text = (fixture.nativeElement as HTMLElement).textContent!.replace(/[ \t\n\r]+/g, ' ');
+    expect(text).toContain('3\u00a0Tg. 4\u00a0Std.');
+    expect(text).toContain('43\u00a0%');
+    expect(text).toContain('4,0\u00a0GiB von 16,0\u00a0GiB belegt');
+    expect(text).toContain('↓ 1,5\u00a0KiB/s · ↑ 2,5\u00a0MiB/s');
+    expect(text).toContain('12,3\u00a0W');
+    expect(text).toContain('1,5\u00a0KiB von 1,0\u00a0GiB belegt');
+    fixture.destroy();
   });
 
   it('nur der Status steht in der Live-Region, der Hinweis außerhalb', async () => {

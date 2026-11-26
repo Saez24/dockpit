@@ -3,6 +3,7 @@ import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../.
 import { containersResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
+import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
 
 /** Container-Liste und Stats alle 5 s, nur bei sichtbarem Tab. */
 export const CONTAINERS_REFRESH_MS = 5000;
@@ -16,6 +17,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 }
 
 @Component({
+  imports: [BytesPipe, PctPipe],
   styles: `
     .scroll-x { overflow-x: auto; }
     .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
@@ -45,8 +47,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
               <td>{{ c.names[0] }}</td>
               <td class="muted">{{ c.image }}</td>
               <td [class.err]="c.state !== 'running'">{{ c.status }}</td>
-              <td>{{ s ? s.cpuPercent.toFixed(1) + ' %' : locale.t('common.noValue') }}</td>
-              <td>{{ s ? mb(s.memUsageBytes) : locale.t('common.noValue') }}</td>
+              <td>{{ s ? (s.cpuPercent | pct: 1) : locale.t('common.noValue') }}</td>
+              <td>{{ s ? (s.memUsageBytes | bytes) : locale.t('common.noValue') }}</td>
               <td class="muted">{{ ports(c) }}</td>
               <td>
                 @if (c.state === 'running') {
@@ -116,7 +118,6 @@ export class Containers {
     reloadEvery(CONTAINERS_REFRESH_MS, this.list);
   }
 
-  protected mb = (b: number) => (b / 1048576).toFixed(0) + ' MB';
   protected ports = (c: ContainerInfo) =>
     c.ports.filter((p) => p.publicPort).map((p) => `${p.publicPort}→${p.privatePort}`).join(', ');
 
