@@ -109,9 +109,9 @@ export const DASHBOARD_REFRESH_MS = 30_000;
                   @case ('ram') { @if (f) { <app-ram-tile [mem]="f.mem" /> } }
                   @case ('net') { @if (f) { <app-net-tile [net]="f.net" /> } }
                   @case ('containers') {
-                    <app-containers-tile [containers]="containers.hasValue() ? containers.value() ?? [] : null" [unavailable]="!!containers.error()" />
+                    <app-containers-tile [containers]="containers.hasValue() ? containers.value() || [] : null" [unavailable]="!!containers.error()" />
                   }
-                  @case ('disks') { <app-disks-tile [drives]="drives.hasValue() ? drives.value() ?? [] : null" [error]="drives.error()" /> }
+                  @case ('disks') { <app-disks-tile [drives]="drives.hasValue() ? drives.value() || [] : null" [error]="drives.error()" /> }
                   @case ('motherboard') {
                     <app-motherboard-tile [info]="monitor.staticInfo()" [frame]="f" [connection]="monitor.state()" />
                   }
