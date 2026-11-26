@@ -4,5 +4,6 @@ import { AuthService } from './auth.service';
 
 export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
-  return (await auth.restore()) ? true : inject(Router).createUrlTree(['/login']);
+  const router = inject(Router);
+  return (await auth.restore()) ? true : router.createUrlTree(['/login']);
 };

@@ -149,6 +149,10 @@ Session: 30 min Inaktivität bzw. 12 h Gesamtdauer; je Benutzer höchstens 16 gl
 ```
 `topology` zeigt, welche Threads (logische CPUs) zu welchem **physischen Kern** gehören – für die Gruppierung der Kern-Anzeige (SMT/Hyper-Threading). Unbekannte Werte sind `""`.
 
+Wenn Linux die Angaben über DMI bereitstellt, enthält die Antwort außerdem `boardVendor`, `boardName`, `boardVersion`, `biosVendor`, `biosVersion` und `biosDate`. Fehlende Angaben werden ausgelassen.
+
+Bei Hybrid-CPUs kann jeder Topologieeintrag zusätzlich `coreType: "performance"` oder `coreType: "efficiency"` enthalten. Die Zuordnung stammt aus den vom Linux-Kernel gemeldeten CPU-Listen der Hybrid-PMUs. Ohne diese Information, etwa bei vielen VMs, fehlt das Feld.
+
 ### `GET /api/system/disks` – Dateisysteme
 ```json
 [ { "mount": "/", "device": "/dev/nvme0n1p2", "fsType": "ext4",
@@ -161,8 +165,16 @@ Session: 30 min Inaktivität bzw. 12 h Gesamtdauer; je Benutzer höchstens 16 gl
 - Ausgeblendet: Pseudo-Dateisysteme (proc, sysfs, tmpfs, overlay, cgroup, squashfs …), Pfade unter `/proc`, `/sys`, `/dev`, Docker-intern; Bind-Mounts desselben Geräts erscheinen nur einmal. Reihenfolge wie in der Mount-Tabelle (Root zuerst).
 - Empfehlung: alle 30–60 s abfragen, nicht im Sekundentakt.
 
+### `GET /api/system/drives` – Ganze Laufwerke
+
+Liefert je vom Kernel als Datenträger erkanntem Blockgerät `device`, optional `model` und die Gerätegröße in `capacityBytes`. Partitionen erscheinen als Belegungsanteil ihres Laufwerks. `usedBytes` und `filesystemBytes` beziehen sich auf direkt zuordenbare, gemountete lokale Dateisysteme. Fehlt eine eindeutige Zuordnung oder Messung, bleiben die Belegungsfelder aus. Netzwerk-Mounts stehen weiterhin in `/api/system/disks`.
+
+`smart` meldet `passed`, `failed` oder `unknown`. `temperatureC` ist optional. Virtuelle Laufwerke können sichtbar sein, ohne SMART oder eine Temperatur bereitzustellen.
+
 ### `GET /api/system/stream` – Echtzeit-Messwerte (Server-Sent Events)
 Ein dauerhaft offener Request (`text/event-stream`), Standard **1 Bild pro Sekunde**. Optional `?every=N`: nur jedes N-te Bild (1–60, sonst `400`), z. B. `every=5` für eine Seite im Hintergrund.
+
+Wenn Linux passende Sensoren meldet, enthält das Bild optional `temperatures.cpuC` (CPU-Paket bzw. CPU-Sensor) und `temperatures.boardC` (explizit als System/Mainboard beschrifteter Sensor), jeweils in °C.
 
 ```ts
 const es = new EventSource('/api/system/stream');          // Cookie wird automatisch mitgesendet
@@ -241,6 +253,8 @@ Aus der Container-Liste berechnet (ohne Stats-API, billig). `stopped` = weder `r
 [ { "id": "3f2a…", "names": ["web"], "image": "nginx:1.27", "state": "running", "status": "Up 2 hours (healthy)",
     "created": 1795600000, "ports": [ { "ip": "0.0.0.0", "privatePort": 80, "publicPort": 8080, "type": "tcp" } ] } ]
 ```
+
+Optionale Felder: `networks` enthält Netzwerkname, IP und MAC, soweit Docker sie meldet. `mounts` enthält `source` (Volume-Name oder Host-Pfad eines Bind-Mounts) und `destination` im Container.
 
 ### `GET /api/docker/containers/{id}/stats`
 `200 {"cpuPercent": 3.2, "memUsageBytes": 52428800, "memLimitBytes": 8589934592}` · `404 not_found` · `400 bad_request` (ID).

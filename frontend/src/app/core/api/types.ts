@@ -21,12 +21,15 @@ export interface Frame {
     available: boolean; note?: string; totalW?: number; totalSource?: string;
     sources?: { id: string; name: string; kind: 'rapl' | 'hwmon' | 'battery'; watts: number; nested?: boolean; state?: string }[];
   };
+  temperatures?: { cpuC?: number; boardC?: number };
 }
 
 export interface StaticInfo {
   hostname: string; osPrettyName: string; kernel: string;
   cpuModel: string; threads: number; cores: number; packages: number; memTotalKB: number;
-  topology: { cpu: number; core: number; package: number }[];
+  topology: { cpu: number; core: number; package: number; coreType?: 'performance' | 'efficiency' }[];
+  boardVendor?: string; boardName?: string; boardVersion?: string;
+  biosVendor?: string; biosVersion?: string; biosDate?: string;
 }
 
 export interface DiskInfo {
@@ -34,6 +37,16 @@ export interface DiskInfo {
   totalBytes: number; usedBytes: number; availBytes: number;
   /** Bei `timeout`/`error` sind alle Größen 0. */
   state: 'ok' | 'timeout' | 'error';
+}
+
+export interface DriveInfo {
+  device: string;
+  model?: string;
+  capacityBytes: number;
+  usedBytes?: number;
+  filesystemBytes?: number;
+  smart?: 'passed' | 'failed' | 'unknown';
+  temperatureC?: number;
 }
 
 export interface DockerSummary { running: number; paused: number; stopped: number; unhealthy: number; total: number }

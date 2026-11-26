@@ -10,9 +10,8 @@ import { Frame } from '../../../core/api/types';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { ContainersTile } from './containers-tile/containers-tile';
-import { DisksTile, diskPercent } from './disks-tile/disks-tile';
+import { DisksTile } from './disks-tile/disks-tile';
 import { NetTile, utilization } from './net-tile/net-tile';
-import { PowerTile, monthlyKwh } from './power-tile/power-tile';
 import { RamTile, memSplit } from './ram-tile/ram-tile';
 
 registerLocaleData(localeDe);
@@ -25,9 +24,9 @@ const mem = (p: Partial<Frame['mem']> = {}): Frame['mem'] => ({
 
 describe('Kachel-Hilfsfunktionen', () => {
   it('memSplit: belegt/Cache/frei, begrenzt auf total', () => {
-    expect(memSplit(mem())).toEqual({ used: 25, cache: 12.5, freeKB: 10 * GiB });
-    expect(memSplit(mem({ usedKB: 15 * GiB, cachedKB: 4 * GiB }))).toEqual({ used: 93.75, cache: 6.25, freeKB: 0 });
-    expect(memSplit(mem({ totalKB: 0 }))).toEqual({ used: 0, cache: 0, freeKB: 0 });
+    expect(memSplit(mem())).toEqual({ usedKB: 4 * GiB, cacheKB: 2 * GiB, freeKB: 10 * GiB });
+    expect(memSplit(mem({ usedKB: 15 * GiB, cachedKB: 4 * GiB }))).toEqual({ usedKB: 15 * GiB, cacheKB: GiB, freeKB: 0 });
+    expect(memSplit(mem({ totalKB: 0 }))).toEqual({ usedKB: 0, cacheKB: 0, freeKB: 0 });
   });
 
   it('utilization: stärkere Richtung relativ zu speedMbps, ohne Geschwindigkeit null', () => {
@@ -37,14 +36,6 @@ describe('Kachel-Hilfsfunktionen', () => {
     expect(utilization({ name: 'x', rxBps: 1, txBps: 1, physical: true, speedMbps: 0 })).toBeNull();
   });
 
-  it('monthlyKwh: W × 24 × 30 / 1000', () => {
-    expect(monthlyKwh(10)).toBeCloseTo(7.2);
-  });
-
-  it('diskPercent wie df', () => {
-    expect(diskPercent({ mount: '/', device: '', fsType: '', totalBytes: 100, usedBytes: 30, availBytes: 60, state: 'ok' })).toBeCloseTo(33.33, 1);
-    expect(diskPercent({ mount: '/', device: '', fsType: '', totalBytes: 0, usedBytes: 0, availBytes: 0, state: 'timeout' })).toBe(0);
-  });
 });
 
 describe('Kacheln', () => {
@@ -71,17 +62,20 @@ describe('Kacheln', () => {
     return { fixture, el, text: () => el.textContent!.replace(/[ \t\n\r]+/g, ' ') };
   }
 
-  it('RAM: Legende mit Zahlen, Swap nur wenn vorhanden', () => {
+  it('RAM: Ringdiagramm und Legende mit Zahlen, Swap nur wenn vorhanden', () => {
     const r = render(RamTile, { mem: mem() });
     expect(r.text()).toContain(`${de['tiles.mem.cache']}2,0${NBSP}GiB`);
     expect(r.text()).toContain(`${de['tiles.mem.free']}10,0${NBSP}GiB`);
-    expect(r.el.querySelector('rect.cache')?.getAttribute('x')).toBe('25');
-    expect(r.el.querySelector('rect.cache')?.getAttribute('width')).toBe('12.5');
+    expect(r.el.querySelector('circle.used')?.getAttribute('stroke-dasharray')).toBe('25 100');
+    expect(r.el.querySelector('circle.cache')?.getAttribute('stroke-dashoffset')).toBe('-25');
+    expect(r.el.querySelector('circle.cache')?.getAttribute('stroke-dasharray')).toBe('12.5 100');
     expect(r.text()).not.toContain(de['tiles.mem.swap']);
     r.fixture.componentRef.setInput('mem', mem({ swapTotalKB: 2 * GiB, swapUsedKB: GiB / 2 }));
     r.fixture.detectChanges();
-    expect(r.text()).toContain(`512,0${NBSP}MiB von 2,0${NBSP}GiB`);
-    expect(r.el.querySelector('app-bar')?.getAttribute('aria-valuenow')).toBe('25');
+    const swap = r.el.querySelector('.swap')!;
+    expect(swap.textContent).toContain(`512,0${NBSP}MiB`);
+    expect(swap.textContent).toContain(`1,5${NBSP}GiB`);
+    expect(swap.querySelector('circle.used')?.getAttribute('stroke-dasharray')).toBe('25 100');
   });
 
   it('Netz: Pfeile aria-hidden + Screenreader-Text, physisch zuerst, virtuelle eingeklappt', () => {
@@ -111,62 +105,43 @@ describe('Kacheln', () => {
     expect(r.text()).toContain('docker0');
   });
 
-  it('Energie verfügbar: Summe, Quelle, Hochrechnung, Unterzonen nur in der Liste', () => {
-    const r = render(PowerTile, { power: {
-      available: true, totalW: 10, totalSource: 'rapl-package',
-      sources: [
-        { id: 'intel-rapl:0', name: 'package-0', kind: 'rapl', watts: 10 },
-        { id: 'intel-rapl:0:0', name: 'core', kind: 'rapl', watts: 6, nested: true },
-      ],
-    } });
-    expect(r.el.querySelector('.big')?.textContent?.trim()).toBe(`10,0${NBSP}W`);
-    expect(r.text()).toContain(de['tiles.power.sourceRaplPackage']);
-    expect(r.text()).toContain(`≈${NBSP}7,2${NBSP}kWh pro Monat`);
-    expect(r.text()).toContain(de['tiles.power.info']);
-    const nested = r.el.querySelector('li.nested')!;
-    expect(nested.textContent).toContain(de['tiles.power.nested']);
-    expect(nested.textContent).toContain(`6,0${NBSP}W`);
-    r.fixture.componentRef.setInput('power', { available: true, totalW: 10, totalSource: 'battery' });
-    r.fixture.detectChanges();
-    expect(r.text()).toContain(de['tiles.power.sourceBattery']);
-    expect(r.text()).not.toContain(de['tiles.power.info']);
-  });
-
-  it('Energie nicht verfügbar: neutrale Erklärung aus note (als Text), kein Fehler', () => {
-    const r = render(PowerTile, { power: { available: false, note: '<img src=x onerror=alert(1)>' } });
-    expect(r.text()).toContain(de['tiles.power.unavailableTitle']);
-    expect(r.el.querySelector('.note')?.textContent).toBe('<img src=x onerror=alert(1)>');
-    expect(r.el.querySelector('img')).toBeNull();
-    expect(r.el.querySelector('.err')).toBeNull();
-    r.fixture.componentRef.setInput('power', { available: false });
-    r.fixture.detectChanges();
-    expect(r.text()).toContain(de['tiles.power.unavailableHint']);
-  });
-
-  it('Laufwerke: Meter je Mount, timeout/error als Hinweis ohne Prozent, Ladefehler', () => {
-    const r = render(DisksTile, { disks: [
-      { mount: '/', device: 'x', fsType: 'ext4', totalBytes: 0, usedBytes: 50, availBytes: 50, state: 'ok' },
-      { mount: '/mnt/nfs', device: 'y', fsType: 'nfs4', totalBytes: 0, usedBytes: 0, availBytes: 0, state: 'timeout' },
-      { mount: '/mnt/x', device: 'z', fsType: 'cifs', totalBytes: 0, usedBytes: 0, availBytes: 0, state: 'error' },
+  it('Laufwerke: eine Zeile je Gerät, Dateisystembelegung und verfügbare SMART-/Temperaturwerte', () => {
+    const r = render(DisksTile, { drives: [
+      { device: '/dev/nvme0n1', model: 'SSD', capacityBytes: 200, usedBytes: 50, filesystemBytes: 100, smart: 'failed', temperatureC: 33.5 },
+      { device: '/dev/sdb', capacityBytes: 500 },
     ] });
+    const rows = r.el.querySelectorAll('li');
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain('SSD');
+    expect(rows[0].querySelector('dd.err')?.textContent).toBe(de['tiles.disks.smartFailed']);
+    expect(rows[0].textContent).toContain(`33,5${NBSP}°C`);
+    expect(rows[1].querySelectorAll('dd')).toHaveLength(2);
+    expect([...rows[1].querySelectorAll('dd')].map((value) => value.textContent?.trim()))
+      .toEqual([de['common.unavailable'], de['common.unavailable']]);
     const meters = r.el.querySelectorAll('[role="meter"]');
     expect(meters.length).toBe(1);
-    expect(meters[0].getAttribute('aria-label')).toBe('Belegung von /');
+    expect(meters[0].getAttribute('aria-label')).toBe('Belegung von /dev/nvme0n1');
     expect(meters[0].getAttribute('aria-valuenow')).toBe('50');
-    expect(r.text()).toContain(de['tiles.disks.timeout']);
-    expect(r.text()).toContain(de['tiles.disks.error']);
-    r.fixture.componentRef.setInput('disks', null);
+    expect(r.text()).toContain(de['tiles.disks.usageUnavailable']);
+    r.fixture.componentRef.setInput('drives', null);
     r.fixture.componentRef.setInput('error', new HttpErrorResponse({ status: 0 }));
     r.fixture.detectChanges();
     expect(r.text()).toContain(de['errors.network']);
   });
 
-  it('Container: Zahlen mit Text, Link zur Container-Seite, Docker weg → neutral', () => {
-    const r = render(ContainersTile, { summary: { running: 3, paused: 1, stopped: 2, unhealthy: 1, total: 6 } });
-    expect(r.text()).toContain(`3 ${de['tiles.docker.running']}`);
-    expect(r.text()).toContain('6 insgesamt');
+  it('Container: Namen und Status, Filter, Link zur Container-Seite und Docker-Fehler', () => {
+    const r = render(ContainersTile, { containers: [
+      { id: 'web', names: ['Web'], state: 'running' },
+      { id: 'db', names: null, state: 'exited' },
+    ] });
+    expect([...r.el.querySelectorAll('.name')].map((name) => name.textContent?.trim())).toEqual(['Web', 'db']);
+    expect([...r.el.querySelectorAll('.state')].map((state) => state.textContent?.trim()))
+      .toEqual([de['tiles.docker.started'], de['tiles.docker.stopped']]);
     expect(r.el.querySelector('a')?.getAttribute('href')).toBe('/containers');
-    r.fixture.componentRef.setInput('summary', null);
+    r.el.querySelector<HTMLInputElement>('input')?.click();
+    r.fixture.detectChanges();
+    expect(r.text()).not.toContain('db');
+    r.fixture.componentRef.setInput('containers', null);
     r.fixture.componentRef.setInput('unavailable', true);
     r.fixture.detectChanges();
     expect(r.text()).toContain(de['tiles.docker.unavailable']);

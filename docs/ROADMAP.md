@@ -124,6 +124,13 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Shell später ggf. als Layout-Route statt fest in `app.ts`
   - ⏳ Eigener Schritt, später (User): `.github/dependabot.yml` (npm + GitHub Actions) fehlt – über `/devteam:deps-update`, eigener Commit/PR
 
+## Frontend – Dashboard-Anpassung nach VM-Test
+
+- Responsive, höhenunabhängige Kachelspalten bis 1980 px. Die Hauptnavigation steht oben und markiert die aktive Seite. Das Schloss in der Kopfleiste schaltet das Anordnen ein und aus. Die Reihenfolge wird im Browser gespeichert und kann per Tastatur geändert werden.
+- CPU: Gesamtlast als Balken, aufklappbare Aufschlüsselung nach Benutzer, System, E/A-Wartezeit und Steal. Erkannte P-Kerne gruppieren ihre HT-Threads mit getrennten Lastwerten. E-Kerne und logische CPUs ohne bestätigten Kerntyp erscheinen einzeln. RAM und Swap erhalten Ringdiagramme mit Zahlenlegenden.
+- Mainboard und Firmware aus optionalen DMI-Daten. CPU- und Mainboard-Kacheln zeigen verfügbare Temperatur- und Leistungsdaten. Laufwerke zeigen ganze Geräte mit SMART-Status, Temperatur, Kapazität und direkt zuordenbarer Dateisystembelegung.
+- Dashboard-Containerkachel mit Namen, Status und Filter für laufende Container. Die separate Container-Seite bietet Suche, Ressourcenwerte und aufklappbare Ports und Metadaten. Container-Erstellung, Compose und Image-Updates folgen mit eigenen API- und Berechtigungsverträgen.
+
 ## Packaging/Helper-Härtung ⏳ (nach dem Frontend; Lars, Review Elena)
 - Setup-Code nicht mehr ins Journal/apt-Log – nur `/run/dockpit/setup-code` (0600) + Hinweis auf `dockpit-helper setup-info`
 - systemd-Hardening beider Units, auf Debian-12/13-VM testen (`systemd-analyze security`); Units nach `/usr/lib/systemd/system`

@@ -1,87 +1,206 @@
-import { Component, DestroyRef, computed, inject } from '@angular/core';
-import { reloadEvery, disksResource, dockerSummaryResource } from '../../core/api/resources';
+import { isPlatformBrowser } from '@angular/common';
+import { Component, DestroyRef, Injector, PLATFORM_ID, afterNextRender, computed, effect, inject, signal } from '@angular/core';
+import { containersResource, drivesResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
-import { MonitorService, MonitorState } from '../../core/monitor/monitor.service';
-import { NumPipe, UptimePipe } from '../../shared/format/unit-pipes';
+import { DashboardLayout } from '../../core/layout/dashboard-layout';
+import { MonitorService } from '../../core/monitor/monitor.service';
 import { ContainersTile } from './tiles/containers-tile/containers-tile';
 import { CpuTile } from './tiles/cpu-tile/cpu-tile';
 import { DisksTile } from './tiles/disks-tile/disks-tile';
+import { MotherboardTile } from './tiles/motherboard-tile/motherboard-tile';
 import { NetTile } from './tiles/net-tile/net-tile';
-import { PowerTile } from './tiles/power-tile/power-tile';
 import { RamTile } from './tiles/ram-tile/ram-tile';
 
-const STATE_KEYS: Record<MonitorState, string> = {
-  idle: 'stream.state.idle',
-  connecting: 'stream.state.connecting',
-  live: 'stream.state.live',
-  reconnecting: 'stream.state.reconnecting',
-  expired: 'stream.state.expired',
-  revoked: 'stream.state.revoked',
-  unavailable: 'stream.state.unavailable',
-};
+const TILE_TITLES = {
+  cpu: 'tiles.cpu.title',
+  ram: 'tiles.mem.title',
+  net: 'tiles.net.title',
+  containers: 'tiles.docker.title',
+  disks: 'tiles.disks.title',
+  motherboard: 'tiles.motherboard.title',
+} as const;
 
-/** Laufwerke und Docker-Übersicht höchstens alle 30 s (docs/FRONTEND.md §6.7). */
+type DashboardTile = keyof typeof TILE_TITLES;
+const DEFAULT_ORDER = Object.keys(TILE_TITLES) as DashboardTile[];
+const LIVE_TILES: ReadonlySet<DashboardTile> = new Set(['cpu', 'ram', 'net']);
+const TILE_ORDER_STORAGE_KEY = 'dockpit-dashboard-order';
+
+function isTile(value: unknown): value is DashboardTile {
+  return typeof value === 'string' && Object.hasOwn(TILE_TITLES, value);
+}
+
+/** Laufwerke und Container-Liste höchstens alle 30 s. */
 export const DASHBOARD_REFRESH_MS = 30_000;
 
-/** Dashboard-Seite: Kopfzeile + Kacheln. Hält das Stream-Abo und die 30-s-Ressourcen. */
+/** Kacheln, Stream-Abo und 30-s-Ressourcen für das Dashboard. */
 @Component({
-  imports: [ContainersTile, CpuTile, DisksTile, NetTile, NumPipe, PowerTile, RamTile, UptimePipe],
+  imports: [ContainersTile, CpuTile, DisksTile, MotherboardTile, NetTile, RamTile],
   styles: `
-    .head { margin: 0 0 1rem; }
-    .section { margin-top: 1rem; }
+    :host { display: block; container-type: inline-size; }
+    .board { column-count: 1; column-gap: 1rem; }
+    @container (min-width: 45rem) {
+      .board { column-count: 2; }
+    }
+    @container (min-width: 68rem) {
+      .board { column-count: 3; }
+    }
+    .tile-slot { display: inline-block; vertical-align: top; width: 100%; margin-bottom: 1rem; break-inside: avoid; border-radius: 20px; }
+    .tile-slot.drop-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .tile-tools { display: flex; align-items: center; gap: .25rem; margin-bottom: .25rem; color: var(--muted); }
+    .tile-tools button { min-width: 44px; min-height: 44px; padding: .25rem; }
+    .tile-tools button[aria-disabled='true'] { opacity: .55; }
+    .grip { cursor: grab; min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+    .position { flex: 1; font-size: .85rem; }
     .stale { opacity: .55; }`,
   template: `
-    <h2>{{ locale.t('dashboard.title') }}</h2>
-    <p class="muted">
-      <!-- Nur der Status ist live; der Hinweis steht außerhalb, sonst Mehrfachansagen. -->
-      <span class="status" aria-live="polite">{{ locale.format('stream.ariaStatus', { state: locale.t(stateKey()) }) }}</span>
-      @if (hint(); as h) { <span class="hint"> · {{ locale.t(h) }}</span> }
-    </p>
-    @if (monitor.staticInfo(); as s) {
-      <p class="muted head">{{ s.hostname }} · {{ s.osPrettyName }} · {{ locale.format('dashboard.kernel', { version: s.kernel }) }}
-        @if (s.cpuModel) { · {{ s.cpuModel }} }
-        @if (frame(); as f) {
-          · {{ locale.format('dashboard.uptimeLabel', { value: (f.uptime | uptime) }) }}
-          · {{ locale.format('dashboard.load', { m1: (f.cpu.load[0] | num: 2), m5: (f.cpu.load[1] | num: 2), m15: (f.cpu.load[2] | num: 2) }) }}
+    <p class="visually-hidden" role="status">{{ moveAnnouncement() }}</p>
+    @let f = frame();
+    <div class="board">
+      @for (tile of tileOrder(); track tile; let index = $index, first = $first, last = $last, count = $count) {
+        @let liveTile = liveTiles.has(tile);
+        @if (f || !liveTile || editing()) {
+          <div class="tile-slot" [class.drop-target]="dropTarget() === tile"
+            (dragover)="dragOver($event, tile)" (dragleave)="dragLeave($event, tile)" (drop)="drop($event, tile)">
+            @if (editing()) {
+              @let name = locale.t(tileTitles[tile]);
+              <div class="tile-tools">
+                <span class="grip" draggable="true" aria-hidden="true" [attr.title]="locale.format('dashboard.dragTile', { tile: name })"
+                  (dragstart)="startDrag($event, tile)" (dragend)="clearDrag()">⠿</span>
+                <span class="position">{{ locale.format('dashboard.tilePosition', { tile: name, position: index + 1, total: count }) }}</span>
+                <button type="button" [attr.aria-disabled]="first"
+                  [attr.aria-label]="locale.format('dashboard.moveEarlier', { tile: name })" (click)="moveBy($event, tile, -1)">↑</button>
+                <button type="button" [attr.aria-disabled]="last"
+                  [attr.aria-label]="locale.format('dashboard.moveLater', { tile: name })" (click)="moveBy($event, tile, 1)">↓</button>
+              </div>
+            }
+            <div [class.stale]="liveTile && stale()">
+              @if (liveTile && !f) {
+                <div class="card tile"><p class="muted">{{ locale.t('common.noValue') }}</p></div>
+              } @else {
+                @switch (tile) {
+                  @case ('cpu') {
+                    @if (f) {
+                      <app-cpu-tile [cpu]="f.cpu" [topology]="topology()" [cpuModel]="monitor.staticInfo()?.cpuModel"
+                        [temperatureC]="f.temperatures?.cpuC" [power]="f.power" />
+                    }
+                  }
+                  @case ('ram') { @if (f) { <app-ram-tile [mem]="f.mem" /> } }
+                  @case ('net') { @if (f) { <app-net-tile [net]="f.net" /> } }
+                  @case ('containers') {
+                    <app-containers-tile [containers]="containers.hasValue() ? containers.value() ?? [] : null" [unavailable]="!!containers.error()" />
+                  }
+                  @case ('disks') { <app-disks-tile [drives]="drives.hasValue() ? drives.value() ?? [] : null" [error]="drives.error()" /> }
+                  @case ('motherboard') {
+                    <app-motherboard-tile [info]="monitor.staticInfo()" [frame]="f" [connection]="monitor.state()" />
+                  }
+                }
+              }
+            </div>
+          </div>
         }
-      </p>
-    }
-    @if (frame(); as f) {
-      <div class="grid" [class.stale]="stale()" aria-live="off">
-        <app-cpu-tile [cpu]="f.cpu" [topology]="topology()" />
-        <app-ram-tile [mem]="f.mem" />
-        <app-net-tile [net]="f.net" />
-        <app-power-tile [power]="f.power" />
-      </div>
-    }
-    <div class="grid section">
-      <app-containers-tile [summary]="summary.hasValue() ? summary.value() : null" [unavailable]="!!summary.error()" />
-      <app-disks-tile [disks]="disks.hasValue() ? disks.value() : null" [error]="disks.error()" />
+      }
     </div>`,
 })
 export class Dashboard {
   protected readonly monitor = inject(MonitorService);
   protected readonly locale = inject(LocaleService);
-  protected readonly disks = disksResource();
-  protected readonly summary = dockerSummaryResource();
+  private readonly layout = inject(DashboardLayout);
+  protected readonly drives = drivesResource();
+  protected readonly containers = containersResource();
   protected readonly frame = this.monitor.frame;
   /** Eigene Referenz nur bei neuem `static` – die Gruppierung in der CPU-Kachel rechnet nicht pro Frame. */
   protected readonly topology = computed(() => this.monitor.staticInfo()?.topology ?? null);
-  protected readonly stateKey = computed(() => STATE_KEYS[this.monitor.state()]);
   protected readonly stale = computed(() => this.monitor.state() !== 'live');
-  protected readonly hint = computed(() => {
-    switch (this.monitor.state()) {
-      case 'reconnecting': return 'stream.hint.reconnecting';
-      case 'expired': return 'stream.hint.expired';
-      case 'revoked': return 'stream.hint.revoked';
-      case 'unavailable': return 'errors.too_many_streams';
-      default: return null;
-    }
-  });
+  private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
+  private readonly injector = inject(Injector);
+  protected readonly tileOrder = signal(this.storedOrder());
+  protected readonly liveTiles = LIVE_TILES;
+  protected readonly tileTitles = TILE_TITLES;
+  protected readonly editing = this.layout.editing;
+  protected readonly moveAnnouncement = signal('');
+  protected readonly dropTarget = signal<DashboardTile | null>(null);
+  private draggedTile: DashboardTile | null = null;
 
   constructor() {
     const lease = this.monitor.start();
-    inject(DestroyRef).onDestroy(() => lease.stop());
-    reloadEvery(DASHBOARD_REFRESH_MS, this.disks, this.summary);
+    this.layout.mount();
+    inject(DestroyRef).onDestroy(() => {
+      lease.stop();
+      this.layout.unmount();
+    });
+    reloadEvery(DASHBOARD_REFRESH_MS, this.drives, this.containers);
+    effect(() => {
+      if (!this.editing()) {
+        this.moveAnnouncement.set('');
+        this.clearDrag();
+      }
+    });
+  }
+
+  protected moveBy(event: MouseEvent, tile: DashboardTile, offset: number): void {
+    const button = event.currentTarget as HTMLButtonElement;
+    const restoreFocus = button.ownerDocument.activeElement === button;
+    if (this.move(tile, this.tileOrder().indexOf(tile) + offset) && restoreFocus) {
+      afterNextRender(() => button.focus(), { injector: this.injector });
+    }
+  }
+
+  protected startDrag(event: DragEvent, tile: DashboardTile): void {
+    if (!event.dataTransfer) return;
+    this.draggedTile = tile;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', tile);
+  }
+
+  protected dragOver(event: DragEvent, tile: DashboardTile): void {
+    if (!this.draggedTile || this.draggedTile === tile) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    this.dropTarget.set(tile);
+  }
+
+  protected dragLeave(event: DragEvent, tile: DashboardTile): void {
+    const slot = event.currentTarget as HTMLElement;
+    if (event.relatedTarget instanceof Node && slot.contains(event.relatedTarget)) return;
+    if (this.dropTarget() === tile) this.dropTarget.set(null);
+  }
+
+  protected drop(event: DragEvent, tile: DashboardTile): void {
+    if (!this.draggedTile) return;
+    event.preventDefault();
+    this.move(this.draggedTile, this.tileOrder().indexOf(tile));
+    this.clearDrag();
+  }
+
+  protected clearDrag(): void {
+    this.draggedTile = null;
+    this.dropTarget.set(null);
+  }
+
+  private move(tile: DashboardTile, to: number): boolean {
+    const order = this.tileOrder();
+    const from = order.indexOf(tile);
+    if (from === to || to < 0 || to >= order.length) return false;
+    const next = order.filter((entry) => entry !== tile);
+    next.splice(to, 0, tile);
+    this.tileOrder.set(next);
+    this.moveAnnouncement.set(this.locale.format('dashboard.tilePosition', {
+      tile: this.locale.t(TILE_TITLES[tile]), position: to + 1, total: next.length,
+    }));
+    if (this.isBrowser) {
+      try { localStorage.setItem(TILE_ORDER_STORAGE_KEY, JSON.stringify(next)); } catch { /* Speicher gesperrt */ }
+    }
+    return true;
+  }
+
+  private storedOrder(): DashboardTile[] {
+    if (this.isBrowser) {
+      try {
+        const raw = localStorage.getItem(TILE_ORDER_STORAGE_KEY);
+        const saved: unknown = raw === null ? null : JSON.parse(raw);
+        if (Array.isArray(saved)) return [...new Set([...saved.filter(isTile), ...DEFAULT_ORDER])];
+      } catch { /* Speicher gesperrt oder gespeicherte Reihenfolge ungültig */ }
+    }
+    return DEFAULT_ORDER;
   }
 }

@@ -418,6 +418,18 @@ func TestSystemStaticAndDisks(t *testing.T) {
 	}
 }
 
+func TestSystemDrivesRequiresSession(t *testing.T) {
+	e := newEnv(t, fakeSetup{})
+	w := e.do("GET", "/api/system/drives", "", nil, nil)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated drives = %d, want 401", w.Code)
+	}
+	w = e.do("GET", "/api/system/drives", "", nil, e.login(t))
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Errorf("empty drive inventory = %d %s", w.Code, w.Body)
+	}
+}
+
 func TestRecoverMiddleware(t *testing.T) {
 	h := observe(slog.New(slog.NewTextHandler(io.Discard, nil)), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")

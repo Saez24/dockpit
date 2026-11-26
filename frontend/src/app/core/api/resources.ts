@@ -2,7 +2,7 @@ import { HttpResourceRef, httpResource } from '@angular/common/http';
 import { DestroyRef, inject } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { ContainerInfo } from './api.service';
-import { DiskInfo, DockerSummary } from './types';
+import { DiskInfo, DockerSummary, DriveInfo } from './types';
 
 /*
  * Lesende Abfragen als `httpResource` (Injection-Kontext nötig). Die URLs stehen nur hier,
@@ -12,6 +12,9 @@ import { DiskInfo, DockerSummary } from './types';
 /** `GET /api/system/disks` – höchstens alle 30 s neu laden (docs/API.md). */
 export const disksResource = (): HttpResourceRef<DiskInfo[] | undefined> =>
   httpResource<DiskInfo[]>(() => '/api/system/disks');
+
+export const drivesResource = (): HttpResourceRef<DriveInfo[] | undefined> =>
+  httpResource<DriveInfo[]>(() => '/api/system/drives');
 
 /** `GET /api/docker/summary` – höchstens alle 30 s neu laden. */
 export const dockerSummaryResource = (): HttpResourceRef<DockerSummary | undefined> =>

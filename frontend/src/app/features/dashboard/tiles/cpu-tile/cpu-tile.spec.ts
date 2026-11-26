@@ -19,8 +19,8 @@ const cpu = (threads: number[], extra: Partial<Frame['cpu']> = {}): Frame['cpu']
 });
 /** SMT: 2 Kerne × 2 Threads; Geschwister 0/2 und 1/3 wie unter Linux üblich. */
 const SMT: StaticInfo['topology'] = [
-  { cpu: 0, core: 0, package: 0 }, { cpu: 1, core: 1, package: 0 },
-  { cpu: 2, core: 0, package: 0 }, { cpu: 3, core: 1, package: 0 },
+  { cpu: 0, core: 0, package: 0, coreType: 'performance' }, { cpu: 1, core: 1, package: 0, coreType: 'performance' },
+  { cpu: 2, core: 0, package: 0, coreType: 'performance' }, { cpu: 3, core: 1, package: 0, coreType: 'performance' },
 ];
 
 describe('CpuTile – Gruppierung nach Topologie', () => {
@@ -32,8 +32,7 @@ describe('CpuTile – Gruppierung nach Topologie', () => {
     fixture.detectChanges();
   };
   const boxes = () => [...el().querySelectorAll('.cores > li')];
-  const meters = (root: Element = el()) => [...root.querySelectorAll('[role="meter"]')];
-  const toggle = (name: string) => [...el().querySelectorAll<HTMLButtonElement>('.seg button')].find((b) => b.textContent?.trim() === name)!;
+  const meters = (root: Element = el().querySelector('.cores')!) => [...root.querySelectorAll('[role="meter"]')];
 
   beforeEach(async () => {
     TestBed.configureTestingModule({
@@ -54,46 +53,62 @@ describe('CpuTile – Gruppierung nach Topologie', () => {
     set(cpu([10, 20, 30, 40], { freqMHz: [3400, 3612, 800, 1200] }));
     const b = boxes();
     expect(b.length).toBe(2);
-    expect(b[0].querySelector('.core-label')?.textContent?.trim()).toBe('Kern 1');
+    expect(b[0].querySelector('.core-label')?.textContent?.trim()).toBe('CPU 0 (P-Core) – HT 2');
     expect(meters(b[0]).map((m) => m.getAttribute('aria-label'))).toEqual(['Thread 0', 'Thread 2']);
     expect(meters(b[1]).map((m) => m.getAttribute('aria-valuenow'))).toEqual(['20', '40']);
     expect(b[0].textContent).toContain(`3.400${NBSP}MHz`);
     expect(b[0].textContent).toContain(`10${NBSP}%`);
   });
 
-  it('Umschalter „Kerne | Threads“: Kerne = Mittelwert der zugehörigen Threads, aria-pressed', () => {
-    set(cpu([10, 20, 30, 40]));
-    const cores = toggle(de['tiles.cpu.viewCores']);
-    const threads = toggle(de['tiles.cpu.viewThreads']);
-    expect(el().querySelector('.seg')?.getAttribute('role')).toBe('group');
-    expect(threads.getAttribute('aria-pressed')).toBe('true');
-    cores.click();
-    fixture.detectChanges();
-    expect(cores.getAttribute('aria-pressed')).toBe('true');
-    expect(threads.getAttribute('aria-pressed')).toBe('false');
-    const m = meters();
-    expect(m.map((x) => x.getAttribute('aria-label'))).toEqual(['Kern 1', 'Kern 2']);
-    expect(m.map((x) => x.getAttribute('aria-valuenow'))).toEqual(['20', '30']); // (10+30)/2, (20+40)/2
+  it('zeigt gemeldete P- und E-Kerne samt logischer HT-CPU in derselben Zeile', () => {
+    set(cpu([5, 2, 5, 1, 6, 6, 6, 6]), [0, 1, 2, 3, 4, 5, 6, 7].map((id) => ({
+      cpu: id,
+      core: id < 4 ? Math.floor(id / 2) : id - 2,
+      package: 0,
+      coreType: id < 4 ? 'performance' : 'efficiency',
+    })));
+    expect(boxes().map((box) => box.querySelector('.core-label')?.textContent?.trim())).toEqual([
+      'CPU 0 (P-Core) – HT 1', 'CPU 2 (P-Core) – HT 3', 'CPU 4 (E-Core)',
+      'CPU 5 (E-Core)', 'CPU 6 (E-Core)', 'CPU 7 (E-Core)',
+    ]);
+    expect(meters(boxes()[0]).map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['5', '2']);
   });
 
-  it('offline-Thread: grau, Text „offline“, kein Meter, Kern-Mittel ohne ihn', () => {
+  it('zeigt die Gesamtlast und klappt vier beschriftete Teilwerte mit Erläuterungen auf', () => {
+    set(cpu([10, 20], { total: 35, user: 20, system: 10, iowait: 3, steal: 2 }));
+    const total = el().querySelector('.total-bar')!;
+    expect(total.getAttribute('aria-label')).toBe(de['tiles.cpu.total']);
+    expect(total.getAttribute('aria-valuenow')).toBe('35');
+    const details = el().querySelector('details')!;
+    expect(details.open).toBe(false);
+    details.querySelector('summary')!.click();
+    expect(details.open).toBe(true);
+    const breakdown = meters(details);
+    expect(breakdown.map((meter) => meter.getAttribute('aria-label'))).toEqual([
+      de['tiles.cpu.user'], de['tiles.cpu.system'], de['tiles.cpu.iowait'], de['tiles.cpu.steal'],
+    ]);
+    expect(breakdown.map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['20', '10', '3', '2']);
+    expect(details.querySelector('#cpu-iowait-help')?.textContent?.trim()).toBe(de['tiles.cpu.iowaitHelp']);
+    expect(details.querySelector('#cpu-steal-help')?.textContent?.trim()).toBe(de['tiles.cpu.stealHelp']);
+    details.querySelector('summary')!.click();
+    expect(details.open).toBe(false);
+  });
+
+  it('offline-Thread: grau, Text „offline“, kein Meter', () => {
     set(cpu([10, 20, -1, 40]));
     const b0 = boxes()[0];
     expect(meters(b0).length).toBe(1);
     expect(b0.querySelector('.off-bar')).not.toBeNull();
     expect(b0.textContent).toContain(de['tiles.cpu.offline']);
     expect(b0.textContent).toContain('Thread 2: offline');
-    toggle(de['tiles.cpu.viewCores']).click();
-    fixture.detectChanges();
-    expect(meters()[0].getAttribute('aria-valuenow')).toBe('10');
+    expect(meters(b0)[0].getAttribute('aria-valuenow')).toBe('10');
   });
 
-  it('Kern mit allen Threads offline zeigt in der Kernansicht „offline“', () => {
-    set(cpu([-1, 20, -1, 40]));
-    toggle(de['tiles.cpu.viewCores']).click();
-    fixture.detectChanges();
-    expect(meters().map((m) => m.getAttribute('aria-label'))).toEqual(['Kern 2']);
-    expect(el().textContent).toContain('Kern 1: offline');
+  it('zeigt trotz gleicher Kern-IDs jede untypisierte logische CPU einzeln', () => {
+    set(cpu([10, 20, 30, 40]), SMT.map(({ cpu, core, package: pkg }) => ({ cpu, core, package: pkg })));
+    expect(boxes().map((box) => box.querySelector('.core-label')?.textContent?.trim()))
+      .toEqual(['CPU 0', 'CPU 1', 'CPU 2', 'CPU 3']);
+    expect(boxes().map((box) => meters(box).length)).toEqual([1, 1, 1, 1]);
   });
 
   it('ohne Frequenz: keine Frequenzanzeige; 0 MHz = unbekannt → „–“', () => {
@@ -105,25 +120,22 @@ describe('CpuTile – Gruppierung nach Topologie', () => {
     expect(f).toEqual([de['common.noValue'], de['common.noValue'], `3.400${NBSP}MHz`, de['common.noValue']]);
   });
 
-  it('ohne SMT kein Umschalter; ohne Topologie ein Kasten je Thread', () => {
+  it('ohne Topologie ein Kasten je Thread', () => {
     set(cpu([10, 20]), null);
-    expect(el().querySelector('.seg')).toBeNull();
     expect(boxes().length).toBe(2);
-    expect(el().querySelector('.core-label')).toBeNull();
+    expect(el().querySelector('.core-label')?.textContent?.trim()).toBe('CPU 0');
     expect(meters().map((m) => m.getAttribute('aria-label'))).toEqual(['Thread 0', 'Thread 1']);
   });
 
   it('zeigt bei mehreren Sockeln die Sockel-ID und kennzeichnet Threads ohne Topologie', () => {
     set(cpu([10, 20, 30, 40]), [
-      { cpu: 0, core: 0, package: 0 }, { cpu: 1, core: 0, package: 0 },
-      { cpu: 2, core: 0, package: 4 },
+      { cpu: 0, core: 0, package: 0, coreType: 'performance' }, { cpu: 1, core: 0, package: 0, coreType: 'performance' },
+      { cpu: 2, core: 0, package: 4, coreType: 'efficiency' },
     ]);
-    expect([...el().querySelectorAll('.core-label')].map((label) => label.textContent?.trim()))
-      .toEqual(['Sockel 0, Kern 1', 'Sockel 4, Kern 2']);
-    toggle(de['tiles.cpu.viewCores']).click();
-    fixture.detectChanges();
-    expect(meters().map((m) => m.getAttribute('aria-label')))
-      .toEqual(['Sockel 0, Kern 1', 'Sockel 4, Kern 2', 'Thread 3']);
+    expect(boxes()[0].querySelector('.topology')?.textContent?.trim()).toBe('Sockel 0');
+    expect(boxes()[1].querySelector('.topology')?.textContent?.trim()).toBe('Sockel 4');
+    expect(boxes()[2].querySelector('.topology')).toBeNull();
+    expect(boxes()[2].querySelector('.core-label')?.textContent?.trim()).toBe('CPU 3');
   });
 
   it('> 16 Threads kompakt: Wert im Tooltip, im Meter und auf Wunsch sichtbar', () => {

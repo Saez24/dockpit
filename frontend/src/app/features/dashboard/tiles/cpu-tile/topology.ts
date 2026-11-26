@@ -1,57 +1,58 @@
 import { StaticInfo } from '../../../../core/api/types';
 
 export type Topology = StaticInfo['topology'];
+type Thread = Topology[number];
 
-/** Ein physischer Kern mit seinen Threads (logischen CPUs). */
+/** Eine logische CPU oder die Geschwister eines belegten Performance-Kerns. */
 export interface CoreGroup {
-  /** Laufender Gruppenindex 0…n-1 (Kern-IDs des Kernels sind oft lückenhaft und je Sockel doppelt). */
-  readonly index: number;
-  /** Gehäuse und Kern laut `topology`; `-1`, wenn der Thread dort fehlt. */
+  /** Sockel laut Topologie; `-1` bei fehlendem oder ungültigem Eintrag. */
   readonly pkg: number;
-  readonly core: number;
   /** CPU-Nummern (= Index in `frame.cpu.threads`), aufsteigend. */
   readonly cpus: readonly number[];
+  readonly coreType?: Thread['coreType'];
 }
 
 const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
 /**
- * Gruppiert die Threads `0…threadCount-1` nach physischem Kern (`static.topology`, docs/API.md).
- * Reine Funktion – das Dashboard ruft sie nur, wenn sich Topologie oder Thread-Anzahl ändern.
- * - Reihenfolge: Gehäuse, dann Kern-ID; Threads je Kern aufsteigend.
- * - Ungültige/doppelte Einträge und CPU-Nummern außerhalb des Frames werden ignoriert.
- * - Threads ohne Topologie-Eintrag (leere Topologie, VM) bilden je einen eigenen Kasten am Ende.
+ * Nur übereinstimmend als Performance-Kern gemeldete Geschwister desselben Sockels und Kerns
+ * zusammenfassen. VMs können Kern-IDs ohne belastbare Angaben über HT liefern.
  */
 export function groupThreads(topology: Topology | null | undefined, threadCount: number): CoreGroup[] {
   const n = isId(threadCount) ? threadCount : 0;
-  const byCore = new Map<string, { pkg: number; core: number; cpus: number[] }>();
-  const seen = new Set<number>();
+  const byCpu = new Map<number, Thread | null>();
   const entries: Topology = Array.isArray(topology) ? topology : [];
   for (const t of entries) {
-    if (!t || !isId(t.cpu) || !isId(t.core) || !isId(t.package) || t.cpu >= n || seen.has(t.cpu)) continue;
-    seen.add(t.cpu);
-    const key = `${t.package}:${t.core}`;
-    let g = byCore.get(key);
-    if (!g) byCore.set(key, (g = { pkg: t.package, core: t.core, cpus: [] }));
-    g.cpus.push(t.cpu);
+    if (!t || !isId(t.cpu) || !isId(t.core) || !isId(t.package) || t.cpu >= n) continue;
+    byCpu.set(t.cpu, byCpu.has(t.cpu) ? null : t);
   }
-  const known = [...byCore.values()].sort((a, b) => a.pkg - b.pkg || a.core - b.core);
-  const groups: { pkg: number; core: number; cpus: number[] }[] = known.map((g) => ({ ...g, cpus: g.cpus.sort((a, b) => a - b) }));
-  for (let cpu = 0; cpu < n; cpu++) {
-    if (!seen.has(cpu)) groups.push({ pkg: -1, core: -1, cpus: [cpu] });
-  }
-  return groups.map((g, index) => ({ index, pkg: g.pkg, core: g.core, cpus: g.cpus }));
-}
 
-/** Mittelwert der Online-Threads eines Kerns in %; alle offline (`-1`) oder ohne Wert → `null`. */
-export function coreLoad(threads: readonly number[], cpus: readonly number[]): number | null {
-  let sum = 0;
-  let count = 0;
-  for (const c of cpus) {
-    const v = threads[c];
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) { sum += v; count++; }
+  const groups: CoreGroup[] = [];
+  const byCore = new Map<string, Thread[]>();
+  for (let cpu = 0; cpu < n; cpu++) {
+    const thread = byCpu.get(cpu);
+    if (!thread) {
+      groups.push({ pkg: -1, cpus: [cpu] });
+      continue;
+    }
+    const key = `${thread.package}:${thread.core}`;
+    const siblings = byCore.get(key);
+    if (siblings) siblings.push(thread);
+    else byCore.set(key, [thread]);
   }
-  return count > 0 ? sum / count : null;
+
+  for (const siblings of byCore.values()) {
+    if (siblings.every((thread) => thread.coreType === 'performance')) {
+      groups.push({ pkg: siblings[0].package, cpus: siblings.map((thread) => thread.cpu), coreType: 'performance' });
+      continue;
+    }
+    for (const thread of siblings) {
+      const coreType = thread.coreType === 'performance' || thread.coreType === 'efficiency' ? thread.coreType : undefined;
+      groups.push({ pkg: thread.package, cpus: [thread.cpu], coreType });
+    }
+  }
+
+  return groups.sort((a, b) => a.cpus[0] - b.cpus[0]);
 }
 
 /** `-1` (offline) oder fehlender Wert. */

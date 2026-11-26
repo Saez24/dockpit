@@ -2,6 +2,7 @@ import { Component, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth/auth.service';
 import { LocaleService } from '../core/i18n/locale.service';
+import { DashboardLayout } from '../core/layout/dashboard-layout';
 
 /** App-Rahmen: Navigation, Statusleiste (Verwaltungszugriff) und Router-Outlet. */
 @Component({
@@ -13,6 +14,7 @@ import { LocaleService } from '../core/i18n/locale.service';
 export class Shell {
   protected auth = inject(AuthService);
   protected readonly locale = inject(LocaleService);
+  protected readonly dashboardLayout = inject(DashboardLayout);
   private router = inject(Router);
   protected readonly nav = [
     { path: '/dashboard', labelKey: 'nav.dashboard' },

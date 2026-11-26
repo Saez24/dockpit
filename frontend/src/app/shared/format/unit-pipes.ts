@@ -1,6 +1,6 @@
 import { LOCALE_ID, Pipe, PipeTransform, inject } from '@angular/core';
 import { LocaleService } from '../../core/i18n/locale.service';
-import { UnitContext, formatBytes, formatBytesPerSec, formatKib, formatLinkSpeed, formatNumber, formatPercent, formatUptime, formatWatt } from './units';
+import { UnitContext, formatBytes, formatBytesPerSec, formatCelsius, formatKib, formatLinkSpeed, formatNumber, formatPercent, formatUptime, formatWatt } from './units';
 
 /**
  * Kontext für die Einheiten-Pipes: Zahlen über `LOCALE_ID`, Einheiten über `LocaleService`.
@@ -58,6 +58,14 @@ export class WattPipe implements PipeTransform {
   private readonly ctx = unitContext();
   transform(value: number | null | undefined, digits = 1): string {
     return formatWatt(value, this.ctx, digits);
+  }
+}
+
+@Pipe({ name: 'celsius' })
+export class CelsiusPipe implements PipeTransform {
+  private readonly ctx = unitContext();
+  transform(value: number | null | undefined): string {
+    return formatCelsius(value, this.ctx);
   }
 }
 

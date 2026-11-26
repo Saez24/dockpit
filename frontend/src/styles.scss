@@ -1,33 +1,125 @@
 @use '@angular/material' as mat;
 
 :root {
-  --bg: #0f1419; --panel: #161c24; --hover: #1d2530; --border: #263040;
-  --text: #e6edf3; --muted: #8b98a8; --accent: #4cc2ff; --accent-bg: #12303f;
-  --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+  --bg: #0f1419;
+  --panel: #161c24;
+  --hover: #1d2530;
+  --border: #263040;
+  --text: #e6edf3;
+  --muted: #8b98a8;
+  --accent: #4cc2ff;
+  --accent-bg: #12303f;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --bad: #f85149;
   color-scheme: dark;
 }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
-h2 { margin: 0 0 1rem; font-size: 1.3rem; }
-.card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.25rem; }
-.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.muted { color: var(--muted); }
-// Kacheln (features/dashboard/tiles): Titel, große Zahl, Screenreader-Text.
-.tile-title { margin: 0 0 .25rem; font-size: .9rem; font-weight: 500; color: var(--muted); }
-.big { margin: 0 0 .25rem; font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.big .unit { font-size: 1rem; font-weight: 400; color: var(--muted); }
-.visually-hidden {
-  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
-  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+* {
+  box-sizing: border-box;
 }
-button { background: var(--hover); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: .3rem .7rem; cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--accent); } button:disabled { opacity: .5; cursor: default; }
-table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--border); }
-th { color: var(--muted); font-weight: 500; font-size: .85rem; }
-.err { color: var(--bad); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+h2 {
+  margin: 0 0 1rem;
+  font-size: 1.3rem;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+}
+.grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+.muted {
+  color: var(--muted);
+}
+// Kacheln (features/dashboard/tiles): Titel, große Zahl, Screenreader-Text.
+.tile-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.big {
+  margin: 0 0 0.25rem;
+  font-size: medium;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.big .unit {
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+button {
+  background: var(--hover);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.55rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+th {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.85rem;
+}
+.err {
+  color: var(--bad);
+}
 
-.ok { color: var(--ok); }
-code { background: var(--hover); padding: .1rem .35rem; border-radius: 4px; }
+.ok {
+  color: var(--ok);
+}
+code {
+  background: var(--hover);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+}
+p,
+dd,
+dt {
+  font-size: small;
+  margin: 0;
+}
 
 // ── Angular Material M3 (Schritt 5: nur was die Dialoge brauchen) ─────────────
 // `mat.theme` erzeugt nur `--mat-sys-*`-Variablen; Komponenten-CSS kommt mit der
@@ -36,7 +128,10 @@ code { background: var(--hover); padding: .1rem .35rem; border-radius: 4px; }
 html {
   @include mat.theme(
     (
-      color: (theme-type: dark, primary: mat.$azure-palette),
+      color: (
+        theme-type: dark,
+        primary: mat.$azure-palette,
+      ),
       typography: system-ui,
       density: 0,
     ),
@@ -47,8 +142,12 @@ html {
       on-surface-variant: var(--muted),
       primary: var(--accent),
       error: var(--bad),
-      outline: var(--border),
+      outline: var(--border)
     )
   );
-  @include mat.dialog-overrides((container-shape: 20px));
+  @include mat.dialog-overrides(
+    (
+      container-shape: 20px,
+    )
+  );
 }

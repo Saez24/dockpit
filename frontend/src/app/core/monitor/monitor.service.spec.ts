@@ -142,6 +142,7 @@ describe('MonitorService', () => {
     /** Vollständiges Bild mit allen optionalen Feldern. */
     const full = (): Record<string, any> => ({
       ...frame(),
+      temperatures: { cpuC: 51, boardC: 35.5 },
       cpu: { total: 20, user: 10, system: 5, iowait: 1, steal: 0, threads: [10, 45.5, -1, 0], freqMHz: [3400, 3612, 0, 800], load: [0.5, 1.25, 3.07] },
       net: {
         rxBps: 125000, txBps: 250000,
@@ -175,6 +176,8 @@ describe('MonitorService', () => {
     it.each<[string, (f: Record<string, any>) => void]>([
       ['t fehlt', (f) => delete f['t']],
       ['dt negativ', (f) => (f['dt'] = -1)],
+      ['CPU-Temperatur ist kein Zahlwert', (f) => (f['temperatures'].cpuC = '51')],
+      ['Mainboard-Temperatur außerhalb des Messbereichs', (f) => (f['temperatures'].boardC = 1000)],
       ['cpu.total negativ', (f) => (f['cpu'].total = -1)],
       ['cpu.user fehlt', (f) => delete f['cpu'].user],
       ['cpu.steal kein Zahlwert', (f) => (f['cpu'].steal = '0')],

@@ -338,7 +338,13 @@ export function isFrame(f: unknown): f is Frame {
     && isObj(power) && typeof power['available'] === 'boolean'
     && opt(power['totalW'], isNonNegative) && opt(power['totalSource'], isText)
     && opt(power['note'], (v) => isStr(v) && v.length <= 4 * FRAME_LIMITS.text)
-    && opt(power['sources'], (v) => arrayOf(v, FRAME_LIMITS.sources, isPowerSource));
+    && opt(power['sources'], (v) => arrayOf(v, FRAME_LIMITS.sources, isPowerSource))
+    && opt(f['temperatures'], (v) => isObj(v)
+      && opt(v['cpuC'], isTemperature) && opt(v['boardC'], isTemperature));
+}
+
+function isTemperature(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= -273.15 && value <= 250;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);

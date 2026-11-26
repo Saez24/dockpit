@@ -4,7 +4,10 @@ import { firstValueFrom } from 'rxjs';
 
 export interface ContainerInfo {
   id: string; names: string[] | null; image: string; state: string; status: string;
-  ports: { privatePort: number; publicPort?: number; type: string }[] | null;
+  created?: number;
+  networks?: { name: string; ip?: string; mac?: string }[];
+  mounts?: { source: string; destination: string }[];
+  ports: { ip?: string; privatePort: number; publicPort?: number; type: string }[] | null;
 }
 export type ContainerAction = 'start' | 'stop' | 'restart';
 export interface ContainerStats { cpuPercent: number; memUsageBytes: number; memLimitBytes: number; }

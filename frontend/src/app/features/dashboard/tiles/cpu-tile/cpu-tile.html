@@ -1,20 +1,65 @@
 @let c = cpu();
 <h3 class="tile-title">{{ locale.t('tiles.cpu.title') }}</h3>
-<p class="big">{{ c.total | pct }}</p>
-<dl class="breakdown">
-  <div><dt>{{ locale.t('tiles.cpu.user') }}</dt><dd>{{ c.user | pct: 1 }}</dd></div>
-  <div><dt>{{ locale.t('tiles.cpu.system') }}</dt><dd>{{ c.system | pct: 1 }}</dd></div>
-  <div><dt>{{ locale.t('tiles.cpu.iowait') }}</dt><dd>{{ c.iowait | pct: 1 }}</dd></div>
-  <div><dt>{{ locale.t('tiles.cpu.steal') }}</dt><dd>{{ c.steal | pct: 1 }}</dd></div>
+@if (cpuModel(); as model) { <p class="muted">{{ model }}</p> }
+<dl class="cpu-total">
+  <div><dt>{{ locale.t('tiles.cpu.total') }}</dt><dd class="big">{{ c.total | pct }}</dd></div>
 </dl>
-<app-sparkline series="cpu" [max]="100" [label]="locale.t('tiles.cpu.title')" />
-
-@if (smt()) {
-  <div class="seg" role="group" [attr.aria-label]="locale.t('tiles.cpu.viewGroup')">
-    <button type="button" [attr.aria-pressed]="view() === 'cores'" (click)="view.set('cores')">{{ locale.t('tiles.cpu.viewCores') }}</button>
-    <button type="button" [attr.aria-pressed]="view() === 'threads'" (click)="view.set('threads')">{{ locale.t('tiles.cpu.viewThreads') }}</button>
+<app-bar class="total-bar" [value]="c.total" [label]="locale.t('tiles.cpu.total')" [warnAt]="70" [badAt]="90" />
+<details class="breakdown-details">
+  <summary>
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+    {{ locale.t('tiles.cpu.loadBreakdown') }}
+  </summary>
+  <dl class="breakdown">
+    <div>
+      <dt>{{ locale.t('tiles.cpu.user') }}</dt>
+      <dd>{{ c.user | pct: 1 }} <app-bar [value]="c.user" [label]="locale.t('tiles.cpu.user')" /></dd>
+    </div>
+    <div>
+      <dt>{{ locale.t('tiles.cpu.system') }}</dt>
+      <dd>{{ c.system | pct: 1 }} <app-bar [value]="c.system" [label]="locale.t('tiles.cpu.system')" /></dd>
+    </div>
+    <div>
+      <dt>{{ locale.t('tiles.cpu.iowait') }}</dt>
+      <dd>
+        {{ c.iowait | pct: 1 }}
+        <app-bar [value]="c.iowait" [label]="locale.t('tiles.cpu.iowait')" aria-describedby="cpu-iowait-help" />
+        <p id="cpu-iowait-help" class="muted">{{ locale.t('tiles.cpu.iowaitHelp') }}</p>
+      </dd>
+    </div>
+    <div>
+      <dt>{{ locale.t('tiles.cpu.steal') }}</dt>
+      <dd>
+        {{ c.steal | pct: 1 }}
+        <app-bar [value]="c.steal" [label]="locale.t('tiles.cpu.steal')" aria-describedby="cpu-steal-help" />
+        <p id="cpu-steal-help" class="muted">{{ locale.t('tiles.cpu.stealHelp') }}</p>
+      </dd>
+    </div>
+  </dl>
+</details>
+<dl class="sensors">
+  @let temperature = temperatureC();
+  @let watts = packagePower();
+  <div>
+    <dt>{{ locale.t('tiles.hardware.temperature') }}</dt>
+    <dd>{{ temperature == null ? locale.t('common.unavailable') : (temperature | celsius) }}</dd>
   </div>
+  <div>
+    <dt>{{ locale.t('tiles.cpu.packagePower') }}</dt>
+    <dd>{{ watts === null ? locale.t('common.unavailable') : (watts | watt) }}</dd>
+  </div>
+  @if (packageSources().length > 1) {
+    @for (source of packageSources(); track source.id) {
+      <div><dt>{{ source.name }}</dt><dd>{{ source.watts | watt }}</dd></div>
+    }
+  }
+</dl>
+@if (packagePower() === null && power()?.note; as note) {
+  <p class="sensor-note muted">{{ note }}</p>
 }
+<app-sparkline series="cpu" [max]="100" [label]="locale.t('tiles.cpu.title')" />
 
 @if (canCompact()) {
   <button type="button" class="detail-toggle" [attr.aria-pressed]="showDetails()" (click)="showDetails.set(!showDetails())">
@@ -22,42 +67,17 @@
   </button>
 }
 
-@if (showCores()) {
-  <ul class="cores flat" [class.compact]="compact()">
-    @for (g of groups(); track g.index) {
-      @let load = coreLoad(c.threads, g.cpus);
-      @let label = groupLabel(g);
-      <li class="core-row">
-        @if (load === null) {
-          @let offline = locale.format('tiles.cpu.coreOfflineAria', { label });
-          @if (compact()) {
-            <span class="off-bar" role="img" [attr.aria-label]="offline" [attr.title]="offline"></span>
-          } @else {
-            <span class="label" aria-hidden="true">{{ label }}</span>
-            <span class="visually-hidden">{{ offline }}</span>
-            <span class="off-bar" aria-hidden="true"></span>
-            <span class="val" aria-hidden="true">{{ locale.t('tiles.cpu.offline') }}</span>
-          }
-        } @else if (compact()) {
-          <app-bar class="mini" [value]="load" [label]="label" [warnAt]="70" [badAt]="90"
-            [attr.title]="locale.format('tiles.cpu.coreAria', { label, percent: rounded(load) })" />
-        } @else {
-          <span class="label" aria-hidden="true">{{ label }}</span>
-          <app-bar [value]="load" [label]="label" [warnAt]="70" [badAt]="90" />
-          <span class="val" aria-hidden="true">{{ load | pct }}</span>
-        }
-      </li>
-    }
-  </ul>
-} @else {
-  <ul class="cores" [class.compact]="compact()">
-    @for (g of groups(); track g.index) {
+<ul class="cores" [class.compact]="compact()">
+    @for (g of groups(); track g.cpus[0]) {
       <li class="core">
-        @if (g.pkg >= 0) {
-          <span class="core-label" [class.visually-hidden]="compact()">{{ groupLabel(g) }}</span>
-        }
+        <div>
+          <span class="core-label">{{ processorLabel(g) }}</span>
+          @if (multiSocket() && g.pkg >= 0) {
+            <span class="topology">{{ locale.format('tiles.cpu.socketLabel', { socket: g.pkg }) }}</span>
+          }
+        </div>
         <ul class="threads">
-          @for (cpuId of g.cpus; track $index) {
+          @for (cpuId of g.cpus; track cpuId) {
             @let v = c.threads[cpuId];
             <li class="thread">
               @if (isOffline(v)) {
@@ -86,5 +106,4 @@
         </ul>
       </li>
     }
-  </ul>
-}
+</ul>

@@ -82,6 +82,12 @@ export function formatWatt(v: number | null | undefined, ctx: UnitContext, digit
   return ctx.format('units.watt', { value: fixed(v, ctx.localeId, digits) });
 }
 
+/** Temperatur in Grad Celsius mit einer Nachkommastelle. */
+export function formatCelsius(v: number | null | undefined, ctx: UnitContext): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return ctx.t('common.noValue');
+  return ctx.format('units.celsius', { value: fixed(v, ctx.localeId, 1) });
+}
+
 /** Dauer in Sekunden → „3 T 4 Std.“ / „2 Std. 5 Min.“ / „7 Min.“ (abgerundet). */
 export function formatUptime(v: number | null | undefined, ctx: UnitContext): string {
   if (!isMeasurable(v)) return ctx.t('common.noValue');
