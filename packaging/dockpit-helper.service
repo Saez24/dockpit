@@ -1,0 +1,16 @@
+[Unit]
+Description=Dockpit privilegierter Helper (PAM-Login)
+Before=dockpitd.service
+
+[Service]
+ExecStart=/usr/bin/dockpit-helper
+RuntimeDirectory=dockpit
+RuntimeDirectoryMode=0750
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+# "full" würde /etc schreibgeschützt machen; useradd/chpasswd brauchen Schreibzugriff
+ProtectSystem=yes
+
+[Install]
+WantedBy=multi-user.target

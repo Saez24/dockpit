@@ -1,0 +1,50 @@
+# Secrets und lokale Zertifikate
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# Lokale KI-Agenten- und Plugin-Konfiguration (wie project-template)
+AGENTS.md
+CLAUDE.md
+.codex/
+.claude/
+.agents/
+.codex-plugin/
+.claude-plugin/
+.mcp.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Build-Ausgaben (make build / make deb)
+bin/
+dist/
+*.deb
+
+# Go
+*.test
+*.out
+coverage.*
+go.work
+go.work.sum
+backend/vendor/
+
+# Web (Angular)
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/coverage/
+frontend/out-tsc/
+playwright-report/
+test-results/
+
+# Laufzeit / Logs
+*.log
+*.sock

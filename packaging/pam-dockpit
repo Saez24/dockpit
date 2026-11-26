@@ -1,0 +1,3 @@
+# /etc/pam.d/dockpit - PAM-Dienst für den Dockpit-Login (Debian/Ubuntu)
+@include common-auth
+@include common-account

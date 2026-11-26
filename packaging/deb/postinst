@@ -1,0 +1,39 @@
+#!/bin/sh
+set -e
+case "$1" in
+configure)
+    getent group dockpit-admin >/dev/null || groupadd --system dockpit-admin
+    getent passwd dockpit >/dev/null || useradd --system --user-group --home-dir /var/lib/dockpit \
+        --no-create-home --shell /usr/sbin/nologin dockpit
+    # Wer das Paket per sudo installiert, darf sich direkt anmelden.
+    if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ] && getent passwd "$SUDO_USER" >/dev/null; then
+        usermod -aG dockpit-admin "$SUDO_USER" || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl enable dockpit-helper.service dockpitd.service >/dev/null 2>&1 || true
+        systemctl restart dockpit-helper.service dockpitd.service || \
+            echo "Hinweis: Dockpit konnte nicht gestartet werden - siehe 'journalctl -u dockpitd -u dockpit-helper'." >&2
+    fi
+    IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo
+    echo "  Dockpit ist installiert:  https://${IP:-<server-ip>}:8443"
+    echo "  (Selbstsigniertes Zertifikat: Browser-Warnung einmalig bestätigen.)"
+    echo
+    if [ -d /run/systemd/system ]; then
+        sleep 2   # Zertifikat/Code werden beim Dienststart erzeugt
+        /usr/bin/dockpit-helper setup-info || true
+    fi
+    cat <<MSG
+
+  Ersteinrichtung: Öffne die Adresse im Browser, gib den Einrichtungscode ein und lege deinen
+  Administrator an (Erscheint nur, solange noch kein Administrator existiert).
+  Code später erneut anzeigen:  sudo dockpit-helper setup-info
+  Administrator ohne Browser anlegen:  sudo dockpit-helper add-admin --sudo BENUTZER
+  Anmelden können Mitglieder der Gruppen dockpit-admin oder sudo; root bewusst nicht.
+  "Verwaltungszugriff" (Updates, Systemänderungen) bekommen Mitglieder der Gruppe sudo.
+
+MSG
+    ;;
+esac
+exit 0

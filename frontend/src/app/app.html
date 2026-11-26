@@ -1,0 +1,30 @@
+@if (auth.user()) {
+  <aside>
+    <h1>Dockpit</h1>
+    <nav>
+      @for (n of nav; track n.path) {
+        <a [routerLink]="n.path" routerLinkActive="active">{{ n.label }}</a>
+      }
+    </nav>
+    <div class="who muted">{{ auth.user() }} <button (click)="logout()">Abmelden</button></div>
+  </aside>
+}
+<div class="content">
+  @if (auth.user()) {
+    <header class="topbar">
+      @if (auth.canElevate()) {
+        <button class="admin" [class.on]="auth.elevated()" (click)="toggleAdmin()"
+          [title]="auth.elevated() ? 'Klicken, um den Verwaltungszugriff zu beenden' : 'Erweiterte Rechte mit Passwort freischalten'">
+          <span class="dot"></span>
+          @if (auth.elevated()) { Verwaltungszugriff aktiv · {{ auth.minutesLeft() }} Min. } @else { Eingeschränkter Zugriff · Verwaltungszugriff anfordern }
+        </button>
+      } @else {
+        <button class="admin" disabled title="Dein Benutzer ist nicht in der Gruppe sudo und kann keinen Verwaltungszugriff erhalten.">
+          <span class="dot"></span> Eingeschränkter Zugriff
+        </button>
+      }
+    </header>
+  }
+  <main><router-outlet /></main>
+</div>
+<app-elevate-dialog />

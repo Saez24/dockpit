@@ -1,0 +1,26 @@
+[Unit]
+Description=Dockpit Web-Dienst
+Requires=dockpit-helper.service
+After=dockpit-helper.service docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=dockpit
+Group=dockpit
+# Zugriff auf den Docker-Socket. ACHTUNG: Mitglieder der Gruppe "docker" sind faktisch root-gleich.
+SupplementaryGroups=docker
+EnvironmentFile=-/etc/default/dockpit
+ExecStart=/usr/bin/dockpitd $DOCKPIT_ARGS
+StateDirectory=dockpit
+LogsDirectory=dockpit
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

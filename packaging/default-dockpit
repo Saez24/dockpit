@@ -1,0 +1,3 @@
+# Startoptionen für dockpitd (siehe `dockpitd -h`). Nach Änderungen: systemctl restart dockpitd
+# Port ändern: -listen 0.0.0.0:PORT   |   nur lokal (z. B. hinter Reverse-Proxy): -listen 127.0.0.1:8080 und -tls-auto-dir entfernen
+DOCKPIT_ARGS="-listen 0.0.0.0:8443 -tls-auto-dir /var/lib/dockpit/tls -web /usr/share/dockpit/web -audit-log /var/log/dockpit/audit.log"
