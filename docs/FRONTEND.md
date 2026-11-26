@@ -46,6 +46,7 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
 - **Kein RxJS-Zwang:** `EventSource` direkt + Signals genügt. Kein `interval`, kein `HttpClient` für den Stream (der Auth-Interceptor greift bei `EventSource` nicht – Cookie genügt für GET, kein `withCredentials`). Den Grund eines abgelehnten Aufbaus klärt `AuthService.probe()` (`GET /api/auth/me`).
 - **Disks, Docker-Summary, Container-Liste:** `httpResource` aus `core/api/resources.ts` (`disksResource`, `dockerSummaryResource`, `containersResource`); `reloadEvery(ms, …)` lädt nur bei sichtbarem Tab neu (nach Rückkehr sofort, wenn das Intervall verstrichen ist; keine gestapelten Anfragen). Dashboard: disks + summary alle **30 s**. Container-Seite: Liste alle 5 s, Stats per `resource()`.
 - **Container-Seite, Fehler:** dauerhafte `role="alert"`-Region (wird vom Refresh nicht geleert). Ein Aktionsfehler bleibt bis zur nächsten erfolgreichen Aktion oder bis „Meldung schließen“ (`containers.dismissError`), ein Ladefehler bis zum nächsten erfolgreichen Refresh.
+- **Container-Seite, Status:** Bis zur ersten Antwort zeigt eine `role="status"`-Region „Lädt …“. Eine erfolgreich geladene leere Liste zeigt „Keine Container gefunden.“ Laufende Aktualisierungen nutzen die vorhandene Liste und die zuletzt geladenen Stats.
 
 ### TypeScript-Typen (Feldnamen exakt wie `docs/API.md`)
 ```ts
@@ -167,7 +168,7 @@ Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Sc
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Kilians Umsetzungsplan steht bei Schritt 8 von 10 (`ad65790`). Damit sind die fachlichen Aufgaben 2 bis 6 unten umgesetzt. Es folgen Schritt 9 zur Container-Seite, Schritt 10 zur Dokumentation und die Browser-Abnahme am Produktionsbuild über `dockpitd`. Den aktuellen Stand hält `docs/ROADMAP.md` unter „Frontend – Dashboard & Design“ fest.
+Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Das letzte Frontend-Gate bestand mit Produktionsbuild und 281 Tests. Die Browser-Abnahme am Produktionsbuild über `dockpitd` und das abschließende Sicherheitsreview stehen aus. Den aktuellen Stand hält `docs/ROADMAP.md` unter „Frontend – Dashboard & Design“ fest.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
@@ -181,12 +182,13 @@ Kilians Umsetzungsplan steht bei Schritt 8 von 10 (`ad65790`). Damit sind die fa
 
 ## 9. Abnahmekriterien
 
-- Genau ein SSE-Request im Dashboard, kein `metrics`-/`info`-Request mehr; `disks`/`summary` höchstens alle 30 s.
+- Genau ein SSE-Request im sichtbaren Dashboard. Beim Tabwechsel schließt der Stream, bei Rückkehr öffnet er erneut. Die Daten kommen aus `stream`, `static`, `disks` und `docker/summary`. Die beiden letzten Requests laufen höchstens alle 30 s.
 - Gesamtlast und alle Threads (inkl. Kern-Gruppierung) laufen flüssig im 1-Sekunden-Takt; Browser-CPU im Leerlauf des Tabs unter 2 %.
 - Keine CSP-Verletzung in der Konsole (Build mit Produktionskonfiguration, ausgeliefert von `dockpitd`).
 - VM ohne Sensoren: Energie-Kachel zeigt Erklärung, keinen Fehler.
 - Ablauf der Session bzw. Logout in anderem Tab führt sauber zum Login, ohne Reconnect-Schleife.
 - Dienst-Neustart: Anzeige wechselt auf „reconnecting“ und erholt sich selbst.
+- Container-Seite: Lade-, Leer- und Fehlerzustand sind erkennbar. Bei einem vorübergehenden Listenfehler bleiben vorhandene Einträge sichtbar.
 
 ## 10. Später (nicht Teil dieser Stufe)
 

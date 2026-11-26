@@ -40,7 +40,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–8 von 10 fertig)
+## Frontend – Dashboard & Design ⏳ Browser-Abnahme und Abschlussreview offen (Schritte 1–10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
@@ -109,7 +109,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Isabels Review führte zum CPU-Detailschalter für Tastatur und Touch, zu sichtbaren Sockel-IDs, einer beschrifteten Empfangskurve und einem sichtbaren Hinweis bei RAPL-Gesamtmessung. Jelenas Textreview ist eingearbeitet. Die Schlüssel `tiles.net.ratesAria` und `tiles.disks.usageAria` beschreiben gesendete Raten und die Belegung je Mount. `de.json` enthält 204 Schlüssel.
     - Elena hat Schritte 7 und 8 statisch geprüft. I3 ist erledigt. `isFrame()` prüft Pflichtfelder einschließlich `t`/`dt`, verschachtelte Strukturen, Zahlen und optionale Felder. Obergrenzen greifen für SSE-Text, Arrays und Zeichenketten. Unbekannte Energiequelltypen und `null` führen zur Ablehnung des Frames. CPU-Werte über 100 bleiben bei Unstimmigkeiten der Kernel-Zähler zulässig.
   - ✅ Schritt 9 – Container-Seite (`1451eef`): sichtbarer Ladestatus bis zur ersten Antwort. Danach zeigt die Seite Einträge, den Leerzustand oder die bestehende Fehlermeldung. Gate: `ng build` grün, `ng test` 281/281.
-  - ⏳ Schritt 10 – Dokumentation.
+  - ✅ Schritt 10 – Dokumentation: Frontend-Stand, Container-Zustände und ausstehende Abnahme in `FRONTEND.md` abgeglichen.
   - ⏳ Browser-Abnahme am Produktionsbuild über `dockpitd` gemäß `FRONTEND.md` §§5 und 9, einschließlich der offenen Dialog-/CSP-Prüfungen aus Schritt 5. Anschließend Frontend-Review durch Elena. Push und PR nach Freigabe durch den Nutzer.
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
