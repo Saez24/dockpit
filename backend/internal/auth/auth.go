@@ -1,4 +1,5 @@
-// Package auth: Sessions, CSRF-Schutz und Login-Rate-Limit für die Web-API.
+// Package auth implements sessions, CSRF protection, login rate limiting and the
+// elevated "Verwaltungszugriff" for the Dockpit web API.
 package auth
 
 import (
@@ -6,97 +7,189 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"net"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/audit"
 	"github.com/Saez24/dockpit/internal/helperapi"
+	"github.com/Saez24/dockpit/internal/httpjson"
+	"github.com/Saez24/dockpit/internal/reqinfo"
 )
 
+// CookieName is the name of the session cookie.
 const CookieName = "dockpit_session"
 
-// Backend prüft Anmeldedaten (im Betrieb: der Root-Helper über PAM).
+// usernameRe is the whitelist for login names checked before any rate-limit
+// bookkeeping (keeps junk out of the limiter map) and before PAM is called.
+var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$`)
+
+const maxPasswordLen = 1024
+
+// ValidUsername reports whether name passes the login-name whitelist. Callers use
+// it to keep unchecked input out of audit records.
+func ValidUsername(name string) bool { return usernameRe.MatchString(name) }
+
+// Backend checks credentials (in production: the root helper via PAM).
 type Backend interface {
 	Authenticate(ctx context.Context, user, pass string) (*helperapi.AuthResponse, error)
-	// Elevate prüft das Passwort erneut und ob der Benutzer Verwaltungszugriff haben darf.
+	// Elevate re-checks the password and whether the user may get Verwaltungszugriff.
 	Elevate(ctx context.Context, user, pass string) error
 }
 
 type session struct {
+	id            string   // non-secret identifier (per-session limits, logs)
+	hash          [32]byte // map key: SHA-256 of the cookie token
 	user          string
 	csrf          string
 	created       time.Time
 	last          time.Time
-	canElevate    bool      // darf Verwaltungszugriff anfordern (Info für die UI)
-	elevatedUntil time.Time // zero = eingeschränkter Zugriff
+	canElevate    bool      // may request Verwaltungszugriff (UI hint)
+	elevatedAt    time.Time // start of the current elevation
+	elevatedUntil time.Time // zero = restricted access
+	done          chan struct{}
 }
 
+// Config configures a Manager. Zero values select the documented defaults.
 type Config struct {
-	ElevationTTL time.Duration // Verwaltungszugriff, gleitend verlängert; Standard 15 min
-	IdleTimeout  time.Duration // Standard 30 min
-	MaxLifetime  time.Duration // Standard 12 h
-	SecureCookie bool
-	MaxFailures  int           // pro Schlüssel (IP bzw. Benutzer), Standard 5
-	LockWindow   time.Duration // Standard 15 min
-	Now          func() time.Time
+	ElevationTTL       time.Duration // sliding Verwaltungszugriff; default 15 min
+	ElevationMax       time.Duration // absolute cap of one elevation; default 60 min
+	IdleTimeout        time.Duration // default 30 min
+	MaxLifetime        time.Duration // default 12 h
+	SecureCookie       bool
+	MaxFailures        int           // per IP (hard lock) and per user (start of backoff); default 5
+	LockWindow         time.Duration // IP lock / failure memory; default 15 min
+	UserBackoffMax     time.Duration // cap of the per-user delay; default 30 s
+	MaxSessions        int           // default 1024
+	MaxSessionsPerUser int           // default 16
+	MaxLimitIPs        int           // cap of tracked client IPs; default 10000
+	MaxLimitUsers      int           // cap of tracked user names; default 10000
+	JanitorInterval    time.Duration // default 1 min
+	Logger             *slog.Logger  // default: discard
+	Now                func() time.Time
 }
 
+// Manager holds all sessions in memory. It is safe for concurrent use.
 type Manager struct {
 	cfg     Config
 	backend Backend
 	audit   *audit.Logger
-	mu      sync.Mutex
-	byHash  map[[32]byte]*session
-	fails   map[string]*failEntry
-}
+	log     *slog.Logger
+	limit   *limiter
 
-type failEntry struct {
-	count int
-	first time.Time
+	mu     sync.Mutex
+	byHash map[[32]byte]*session
 }
 
 type ctxKey struct{}
 
+// New returns a Manager. Call Run to start the janitor.
 func New(b Backend, a *audit.Logger, cfg Config) *Manager {
-	if cfg.IdleTimeout == 0 {
-		cfg.IdleTimeout = 30 * time.Minute
+	def := func(d *time.Duration, v time.Duration) {
+		if *d == 0 {
+			*d = v
+		}
 	}
-	if cfg.MaxLifetime == 0 {
-		cfg.MaxLifetime = 12 * time.Hour
-	}
-	if cfg.ElevationTTL == 0 {
-		cfg.ElevationTTL = 15 * time.Minute
-	}
+	def(&cfg.IdleTimeout, 30*time.Minute)
+	def(&cfg.MaxLifetime, 12*time.Hour)
+	def(&cfg.ElevationTTL, 15*time.Minute)
+	def(&cfg.ElevationMax, 60*time.Minute)
+	def(&cfg.LockWindow, 15*time.Minute)
+	def(&cfg.UserBackoffMax, 30*time.Second)
+	def(&cfg.JanitorInterval, time.Minute)
 	if cfg.MaxFailures == 0 {
 		cfg.MaxFailures = 5
 	}
-	if cfg.LockWindow == 0 {
-		cfg.LockWindow = 15 * time.Minute
+	if cfg.MaxSessions == 0 {
+		cfg.MaxSessions = 1024
+	}
+	if cfg.MaxSessionsPerUser == 0 {
+		cfg.MaxSessionsPerUser = 16
+	}
+	if cfg.MaxLimitIPs == 0 {
+		cfg.MaxLimitIPs = 10000
+	}
+	if cfg.MaxLimitUsers == 0 {
+		cfg.MaxLimitUsers = 10000
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Manager{cfg: cfg, backend: b, audit: a, byHash: map[[32]byte]*session{}, fails: map[string]*failEntry{}}
-}
-
-// UserFrom liefert den angemeldeten Benutzer aus dem Request-Kontext.
-func UserFrom(ctx context.Context) string {
-	s, _ := ctx.Value(ctxKey{}).(*session)
-	if s == nil {
-		return ""
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return s.user
+	return &Manager{
+		cfg: cfg, backend: b, audit: a, log: cfg.Logger,
+		limit:  newLimiter(cfg.MaxFailures, cfg.LockWindow, cfg.UserBackoffMax, cfg.MaxLimitIPs, cfg.MaxLimitUsers),
+		byHash: map[[32]byte]*session{},
+	}
 }
 
-// ---- Handler ----
+// Run removes expired sessions and rate-limit entries until ctx is cancelled.
+func (m *Manager) Run(ctx context.Context) {
+	t := time.NewTicker(m.cfg.JanitorInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.prune()
+		}
+	}
+}
+
+func (m *Manager) prune() {
+	now := m.cfg.Now()
+	m.mu.Lock()
+	for _, s := range m.byHash {
+		if m.expired(s, now) {
+			m.revokeLocked(s)
+		}
+	}
+	m.mu.Unlock()
+	m.limit.prune(now)
+}
+
+func sessionFrom(ctx context.Context) (*session, bool) {
+	s, ok := ctx.Value(ctxKey{}).(*session)
+	return s, ok && s != nil
+}
+
+// UserFrom returns the logged-in user from the request context, or "".
+func UserFrom(ctx context.Context) string {
+	if s, ok := sessionFrom(ctx); ok {
+		return s.user
+	}
+	return ""
+}
+
+// SessionID returns a non-secret identifier of the session in ctx, or "".
+func SessionID(ctx context.Context) string {
+	if s, ok := sessionFrom(ctx); ok {
+		return s.id
+	}
+	return ""
+}
+
+var closedCh = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+// SessionDone returns a channel that is closed when the session in ctx is revoked
+// (logout, expiry found by the janitor, eviction). Without a session it is closed.
+func (m *Manager) SessionDone(ctx context.Context) <-chan struct{} {
+	if s, ok := sessionFrom(ctx); ok {
+		return s.done
+	}
+	return closedCh
+}
+
+// ---- Handlers ----
 
 type loginReq struct {
 	Username string `json:"username"`
@@ -108,10 +201,10 @@ type meResp struct {
 	CSRF          string `json:"csrfToken"`
 	CanElevate    bool   `json:"canElevate"`
 	Elevated      bool   `json:"elevated"`
-	ElevatedUntil int64  `json:"elevatedUntil"` // Unix-Millisekunden, 0 = nicht erhöht
+	ElevatedUntil int64  `json:"elevatedUntil"` // Unix ms, 0 = not elevated
 }
 
-// view erzeugt die Antwort für die UI (liest veränderliche Felder unter Lock).
+// view builds the UI response (reads mutable fields under the lock).
 func (m *Manager) view(s *session) meResp {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -122,54 +215,73 @@ func (m *Manager) view(s *session) meResp {
 	return r
 }
 
+func validPassword(p string) bool {
+	return p != "" && len(p) <= maxPasswordLen && !strings.ContainsRune(p, 0)
+}
+
+// Reserve reserves a rate-limited attempt for scope (e.g. "login", "setup") from
+// the client of r, optionally also for user. If the attempt is blocked, it returns
+// nil and the time to wait.
+func (m *Manager) Reserve(r *http.Request, scope, user string) (*Ticket, time.Duration) {
+	ukey := ""
+	if user != "" {
+		ukey = userLimitKey(scope, user)
+	}
+	return m.limit.reserve(m.cfg.Now, ipLimitKey(scope, reqinfo.LimitKey(reqinfo.ClientIP(r))), ukey)
+}
+
+// Login handles POST /api/auth/login.
 func (m *Manager) Login(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		httpjson.Error(w, http.StatusForbidden, httpjson.CodeForbidden)
 		return
 	}
 	var req loginReq
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || req.Username == "" || req.Password == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if err := httpjson.Decode(w, r, &req, 4096); err != nil {
+		httpjson.DecodeError(w, err)
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	ukey, ikey := "u:"+strings.ToLower(req.Username), "i:"+ip
-	if wait := m.blocked(ukey, ikey); wait > 0 {
-		m.audit.Event(r, req.Username, "login_blocked", "zu viele Fehlversuche")
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		http.Error(w, "zu viele Versuche", http.StatusTooManyRequests)
+	if !usernameRe.MatchString(req.Username) || !validPassword(req.Password) {
+		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
+		return
+	}
+	tk, wait := m.Reserve(r, "login", req.Username)
+	if tk == nil {
+		m.audit.Event(r, req.Username, "login_blocked", "rate limit")
+		httpjson.RateLimited(w, wait)
 		return
 	}
 	res, err := m.backend.Authenticate(r.Context(), req.Username, req.Password)
 	if err != nil {
 		if errors.Is(err, helperapi.ErrInvalidCredentials) {
-			m.recordFail(ukey, ikey)
+			tk.Failed()
 			m.audit.Event(r, req.Username, "login_failed", "")
-			http.Error(w, "Anmeldung fehlgeschlagen", http.StatusUnauthorized)
+			httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeInvalidCredentials)
 			return
 		}
-		m.audit.Event(r, req.Username, "login_error", err.Error())
-		http.Error(w, "Anmeldedienst nicht verfügbar", http.StatusBadGateway)
+		tk.Aborted()
+		m.log.ErrorContext(r.Context(), "login: auth backend", "err", err)
+		m.audit.Event(r, req.Username, "login_error", "helper_unavailable")
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
 		return
 	}
-	m.clearFails(ukey, ikey)
-	token, s := m.newSession(res.User)
-	s.canElevate = res.CanElevate
+	tk.Succeeded()
+	token, s := m.newSession(res.User, res.CanElevate)
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: token, Path: "/", HttpOnly: true,
 		Secure: m.cfg.SecureCookie, SameSite: http.SameSiteStrictMode,
 		MaxAge: int(m.cfg.MaxLifetime.Seconds()),
 	})
 	m.audit.Event(r, res.User, "login_ok", "")
-	writeJSON(w, http.StatusOK, m.view(s))
+	httpjson.Write(w, http.StatusOK, m.view(s))
 }
 
+// Logout handles POST /api/auth/logout: the session is revoked server-side and
+// running streams of this session end.
 func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(CookieName); err == nil {
+	if s, ok := sessionFrom(r.Context()); ok {
 		m.mu.Lock()
-		delete(m.byHash, hash(c.Value))
+		m.revokeLocked(s)
 		m.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
@@ -178,122 +290,144 @@ func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Me handles GET /api/auth/me.
 func (m *Manager) Me(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, m.view(r.Context().Value(ctxKey{}).(*session)))
+	s, ok := sessionFrom(r.Context())
+	if !ok {
+		httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeUnauthorized)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, m.view(s))
 }
 
-// Elevate schaltet "Verwaltungszugriff" nach erneuter Passworteingabe frei.
+// Elevate grants Verwaltungszugriff after the password was entered again.
 func (m *Manager) Elevate(w http.ResponseWriter, r *http.Request) {
-	s := r.Context().Value(ctxKey{}).(*session)
+	s, ok := sessionFrom(r.Context())
+	if !ok {
+		httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeUnauthorized)
+		return
+	}
 	var req struct {
 		Password string `json:"password"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || req.Password == "" {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if err := httpjson.Decode(w, r, &req, 4096); err != nil {
+		httpjson.DecodeError(w, err)
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	ukey, ikey := "e:"+s.user, "ei:"+ip
-	if wait := m.blocked(ukey, ikey); wait > 0 {
-		m.audit.Event(r, s.user, "elevate_blocked", "zu viele Fehlversuche")
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		http.Error(w, "zu viele Versuche", http.StatusTooManyRequests)
+	if !validPassword(req.Password) {
+		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
+		return
+	}
+	tk, wait := m.Reserve(r, "elevate", s.user)
+	if tk == nil {
+		m.audit.Event(r, s.user, "elevate_blocked", "rate limit")
+		httpjson.RateLimited(w, wait)
 		return
 	}
 	if err := m.backend.Elevate(r.Context(), s.user, req.Password); err != nil {
 		if errors.Is(err, helperapi.ErrInvalidCredentials) {
-			m.recordFail(ukey, ikey)
+			tk.Failed()
 			m.audit.Event(r, s.user, "elevate_failed", "")
-			http.Error(w, "Passwort falsch oder keine Berechtigung", http.StatusUnauthorized)
+			httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeInvalidCredentials)
 			return
 		}
-		m.audit.Event(r, s.user, "elevate_error", err.Error())
-		http.Error(w, "Dienst nicht verfügbar", http.StatusBadGateway)
+		tk.Aborted()
+		m.log.ErrorContext(r.Context(), "elevate: auth backend", "err", err)
+		m.audit.Event(r, s.user, "elevate_error", "helper_unavailable")
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
 		return
 	}
-	m.clearFails(ukey, ikey)
+	tk.Succeeded()
 	m.mu.Lock()
+	now := m.cfg.Now()
 	s.canElevate = true
-	s.elevatedUntil = m.cfg.Now().Add(m.cfg.ElevationTTL)
+	s.elevatedAt = now
+	s.elevatedUntil = now.Add(min(m.cfg.ElevationTTL, m.cfg.ElevationMax))
 	m.mu.Unlock()
 	m.audit.Event(r, s.user, "elevate_ok", "")
-	writeJSON(w, http.StatusOK, m.view(s))
+	httpjson.Write(w, http.StatusOK, m.view(s))
 }
 
-// DropElevation beendet den Verwaltungszugriff.
+// DropElevation ends Verwaltungszugriff.
 func (m *Manager) DropElevation(w http.ResponseWriter, r *http.Request) {
-	s := r.Context().Value(ctxKey{}).(*session)
+	s, ok := sessionFrom(r.Context())
+	if !ok {
+		httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeUnauthorized)
+		return
+	}
 	m.mu.Lock()
 	s.elevatedUntil = time.Time{}
 	m.mu.Unlock()
 	m.audit.Event(r, s.user, "elevate_dropped", "")
-	writeJSON(w, http.StatusOK, m.view(s))
+	httpjson.Write(w, http.StatusOK, m.view(s))
 }
 
-// RequireElevated verlangt zusätzlich zum Login den Verwaltungszugriff (gleitende Verlängerung).
-// Muss innerhalb von Require verwendet werden.
+// RequireElevated additionally requires Verwaltungszugriff. Every use extends it
+// by ElevationTTL, but never beyond ElevationMax after it was granted.
+// Must be used inside Require.
 func (m *Manager) RequireElevated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s, _ := r.Context().Value(ctxKey{}).(*session)
-		if s == nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		s, ok := sessionFrom(r.Context())
+		if !ok {
+			httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeUnauthorized)
 			return
 		}
 		m.mu.Lock()
 		now := m.cfg.Now()
-		ok := now.Before(s.elevatedUntil)
-		if ok {
-			s.elevatedUntil = now.Add(m.cfg.ElevationTTL)
+		elevated := now.Before(s.elevatedUntil)
+		if elevated {
+			s.elevatedUntil = minTime(now.Add(m.cfg.ElevationTTL), s.elevatedAt.Add(m.cfg.ElevationMax))
 		}
 		m.mu.Unlock()
-		if !ok {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "elevation_required"})
+		if !elevated {
+			httpjson.Error(w, http.StatusForbidden, httpjson.CodeElevationRequired)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// SessionValid prüft, ob die Session (aus dem Request-Kontext) noch gültig ist - OHNE sie zu verlängern.
-// Für lang laufende Streams: Sie sollen die Inaktivitäts-Zeitsperre nicht aushebeln.
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// SessionValid reports whether the session in ctx is still valid WITHOUT extending
+// it. Long-running streams use it so they cannot defeat the idle timeout.
 func (m *Manager) SessionValid(ctx context.Context) bool {
-	s, _ := ctx.Value(ctxKey{}).(*session)
-	if s == nil {
+	s, ok := sessionFrom(ctx)
+	if !ok {
 		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := m.cfg.Now()
-	return now.Sub(s.last) <= m.cfg.IdleTimeout && now.Sub(s.created) <= m.cfg.MaxLifetime
+	return m.byHash[s.hash] == s && !m.expired(s, m.cfg.Now())
 }
 
-// Blocked/RecordFail/ClearFails: gemeinsames Rate-Limit auch für andere öffentliche Endpunkte.
-func (m *Manager) Blocked(keys ...string) time.Duration { return m.blocked(keys...) }
-func (m *Manager) RecordFail(keys ...string)            { m.recordFail(keys...) }
-func (m *Manager) ClearFails(keys ...string)            { m.clearFails(keys...) }
-
-// SameOrigin prüft den Origin-Header (für öffentliche schreibende Endpunkte).
+// SameOrigin reports whether a present Origin header matches the Host (for public
+// state-changing endpoints).
 func SameOrigin(r *http.Request) bool { return sameOrigin(r) }
 
-// Require schützt Handler: gültige Session, bei schreibenden Methoden CSRF-Token + Origin-Prüfung.
+// Require protects handlers: valid session; for state-changing methods also the
+// CSRF token (header X-CSRF-Token) and the Origin check.
 func (m *Manager) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(CookieName)
 		if err != nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeUnauthorized)
 			return
 		}
 		s := m.lookup(c.Value)
 		if s == nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeUnauthorized)
 			return
 		}
 		if !safeMethod(r.Method) {
 			if !sameOrigin(r) || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(s.csrf)) != 1 {
 				m.audit.Event(r, s.user, "csrf_rejected", r.Method+" "+r.URL.Path)
-				http.Error(w, "forbidden", http.StatusForbidden)
+				httpjson.Error(w, http.StatusForbidden, httpjson.CodeForbidden)
 				return
 			}
 		}
@@ -303,14 +437,56 @@ func (m *Manager) Require(next http.Handler) http.Handler {
 
 // ---- Sessions ----
 
-func (m *Manager) newSession(user string) (string, *session) {
-	token, csrf := randomToken(), randomToken()
+func (m *Manager) expired(s *session, now time.Time) bool {
+	return now.Sub(s.last) > m.cfg.IdleTimeout || now.Sub(s.created) > m.cfg.MaxLifetime
+}
+
+// revokeLocked removes s and closes its done channel. Caller holds mu.
+func (m *Manager) revokeLocked(s *session) {
+	if m.byHash[s.hash] != s {
+		return // already revoked
+	}
+	delete(m.byHash, s.hash)
+	close(s.done)
+}
+
+func (m *Manager) newSession(user string, canElevate bool) (string, *session) {
+	token := rand.Text()
 	now := m.cfg.Now()
-	s := &session{user: user, csrf: csrf, created: now, last: now}
+	s := &session{id: rand.Text(), hash: hash(token), user: user, csrf: rand.Text(),
+		created: now, last: now, canElevate: canElevate, done: make(chan struct{})}
 	m.mu.Lock()
-	m.byHash[hash(token)] = s
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	m.makeRoomLocked(user, now)
+	m.byHash[s.hash] = s
 	return token, s
+}
+
+// makeRoomLocked enforces MaxSessions and MaxSessionsPerUser by dropping expired
+// sessions first and then the least recently used ones.
+func (m *Manager) makeRoomLocked(user string, now time.Time) {
+	var oldestAll, oldestUser *session
+	perUser := 0
+	for _, s := range m.byHash {
+		if m.expired(s, now) {
+			m.revokeLocked(s)
+			continue
+		}
+		if oldestAll == nil || s.last.Before(oldestAll.last) {
+			oldestAll = s
+		}
+		if s.user == user {
+			perUser++
+			if oldestUser == nil || s.last.Before(oldestUser.last) {
+				oldestUser = s
+			}
+		}
+	}
+	if perUser >= m.cfg.MaxSessionsPerUser {
+		m.revokeLocked(oldestUser)
+	} else if len(m.byHash) >= m.cfg.MaxSessions {
+		m.revokeLocked(oldestAll)
+	}
 }
 
 func (m *Manager) lookup(token string) *session {
@@ -322,90 +498,34 @@ func (m *Manager) lookup(token string) *session {
 	if s == nil {
 		return nil
 	}
-	if now.Sub(s.last) > m.cfg.IdleTimeout || now.Sub(s.created) > m.cfg.MaxLifetime {
-		delete(m.byHash, h)
+	if m.expired(s, now) {
+		m.revokeLocked(s)
 		return nil
 	}
 	s.last = now
 	return s
 }
 
-// ---- Rate-Limit ----
-
-func (m *Manager) blocked(keys ...string) time.Duration {
-	now := m.cfg.Now()
+func (m *Manager) sessionCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var wait time.Duration
-	for _, k := range keys {
-		e := m.fails[k]
-		if e == nil {
-			continue
-		}
-		if now.Sub(e.first) > m.cfg.LockWindow {
-			delete(m.fails, k)
-			continue
-		}
-		if e.count >= m.cfg.MaxFailures {
-			if w := m.cfg.LockWindow - now.Sub(e.first); w > wait {
-				wait = w
-			}
-		}
-	}
-	return wait
+	return len(m.byHash)
 }
 
-func (m *Manager) recordFail(keys ...string) {
-	now := m.cfg.Now()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, k := range keys {
-		e := m.fails[k]
-		if e == nil || now.Sub(e.first) > m.cfg.LockWindow {
-			m.fails[k] = &failEntry{count: 1, first: now}
-			continue
-		}
-		e.count++
-	}
-}
-
-func (m *Manager) clearFails(keys ...string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, k := range keys {
-		delete(m.fails, k)
-	}
-}
-
-// ---- Helfer ----
+// ---- Helpers ----
 
 func hash(token string) [32]byte { return sha256.Sum256([]byte(token)) }
-
-func randomToken() string {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
 
 func safeMethod(m string) bool {
 	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 }
 
-// sameOrigin: Ist ein Origin-Header gesetzt, muss er zum Host passen.
+// sameOrigin: if an Origin header is present it must match the Host.
 func sameOrigin(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	if o == "" {
-		return true // Same-Origin-Requests ohne Origin; zusätzlich schützt SameSite=Strict
+		return true // same-origin requests without Origin; SameSite=Strict and CrossOriginProtection also apply
 	}
 	u, err := url.Parse(o)
 	return err == nil && u.Host == r.Host
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
 }

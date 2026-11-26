@@ -7,7 +7,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -26,14 +25,6 @@ type Memory struct {
 	AvailableKB uint64 `json:"availableKB"`
 	SwapTotalKB uint64 `json:"swapTotalKB"`
 	SwapFreeKB  uint64 `json:"swapFreeKB"`
-}
-
-type Disk struct {
-	Mount     string `json:"mount"`
-	Device    string `json:"device"`
-	FSType    string `json:"fsType"`
-	TotalByte uint64 `json:"totalBytes"`
-	FreeByte  uint64 `json:"freeBytes"`
 }
 
 type NetIface struct {
@@ -105,40 +96,6 @@ func GetCPU() CPUSample {
 	return CPUSample{}
 }
 
-var skipFS = map[string]bool{
-	"proc": true, "sysfs": true, "devtmpfs": true, "devpts": true, "tmpfs": true,
-	"cgroup": true, "cgroup2": true, "overlay": true, "squashfs": true, "mqueue": true,
-	"securityfs": true, "debugfs": true, "tracefs": true, "pstore": true, "bpf": true,
-	"autofs": true, "hugetlbfs": true, "configfs": true, "fusectl": true, "efivarfs": true,
-	"binfmt_misc": true, "nsfs": true, "ramfs": true,
-}
-
-func GetDisks() []Disk {
-	f, err := os.Open("/proc/self/mounts")
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	seen := map[string]bool{}
-	var out []Disk
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		p := strings.Fields(sc.Text())
-		if len(p) < 3 || skipFS[p[2]] || seen[p[0]] {
-			continue
-		}
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(p[1], &st); err != nil || st.Blocks == 0 {
-			continue
-		}
-		seen[p[0]] = true
-		bs := uint64(st.Bsize)
-		out = append(out, Disk{Mount: p[1], Device: p[0], FSType: p[2],
-			TotalByte: st.Blocks * bs, FreeByte: st.Bavail * bs})
-	}
-	return out
-}
-
 func GetNet() []NetIface {
 	f, err := os.Open("/proc/net/dev")
 	if err != nil {
@@ -174,7 +131,7 @@ func osPrettyName() string {
 	if err != nil {
 		return ""
 	}
-	for _, l := range strings.Split(string(b), "\n") {
+	for l := range strings.SplitSeq(string(b), "\n") {
 		if v, ok := strings.CutPrefix(l, "PRETTY_NAME="); ok {
 			return strings.Trim(v, `"`)
 		}

@@ -1,15 +1,19 @@
-// dockpitd: unprivilegierter Web-Dienst von Dockpit.
-// Läuft als eigener Benutzer; privilegierte Aufgaben erledigt dockpit-helper.
+// Dockpitd is the unprivileged web service of Dockpit. It runs as its own user;
+// privileged work is done by dockpit-helper over a Unix socket.
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
-	"log"
-	"net"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
-	"strings"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/api"
@@ -17,25 +21,47 @@ import (
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/docker"
 	"github.com/Saez24/dockpit/internal/helperapi"
+	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/sysmon"
 	"github.com/Saez24/dockpit/internal/tlsutil"
 )
 
 func main() {
-	addr := flag.String("listen", "127.0.0.1:8080", "Adresse für die HTTP(S)-API")
-	sock := flag.String("docker-socket", "/var/run/docker.sock", "Pfad zum Docker-Socket")
-	helperSock := flag.String("helper-socket", "/run/dockpit/helper.sock", "Socket des dockpit-helper")
-	web := flag.String("web", "", "Verzeichnis mit dem gebauten Angular-Frontend (optional)")
-	certFile := flag.String("tls-cert", "", "TLS-Zertifikat (PEM)")
-	keyFile := flag.String("tls-key", "", "TLS-Schlüssel (PEM)")
-	tlsDir := flag.String("tls-auto-dir", "", "Verzeichnis für ein automatisch erzeugtes, selbstsigniertes Zertifikat")
-	insecure := flag.Bool("insecure-http", false, "Klartext-HTTP auch auf nicht-lokalen Adressen erlauben (NICHT empfohlen)")
-	interval := flag.Duration("metrics-interval", time.Second, "Messintervall des Echtzeit-Monitors (250ms-10s)")
-	maxStreams := flag.Int("max-streams", 32, "maximale Anzahl gleichzeitiger Monitor-Streams")
-	auditFile := flag.String("audit-log", "", "Audit-Log zusätzlich in diese Datei schreiben")
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "dockpitd:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := flag.String("listen", "127.0.0.1:8080", "address of the HTTP(S) API")
+	sock := flag.String("docker-socket", "/var/run/docker.sock", "path of the Docker socket")
+	helperSock := flag.String("helper-socket", "/run/dockpit/helper.sock", "socket of dockpit-helper")
+	webDir := flag.String("web", "", "directory of the built Angular frontend (optional)")
+	certFile := flag.String("tls-cert", "", "TLS certificate (PEM)")
+	keyFile := flag.String("tls-key", "", "TLS key (PEM)")
+	tlsDir := flag.String("tls-auto-dir", "", "directory for an automatically created self-signed certificate")
+	insecure := flag.Bool("insecure-http", false, "allow plain HTTP on non-loopback addresses (NOT recommended)")
+	cookieSecure := flag.Bool("cookie-secure", true, "set the Secure attribute on the session cookie (browsers accept it on http://localhost too)")
+	trusted := flag.String("trusted-proxies", "", "comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For is trusted (default: none)")
+	interval := flag.Duration("metrics-interval", time.Second, "sampling interval of the live monitor (250ms-10s)")
+	maxStreams := flag.Int("max-streams", 32, "maximum number of concurrent monitor streams")
+	maxStreamsSession := flag.Int("max-streams-per-session", 4, "maximum number of concurrent monitor streams per session")
+	auditFile := flag.String("audit-log", "", "additionally append the audit log to this file")
+	logLevel := flag.String("log-level", "info", "log level: debug, info, warn, error")
 	flag.Parse()
 
-	// TLS bestimmen
+	var lvl slog.Level
+	if err := lvl.UnmarshalText([]byte(*logLevel)); err != nil {
+		return fmt.Errorf("-log-level: %w", err)
+	}
+	log := slog.New(reqinfo.Handler{Handler: slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})})
+
+	proxies, err := reqinfo.ParseProxies(*trusted)
+	if err != nil {
+		return fmt.Errorf("-trusted-proxies: %w", err)
+	}
+
 	useTLS := false
 	switch {
 	case *certFile != "" && *keyFile != "":
@@ -43,72 +69,94 @@ func main() {
 	case *tlsDir != "":
 		c, k, err := tlsutil.EnsureSelfSigned(*tlsDir)
 		if err != nil {
-			log.Fatalf("TLS-Zertifikat: %v", err)
+			return fmt.Errorf("tls certificate: %w", err)
 		}
 		*certFile, *keyFile, useTLS = c, k, true
 	}
-	if !useTLS && !isLoopback(*addr) && !*insecure {
-		log.Fatalf("Verweigert: %s ist nicht lokal und TLS ist nicht aktiv. Nutze -tls-auto-dir, -tls-cert/-tls-key oder (nicht empfohlen) -insecure-http.", *addr)
+	if !useTLS && !reqinfo.IsLoopback(*addr) && !*insecure {
+		return fmt.Errorf("refusing plain HTTP on non-loopback address %s: use -tls-auto-dir, -tls-cert/-tls-key or (not recommended) -insecure-http", *addr)
+	}
+	if !useTLS && !*cookieSecure {
+		log.Warn("session cookie without Secure attribute (-cookie-secure=false)")
 	}
 
-	al := audit.New(os.Stdout)
+	var auditOut io.Writer = os.Stdout
 	if *auditFile != "" {
 		f, err := audit.OpenFile(*auditFile)
 		if err != nil {
-			log.Fatalf("audit-log: %v", err)
+			return fmt.Errorf("audit log: %w", err)
 		}
-		al = audit.New(multi{os.Stdout, f})
+		defer f.Close()
+		auditOut = io.MultiWriter(os.Stdout, f)
+	}
+	al := audit.New(auditOut)
+
+	deps := api.Deps{Audit: al, Logger: log, Proxies: proxies}
+	if *webDir != "" {
+		root, err := os.OpenRoot(*webDir)
+		if err != nil {
+			return fmt.Errorf("web directory: %w", err)
+		}
+		defer root.Close()
+		deps.Web = root.FS()
 	}
 
 	helper := helperapi.NewClient(*helperSock)
-	mgr := auth.New(helper, al, auth.Config{SecureCookie: useTLS})
-	hub := sysmon.NewHub(sysmon.Config{Helper: helper}, *interval, *maxStreams)
-	srv := &api.Server{Docker: docker.New(*sock), Auth: mgr, Audit: al, Helper: helper, Hub: hub}
-	root := http.NewServeMux()
-	root.Handle("/api/", srv.Routes())
-	if *web != "" {
-		root.Handle("/", spa(*web))
-	}
+	mgr := auth.New(helper, al, auth.Config{SecureCookie: *cookieSecure, Logger: log})
+	sysCfg := sysmon.Config{Helper: helper}
+	hub := sysmon.NewHub(sysCfg, *interval, *maxStreams, *maxStreamsSession)
+	deps.Docker, deps.Auth, deps.Helper, deps.Hub = docker.New(*sock), mgr, helper, hub
+	deps.Disks, deps.Sysmon = sysmon.NewDiskReader(sysCfg, nil, 2*time.Second), sysCfg
+	srv := api.New(deps)
 
-	hs := &http.Server{Addr: *addr, Handler: root, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second}
-	if useTLS {
-		log.Printf("dockpitd lauscht auf https://%s", *addr)
-		log.Fatal(hs.ListenAndServeTLS(*certFile, *keyFile))
+	hs := &http.Server{
+		Addr:              *addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      60 * time.Second, // SSE extends its deadline per event
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	log.Printf("dockpitd lauscht auf http://%s (Klartext)", *addr)
-	log.Fatal(hs.ListenAndServe())
-}
+	hs.RegisterOnShutdown(srv.CloseStreams)
 
-func isLoopback(addr string) bool {
-	h, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	if h == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
-}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-type multi []interface{ Write([]byte) (int, error) }
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	jctx, cancelJanitor := context.WithCancel(ctx)
+	defer cancelJanitor()
+	wg.Go(func() { mgr.Run(jctx) })
 
-func (m multi) Write(p []byte) (int, error) {
-	for _, w := range m {
-		_, _ = w.Write(p)
-	}
-	return len(p), nil
-}
-
-// spa liefert statische Dateien und fällt für Angular-Routen auf index.html zurück.
-func spa(dir string) http.Handler {
-	fs := http.FileServer(http.Dir(dir))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := filepath.Join(dir, filepath.Clean("/"+strings.TrimPrefix(r.URL.Path, "/")))
-		if _, err := os.Stat(p); err != nil {
-			r.URL.Path = "/"
+	errc := make(chan error, 1)
+	go func() { // owner: run; ends when the server is shut down
+		if useTLS {
+			log.Info("dockpitd listening", "url", "https://"+*addr)
+			errc <- hs.ListenAndServeTLS(*certFile, *keyFile)
+			return
 		}
-		fs.ServeHTTP(w, r)
-	})
+		log.Info("dockpitd listening", "url", "http://"+*addr, "tls", false)
+		errc <- hs.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		hub.Close()
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = hs.Shutdown(sctx)
+	hub.Close()
+	if serr := <-errc; !errors.Is(serr, http.ErrServerClosed) {
+		log.Error("serve", "err", serr)
+	}
+	if err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	return nil
 }

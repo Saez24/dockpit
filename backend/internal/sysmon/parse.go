@@ -3,6 +3,7 @@ package sysmon
 import (
 	"os"
 	"strconv"
+	"unicode/utf8"
 )
 
 // reader hält eine Datei offen und liest sie per pread(offset 0) erneut ein.
@@ -108,18 +109,33 @@ func appendF(b []byte, v float64, prec int) []byte {
 	return strconv.AppendFloat(b, v, 'f', prec, 64)
 }
 
+// appendStr appends s as a JSON string. Valid UTF-8 passes through unchanged,
+// '"' and '\\' are escaped, control characters become \u00XX and invalid UTF-8
+// bytes become U+FFFD, so the output is always valid JSON.
 func appendStr(b []byte, s string) []byte {
+	const hex = "0123456789abcdef"
 	b = append(b, '"')
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
 		c := s[i]
-		switch {
-		case c == '"' || c == '\\':
-			b = append(b, '\\', c)
-		case c < 0x20 || c >= 0x7f:
-			b = append(b, '?') // Gerätenamen sind praktisch ASCII; alles andere neutralisieren
-		default:
-			b = append(b, c)
+		if c < utf8.RuneSelf {
+			switch {
+			case c == '"' || c == '\\':
+				b = append(b, '\\', c)
+			case c < 0x20 || c == 0x7f:
+				b = append(b, '\\', 'u', '0', '0', hex[c>>4], hex[c&0xf])
+			default:
+				b = append(b, c)
+			}
+			i++
+			continue
 		}
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && n == 1 {
+			b = utf8.AppendRune(b, utf8.RuneError)
+		} else {
+			b = append(b, s[i:i+n]...)
+		}
+		i += n
 	}
 	return append(b, '"')
 }

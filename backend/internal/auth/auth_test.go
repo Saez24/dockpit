@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,12 @@ import (
 
 type fakeBackend struct{}
 
+var errDown = errors.New("helper down")
+
 func (fakeBackend) Authenticate(_ context.Context, u, p string) (*helperapi.AuthResponse, error) {
+	if u == "down" {
+		return nil, errDown
+	}
 	if u == "alex" && p == "geheim" {
 		return &helperapi.AuthResponse{OK: true, User: u, CanElevate: true}, nil
 	}
@@ -31,14 +37,21 @@ func (fakeBackend) Elevate(_ context.Context, u, p string) error {
 }
 
 type env struct {
-	m   *Manager
-	h   http.Handler
-	now time.Time
+	m      *Manager
+	h      http.Handler
+	now    time.Time
+	remote string
 }
 
 func setup(t *testing.T) *env {
-	e := &env{now: time.Unix(1_700_000_000, 0)}
-	e.m = New(fakeBackend{}, audit.New(io.Discard), Config{Now: func() time.Time { return e.now }})
+	return setupCfg(t, Config{})
+}
+
+func setupCfg(t *testing.T, cfg Config) *env {
+	t.Helper()
+	e := &env{now: time.Unix(1_700_000_000, 0), remote: "10.0.0.5:4242"}
+	cfg.Now = func() time.Time { return e.now }
+	e.m = New(fakeBackend{}, audit.New(io.Discard), cfg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", e.m.Login)
 	prot := http.NewServeMux()
@@ -60,7 +73,10 @@ func setup(t *testing.T) *env {
 
 func (e *env) do(method, path, body string, hdr map[string]string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.RemoteAddr = "10.0.0.5:4242"
+	r.RemoteAddr = e.remote
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	for k, v := range hdr {
 		r.Header.Set(k, v)
 	}
@@ -140,7 +156,7 @@ func TestLoginOriginCheck(t *testing.T) {
 
 func TestRateLimit(t *testing.T) {
 	e := setup(t)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if w := e.do("POST", "/login", `{"username":"alex","password":"x"}`, nil, nil); w.Code != 401 {
 			t.Fatalf("Versuch %d: %d", i, w.Code)
 		}
@@ -164,7 +180,7 @@ func TestSessionExpiry(t *testing.T) {
 		t.Fatalf("Idle-Timeout erwartet 401, war %d", w.Code)
 	}
 	c, _ = e.login(t)
-	for i := 0; i < 26; i++ { // aktiv bleiben, aber 12h-Maximum überschreiten
+	for range 26 { // aktiv bleiben, aber 12h-Maximum überschreiten
 		e.now = e.now.Add(29 * time.Minute)
 		_ = e.do("GET", "/me", "", nil, c)
 	}
@@ -209,7 +225,7 @@ func TestElevation(t *testing.T) {
 		t.Fatalf("erhöht erwartet 204, war %d", w.Code)
 	}
 	// gleitende Verlängerung: aktiv bleiben über die TTL hinaus
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		e.now = e.now.Add(10 * time.Minute)
 		if w := e.do("POST", "/admin", "", h, c); w.Code != 204 {
 			t.Fatalf("Schritt %d: erwartet 204, war %d", i, w.Code)
@@ -237,7 +253,7 @@ func TestElevateNeedsCSRFAndRateLimit(t *testing.T) {
 		t.Fatalf("ohne CSRF erwartet 403, war %d", w.Code)
 	}
 	h := map[string]string{"X-CSRF-Token": tok}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.do("POST", "/elevate", `{"password":"x"}`, h, c)
 	}
 	if w := e.do("POST", "/elevate", `{"password":"geheim"}`, h, c); w.Code != 429 {
