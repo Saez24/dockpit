@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -525,5 +526,38 @@ func TestCloseStreamsEndsStreams(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("stream still open after CloseStreams")
+	}
+}
+
+// The setup audit must never record an unchecked user name: the helper rejects
+// bad names only after the code check, so bad-code and blocked events see raw input.
+func TestSetupAuditSanitizesUsername(t *testing.T) {
+	tests := []struct {
+		name, user, want string
+	}{
+		{"valid", "alex", "alex"},
+		{"forged log line", "alex\nuser=root", "<invalid>"},
+		{"too long", strings.Repeat("a", 65), "<invalid>"},
+		{"shell chars", "x;id", "<invalid>"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, fakeSetup{})
+			var buf bytes.Buffer
+			e.srv.audit = audit.New(&buf)
+			body, _ := json.Marshal(map[string]any{"code": "WRONG", "username": tc.user, "password": "p", "sudo": true})
+			if w := e.do("POST", "/api/setup", string(body), nil, nil); w.Code != 403 {
+				t.Fatalf("POST /api/setup user %q: %d %s, want 403", tc.user, w.Code, w.Body)
+			}
+			var rec struct {
+				Audit, User string
+			}
+			if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+				t.Fatalf("audit record %q: %v", buf.String(), err)
+			}
+			if rec.Audit != "setup_bad_code" || rec.User != tc.want {
+				t.Errorf("audit for user %q = %s/%q, want setup_bad_code/%q", tc.user, rec.Audit, rec.User, tc.want)
+			}
+		})
 	}
 }

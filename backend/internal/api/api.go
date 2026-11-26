@@ -250,9 +250,15 @@ func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 		httpjson.DecodeError(w, err)
 		return
 	}
+	// The helper validates the name only after the code check, so the audit
+	// record must not carry the raw request value.
+	auditUser := req.Username
+	if !auth.ValidUsername(auditUser) {
+		auditUser = "<invalid>"
+	}
 	tk, wait := s.auth.Reserve(r, "setup", "")
 	if tk == nil {
-		s.audit.Event(r, req.Username, "setup_blocked", "rate limit")
+		s.audit.Event(r, auditUser, "setup_blocked", "rate limit")
 		httpjson.RateLimited(w, wait)
 		return
 	}
@@ -260,11 +266,11 @@ func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		tk.Succeeded()
-		s.audit.Event(r, req.Username, "setup_admin_created", "")
+		s.audit.Event(r, auditUser, "setup_admin_created", "")
 		httpjson.Write(w, http.StatusOK, map[string]bool{"ok": true})
 	case errors.Is(err, helperapi.ErrBadCode):
 		tk.Failed()
-		s.audit.Event(r, req.Username, "setup_bad_code", "")
+		s.audit.Event(r, auditUser, "setup_bad_code", "")
 		httpjson.Error(w, http.StatusForbidden, httpjson.CodeInvalidSetupCode)
 	case errors.Is(err, helperapi.ErrAlreadySetup):
 		tk.Aborted()
@@ -278,7 +284,7 @@ func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		tk.Aborted()
 		s.log.ErrorContext(r.Context(), "setup create", "err", err)
-		s.audit.Event(r, req.Username, "setup_error", "helper_unavailable")
+		s.audit.Event(r, auditUser, "setup_error", "helper_unavailable")
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
 	}
 }

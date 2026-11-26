@@ -32,6 +32,10 @@ var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$`)
 
 const maxPasswordLen = 1024
 
+// ValidUsername reports whether name passes the login-name whitelist. Callers use
+// it to keep unchecked input out of audit records.
+func ValidUsername(name string) bool { return usernameRe.MatchString(name) }
+
 // Backend checks credentials (in production: the root helper via PAM).
 type Backend interface {
 	Authenticate(ctx context.Context, user, pass string) (*helperapi.AuthResponse, error)
