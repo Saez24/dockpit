@@ -4,7 +4,7 @@ Stand: 0.2.3 · Ergänzt `docs/API.md` (dort stehen Frame-Format, Endpunkte und 
 
 ## 1. Ausgangslage und Ziel
 
-Das aktuelle Dashboard (`frontend/src/app/features/dashboard/dashboard.ts`) pollt `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**). **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
+Bis Schritt 5 pollte das Dashboard `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**); seit `280a997` fragt das Frontend sie nicht mehr ab. **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
 
 Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polling im Sekundentakt, keine unnötigen Neuzeichnungen, nichts läuft im Hintergrund, wenn niemand hinsieht.
 
@@ -13,16 +13,15 @@ Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polli
 ```
 MonitorService (root, Singleton)         Dashboard-Seite (Signals)
   EventSource /api/system/stream   --->   cpuTotal, threads, mem, net, power, uptime  (signals)
-  static()  (einmal laden)                 Verlaufspuffer (Ringpuffer je Kurve) + historyVersion
+  staticInfo (einmal laden)                Verlaufspuffer (Ringpuffer je Kurve) + historyVersion
   Zustand: idle|connecting|live|reconnecting|expired|revoked|unavailable
 ```
 
 - **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
-  - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec, `setup.service.ts`, `elevate-dialog-loader.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
+  - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`, `types.ts`, `resources.ts`), `core/monitor/` (`monitor.service.ts`, `ring-buffer.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service inkl. `probe()`, `auth.interceptor.ts` + Spec, `setup.service.ts`, `elevate-dialog-loader.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
   - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`, `confirm-dialog/`)
   - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert seit `b39e07e` nur `<app-shell/>` (später ggf. als Layout-Route)
   - `features/{dashboard,containers,login,setup}/` – je eine Seite
-  - `MonitorService` kommt nach `core/` (Pfad unten entsprechend).
 - **TypeScript/Templates:** `strict`, `strictTemplates`, `typeCheckHostBindings` sind an; Build muss mit 0 Fehlern laufen.
 - **Formulare (seit `03cb3b3`):** Login, Setup und Elevate-Dialog nutzen **Signal Forms** aus `@angular/forms/signals` (`form`, `FormField`/`[formField]`, `required`, `validate`, `submit`; v22 publicApi) – kein `FormsModule`/`ngModel`.
   - Validierung **nur im Schema**: natives `required`/`disabled` an `[formField]`-Inputs ist nicht erlaubt (Compilerfehler NG8022).
@@ -35,16 +34,18 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
   - **Bestätigung** `shared/confirm-dialog/` (lazy): `ConfirmService.ask(…)` → `Promise<boolean>`. Namenseingabe exakt (Groß-/Kleinschreibung), Befehlsvorschau `POST /containers/<id>/stop|restart` als Text in `<pre><code>` + `confirm.*PreviewNote`, Audit-Hinweis. Container Stop/Neustart nur nach Bestätigung, Start ohne. Lädt der Chunk nicht → `errors.unknown`, **kein** API-Aufruf.
   - Container-IDs gehen per `encodeURIComponent` in die URL (`api.service`).
 - **Angular-Basis:** standalone, Signals, **zoneless** (kein `zone.js`, kein `NgZone.runOutsideAngular` nötig). `ChangeDetectionStrategy.OnPush` **nicht** annotieren – seit v22 Default.
-- **`MonitorService`** (`core/monitor.service.ts`): Besitzt die einzige `EventSource`. Stellt bereit:
-  - `frame = signal<Frame | null>(null)` – letzter Frame
-  - `state = signal<'idle'|'connecting'|'live'|'reconnecting'|'expired'|'revoked'|'unavailable'>('idle')`
-  - `static = signal<StaticInfo | null>(null)`
-  - `history`: Ringpuffer (fest 120 Werte ≈ 2 Min. bei 1 Hz) für `cpu.total`, `net.rxBps`, `net.txBps`, `power.totalW`, `mem.used%`; als `Float32Array` + Schreibindex, **keine** wachsenden Arrays.
+- **`MonitorService`** (`core/monitor/monitor.service.ts`, seit `280a997`): Besitzt die einzige `EventSource` (über `EVENT_SOURCE_FACTORY`, in Tests austauschbar). Stellt bereit:
+  - `frame = signal<Frame | null>(null)` – letzter Frame; jedes Bild läuft durch `isFrame()` (Pflichtfelder und Zahlen geprüft), kaputte/unvollständige Bilder werden verworfen. Auflage (Elena I3): `isFrame()` erweitern, sobald Kacheln `cpu.threads[]`, `net.ifaces[]`, `power.note`/`sources` auswerten.
+  - `state = signal<MonitorState>('idle')` mit `'idle'|'connecting'|'live'|'reconnecting'|'expired'|'revoked'|'unavailable'`
+  - `staticInfo = signal<StaticInfo | null>(null)` – `GET /api/system/static`, einmal beim ersten Abo geladen
+  - `history`: je ein `RingBuffer` (`core/monitor/ring-buffer.ts`, fest `HISTORY_SIZE` = 120 Werte ≈ 2 Min. bei 1 Hz) für `cpu`, `rx`, `tx`, `power`, `memPct`; in-place, **keine** wachsenden Arrays; fehlender Wert = `NaN`.
   - `historyVersion = signal(0)`: Der Ringpuffer wird in-place beschrieben, das allein löst keine Änderung aus. Nach jedem Schreiben `historyVersion.update(v => v + 1)`; Sparklines lesen `historyVersion()` in ihrem `computed`/`effect`.
-  - `start(opts?: {every?: number})` / `stop()`; Referenzzählung, damit zwei Komponenten nicht zwei Streams öffnen.
-- **Lebenszyklus:** Stream nur öffnen, solange eine Seite ihn braucht (Dashboard sichtbar). Beim Verlassen der Route `stop()`. Bei `document.visibilityState === 'hidden'` Stream schließen und beim Zurückkehren neu öffnen (der Server liefert sofort den letzten bekannten Frame).
-- **Kein RxJS-Zwang:** `EventSource` direkt + Signals genügt. Kein `interval`, kein `HttpClient` für den Stream (der Auth-Interceptor greift bei `EventSource` nicht – Cookie genügt für GET).
-- **Disks & Docker-Summary:** eigener kleiner Service bzw. `resource()`/`httpResource()`, Abfrage beim Öffnen und dann alle **30–60 s**, nur solange das Dashboard sichtbar ist.
+  - `start(opts?: {every?: number}): MonitorLease` – jedes Abo bekommt ein eigenes, idempotentes `stop()` (**kein** globales `stop()`); Referenzzählung über die Abos, damit zwei Komponenten nicht zwei Streams öffnen. `every` 1–60 (ungültig → 1), bei mehreren Abos gewinnt das **kleinste**.
+  - `reset()`: schließt alles, verwirft Frame, Verlauf, `staticInfo` und Abos. Läuft per `effect` bei Logout/Benutzerwechsel; ein Zustand `expired`/`revoked` bleibt für den Login-Hinweis erhalten.
+- **Lebenszyklus:** Stream nur offen, solange es Abos gibt (Dashboard). Die Seite ruft `stop()` ihres Abos in `DestroyRef.onDestroy`. Bei `document.visibilityState === 'hidden'` wird der Stream geschlossen, State `idle` (**kein** eigener Pausen-Zustand); beim Zurückkehren neu geöffnet (der Server liefert sofort den letzten bekannten Frame).
+- **Kein RxJS-Zwang:** `EventSource` direkt + Signals genügt. Kein `interval`, kein `HttpClient` für den Stream (der Auth-Interceptor greift bei `EventSource` nicht – Cookie genügt für GET, kein `withCredentials`). Den Grund eines abgelehnten Aufbaus klärt `AuthService.probe()` (`GET /api/auth/me`).
+- **Disks, Docker-Summary, Container-Liste:** `httpResource` aus `core/api/resources.ts` (`disksResource`, `dockerSummaryResource`, `containersResource`); `reloadEvery(ms, …)` lädt nur bei sichtbarem Tab neu (nach Rückkehr sofort, wenn das Intervall verstrichen ist; keine gestapelten Anfragen). Dashboard: disks + summary alle **30 s**. Container-Seite: Liste alle 5 s, Stats per `resource()`.
+- **Container-Seite, Fehler:** dauerhafte `role="alert"`-Region (wird vom Refresh nicht geleert). Ein Aktionsfehler bleibt bis zur nächsten erfolgreichen Aktion oder bis „Meldung schließen“ (`containers.dismissError`), ein Ladefehler bis zum nächsten erfolgreichen Refresh.
 
 ### TypeScript-Typen (Feldnamen exakt wie `docs/API.md`)
 ```ts
@@ -80,11 +81,12 @@ export interface ApiError { error: string; message?: string }  // message nur be
 
 | Situation | Erkennung | Verhalten |
 |---|---|---|
-| Nicht angemeldet / Session abgelaufen beim Aufbau | `onerror` + `GET /api/auth/me` → `401 unauthorized` | zum Login (Interceptor-Logik wiederverwenden) |
-| Session läuft während des Streams ab | Event `session`, Daten `expired` | `es.close()`, State `expired`, Hinweis „Sitzung abgelaufen“, zum Login |
-| Abgemeldet (auch in anderem Tab) | Event `session`, Daten `revoked` | `es.close()`, State `revoked`, sofort zum Login, **kein** Reconnect |
-| Verbindung weg (Netz, Dienst-Neustart) | `onerror`, `readyState` = CONNECTING | State `reconnecting`, letzte Werte ausgegraut mit Hinweis; `EventSource` verbindet selbst neu |
-| Zu viele Streams (32 gesamt, **4 je Session**) | Aufbau schlägt fehl (`503 too_many_streams`), `me` ist 200 | `es.close()`, State `unavailable`, Hinweis „Zu viele offene Ansichten – andere Tabs schließen“ |
+| Nicht angemeldet / Session abgelaufen beim Aufbau | `onerror` bei `readyState` = CLOSED + `AuthService.probe()` → `401` | State `expired`, Daten leeren, zum Login, **kein** Reconnect |
+| Session läuft während des Streams ab | Event `session`, Daten `expired` | `es.close()`, State `expired`, Daten leeren, zum Login (Hinweis „Sitzung abgelaufen“ auf der Login-Seite noch offen) |
+| Abgemeldet (auch in anderem Tab) | Event `session`, Daten `revoked` | `es.close()`, State `revoked`, Daten leeren, sofort zum Login, **kein** Reconnect |
+| Verbindung weg (Netz, Dienst-Neustart) | `onerror`, `readyState` = CONNECTING | State `reconnecting`; `EventSource` verbindet selbst neu (Server sendet `retry: 3000`) |
+| Aufbau abgelehnt, Dienst nicht erreichbar | `onerror` bei CLOSED, `probe()` → Netzfehler/5xx/429 | State `reconnecting`, eigener Neuversuch mit Backoff 3 s → 30 s (verdoppelt, Reset beim ersten gültigen Frame) |
+| Zu viele Streams (32 gesamt, **4 je Session**) | Aufbau schlägt fehl (`503 too_many_streams`), `probe()` ist 200 | `es.close()`, State `unavailable`, Hinweis `errors.too_many_streams`; **keine** Schleife – Rückkehr in den Tab = genau ein neuer Versuch (Retry-Button noch offen) |
 | Login/Erhöhung zu oft falsch | `429 rate_limited` + Header `Retry-After` | Wartezeit (Sekunden) anzeigen, Button bis dahin deaktiviert (umgesetzt in Login, Setup, Elevate, siehe unten) |
 | Erhöhung mit falschem Passwort | `401` im Elevate-Dialog | `elevate.invalidPassword` statt `errors.invalid_credentials` |
 | Aktion ohne Verwaltungszugriff | `403 elevation_required` | Erhöhungsdialog öffnen, danach Aktion erneut anbieten |
@@ -96,6 +98,8 @@ export interface ApiError { error: string; message?: string }  // message nur be
 | Docker nicht da | `503 docker_unavailable` / `502 docker_error` | Container-Kachel neutral mit Hinweis, Rest des Dashboards läuft weiter |
 
 **`Retry-After` (`core/api/retry-after.ts`, seit `03cb3b3`):** `retryAfterSeconds(err)` wertet den Header nur bei `429` aus, akzeptiert nur Ganzzahl-Sekunden, begrenzt auf 3600; `0`, HTTP-Datum und ungültige Werte werden ignoriert. `createCountdown()` zählt gegen eine feste Endzeit (kein Drift), Aufräumen per `DestroyRef`. Alle drei Formulare sperren Submit bis 0 und zeigen `common.retryIn`; der Countdown steht bewusst **nicht** in einer Live-Region, `errors.rate_limited` wird einmal in `role="alert"` angesagt. `LocaleService.errorText` nutzt denselben Helfer.
+
+**Reconnect-Last (Elena K2, bewusst akzeptiert):** Fällt der Server aus, versucht jeder offene, sichtbare Tab die Verbindung alle ~3 s neu (Browser-Retry nach `retry: 3000`, sonst Backoff 3–30 s) – je Tab höchstens **eine** Verbindung, versteckte Tabs gar keine. Kein zusätzlicher Client-Backoff für den Browser-Retry.
 
 Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offen lässt, wird nach 30 Min. Inaktivität abgemeldet. Das ist gewollt; die Oberfläche muss das sauber anzeigen und nicht in eine Fehlerschleife laufen.
 
@@ -144,13 +148,13 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 5. Zahlen für die Anzeige runden; Signale nur setzen, wenn sich der gerundete Wert ändert (`equal`-Option), um unnötige Änderungserkennung zu sparen.
 6. Keine Bibliothek nur für Formatierung von Bytes/Watt/Dauer; kleine Pipes selbst schreiben.
 7. `disks` und `docker/summary` höchstens alle 30–60 s.
-8. Barrierefreiheit: Farbe nie als einziger Träger (Zahl/Text dazu); `aria-live="off"` für sich ändernde Werte, Statuswechsel (verbunden/getrennt) mit `aria-live="polite"`.
+8. Barrierefreiheit: Farbe nie als einziger Träger (Zahl/Text dazu); `aria-live="off"` für sich ändernde Werte, Statuswechsel (verbunden/getrennt) mit `aria-live="polite"` – umgesetzt: im Dashboard steht **nur** der Statustext (`stream.ariaStatus` „Status: {state}“) in der Live-Region.
 
 ## 7. i18n
 
 Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`, kein `i18n="@@id"`. Stand `21b3b38`:
 
-- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 179 Schlüssel (Stand `b39e07e`; neu in Schritt 5: `confirm.stopPreviewNote`, `confirm.restartPreviewNote`, `confirm.audit` umformuliert; gestrichen `shell.elevation.requestAria`/`endAria`, `elevate.ariaDialog`). Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
+- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 180 Schlüssel (Stand `460f621`; Schritt 6: neu `containers.dismissError`, Texte geändert `stream.ariaStatus`, `stream.hint.revoked`, `stream.state.connecting`/`reconnecting`, `errors.too_many_streams`). Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
 - **`LocaleService`** (`core/i18n/locale.service.ts`): `currentLang`-Signal, `t(key)`, `format(key, {name: …})` für Platzhalter `{name}`. Geladen per `provideAppInitializer` (`init()`), bevor die App rendert.
 - **Lazy Chunk über Whitelist:** Jede Sprache ist ein eigener, mitgebündelter Chunk (kein Abruf zur Laufzeit von außen). Die erlaubten Sprachen stehen explizit in `DICTIONARIES` (`core/i18n/locale-messages.ts`) – **kein** Template-Literal im Importpfad, nur Codes aus dieser Liste werden geladen; ein unbekannter oder manipulierter Code (z. B. aus `localStorage`) fällt auf `de` zurück.
 - `localStorage` speichert nur den Sprachcode (`dockpit-lang`); `<html lang>` wird gesetzt. `registerLocaleData(de)` + `LOCALE_ID` `'de'` für Zahlen/Datum.
@@ -161,7 +165,7 @@ Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Sc
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n, 4 Signal Forms + `Retry-After`, 5 MatDialog + Bestätigung fertig; als Nächstes 6 MonitorService) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
+Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n, 4 Signal Forms + `Retry-After`, 5 MatDialog + Bestätigung, 6 `MonitorService` + `httpResource` fertig – damit auch Aufgaben 2, 3 und 6 unten; als Nächstes 7 Pipes/Sparkline/Bar) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).

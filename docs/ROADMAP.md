@@ -40,7 +40,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–5 von 10 fertig)
+## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–6 von 10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
@@ -61,7 +61,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ⏳ Offen aus Schritt 5:
     - Browser-Prüfung mit Produktions-Build, ausgeliefert von `dockpitd` (Elena): keine CSP-Verletzung bei offenen Dialogen (`style-src`/`script-src`); Nonce an jedem `<style>` und je Reload neu; Fokusfalle/-rückgabe; blockierter Dialog-Chunk → keine Aktion, nichts hängt; S1-Repro unter Drosselung; Passwort nur im Elevate-Body, `X-CSRF-Token` nur an `/api/`; `closeOnNavigation` ohne hängendes `busy`. Gebautes `dist/index.html` noch nicht geprüft (Berechtigung blockiert).
     - `npm audit` für die neuen Material-/CDK-Abhängigkeiten noch nicht gelaufen
-    - Fehlertext der Container-Seite wird vom nächsten 5-s-Refresh gelöscht → dauerhafte `role="alert"`-Region in Schritt 6
+    - ✅ Fehlertext der Container-Seite wird vom nächsten 5-s-Refresh gelöscht → dauerhafte `role="alert"`-Region (Schritt 6)
   - ⏳ Offen aus Schritt 4:
     - ✅ Main-Chunk +~5 kB gzip durch Signal Forms im Elevate-Dialog → Dialog lazy (Schritt 5)
     - Setup-Passwort „mindestens 12 Zeichen“ nur im Backend (422) geprüft → optional `minLength(12)` im Schema mit eigenem Key
@@ -73,7 +73,26 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - `login.subtitle` jetzt sichtbar; kleine Kompositionen (`tiles.net.title` · total, `setup.sudoHelp` + `sudoNote`) → Jelena/Isabel kurz prüfen
     - Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) noch im Code → Pipes in Schritt 7
   - ✅ Vor Frontend-PR: Elena-Review des `isOwnApi`-Fixes (Schritt 1) – freigegeben (Schritt 5)
-  - ⏳ Schritt 6 – MonitorService (als Nächstes): `dashboard`/`containers` nutzen `subscribe` + `setInterval` in der Komponente → `MonitorService` (Stream) bzw. `httpResource` (disks, summary, Container-Liste).
+  - ✅ Schritt 6 – MonitorService (`280a997`, Fix `460f621`): `core/monitor/monitor.service.ts` + `ring-buffer.ts`, `core/api/{types,resources}.ts`, `AuthService.probe()` (`/api/auth/me`). Details: `FRONTEND.md` §2/§3.
+    - API: `start(opts)` gibt ein Abo mit eigenem `stop()` zurück (kein globales `stop()`, `every` 1–60, kleinstes gewinnt); Signal `staticInfo`; `reset()` per `effect` bei Logout/Benutzerwechsel (behält `expired`/`revoked` für den Login-Hinweis); `isFrame()` verwirft ungültige Bilder.
+    - Zustände: versteckter Tab → `idle`; Fehler bei CONNECTING → `reconnecting` (Browser-Retry, `retry: 3000`); Fehler bei CLOSED → `probe()`: 401 → `expired`, 200 → `unavailable` (z. B. `too_many_streams`, keine Schleife, Rückkehr in den Tab = ein Versuch), Netz/5xx/429 → Backoff 3–30 s; `expired`/`revoked` → Daten leeren, `/login`, kein Reconnect.
+    - Dashboard: genau ein Stream, disks/summary per `httpResource` alle 30 s nur bei sichtbarem Tab, **keine** Requests mehr auf `/api/system/metrics|info`; `aria-live="polite"` nur für den Statustext.
+    - Container-Seite: Liste `httpResource` alle 5 s (nur sichtbar), Stats `resource()`; dauerhafte `role="alert"`-Region (Aktionsfehler bis erfolgreiche Folgeaktion oder „Meldung schließen“ `containers.dismissError`, Ladefehler bis erfolgreicher Refresh).
+    - i18n (Jelena: ok): 180 Schlüssel; geändert `stream.ariaStatus`, `stream.hint.revoked`, `stream.state.connecting`/`reconnecting`, `errors.too_many_streams`.
+    - Bundle initial 79,86 → 82,45 kB Transfer. Gate: `ng build` grün, `ng test` 155/155 (vorher 124).
+    - Elena: `280a997` und Nachprüfung `460f621` **freigegeben** (S1/K1 behoben, keine neue Schwachstelle). K2 (je Tab alle ~3 s Reconnect bei Serverausfall, max. eine Verbindung pro Tab) akzeptiert, dokumentiert in `FRONTEND.md` §3.
+  - ⏳ Offen aus Schritt 6:
+    - Elena I3 (**Auflage**, Schritt 8): `isFrame()` erweitern, sobald Kacheln `cpu.threads[]`, `net.ifaces[]`, `power.note`/`sources` nutzen
+    - Elena I1 (optional): `monitor.reset()` zusätzlich synchron in `Shell.logout()`
+    - Elena I2 (Funktion, fail-safe): Benutzerwechsel ohne Navigation (z. B. Login in anderem Tab) lässt das Dashboard bis zur nächsten Navigation in `idle` ohne Stream
+    - Elena I4 (vorbestehend, Bedienung, keine Lücke): 401 einer Anfrage der alten Sitzung nach neuem Login beendet die neue Sitzung clientseitig (Interceptor)
+    - Login-Seite zeigt den Hinweis bei `expired`/`revoked` noch nicht an
+    - Kein Retry-Button bei `unavailable` (nur Rückkehr in den Tab)
+    - `en.json` fehlt (Key-Parität, siehe Schritt 4)
+    - Browser-Prüfung Prod-Build über `dockpitd`: genau ein `stream`-Request, Tabwechsel schließt ihn, keine CSP-Verstöße (zusätzlich zu den Punkten aus Schritt 5)
+    - Backend-PR: `/api/system/metrics` und `/info` entfernen (Frontend nutzt sie nicht mehr; `FRONTEND.md` §8 Punkt 7)
+  - ⏳ Schritt 7 – Pipes/Sparkline/Bar (als Nächstes): Einheiten `%`, `W`, `MB`, `↓`/`↑` und die 1024/KB-Formatierung aus dem Code in Pipes.
+  - ⏳ Schritt 8 – Kacheln: eigenständige Kachel-Komponenten, Thread-Raster nach `topology` + Topology-Komponententest (`FRONTEND.md` §8 Punkt 8).
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
     - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
