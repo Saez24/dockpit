@@ -1,10 +1,11 @@
-// Package docker spricht die Docker Engine API direkt über den Unix-Socket.
-// Bewusst ohne SDK, damit das Binary klein und abhängigkeitsfrei bleibt.
+// Package docker talks to the Docker Engine API directly over the Unix socket.
+// Deliberately without the SDK so the binary stays small and dependency-free.
 package docker
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,21 +14,50 @@ import (
 	"time"
 )
 
+// Errors callers branch on.
+var (
+	// ErrNotFound: Docker answered 404 (no such container).
+	ErrNotFound = errors.New("docker: not found")
+	// ErrUnavailable: the socket could not be reached or the request timed out.
+	ErrUnavailable = errors.New("docker: unavailable")
+	// ErrDocker: Docker answered with another error status.
+	ErrDocker = errors.New("docker: error response")
+)
+
+// maxResponse bounds every response body read from Docker.
+const maxResponse = 16 << 20
+
+// Action is a container lifecycle action.
+type Action string
+
+// The only actions the API offers.
+const (
+	Start   Action = "start"
+	Stop    Action = "stop"
+	Restart Action = "restart"
+)
+
+// Client is a Docker Engine API client. It is safe for concurrent use.
 type Client struct {
 	http *http.Client
 }
 
+// New returns a client for the Docker socket at path socket.
 func New(socket string) *Client {
 	return &Client{http: &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
 			},
+			ResponseHeaderTimeout: 25 * time.Second,
+			MaxIdleConns:          4,
+			IdleConnTimeout:       60 * time.Second,
 		},
 	}}
 }
 
+// Container is the API view of a container.
 type Container struct {
 	ID      string   `json:"id"`
 	Names   []string `json:"names"`
@@ -38,6 +68,7 @@ type Container struct {
 	Ports   []Port   `json:"ports"`
 }
 
+// Port is a published or exposed container port.
 type Port struct {
 	IP          string `json:"ip,omitempty"`
 	PrivatePort int    `json:"privatePort"`
@@ -45,42 +76,92 @@ type Port struct {
 	Type        string `json:"type"`
 }
 
+// Stats is a single resource snapshot of a container.
 type Stats struct {
 	CPUPercent float64 `json:"cpuPercent"`
 	MemUsage   uint64  `json:"memUsageBytes"`
 	MemLimit   uint64  `json:"memLimitBytes"`
 }
 
-func (c *Client) get(ctx context.Context, path string, out any) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
+// Summary counts containers by state.
+type Summary struct {
+	Running   int `json:"running"`
+	Paused    int `json:"paused"`
+	Stopped   int `json:"stopped"` // everything that is neither running nor paused
+	Unhealthy int `json:"unhealthy"`
+	Total     int `json:"total"`
+}
+
+func (c *Client) do(ctx context.Context, method, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("docker: build request %s %s: %w", method, path, err)
+	}
 	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s %s: %w", ErrUnavailable, method, path, err)
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024)) // best effort, only for the server log
+		kind := ErrDocker
+		if resp.StatusCode == http.StatusNotFound {
+			kind = ErrNotFound
+		}
+		return nil, fmt.Errorf("%w: %s %s: %s: %s", kind, method, path, resp.Status, strings.TrimSpace(string(b)))
+	}
+	return resp, nil
+}
+
+func (c *Client) get(ctx context.Context, path string, out any) error {
+	resp, err := c.do(ctx, http.MethodGet, path)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("docker: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(out); err != nil {
+		return fmt.Errorf("%w: decode %s: %w", ErrDocker, path, err)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return nil
 }
 
-func (c *Client) Containers(ctx context.Context) ([]Container, error) {
-	var raw []struct {
-		ID      string   `json:"Id"`
-		Names   []string `json:"Names"`
-		Image   string   `json:"Image"`
-		State   string   `json:"State"`
-		Status  string   `json:"Status"`
-		Created int64    `json:"Created"`
-		Ports   []struct {
-			IP          string `json:"IP"`
-			PrivatePort int    `json:"PrivatePort"`
-			PublicPort  int    `json:"PublicPort"`
-			Type        string `json:"Type"`
-		} `json:"Ports"`
+type rawContainer struct {
+	ID      string   `json:"Id"`
+	Names   []string `json:"Names"`
+	Image   string   `json:"Image"`
+	State   string   `json:"State"`
+	Status  string   `json:"Status"`
+	Created int64    `json:"Created"`
+	Ports   []struct {
+		IP          string `json:"IP"`
+		PrivatePort int    `json:"PrivatePort"`
+		PublicPort  int    `json:"PublicPort"`
+		Type        string `json:"Type"`
+	} `json:"Ports"`
+	Health *struct {
+		Status string `json:"Status"`
+	} `json:"Health"` // newer API versions only
+}
+
+func (r rawContainer) unhealthy() bool {
+	if r.Health != nil && r.Health.Status != "" {
+		return r.Health.Status == "unhealthy"
 	}
+	return strings.Contains(r.Status, "(unhealthy)")
+}
+
+func (c *Client) list(ctx context.Context) ([]rawContainer, error) {
+	var raw []rawContainer
 	if err := c.get(ctx, "/containers/json?all=true", &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// Containers lists all containers, including stopped ones.
+func (c *Client) Containers(ctx context.Context) ([]Container, error) {
+	raw, err := c.list(ctx)
+	if err != nil {
 		return nil, err
 	}
 	out := make([]Container, 0, len(raw))
@@ -97,7 +178,32 @@ func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 	return out, nil
 }
 
-// ContainerStats liefert einen Einzel-Snapshot (CPU-Delta aus Docker's precpu).
+// Summary counts containers by state from the container list (no stats API).
+func (c *Client) Summary(ctx context.Context) (Summary, error) {
+	raw, err := c.list(ctx)
+	if err != nil {
+		return Summary{}, err
+	}
+	var s Summary
+	for _, r := range raw {
+		switch r.State {
+		case "running":
+			s.Running++
+		case "paused":
+			s.Paused++
+		default:
+			s.Stopped++
+		}
+		if r.unhealthy() {
+			s.Unhealthy++
+		}
+	}
+	s.Total = len(raw)
+	return s, nil
+}
+
+// ContainerStats returns one snapshot (CPU delta from Docker's precpu values).
+// id must have been validated by the caller.
 func (c *Client) ContainerStats(ctx context.Context, id string) (Stats, error) {
 	var r struct {
 		CPU struct {
@@ -145,22 +251,18 @@ func (c *Client) ContainerStats(ctx context.Context, id string) (Stats, error) {
 	return s, nil
 }
 
-// Action führt start/stop/restart aus.
-func (c *Client) Action(ctx context.Context, id, action string) error {
-	switch action {
-	case "start", "stop", "restart":
+// Do runs a lifecycle action. id must have been validated by the caller.
+func (c *Client) Do(ctx context.Context, id string, a Action) error {
+	switch a {
+	case Start, Stop, Restart:
 	default:
-		return fmt.Errorf("unbekannte Aktion %q", action)
+		return fmt.Errorf("docker: unknown action %q", a)
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker/containers/"+id+"/"+action, nil)
-	resp, err := c.http.Do(req)
+	resp, err := c.do(ctx, http.MethodPost, "/containers/"+id+"/"+string(a))
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("docker: %s: %s", resp.Status, strings.TrimSpace(string(b)))
-	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // drain for connection reuse
 	return nil
 }

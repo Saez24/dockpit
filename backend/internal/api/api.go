@@ -96,7 +96,7 @@ func (s *Server) Routes() http.Handler {
 			return
 		}
 		user, action := auth.UserFrom(r.Context()), r.PathValue("action")
-		if err := s.Docker.Action(r.Context(), id, action); err != nil {
+		if err := s.Docker.Do(r.Context(), id, docker.Action(action)); err != nil {
 			s.Audit.Event(r, user, "docker_"+action+"_failed", id)
 			httpError(w, http.StatusBadGateway, err)
 			return
