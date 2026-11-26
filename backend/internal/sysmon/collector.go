@@ -22,10 +22,29 @@ type PowerHelper interface {
 	PowerCounters(ctx context.Context) ([]rapl.Counter, error)
 }
 
+// Config locates the host files. Empty paths select the real system locations.
 type Config struct {
-	Proc   string // Standard /proc
-	Sys    string // Standard /sys
+	Proc   string // default /proc
+	Sys    string // default /sys
+	Etc    string // default /etc (os-release)
+	UsrLib string // default /usr/lib (fallback os-release)
 	Helper PowerHelper
+}
+
+func (c Config) withDefaults() Config {
+	if c.Proc == "" {
+		c.Proc = "/proc"
+	}
+	if c.Sys == "" {
+		c.Sys = "/sys"
+	}
+	if c.Etc == "" {
+		c.Etc = "/etc"
+	}
+	if c.UsrLib == "" {
+		c.UsrLib = "/usr/lib"
+	}
+	return c
 }
 
 type cpuTimes struct{ total, idle, user, sys, iowait, steal uint64 }
@@ -47,8 +66,9 @@ type IfaceRate struct {
 }
 
 type Frame struct {
-	T, DT int64 // Unix-ms, Messintervall in ms
-	CPU   struct {
+	T, DT  int64 // Unix-ms, Messintervall in ms
+	Uptime int64 // seconds since boot, 0 if unknown
+	CPU    struct {
 		Total, User, System, IOWait, Steal float64
 		Cores                              []float64 // je logischem CPU (Thread), -1 = offline
 		FreqMHz                            []int     // leer, wenn keine Frequenzen verfügbar
@@ -68,6 +88,7 @@ type Collector struct {
 	cfg            Config
 	stat, mem, net *reader
 	load           *reader
+	up             *reader
 	prevCPU        []cpuTimes // Index 0 = gesamt, i+1 = cpu i
 	curCPU         []cpuTimes
 	present        []bool
@@ -81,19 +102,16 @@ type Collector struct {
 	f              Frame
 }
 
+// NewCollector returns a Collector; call Close when done.
 func NewCollector(cfg Config) *Collector {
-	if cfg.Proc == "" {
-		cfg.Proc = "/proc"
-	}
-	if cfg.Sys == "" {
-		cfg.Sys = "/sys"
-	}
+	cfg = cfg.withDefaults()
 	c := &Collector{
 		cfg:  cfg,
 		stat: newReader(filepath.Join(cfg.Proc, "stat"), 32<<10),
 		mem:  newReader(filepath.Join(cfg.Proc, "meminfo"), 4<<10),
 		net:  newReader(filepath.Join(cfg.Proc, "net/dev"), 8<<10),
 		load: newReader(filepath.Join(cfg.Proc, "loadavg"), 128),
+		up:   newReader(filepath.Join(cfg.Proc, "uptime"), 128),
 		nets: map[string]*netState{},
 	}
 	c.pw = newPowerCollector(cfg)
@@ -101,7 +119,7 @@ func NewCollector(cfg Config) *Collector {
 }
 
 func (c *Collector) Close() {
-	for _, r := range []*reader{c.stat, c.mem, c.net, c.load} {
+	for _, r := range []*reader{c.stat, c.mem, c.net, c.load, c.up} {
 		r.close()
 	}
 	for _, r := range c.freq {
@@ -123,6 +141,7 @@ func (c *Collector) Sample(ctx context.Context, now time.Time) (*Frame, bool) {
 
 	c.sampleCPU(f, first)
 	c.sampleLoad(f)
+	c.sampleUptime(f)
 	c.sampleMem(f)
 	c.sampleNet(f, dt, first)
 	c.pw.sample(ctx, &f.Power, dt, first)
@@ -280,6 +299,15 @@ func (c *Collector) sampleLoad(f *Frame) {
 	}
 }
 
+func (c *Collector) sampleUptime(f *Frame) {
+	f.Uptime = 0
+	if b, err := c.up.read(); err == nil {
+		if v, _, ok := scanUint(b, 0); ok {
+			f.Uptime = int64(v)
+		}
+	}
+}
+
 // ---- RAM ----
 
 func (c *Collector) sampleMem(f *Frame) {
@@ -425,6 +453,8 @@ func (f *Frame) AppendJSON(b []byte) []byte {
 	b = strconv.AppendInt(b, f.T, 10)
 	b = append(b, `,"dt":`...)
 	b = strconv.AppendInt(b, f.DT, 10)
+	b = append(b, `,"uptime":`...)
+	b = strconv.AppendInt(b, f.Uptime, 10)
 	b = append(b, `,"cpu":{"total":`...)
 	b = appendF(b, f.CPU.Total, 1)
 	b = append(b, `,"user":`...)

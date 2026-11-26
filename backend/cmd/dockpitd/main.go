@@ -32,6 +32,7 @@ func main() {
 	insecure := flag.Bool("insecure-http", false, "Klartext-HTTP auch auf nicht-lokalen Adressen erlauben (NICHT empfohlen)")
 	interval := flag.Duration("metrics-interval", time.Second, "Messintervall des Echtzeit-Monitors (250ms-10s)")
 	maxStreams := flag.Int("max-streams", 32, "maximale Anzahl gleichzeitiger Monitor-Streams")
+	maxStreamsSession := flag.Int("max-streams-per-session", 4, "maximale Anzahl gleichzeitiger Monitor-Streams je Session")
 	auditFile := flag.String("audit-log", "", "Audit-Log zusätzlich in diese Datei schreiben")
 	flag.Parse()
 
@@ -62,7 +63,7 @@ func main() {
 
 	helper := helperapi.NewClient(*helperSock)
 	mgr := auth.New(helper, al, auth.Config{SecureCookie: useTLS})
-	hub := sysmon.NewHub(sysmon.Config{Helper: helper}, *interval, *maxStreams)
+	hub := sysmon.NewHub(sysmon.Config{Helper: helper}, *interval, *maxStreams, *maxStreamsSession)
 	srv := &api.Server{Docker: docker.New(*sock), Auth: mgr, Audit: al, Helper: helper, Hub: hub}
 	root := http.NewServeMux()
 	root.Handle("/api/", srv.Routes())

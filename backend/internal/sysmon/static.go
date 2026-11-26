@@ -14,24 +14,28 @@ type CPUThread struct {
 	Package int `json:"package"`
 }
 
+// Static holds host information that does not change while dockpitd runs.
 type Static struct {
-	CPUModel string      `json:"cpuModel"`
-	Threads  int         `json:"threads"`
-	Cores    int         `json:"cores"`
-	Packages int         `json:"packages"`
-	Topology []CPUThread `json:"topology"` // welcher Thread gehört zu welchem physischen Kern
-	MemKB    uint64      `json:"memTotalKB"`
+	Hostname     string      `json:"hostname"`
+	OSPrettyName string      `json:"osPrettyName"` // PRETTY_NAME from os-release, "" if unknown
+	Kernel       string      `json:"kernel"`       // kernel release (uname -r)
+	CPUModel     string      `json:"cpuModel"`
+	Threads      int         `json:"threads"`
+	Cores        int         `json:"cores"`
+	Packages     int         `json:"packages"`
+	Topology     []CPUThread `json:"topology"` // welcher Thread gehört zu welchem physischen Kern
+	MemKB        uint64      `json:"memTotalKB"`
 }
 
-// ReadStatic liefert unveränderliche Hardwareinfos (einmalig abrufen, nicht im Stream).
-func ReadStatic(proc, sys string) Static {
-	if proc == "" {
-		proc = "/proc"
-	}
-	if sys == "" {
-		sys = "/sys"
-	}
+// ReadStatic returns host and hardware information (read once, not part of the stream).
+// Missing files leave the corresponding fields empty.
+func ReadStatic(cfg Config) Static {
+	cfg = cfg.withDefaults()
+	proc, sys := cfg.Proc, cfg.Sys
 	var s Static
+	s.Hostname = readFirstLine(filepath.Join(proc, "sys/kernel/hostname"))
+	s.Kernel = readFirstLine(filepath.Join(proc, "sys/kernel/osrelease"))
+	s.OSPrettyName = osPrettyName(filepath.Join(cfg.Etc, "os-release"), filepath.Join(cfg.UsrLib, "os-release"))
 	if b, err := os.ReadFile(filepath.Join(proc, "cpuinfo")); err == nil {
 		for l := range strings.SplitSeq(string(b), "\n") {
 			k, v, ok := strings.Cut(l, ":")
@@ -76,4 +80,26 @@ func readInt(p string, def int) int {
 		return v
 	}
 	return def
+}
+
+// osPrettyName reads PRETTY_NAME from the first readable os-release file.
+func osPrettyName(paths ...string) string {
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		for l := range strings.SplitSeq(string(b), "\n") {
+			v, ok := strings.CutPrefix(strings.TrimSpace(l), "PRETTY_NAME=")
+			if !ok {
+				continue
+			}
+			if u, err := strconv.Unquote(v); err == nil && strings.HasPrefix(v, `"`) {
+				return u
+			}
+			return strings.Trim(v, `"'`)
+		}
+		return ""
+	}
+	return ""
 }

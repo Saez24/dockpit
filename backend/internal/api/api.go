@@ -62,7 +62,7 @@ func (s *Server) Routes() http.Handler {
 	// Echtzeit-Systemmonitor (Server-Sent Events) und statische Hardware-Infos
 	mux.HandleFunc("GET /api/system/stream", s.systemStream)
 	mux.HandleFunc("GET /api/system/static", func(w http.ResponseWriter, _ *http.Request) {
-		s.once.Do(func() { s.static = sysmon.ReadStatic("", "") })
+		s.once.Do(func() { s.static = sysmon.ReadStatic(sysmon.Config{}) })
 		writeJSON(w, http.StatusOK, s.static)
 	})
 
@@ -189,7 +189,7 @@ func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 // der nur läuft, solange mindestens ein Stream offen ist. Query: every=N (nur jedes N-te Bild).
 func (s *Server) systemStream(w http.ResponseWriter, r *http.Request) {
 	every, _ := strconv.Atoi(r.URL.Query().Get("every"))
-	sub, cancel, err := s.Hub.Subscribe(every)
+	sub, cancel, err := s.Hub.Subscribe(auth.SessionID(r.Context()), every)
 	if err != nil {
 		http.Error(w, "zu viele gleichzeitige Streams", http.StatusServiceUnavailable)
 		return

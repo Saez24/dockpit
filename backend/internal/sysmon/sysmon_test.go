@@ -185,7 +185,7 @@ func TestInterfaceDisappears(t *testing.T) {
 func TestStatic(t *testing.T) {
 	f := newFake(t)
 	f.setMem()
-	s := ReadStatic(f.proc, f.sys)
+	s := ReadStatic(Config{Proc: f.proc, Sys: f.sys, Etc: filepath.Join(f.proc, "etc"), UsrLib: filepath.Join(f.proc, "usrlib")})
 	if s.Threads != 4 || s.Cores != 2 || s.Packages != 1 || s.CPUModel != "Test CPU @ 3.00GHz" || s.MemKB != 8000000 {
 		t.Fatalf("%+v", s)
 	}
@@ -314,13 +314,13 @@ func TestHubLifecycle(t *testing.T) {
 	f.setCPU([4]uint64{1, 1, 1, 1}, [4]uint64{1, 1, 1, 1})
 	f.setNet(1, 1, 1)
 	f.setMem()
-	h := NewHub(Config{Proc: f.proc, Sys: f.sys}, 250*time.Millisecond, 2)
-	s1, cancel1, err := h.Subscribe(1)
+	h := NewHub(Config{Proc: f.proc, Sys: f.sys}, 250*time.Millisecond, 2, 0)
+	s1, cancel1, err := h.Subscribe("a", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2, cancel2, _ := h.Subscribe(2)
-	if _, _, err := h.Subscribe(1); err != ErrTooManySubscribers {
+	s2, cancel2, _ := h.Subscribe("b", 2)
+	if _, _, err := h.Subscribe("c", 1); err != ErrTooManySubscribers {
 		t.Fatalf("Limit: %v", err)
 	}
 	get := func(s *Sub) []byte {
@@ -342,6 +342,7 @@ func TestHubLifecycle(t *testing.T) {
 	if h.Subscribers() != 0 {
 		t.Fatal("Abonnenten nicht entfernt")
 	}
+	h.Close()
 }
 
 func BenchmarkSampleAndEncode(b *testing.B) {
@@ -357,6 +358,7 @@ func BenchmarkSampleAndEncode(b *testing.B) {
 	sb.WriteString("intr 1\n")
 	w(f.proc, "stat", sb.String())
 	w(f.proc, "loadavg", "0.5 0.5 0.5 1/1 1\n")
+	w(f.proc, "uptime", "100.5 50.0\n")
 	w(f.proc, "meminfo", "MemTotal: 1000 kB\nMemAvailable: 500 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
 	w(f.proc, "net/dev", "h\nh\n eth0: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\n")
 	c := NewCollector(Config{Proc: f.proc, Sys: f.sys})
