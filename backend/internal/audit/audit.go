@@ -5,13 +5,16 @@ package audit
 import (
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
+
+	"github.com/Saez24/dockpit/internal/reqinfo"
 )
 
+// Logger writes audit events. It is safe for concurrent use.
 type Logger struct{ l *slog.Logger }
 
+// New returns a Logger writing JSON lines to w.
 func New(w io.Writer) *Logger {
 	return &Logger{l: slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
@@ -28,11 +31,15 @@ func OpenFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 }
 
-// Event protokolliert ein Ereignis. JSON-Kodierung verhindert Log-Injection.
+// Event records an event with client IP and request ID of r (may be nil).
+// JSON encoding prevents log injection. detail must never contain secrets.
 func (a *Logger) Event(r *http.Request, user, event, detail string) {
-	ip := ""
+	ip, id := "", ""
 	if r != nil {
-		ip, _, _ = net.SplitHostPort(r.RemoteAddr)
+		if addr := reqinfo.ClientIP(r); addr.IsValid() {
+			ip = addr.String()
+		}
+		id = reqinfo.ID(r.Context())
 	}
-	a.l.Info("", "audit", event, "user", user, "ip", ip, "detail", detail)
+	a.l.Info("", "audit", event, "user", user, "ip", ip, "detail", detail, "request_id", id)
 }
