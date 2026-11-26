@@ -15,6 +15,7 @@ export interface ContainerInfo {
   id: string; names: string[]; image: string; state: string; status: string;
   ports: { privatePort: number; publicPort?: number; type: string }[];
 }
+export type ContainerAction = 'start' | 'stop' | 'restart';
 export interface ContainerStats { cpuPercent: number; memUsageBytes: number; memLimitBytes: number; }
 
 @Injectable({ providedIn: 'root' })
@@ -23,7 +24,7 @@ export class ApiService {
   info = () => this.http.get<SysInfo>('/api/system/info');
   metrics = () => this.http.get<Metrics>('/api/system/metrics');
   containers = () => this.http.get<ContainerInfo[]>('/api/docker/containers');
-  containerStats = (id: string) => this.http.get<ContainerStats>(`/api/docker/containers/${id}/stats`);
-  containerAction = (id: string, action: 'start' | 'stop' | 'restart') =>
-    this.http.post<void>(`/api/docker/containers/${id}/${action}`, null);
+  containerStats = (id: string) => this.http.get<ContainerStats>(`/api/docker/containers/${encodeURIComponent(id)}/stats`);
+  containerAction = (id: string, action: ContainerAction) =>
+    this.http.post<void>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, null);
 }

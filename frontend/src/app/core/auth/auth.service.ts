@@ -1,6 +1,8 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { createCountdown } from '../api/retry-after';
+import { ELEVATE_DIALOG_LOADER, ElevateDialogHandle } from './elevate-dialog-loader';
 
 interface Me {
   user: string;
@@ -17,6 +19,11 @@ export class AuthService {
   private now = signal(Date.now());
   private checked = false;
   private waiting: ((ok: boolean) => void)[] = [];
+  private readonly injector = inject(Injector);
+  private readonly loadDialog = inject(ELEVATE_DIALOG_LOADER);
+  private dialogRef?: ElevateDialogHandle;
+  /** Zählt Öffnungsversuche; ein überholter Lazy-Load (z. B. nach `expire()`) öffnet nichts mehr. */
+  private openSeq = 0;
 
   readonly user = computed(() => this.state()?.user ?? null);
   readonly csrf = computed(() => this.state()?.csrfToken ?? '');
@@ -26,7 +33,13 @@ export class AuthService {
     return !!s?.elevated && s.elevatedUntil > this.now();
   });
   readonly minutesLeft = computed(() => Math.max(0, Math.ceil(((this.state()?.elevatedUntil ?? 0) - this.now()) / 60000)));
+  /** `true`, solange der Passwort-Dialog lädt oder offen ist (verhindert doppeltes Öffnen). */
   readonly dialogOpen = signal(false);
+  /**
+   * `Retry-After`-Sperre des Passwort-Dialogs. Liegt hier statt im Dialog, damit sie
+   * Schließen/Öffnen überdauert (der Dialog wird beim Schließen zerstört).
+   */
+  readonly elevateLock = createCountdown();
 
   constructor() {
     setInterval(() => this.now.set(Date.now()), 15000);
@@ -59,11 +72,18 @@ export class AuthService {
 
   // ---- Verwaltungszugriff ----
 
-  /** Öffnet den Passwort-Dialog; Promise liefert true, wenn freigeschaltet wurde. */
+  /**
+   * Öffnet den Passwort-Dialog (lazy geladen); Promise liefert true, wenn freigeschaltet wurde.
+   * Mehrfache Aufrufe teilen sich einen Dialog und dasselbe Ergebnis.
+   */
   requestElevation(): Promise<boolean> {
     if (this.elevated()) return Promise.resolve(true);
-    this.dialogOpen.set(true);
-    return new Promise((res) => this.waiting.push(res));
+    const result = new Promise<boolean>((res) => this.waiting.push(res));
+    if (!this.dialogOpen()) {
+      this.dialogOpen.set(true);
+      void this.openDialog();
+    }
+    return result;
   }
 
   async elevate(password: string) {
@@ -76,7 +96,37 @@ export class AuthService {
     this.state.set(await firstValueFrom(this.http.post<Me>('/api/auth/drop-elevation', null)));
   }
 
+  /** Schließt den Dialog (falls offen) und löst alle wartenden Anfragen mit `ok` auf. */
   closeDialog(ok: boolean) {
+    const ref = this.dialogRef;
+    this.dialogRef = undefined;
+    ref?.close(ok);
+    this.settle(ok);
+  }
+
+  private async openDialog() {
+    const seq = ++this.openSeq;
+    const current = () => this.dialogOpen() && seq === this.openSeq;
+    let ref: ElevateDialogHandle;
+    try {
+      const open = await this.loadDialog();
+      if (!current()) return; // inzwischen abgebrochen oder durch neuen Versuch ersetzt
+      ref = open(this.injector);
+    } catch {
+      if (current()) this.settle(false); // Chunk nicht ladbar: Aktion scheitert wie bei Abbruch
+      return;
+    }
+    this.dialogRef = ref;
+    // Escape/Hintergrund schließen über MatDialog; späte Meldungen eines alten Dialogs ignorieren.
+    ref.afterClosed().subscribe((ok) => {
+      if (this.dialogRef !== ref) return;
+      this.dialogRef = undefined;
+      this.settle(ok === true);
+    });
+  }
+
+  private settle(ok: boolean) {
+    this.openSeq++; // laufende Lazy-Loads verwerfen
     this.dialogOpen.set(false);
     this.waiting.splice(0).forEach((r) => r(ok));
   }

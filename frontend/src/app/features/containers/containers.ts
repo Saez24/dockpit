@@ -1,6 +1,15 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { ApiService, ContainerInfo, ContainerStats } from '../../core/api/api.service';
+import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { LocaleService } from '../../core/i18n/locale.service';
+import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
+
+/**
+ * Vorschau dessen, was dockpitd an die Docker Engine API sendet (backend/internal/docker: `Do`).
+ * Ohne `t`-Parameter: Docker nutzt das Stoppsignal und die Wartezeit des Containers (Standard 10 s).
+ */
+export function containerActionPreview(c: ContainerInfo, action: Exclude<ContainerAction, 'start'>): string[] {
+  return [`POST /containers/${c.id}/${action}`];
+}
 
 @Component({
   styles: `.scroll-x { overflow-x: auto; }`,
@@ -43,6 +52,7 @@ import { LocaleService } from '../../core/i18n/locale.service';
 })
 export class Containers implements OnInit, OnDestroy {
   private api = inject(ApiService);
+  private confirm = inject(ConfirmService);
   protected readonly locale = inject(LocaleService);
   protected list = signal<ContainerInfo[]>([]);
   protected stats = signal<Record<string, ContainerStats>>({});
@@ -57,7 +67,30 @@ export class Containers implements OnInit, OnDestroy {
   protected ports = (c: ContainerInfo) =>
     c.ports.filter((p) => p.publicPort).map((p) => `${p.publicPort}→${p.privatePort}`).join(', ');
 
-  protected act(c: ContainerInfo, a: 'start' | 'stop' | 'restart') {
+  protected async act(c: ContainerInfo, a: ContainerAction) {
+    if (a !== 'start') {
+      this.busy.set(true); // kein zweiter Klick, solange der Dialog lädt
+      const name = c.names[0] ?? c.id;
+      const ok = await this.confirm.ask(a === 'stop'
+        ? {
+          title: this.locale.format('confirm.stopTitle', { name }),
+          body: this.locale.t('confirm.stopBody'),
+          name,
+          previewCommands: containerActionPreview(c, a),
+          previewNote: this.locale.t('confirm.stopPreviewNote'),
+          submitLabel: this.locale.t('confirm.stopSubmit'),
+        }
+        : {
+          title: this.locale.format('confirm.restartTitle', { name }),
+          body: this.locale.t('confirm.restartBody'),
+          name,
+          previewCommands: containerActionPreview(c, a),
+          previewNote: this.locale.t('confirm.restartPreviewNote'),
+          submitLabel: this.locale.t('confirm.restartSubmit'),
+        }).catch(() => null); // Dialog-Chunk nicht ladbar (Netz, neue Version)
+      if (ok === null) this.error.set(this.locale.t('errors.unknown'));
+      if (ok !== true) { this.busy.set(false); return; }
+    }
     this.busy.set(true);
     this.api.containerAction(c.id, a).subscribe({
       next: () => { this.busy.set(false); this.load(); },

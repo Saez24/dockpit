@@ -4,7 +4,7 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { authInterceptor, isOwnApi } from './auth.interceptor';
+import { authInterceptor, isOwnApi, isPublicApi } from './auth.interceptor';
 import { AuthService } from './auth.service';
 
 /** Nur die Teile von AuthService, die der Interceptor benutzt. */
@@ -105,6 +105,15 @@ describe('authInterceptor', () => {
       expect(router.navigate).not.toHaveBeenCalled();
     });
 
+    it.each(['/api/docker/containers/setup/stop', '/api/docker/containers/auth/me/x'])(
+      'beendet die Session auch, wenn ein öffentlicher Pfad nur als Teilstring vorkommt: %s', async (url) => {
+        const res = firstValueFrom(http.post(url, null));
+        ctrl.expectOne(url).flush({ error: 'unauthorized' }, { status: 401, statusText: 'Unauthorized' });
+        await expect(res).rejects.toBeInstanceOf(HttpErrorResponse);
+        expect(auth.expire).toHaveBeenCalledOnce();
+        expect(router.navigate).toHaveBeenCalledWith(['/login']);
+      });
+
     it('reagiert nicht auf 401 fremder Hosts', async () => {
       const url = 'https://other.example/api/x';
       const res = firstValueFrom(http.get(url));
@@ -162,5 +171,24 @@ describe('isOwnApi', () => {
     ['/\\evil.example/api/x', false],
   ])('%s -> %s', (url, expected) => {
     expect(isOwnApi(url)).toBe(expected);
+  });
+});
+
+describe('isPublicApi', () => {
+  it.each([
+    ['/api/auth/login', true],
+    ['/api/auth/me', true],
+    ['/api/auth/me?x=1', true],
+    ['/api/auth/elevate', true],
+    ['/api/setup', true],
+    ['/api/setup/status', true],
+    ['/api/setup#frag', true],
+    ['/api/setupx', false],
+    ['/api/auth/logout', false],
+    ['/api/auth/me-too', false],
+    ['/api/docker/containers/setup/stop', false],
+    ['/api/docker/containers/abc/stop?next=/api/setup', false],
+  ])('%s -> %s', (url, expected) => {
+    expect(isPublicApi(url)).toBe(expected);
   });
 });

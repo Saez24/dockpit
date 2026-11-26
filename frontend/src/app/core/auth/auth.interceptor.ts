@@ -4,7 +4,17 @@ import { Router } from '@angular/router';
 import { catchError, from, switchMap, tap, throwError } from 'rxjs';
 import { AuthService } from './auth.service';
 
-const PUBLIC = ['/auth/login', '/auth/me', '/auth/elevate', '/setup'];
+/** Endpunkte, deren 401 kein Session-Ende bedeutet (falsches Passwort, nicht angemeldet). */
+const PUBLIC = ['/api/auth/login', '/api/auth/me', '/api/auth/elevate', '/api/setup'];
+
+/**
+ * Pfad exakt oder als Unterpfad (`/api/setup/status`) – kein Teilstring-Treffer wie
+ * `/api/docker/containers/setup/stop`. Query und Fragment zählen nicht.
+ */
+export const isPublicApi = (url: string): boolean => {
+  const path = url.split(/[?#]/, 1)[0];
+  return PUBLIC.some((p) => path === p || path.startsWith(p + '/'));
+};
 
 /**
  * Nur relative Anfragen an die eigene API. Absolute (`https://…`) und
@@ -31,7 +41,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   return next(req).pipe(
     tap({ next: (e) => { if (original.method !== 'GET' && 'status' in e && auth.elevated()) void auth.refresh(); } }),
     catchError((e: HttpErrorResponse) => {
-      if (e.status === 401 && !PUBLIC.some((p) => original.url.includes(p))) {
+      if (e.status === 401 && !isPublicApi(original.url)) {
         auth.expire();
         router.navigate(['/login']);
       }
