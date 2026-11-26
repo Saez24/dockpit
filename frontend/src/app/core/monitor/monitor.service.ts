@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { DOCUMENT } from '@angular/common';
-import { DestroyRef, InjectionToken, Service, inject, signal } from '@angular/core';
+import { DestroyRef, InjectionToken, Service, effect, inject, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
@@ -81,6 +81,8 @@ export class MonitorService {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private retryDelay = RETRY_MIN_MS;
   private staticLoading = false;
+  /** Erhöht von `clearData()`: Antworten einer verworfenen Sitzung nicht übernehmen. */
+  private dataSeq = 0;
   private readonly onVisibility = () => {
     if (this.leases.size === 0) return;
     if (this.doc.visibilityState === 'hidden') {
@@ -92,12 +94,34 @@ export class MonitorService {
   };
 
   constructor() {
+    // Abmelden/Benutzerwechsel: keine Werte der alten Sitzung behalten. Nur auf den Wechsel
+    // reagieren (nicht auf den Startwert), damit ein frischer Dienst nichts verwirft.
+    let prevUser: string | null | undefined;
+    effect(() => {
+      const user = this.auth.user();
+      if (prevUser !== undefined && prevUser !== null && user !== prevUser) untracked(() => this.reset());
+      prevUser = user;
+    });
     // Root-Injector zerstört (App-Ende, TestBed-Reset): nichts offen lassen.
     inject(DestroyRef).onDestroy(() => {
       this.leases.clear();
       this.doc.removeEventListener('visibilitychange', this.onVisibility);
       this.close();
     });
+  }
+
+  /**
+   * Schließt alles und verwirft alle Daten (Frame, Verlauf, static, Abos). Ein
+   * Sitzungsende-State (`expired`/`revoked`) bleibt für den Login-Hinweis erhalten.
+   */
+  reset(): void {
+    this.leases.clear();
+    this.doc.removeEventListener('visibilitychange', this.onVisibility);
+    this.close();
+    this.clearData();
+    this.retryDelay = RETRY_MIN_MS;
+    this.every = 1;
+    if (!this.isSessionEnd()) this.state.set('idle');
   }
 
   /**
@@ -183,7 +207,7 @@ export class MonitorService {
     } catch {
       return; // kaputtes Bild ignorieren, nächstes kommt in 1 s
     }
-    if (!f || typeof f !== 'object' || !f.cpu || !f.mem || !f.net || !f.power) return;
+    if (!isFrame(f)) return;
     this.retryDelay = RETRY_MIN_MS;
     const h = this.history;
     h.cpu.push(num(f.cpu.total));
@@ -227,21 +251,28 @@ export class MonitorService {
   private endSession(kind: 'expired' | 'revoked'): void {
     this.close();
     this.state.set(kind);
-    // Messwerte der beendeten Sitzung nicht weiter anzeigen.
-    this.frame.set(null);
-    Object.values(this.history).forEach((b) => b.clear());
-    this.historyVersion.update((v) => v + 1);
+    this.clearData(); // Messwerte der beendeten Sitzung nicht weiter anzeigen
     this.auth.expire();
     void this.router.navigate(['/login']);
+  }
+
+  private clearData(): void {
+    this.dataSeq++;
+    this.staticLoading = false;
+    this.frame.set(null);
+    this.staticInfo.set(null);
+    Object.values(this.history).forEach((b) => b.clear());
+    this.historyVersion.update((v) => v + 1);
   }
 
   private loadStatic(): void {
     if (this.staticInfo() || this.staticLoading) return;
     this.staticLoading = true;
+    const seq = this.dataSeq;
     firstValueFrom(this.http.get<StaticInfo>('/api/system/static'))
-      .then((s) => this.staticInfo.set(s))
+      .then((s) => { if (seq === this.dataSeq) this.staticInfo.set(s); }) // nicht nach reset()
       .catch(() => { /* nächster Start versucht es erneut; 401 behandelt der Interceptor */ })
-      .finally(() => (this.staticLoading = false));
+      .finally(() => { if (seq === this.dataSeq) this.staticLoading = false; });
   }
 
   private isSessionEnd(): boolean {
@@ -252,6 +283,21 @@ export class MonitorService {
   private terminal(): boolean {
     return this.isSessionEnd() || this.state() === 'unavailable';
   }
+}
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+/** Prüft die Felder, die Dienst und Templates benutzen; sonst wird das Bild verworfen. */
+function isFrame(f: unknown): f is Frame {
+  if (!isObj(f) || !isNum(f['uptime'])) return false;
+  const { cpu, mem, net, power } = f;
+  return isObj(cpu) && isNum(cpu['total']) && Array.isArray(cpu['threads'])
+    && Array.isArray(cpu['load']) && cpu['load'].length === 3 && cpu['load'].every(isNum)
+    && isObj(mem) && isNum(mem['totalKB']) && isNum(mem['usedKB'])
+    && isObj(net) && isNum(net['rxBps']) && isNum(net['txBps']) && Array.isArray(net['ifaces'])
+    && isObj(power) && typeof power['available'] === 'boolean'
+    && (power['totalW'] === undefined || isNum(power['totalW']));
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);

@@ -118,6 +118,21 @@ describe('MonitorService', () => {
     flushStatic();
     last().emitFrame('{kaputt');
     last().emitFrame('{"t":1}');
+    last().emitFrame('null');
+    const bad = (patch: (f: Record<string, any>) => void) => {
+      const f = frame() as unknown as Record<string, any>;
+      patch(f);
+      last().emitFrame(JSON.stringify(f));
+    };
+    bad((f) => (f['cpu'].total = '12'));
+    bad((f) => (f['cpu'].load = 'x'));
+    bad((f) => (f['cpu'].load = [1, 2]));
+    bad((f) => delete f['cpu'].threads);
+    bad((f) => (f['mem'].usedKB = null));
+    bad((f) => (f['net'].rxBps = '1'));
+    bad((f) => (f['power'].available = 'yes'));
+    bad((f) => (f['power'].totalW = 'viel'));
+    bad((f) => delete f['uptime']);
     expect(svc.frame()).toBeNull();
     expect(svc.historyVersion()).toBe(0);
     lease.stop();
@@ -260,6 +275,52 @@ describe('MonitorService', () => {
     await Promise.resolve(); await Promise.resolve();
     expect(svc.state()).toBe('idle');
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('Logout → Login: keine alten Werte, Neustart als connecting', async () => {
+    const auth = TestBed.inject(AuthService);
+    const me = { user: 'admin', csrfToken: 'x', canElevate: false, elevated: false, elevatedUntil: 0 };
+    const login = auth.login('admin', 'pw');
+    ctrl.expectOne('/api/auth/login').flush(me);
+    await login;
+    TestBed.tick();
+    const lease = svc.start();
+    flushStatic();
+    await vi.waitFor(() => expect(svc.staticInfo()).not.toBeNull());
+    last().emitFrame(frame());
+    const version = svc.historyVersion();
+
+    const logout = auth.logout();
+    ctrl.expectOne('/api/auth/logout').flush(null);
+    await logout;
+    TestBed.tick();
+    expect(svc.frame()).toBeNull();
+    expect(svc.staticInfo()).toBeNull();
+    expect(svc.history.cpu.length).toBe(0);
+    expect(svc.historyVersion()).toBeGreaterThan(version);
+    expect(open().length).toBe(0);
+    expect(svc.state()).toBe('idle');
+    lease.stop(); // spätes stop() der alten Seite bleibt folgenlos
+
+    const again = auth.login('admin', 'pw');
+    ctrl.expectOne('/api/auth/login').flush(me);
+    await again;
+    TestBed.tick();
+    const next = svc.start();
+    expect(svc.state()).toBe('connecting');
+    expect(svc.frame()).toBeNull();
+    flushStatic();
+    next.stop();
+  });
+
+  it('reset() nach session expired behält den State für den Login-Hinweis', () => {
+    const lease = svc.start();
+    flushStatic();
+    last().emitSession('expired');
+    svc.reset();
+    expect(svc.state()).toBe('expired');
+    expect(svc.staticInfo()).toBeNull();
+    lease.stop();
   });
 
   it('visibilitychange: versteckt schließt, sichtbar öffnet wieder', () => {

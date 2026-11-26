@@ -78,4 +78,21 @@ describe('Dashboard', () => {
     fixture.destroy();
     expect(sources[0].closed).toBe(true);
   });
+
+  it('nur der Status steht in der Live-Region, der Hinweis außerhalb', async () => {
+    ctrl.expectOne('/api/system/static').flush({ hostname: 'nas', osPrettyName: 'D', kernel: '6', cpuModel: '', threads: 1, cores: 1, packages: 1, memTotalKB: 1, topology: [] });
+    ctrl.expectOne('/api/system/disks').flush([]);
+    ctrl.expectOne('/api/docker/summary').flush({ running: 0, paused: 0, stopped: 0, unhealthy: 0, total: 0 });
+    const es = sources[0] as unknown as { readyState: number; onerror: (() => void) | null };
+    es.readyState = 0;
+    es.onerror?.(); // Verbindung weg → reconnecting
+    await settle();
+    const el = fixture.nativeElement as HTMLElement;
+    const live = el.querySelectorAll('[aria-live="polite"]');
+    expect(live.length).toBe(1);
+    expect(live[0].textContent?.trim()).toBe(de['stream.ariaStatus'].replace('{state}', de['stream.state.reconnecting']));
+    expect(el.textContent).toContain(de['stream.hint.reconnecting']);
+    expect(live[0].textContent).not.toContain(de['stream.hint.reconnecting']);
+    fixture.destroy();
+  });
 });

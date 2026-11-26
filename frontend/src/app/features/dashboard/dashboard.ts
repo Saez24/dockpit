@@ -31,9 +31,10 @@ export const DASHBOARD_REFRESH_MS = 30_000;
   `,
   template: `
     <h2>{{ locale.t('dashboard.title') }}</h2>
-    <p class="muted" aria-live="polite">
-      {{ locale.format('stream.ariaStatus', { state: locale.t(stateKey()) }) }}
-      @if (hint(); as h) { · {{ locale.t(h) }} }
+    <p class="muted">
+      <!-- Nur der Status ist live; der Hinweis steht außerhalb, sonst Mehrfachansagen. -->
+      <span class="status" aria-live="polite">{{ locale.format('stream.ariaStatus', { state: locale.t(stateKey()) }) }}</span>
+      @if (hint(); as h) { <span class="hint"> · {{ locale.t(h) }}</span> }
     </p>
     @if (monitor.staticInfo(); as s) {
       <p class="muted">{{ s.hostname }} · {{ s.osPrettyName }} · {{ locale.format('dashboard.kernel', { version: s.kernel }) }}
