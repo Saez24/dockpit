@@ -18,9 +18,17 @@ describe('ApiService', () => {
 
   afterEach(() => ctrl.verify());
 
-  it('kodiert die Container-ID in Aktions-URLs', () => {
-    api.containerAction('../a/b?c#d', 'stop').subscribe();
+  it('kodiert die Container-ID in Aktions-URLs', async () => {
+    const done = api.containerAction('../a/b?c#d', 'stop');
     ctrl.expectOne('/api/docker/containers/..%2Fa%2Fb%3Fc%23d/stop').flush(null);
+    await expect(done).resolves.toBeUndefined();
+  });
+
+  it('containerStatsFor lässt fehlgeschlagene Container aus', async () => {
+    const all = api.containerStatsFor(['a', 'b']);
+    ctrl.expectOne('/api/docker/containers/a/stats').flush({ cpuPercent: 1, memUsageBytes: 2, memLimitBytes: 3 });
+    ctrl.expectOne('/api/docker/containers/b/stats').flush({ error: 'not_found' }, { status: 404, statusText: 'Not Found' });
+    await expect(all).resolves.toEqual({ a: { cpuPercent: 1, memUsageBytes: 2, memLimitBytes: 3 } });
   });
 
   it('kodiert die Container-ID in Stats-URLs', () => {

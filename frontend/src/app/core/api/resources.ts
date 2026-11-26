@@ -1,0 +1,48 @@
+import { HttpResourceRef, httpResource } from '@angular/common/http';
+import { DestroyRef, inject } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import { ContainerInfo } from './api.service';
+import { DiskInfo, DockerSummary } from './types';
+
+/*
+ * Lesende Abfragen als `httpResource` (Injection-Kontext nötig). Die URLs stehen nur hier,
+ * Komponenten benutzen `HttpClient` nie direkt. Der Auth-Interceptor greift wie gewohnt.
+ */
+
+/** `GET /api/system/disks` – höchstens alle 30 s neu laden (docs/API.md). */
+export const disksResource = (): HttpResourceRef<DiskInfo[] | undefined> =>
+  httpResource<DiskInfo[]>(() => '/api/system/disks');
+
+/** `GET /api/docker/summary` – höchstens alle 30 s neu laden. */
+export const dockerSummaryResource = (): HttpResourceRef<DockerSummary | undefined> =>
+  httpResource<DockerSummary>(() => '/api/docker/summary');
+
+/** `GET /api/docker/containers`. */
+export const containersResource = (): HttpResourceRef<ContainerInfo[] | undefined> =>
+  httpResource<ContainerInfo[]>(() => '/api/docker/containers');
+
+/**
+ * Lädt Ressourcen alle `ms` Millisekunden neu – aber nur, solange der Tab sichtbar ist.
+ * Wird der Tab nach mehr als `ms` wieder sichtbar, wird sofort nachgeladen.
+ * `reload()` ist bei laufender Anfrage ein No-op, Anfragen stapeln sich also nicht.
+ * Aufräumen automatisch über `DestroyRef`. Nur im Injection-Kontext aufrufen.
+ */
+export function reloadEvery(ms: number, ...resources: { reload(): boolean }[]): void {
+  const doc = inject(DOCUMENT);
+  let last = Date.now();
+  const reload = () => {
+    last = Date.now();
+    resources.forEach((r) => r.reload());
+  };
+  const timer = setInterval(() => {
+    if (doc.visibilityState !== 'hidden') reload();
+  }, ms);
+  const onVisibility = () => {
+    if (doc.visibilityState !== 'hidden' && Date.now() - last >= ms) reload();
+  };
+  doc.addEventListener('visibilitychange', onVisibility);
+  inject(DestroyRef).onDestroy(() => {
+    clearInterval(timer);
+    doc.removeEventListener('visibilitychange', onVisibility);
+  });
+}

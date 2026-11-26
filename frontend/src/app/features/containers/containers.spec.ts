@@ -7,7 +7,7 @@ import { ContainerInfo } from '../../core/api/api.service';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
-import { Containers, containerActionPreview } from './containers';
+import { CONTAINERS_REFRESH_MS, Containers, containerActionPreview } from './containers';
 
 describe('Containers', () => {
   let fixture: ComponentFixture<Containers>;
@@ -34,16 +34,35 @@ describe('Containers', () => {
     ctrl = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(Containers);
     el = fixture.nativeElement;
-    fixture.detectChanges();
+    await settle();
     ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
+    await settle();
     ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1048576, memLimitBytes: 0 });
-    await fixture.whenStable();
+    await settle();
   });
 
   afterEach(() => {
-    fixture.destroy(); // stoppt das 5-s-Intervall
+    vi.useRealTimers();
+    fixture.destroy(); // stoppt das Refresh-Intervall
     ctrl.verify();
   });
+
+  /** Effekte (httpResource) laufen lassen und rendern. */
+  async function settle() {
+    // Nicht `whenStable()`: offene httpResource-Ladevorgänge zählen als Pending Task.
+    for (let i = 0; i < 3; i++) {
+      TestBed.tick();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    fixture.detectChanges();
+  }
+  const alertRegion = () => el.querySelector('[role="alert"]')!;
+  const failingAction = async () => {
+    button(de['containers.ariaStart'].replace('{name}', 'db')).click();
+    await vi.waitFor(() => ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' })
+      .flush({ error: 'docker_error' }, { status: 502, statusText: 'Bad Gateway' }));
+    await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.docker_error']); });
+  };
 
   it('Stoppen fragt nach und ruft bei Abbruch die API nicht auf', async () => {
     button(de['containers.ariaStop'].replace('{name}', 'web')).click();
@@ -64,7 +83,7 @@ describe('Containers', () => {
   it('zeigt einen Fehler, wenn der Bestätigungsdialog nicht geladen werden kann', async () => {
     ask.mockRejectedValueOnce(new Error('chunk load failed'));
     button(de['containers.ariaStop'].replace('{name}', 'web')).click();
-    await vi.waitFor(() => expect(el.querySelector('.err')?.textContent).toBe(de['errors.unknown']));
+    await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.unknown']); });
     ctrl.expectNone((r) => r.method === 'POST');
     expect(button(de['containers.ariaStop'].replace('{name}', 'web')).disabled).toBe(false);
   });
@@ -74,15 +93,87 @@ describe('Containers', () => {
     button(de['containers.ariaRestart'].replace('{name}', 'web')).click();
     await vi.waitFor(() => ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/abc123/restart' }).flush(null));
     expect(ask.mock.calls[0][0].submitLabel).toBe(de['confirm.restartSubmit']);
-    ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
-    ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
+    await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([running, stopped]); });
+    await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 }); });
   });
 
   it('Starten braucht keine Bestätigung', async () => {
     button(de['containers.ariaStart'].replace('{name}', 'db')).click();
     ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' }).flush(null);
     expect(ask).not.toHaveBeenCalled();
-    ctrl.expectOne('/api/docker/containers').flush([]);
+    await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([]); });
+  });
+
+  describe('Fehlerregion', () => {
+    it('ist immer im DOM und anfangs leer', () => {
+      expect(alertRegion()).not.toBeNull();
+      expect(alertRegion().textContent?.trim()).toBe('');
+    });
+
+    it('Aktionsfehler übersteht den periodischen Refresh', async () => {
+      await failingAction();
+      (fixture.componentInstance as unknown as { list: { reload(): boolean } }).list.reload();
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
+      await settle();
+      ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
+      await settle();
+      expect(alertRegion().textContent).toContain(de['errors.docker_error']);
+    });
+
+    it('Aktionsfehler übersteht den Refresh über das Intervall', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      fixture.destroy();
+      fixture = TestBed.createComponent(Containers);
+      el = fixture.nativeElement;
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
+      await settle();
+      ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
+      await settle();
+      await failingAction();
+      vi.advanceTimersByTime(CONTAINERS_REFRESH_MS);
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
+      await settle();
+      ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
+      await settle();
+      expect(alertRegion().textContent).toContain(de['errors.docker_error']);
+    });
+
+    it('„Meldung schließen“ leert die Meldung', async () => {
+      await failingAction();
+      [...alertRegion().querySelectorAll('button')].find((b) => b.textContent === de['containers.dismissError'])!.click();
+      fixture.detectChanges();
+      expect(alertRegion().textContent?.trim()).toBe('');
+    });
+
+    it('eine erfolgreiche Folgeaktion leert die Meldung', async () => {
+      await failingAction();
+      button(de['containers.ariaStart'].replace('{name}', 'db')).click();
+      await vi.waitFor(() => ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' }).flush(null));
+      await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).not.toContain(de['errors.docker_error']); });
+      await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([running, stopped]); });
+      await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 }); });
+    });
+
+    it('Ladefehler steht in der Region, Liste bleibt, erfolgreicher Refresh räumt ihn weg', async () => {
+      const list = (fixture.componentInstance as unknown as { list: { reload(): boolean } }).list;
+      list.reload();
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush({ error: 'docker_unavailable' }, { status: 503, statusText: 'Service Unavailable' });
+      await settle();
+      expect(alertRegion().textContent).toContain(de['errors.docker_unavailable']);
+      expect(el.textContent).toContain('web'); // letzte bekannte Liste bleibt
+      list.reload();
+      await settle();
+      expect(alertRegion().textContent).toContain(de['errors.docker_unavailable']); // während des Ladens kein Flackern
+      ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
+      await settle();
+      ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
+      await settle();
+      expect(alertRegion().textContent?.trim()).toBe('');
+    });
   });
 
   it('Vorschau entspricht dem Docker-Engine-Aufruf von dockpitd', () => {

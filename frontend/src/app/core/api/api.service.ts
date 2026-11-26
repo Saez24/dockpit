@@ -1,16 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 
-export interface SysInfo { hostname: string; kernel: string; os: string; uptimeSec: number; load: string[]; cpuCount: number; }
-export interface CpuSample { idle: number; total: number; }
-export interface Disk { mount: string; device: string; fsType: string; totalBytes: number; freeBytes: number; }
-export interface NetIface { name: string; rxBytes: number; txBytes: number; }
-export interface Metrics {
-  cpu: CpuSample;
-  memory: { totalKB: number; availableKB: number; swapTotalKB: number; swapFreeKB: number };
-  disks: Disk[];
-  net: NetIface[];
-}
 export interface ContainerInfo {
   id: string; names: string[]; image: string; state: string; status: string;
   ports: { privatePort: number; publicPort?: number; type: string }[];
@@ -21,10 +12,16 @@ export interface ContainerStats { cpuPercent: number; memUsageBytes: number; mem
 @Injectable({ providedIn: 'root' })
 export class ApiService {
   private http = inject(HttpClient);
-  info = () => this.http.get<SysInfo>('/api/system/info');
-  metrics = () => this.http.get<Metrics>('/api/system/metrics');
   containers = () => this.http.get<ContainerInfo[]>('/api/docker/containers');
   containerStats = (id: string) => this.http.get<ContainerStats>(`/api/docker/containers/${encodeURIComponent(id)}/stats`);
-  containerAction = (id: string, action: ContainerAction) =>
-    this.http.post<void>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, null);
+  /** Start/Stopp/Neustart; Fehler kommen als HttpErrorResponse (Erhöhung erledigt der Interceptor). */
+  containerAction = async (id: string, action: ContainerAction): Promise<void> => {
+    await firstValueFrom(this.http.post<void>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, null));
+  };
+  /** Stats mehrerer Container; einzelne Fehler (z. B. gerade gestoppt) werden ausgelassen. */
+  async containerStatsFor(ids: readonly string[]): Promise<Record<string, ContainerStats>> {
+    const entries = await Promise.all(ids.map((id) =>
+      firstValueFrom(this.containerStats(id)).then((s) => [id, s] as const, () => null)));
+    return Object.fromEntries(entries.filter((e) => e !== null));
+  }
 }

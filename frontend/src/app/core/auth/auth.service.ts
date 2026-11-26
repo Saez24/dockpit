@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { createCountdown } from '../api/retry-after';
@@ -57,6 +57,20 @@ export class AuthService {
   /** Holt den aktuellen Stand (z. B. verlängerte Erhöhung nach einer Aktion). */
   async refresh() {
     try { this.state.set(await firstValueFrom(this.http.get<Me>('/api/auth/me'))); this.now.set(Date.now()); } catch { /* ignorieren */ }
+  }
+
+  /**
+   * Fragt `GET /api/auth/me` ab, ohne Fehler zu verschlucken – z. B. nachdem der
+   * Aufbau eines Streams fehlgeschlagen ist (EventSource liefert keinen Status).
+   */
+  async probe(): Promise<'ok' | 'unauthorized' | 'unreachable'> {
+    try {
+      this.state.set(await firstValueFrom(this.http.get<Me>('/api/auth/me')));
+      this.now.set(Date.now());
+      return 'ok';
+    } catch (e) {
+      return e instanceof HttpErrorResponse && e.status === 401 ? 'unauthorized' : 'unreachable';
+    }
   }
 
   async login(username: string, password: string) {

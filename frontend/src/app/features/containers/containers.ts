@@ -1,7 +1,11 @@
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, computed, inject, linkedSignal, resource, signal } from '@angular/core';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
+import { containersResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
+
+/** Container-Liste und Stats alle 5 s, nur bei sichtbarem Tab. */
+export const CONTAINERS_REFRESH_MS = 5000;
 
 /**
  * Vorschau dessen, was dockpitd an die Docker Engine API sendet (backend/internal/docker: `Do`).
@@ -12,10 +16,20 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 }
 
 @Component({
-  styles: `.scroll-x { overflow-x: auto; }`,
+  styles: `
+    .scroll-x { overflow-x: auto; }
+    .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+  `,
   template: `
     <h2>{{ locale.t('containers.title') }}</h2>
-    @if (error()) { <p class="err">{{ error() }}</p> }
+    <!-- Region bleibt immer im DOM, damit Screenreader neue Meldungen zuverlässig ansagen. -->
+    <div role="alert" class="alerts">
+      @if (actionError()) {
+        <p class="alert"><span class="err">{{ actionError() }}</span>
+          <button type="button" (click)="actionError.set('')">{{ locale.t('containers.dismissError') }}</button></p>
+      }
+      @if (loadError()) { <p class="err">{{ loadError() }}</p> }
+    </div>
     <div class="card scroll-x">
       <table>
         <thead><tr>
@@ -25,13 +39,14 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
           <th>{{ locale.t('containers.colActions') }}</th>
         </tr></thead>
         <tbody>
-          @for (c of list(); track c.id) {
+          @for (c of rows(); track c.id) {
+            @let s = stats()[c.id];
             <tr>
               <td>{{ c.names[0] }}</td>
               <td class="muted">{{ c.image }}</td>
               <td [class.err]="c.state !== 'running'">{{ c.status }}</td>
-              <td>{{ stats()[c.id] ? stats()[c.id].cpuPercent.toFixed(1) + ' %' : locale.t('common.noValue') }}</td>
-              <td>{{ stats()[c.id] ? mb(stats()[c.id].memUsageBytes) : locale.t('common.noValue') }}</td>
+              <td>{{ s ? s.cpuPercent.toFixed(1) + ' %' : locale.t('common.noValue') }}</td>
+              <td>{{ s ? mb(s.memUsageBytes) : locale.t('common.noValue') }}</td>
               <td class="muted">{{ ports(c) }}</td>
               <td>
                 @if (c.state === 'running') {
@@ -45,67 +60,98 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                 }
               </td>
             </tr>
-          } @empty { <tr><td colspan="7" class="muted">{{ locale.t('containers.empty') }}</td></tr> }
+          } @empty {
+            @if (loaded()) { <tr><td colspan="7" class="muted">{{ locale.t('containers.empty') }}</td></tr> }
+          }
         </tbody>
       </table>
     </div>`,
 })
-export class Containers implements OnInit, OnDestroy {
-  private api = inject(ApiService);
-  private confirm = inject(ConfirmService);
+export class Containers {
+  private readonly api = inject(ApiService);
+  private readonly confirm = inject(ConfirmService);
   protected readonly locale = inject(LocaleService);
-  protected list = signal<ContainerInfo[]>([]);
-  protected stats = signal<Record<string, ContainerStats>>({});
-  protected error = signal('');
-  protected busy = signal(false);
-  private timer?: ReturnType<typeof setInterval>;
 
-  ngOnInit() { this.load(); this.timer = setInterval(() => this.load(), 5000); }
-  ngOnDestroy() { clearInterval(this.timer); }
+  private readonly list = containersResource();
+  /** Letzte erfolgreich geladene Liste – bleibt bei Lade-/Refresh-Fehlern stehen. */
+  protected readonly rows = linkedSignal<ContainerInfo[] | undefined, ContainerInfo[]>({
+    source: () => (this.list.hasValue() ? this.list.value() : undefined),
+    computation: (value, prev) => value ?? prev?.value ?? [],
+  });
+  protected readonly loaded = computed(() => this.list.hasValue());
+
+  /** Neue Liste (neues Array) → Stats der laufenden Container neu laden. */
+  private readonly statsRes = resource({
+    params: () => (this.list.hasValue() ? this.list.value().filter((c) => c.state === 'running').map((c) => c.id) : undefined),
+    loader: ({ params }) => this.api.containerStatsFor(params),
+  });
+  /** Während des Nachladens die alten Stats zeigen (kein Flackern auf „–“). */
+  protected readonly stats = linkedSignal<Record<string, ContainerStats> | undefined, Record<string, ContainerStats>>({
+    source: () => (this.statsRes.hasValue() ? this.statsRes.value() : undefined),
+    computation: (value, prev) => value ?? prev?.value ?? {},
+  });
+
+  /**
+   * Fehler beim (periodischen) Laden der Liste: spiegelt den aktuellen Zustand und
+   * verschwindet erst nach einem erfolgreichen Refresh. Während eines Refreshs bleibt der
+   * alte Text stehen, damit die Alert-Region nicht alle 5 s neu angesagt wird.
+   */
+  protected readonly loadError = linkedSignal<{ status: string; error: unknown }, string>({
+    source: () => ({ status: this.list.status(), error: this.list.error() }),
+    computation: ({ status, error }, prev) => {
+      if (status === 'error') return this.locale.errorText(error);
+      if (status === 'resolved' || status === 'local') return '';
+      return prev?.value ?? '';
+    },
+  });
+
+  /**
+   * Fehler einer Aktion (Start/Stopp/Neustart, Dialog nicht ladbar). Wird **nicht** vom
+   * Refresh gelöscht – nur durch eine erfolgreiche Folgeaktion oder „Meldung schließen“.
+   */
+  protected readonly actionError = signal('');
+  protected readonly busy = signal(false);
+
+  constructor() {
+    reloadEvery(CONTAINERS_REFRESH_MS, this.list);
+  }
 
   protected mb = (b: number) => (b / 1048576).toFixed(0) + ' MB';
   protected ports = (c: ContainerInfo) =>
     c.ports.filter((p) => p.publicPort).map((p) => `${p.publicPort}→${p.privatePort}`).join(', ');
 
   protected async act(c: ContainerInfo, a: ContainerAction) {
-    if (a !== 'start') {
-      this.busy.set(true); // kein zweiter Klick, solange der Dialog lädt
-      const name = c.names[0] ?? c.id;
-      const ok = await this.confirm.ask(a === 'stop'
-        ? {
-          title: this.locale.format('confirm.stopTitle', { name }),
-          body: this.locale.t('confirm.stopBody'),
-          name,
-          previewCommands: containerActionPreview(c, a),
-          previewNote: this.locale.t('confirm.stopPreviewNote'),
-          submitLabel: this.locale.t('confirm.stopSubmit'),
-        }
-        : {
-          title: this.locale.format('confirm.restartTitle', { name }),
-          body: this.locale.t('confirm.restartBody'),
-          name,
-          previewCommands: containerActionPreview(c, a),
-          previewNote: this.locale.t('confirm.restartPreviewNote'),
-          submitLabel: this.locale.t('confirm.restartSubmit'),
-        }).catch(() => null); // Dialog-Chunk nicht ladbar (Netz, neue Version)
-      if (ok === null) this.error.set(this.locale.t('errors.unknown'));
-      if (ok !== true) { this.busy.set(false); return; }
+    this.busy.set(true); // kein zweiter Klick, solange Dialog oder Anfrage laufen
+    try {
+      if (a !== 'start') {
+        const name = c.names[0] ?? c.id;
+        const ok = await this.confirm.ask(a === 'stop'
+          ? {
+            title: this.locale.format('confirm.stopTitle', { name }),
+            body: this.locale.t('confirm.stopBody'),
+            name,
+            previewCommands: containerActionPreview(c, a),
+            previewNote: this.locale.t('confirm.stopPreviewNote'),
+            submitLabel: this.locale.t('confirm.stopSubmit'),
+          }
+          : {
+            title: this.locale.format('confirm.restartTitle', { name }),
+            body: this.locale.t('confirm.restartBody'),
+            name,
+            previewCommands: containerActionPreview(c, a),
+            previewNote: this.locale.t('confirm.restartPreviewNote'),
+            submitLabel: this.locale.t('confirm.restartSubmit'),
+          }).catch(() => null); // Dialog-Chunk nicht ladbar (Netz, neue Version)
+        if (ok === null) this.actionError.set(this.locale.t('errors.unknown'));
+        if (ok !== true) return;
+      }
+      await this.api.containerAction(c.id, a);
+      this.actionError.set('');
+      this.list.reload();
+    } catch (e) {
+      this.actionError.set(this.locale.errorText(e));
+    } finally {
+      this.busy.set(false);
     }
-    this.busy.set(true);
-    this.api.containerAction(c.id, a).subscribe({
-      next: () => { this.busy.set(false); this.load(); },
-      error: (e: unknown) => { this.busy.set(false); this.error.set(this.locale.errorText(e)); },
-    });
-  }
-
-  private load() {
-    this.api.containers().subscribe({
-      next: (l) => {
-        this.list.set(l); this.error.set('');
-        l.filter((c) => c.state === 'running').forEach((c) =>
-          this.api.containerStats(c.id).subscribe((s) => this.stats.update((o) => ({ ...o, [c.id]: s }))));
-      },
-      error: (e: unknown) => this.error.set(this.locale.errorText(e)),
-    });
   }
 }

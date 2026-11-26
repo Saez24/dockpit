@@ -70,6 +70,7 @@
   "containers.ariaStop": "{name} stoppen",
   "containers.ariaRestart": "{name} neu starten",
   "containers.empty": "Keine Container gefunden.",
+  "containers.dismissError": "Meldung schließen",
   "dashboard.title": "Dashboard",
   "dashboard.kernel": "Kernel {version}",
   "dashboard.load": "Last {value}",
