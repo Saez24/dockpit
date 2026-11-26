@@ -40,7 +40,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–4 von 10 fertig)
+## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–5 von 10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
@@ -49,23 +49,35 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ✅ Schritt 2 – Struktur (`7202c68`): `core/{api,auth}`, `shared/placeholder`, `shell/` (Shell + `elevate-dialog`), `features/{dashboard,containers,login,setup}`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>`.
   - ✅ Schritt 3 – i18n (`21b3b38`): `src/i18n/de.json` flach (176 Schlüssel, Texte Jelena; inkl. `errors.<code>` für alle 17 API-Codes + `rate_limited_wait`, `network`, `unknown`); `core/i18n/locale.service.ts` (`t()`, `format()`, `provideAppInitializer`, lazy Chunk über Sprach-Whitelist, `LOCALE_ID 'de'`); `errorText(err)` nur über Codes, alle Templates ohne rohe Server-Codes (erledigt damit auch „Setup-Fehlercode mappen“); `core/api/api-error.ts`; Spec `core/i18n/i18n-keys.spec.ts`. Gate: `ng build` grün, `ng test` 54/54.
   - ✅ Schritt 4 – Login/Setup/Elevate (`03cb3b3`): Signal Forms aus `@angular/forms/signals` (`form`, `FormField`/`[formField]`, `required`, `validate`, `submit`; v22 publicApi) statt `FormsModule`/`ngModel`. Validierung nur im Schema (natives `required`/`disabled` an `[formField]` → NG8022); Validator-`message` immer i18n-Schlüssel, Anzeige über `shared/field-errors/field-errors.ts` (`aria-invalid`/`aria-describedby`), Server-Fehler in `role="alert"`. `core/auth/setup.service.ts` (`@Service()`, `GET /api/setup/status`, `POST /api/setup`) – keine Komponente nutzt `HttpClient` direkt. `core/api/retry-after.ts`: `retryAfterSeconds(err)` (nur 429, Ganzzahl-Sekunden, max. 3600, 0/Datum/ungültig ignoriert) + `createCountdown()` (feste Endzeit, Aufräumen per `DestroyRef`); alle drei Formulare sperren Submit bis 0 und zeigen `common.retryIn` (Countdown bewusst nicht in Live-Region, `errors.rate_limited` einmal in `role="alert"`); `LocaleService.errorText` nutzt denselben Helfer. Elevate 401 → `elevate.invalidPassword` (Jelena: abgenommen). Neue Keys `elevate.invalidPassword`, `common.retryIn`, `form.required`, `form.invalid` (de.json: 180). Gate: `ng build` grün, `ng test` 92/92 (vorher 54).
-  - ⏳ Schritt 5 – MatDialog (als Nächstes): `MatDialog` einführen: Elevate-Dialog umstellen und lazy laden; destruktive Bestätigung mit Namenseingabe (Texte `confirm.*`), Befehlsvorschau, Audit-Hinweis.
+  - ✅ Schritt 5 – MatDialog (`b39e07e`): `@angular/material` + `@angular/cdk` 22.3.0; minimales M3-Theme in `src/styles.scss` über `mat.theme` + `$overrides` auf die vorhandenen CSS-Variablen. Dialog-Buttons noch nativ, Material-Buttons im Design-Schritt (Isabel).
+    - Elevate-Dialog auf `MatDialog`, lazy über `core/auth/elevate-dialog-loader.ts` (`ELEVATE_DIALOG_LOADER`, Muster wie `LOCALE_LOADER`); `AuthService` besitzt das geteilte Erhöhungs-Promise, die `Retry-After`-Sperre (`elevateLock`) und die Öffnungsfolge `openSeq` (kein Doppel-Öffnen, Elena S1); `app.ts` rendert nur `<app-shell/>`. `mat-dialog-title` → `aria-labelledby`, `ariaDescribedBy` `el-desc`, `autoFocus` aufs Passwort, `restoreFocus`.
+    - `shared/confirm-dialog/` (`ConfirmService.ask` → `Promise<boolean>`, lazy): Namenseingabe exakt (Groß-/Kleinschreibung), Vorschau `POST /containers/<id>/stop|restart` als Text in `<pre><code>` + `previewNote`, Audit-Hinweis; Container Stop/Neustart mit Bestätigung, Start ohne; Ladefehler → `errors.unknown`, kein API-Aufruf.
+    - `api.service`: Container-ID per `encodeURIComponent`; `auth.interceptor`: `isPublicApi` trifft volle Pfade exakt oder als Unterpfad (Elena N1).
+    - CSP: `ngCspNonce="__CSP_NONCE__"` an `<app-root>` und Produktion `inlineCritical: false` gesetzt.
+    - i18n (Jelena): 179 Schlüssel; neu `confirm.stopPreviewNote`, `confirm.restartPreviewNote`; `confirm.audit` umformuliert; gestrichen `shell.elevation.requestAria`/`endAria`, `elevate.ariaDialog`.
+    - Bundle: initial 341,40 → 296,70 kB roh, 91,04 → 79,86 kB Transfer; Lazy-Chunks `elevate-dialog` 1,56 kB, `confirm-dialog` 1,29 kB gzip, Material/CDK geteilt 17,75 kB.
+    - Gate: `ng build` grün, `ng test` 124/124 (vorher 92). Elena: Schritt 5 **freigegeben**, `isOwnApi`-Fix freigegeben.
+    - Abweichung Standard: `devteam:angular-standards` §5 nennt noch `mat.define-theme`, aktuelle Material-Doku (context7) nutzt `mat.theme` → per `/devteam:standards-refresh angular` nachziehen.
+  - ⏳ Offen aus Schritt 5:
+    - Browser-Prüfung mit Produktions-Build, ausgeliefert von `dockpitd` (Elena): keine CSP-Verletzung bei offenen Dialogen (`style-src`/`script-src`); Nonce an jedem `<style>` und je Reload neu; Fokusfalle/-rückgabe; blockierter Dialog-Chunk → keine Aktion, nichts hängt; S1-Repro unter Drosselung; Passwort nur im Elevate-Body, `X-CSRF-Token` nur an `/api/`; `closeOnNavigation` ohne hängendes `busy`. Gebautes `dist/index.html` noch nicht geprüft (Berechtigung blockiert).
+    - `npm audit` für die neuen Material-/CDK-Abhängigkeiten noch nicht gelaufen
+    - Fehlertext der Container-Seite wird vom nächsten 5-s-Refresh gelöscht → dauerhafte `role="alert"`-Region in Schritt 6
   - ⏳ Offen aus Schritt 4:
-    - Main-Chunk +~5 kB gzip durch Signal Forms im Elevate-Dialog → in Schritt 5 Dialog lazy laden
+    - ✅ Main-Chunk +~5 kB gzip durch Signal Forms im Elevate-Dialog → Dialog lazy (Schritt 5)
     - Setup-Passwort „mindestens 12 Zeichen“ nur im Backend (422) geprüft → optional `minLength(12)` im Schema mit eigenem Key
     - Model-Leeren braucht `reset()`, damit das DOM mitzieht (beobachtet, nicht dokumentiert) → bei Angular-Updates prüfen
     - Weitere Sprachdateien müssen denselben Key-Satz haben (derzeit nur `de.json`)
   - ⏳ Offen aus Schritt 3 (i18n):
-    - `shell.elevation.requestAria`/`endAria` und `elevate.ariaDialog` ungenutzt (WCAG 2.5.3 bzw. `aria-labelledby` vorhanden) → Isabel/Jelena: als `aria-describedby` nutzen oder streichen
+    - ✅ `shell.elevation.requestAria`/`endAria` und `elevate.ariaDialog` gestrichen (Schritt 5, Jelena)
     - ✅ Elevate-Dialog bei 401: eigener Schlüssel `elevate.invalidPassword` (Schritt 4, Jelena abgenommen)
     - `login.subtitle` jetzt sichtbar; kleine Kompositionen (`tiles.net.title` · total, `setup.sudoHelp` + `sudoNote`) → Jelena/Isabel kurz prüfen
     - Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) noch im Code → Pipes in Schritt 7
-  - ⏳ Vor Frontend-PR: Elena-Review des `isOwnApi`-Fixes (Schritt 1)
-  - ⏳ Schritt 6 (MonitorService): `dashboard`/`containers` nutzen `subscribe` + `setInterval` in der Komponente → `MonitorService` (Stream) bzw. `httpResource` (disks, summary, Container-Liste).
+  - ✅ Vor Frontend-PR: Elena-Review des `isOwnApi`-Fixes (Schritt 1) – freigegeben (Schritt 5)
+  - ⏳ Schritt 6 – MonitorService (als Nächstes): `dashboard`/`containers` nutzen `subscribe` + `setInterval` in der Komponente → `MonitorService` (Stream) bzw. `httpResource` (disks, summary, Container-Liste).
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
-    - `api.service`: Container-ID mit `encodeURIComponent` in die URL setzen
-    - `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` fehlt noch (Pflicht laut `FRONTEND.md` §5, vor Abnahme)
+    - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
+    - ✅ `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` (Schritt 5)
     - Shell später ggf. als Layout-Route statt fest in `app.ts`
   - ⏳ Eigener Schritt, später (User): `.github/dependabot.yml` (npm + GitHub Actions) fehlt – über `/devteam:deps-update`, eigener Commit/PR
 

@@ -18,9 +18,9 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
 ```
 
 - **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
-  - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec, `setup.service.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
-  - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`)
-  - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>` (später ggf. als Layout-Route)
+  - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec, `setup.service.ts`, `elevate-dialog-loader.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
+  - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`, `confirm-dialog/`)
+  - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert seit `b39e07e` nur `<app-shell/>` (später ggf. als Layout-Route)
   - `features/{dashboard,containers,login,setup}/` – je eine Seite
   - `MonitorService` kommt nach `core/` (Pfad unten entsprechend).
 - **TypeScript/Templates:** `strict`, `strictTemplates`, `typeCheckHostBindings` sind an; Build muss mit 0 Fehlern laufen.
@@ -30,6 +30,10 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
   - Model leeren: zusätzlich `reset()` aufrufen, sonst zieht das DOM nicht mit (beobachtet, nicht offiziell dokumentiert).
   - `SetupService` (`core/auth/setup.service.ts`, `@Service()`): `GET /api/setup/status`, `POST /api/setup`.
   - Setup-Passwort „mindestens 12 Zeichen“ prüft derzeit nur das Backend (`422`); `minLength(12)` im Schema ist optional offen.
+- **Dialoge (seit `b39e07e`):** `@angular/material` + `@angular/cdk` 22.3.0, minimales M3-Theme in `src/styles.scss` über `mat.theme` + `$overrides` auf die vorhandenen CSS-Variablen (`devteam:angular-standards` §5 nennt noch `mat.define-theme` – Abweichung, Standard per `/devteam:standards-refresh angular` nachziehen). Dialog-Buttons vorerst nativ, Material-Buttons im Design-Schritt.
+  - **Elevate-Dialog** über `MatDialog`, lazy per `ELEVATE_DIALOG_LOADER` (`core/auth/elevate-dialog-loader.ts`, Muster wie `LOCALE_LOADER`). `AuthService` besitzt das geteilte Erhöhungs-Promise, die `Retry-After`-Sperre (`elevateLock`) und `openSeq` (kein Doppel-Öffnen). a11y: `mat-dialog-title` → `aria-labelledby`, `ariaDescribedBy: 'el-desc'`, `autoFocus` aufs Passwortfeld, `restoreFocus`.
+  - **Bestätigung** `shared/confirm-dialog/` (lazy): `ConfirmService.ask(…)` → `Promise<boolean>`. Namenseingabe exakt (Groß-/Kleinschreibung), Befehlsvorschau `POST /containers/<id>/stop|restart` als Text in `<pre><code>` + `confirm.*PreviewNote`, Audit-Hinweis. Container Stop/Neustart nur nach Bestätigung, Start ohne. Lädt der Chunk nicht → `errors.unknown`, **kein** API-Aufruf.
+  - Container-IDs gehen per `encodeURIComponent` in die URL (`api.service`).
 - **Angular-Basis:** standalone, Signals, **zoneless** (kein `zone.js`, kein `NgZone.runOutsideAngular` nötig). `ChangeDetectionStrategy.OnPush` **nicht** annotieren – seit v22 Default.
 - **`MonitorService`** (`core/monitor.service.ts`): Besitzt die einzige `EventSource`. Stellt bereit:
   - `frame = signal<Frame | null>(null)` – letzter Frame
@@ -124,9 +128,9 @@ Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offe
 ## 5. CSP und Sicherheit im Frontend (verbindlich)
 
 Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-<N>'` (siehe `API.md` → Auslieferung).
-- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an. **Stand `7202c68`: Attribut fehlt noch** (offener Punkt, siehe `ROADMAP.md`).
-- **Auth-Interceptor:** CSRF-Header und 401/403-Behandlung nur für relative `/api/`-URLs (`isOwnApi`), nie für fremde Ursprünge – so gelangt das Token nicht an Dritte. Abgedeckt durch `core/auth/auth.interceptor.spec.ts`.
-- `angular.json`: `optimization.styles.inlineCritical: false` (sonst erzeugt der Build einen `onload`-Inline-Handler, den die CSP blockiert). Keine Inline-Skripte in `index.html`.
+- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an. **Gesetzt seit `b39e07e`.** Offen: Browser-Prüfung mit Produktions-Build über `dockpitd` (Nonce an jedem `<style>`, je Reload neu, keine Verletzung bei offenen Dialogen; siehe `ROADMAP.md`).
+- **Auth-Interceptor:** CSRF-Header und 401/403-Behandlung nur für relative `/api/`-URLs (`isOwnApi`), nie für fremde Ursprünge – so gelangt das Token nicht an Dritte. `isPublicApi` trifft volle Pfade exakt oder als Unterpfad (seit `b39e07e`). Abgedeckt durch `core/auth/auth.interceptor.spec.ts`; Elena-Review freigegeben.
+- `angular.json`: Produktion `optimization.styles.inlineCritical: false` (**gesetzt seit `b39e07e`**; sonst erzeugt der Build einen `onload`-Inline-Handler, den die CSP blockiert). Keine Inline-Skripte in `index.html`.
 - **Keine `style="…"`-Attribute** in Templates oder `index.html`. Dynamische Werte über Klassen oder `[style.width.%]`-Bindings.
 - Kein `[innerHTML]` mit Serverdaten; Sensor-/Schnittstellennamen und `message` nur als Text interpolieren.
 - Keine CDNs, alle Assets (Schriften, Icons) im Bundle.
@@ -146,7 +150,7 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 
 Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`, kein `i18n="@@id"`. Stand `21b3b38`:
 
-- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 180 Schlüssel (Stand `03cb3b3`; neu in Schritt 4: `elevate.invalidPassword`, `common.retryIn`, `form.required`, `form.invalid`). Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
+- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 179 Schlüssel (Stand `b39e07e`; neu in Schritt 5: `confirm.stopPreviewNote`, `confirm.restartPreviewNote`, `confirm.audit` umformuliert; gestrichen `shell.elevation.requestAria`/`endAria`, `elevate.ariaDialog`). Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
 - **`LocaleService`** (`core/i18n/locale.service.ts`): `currentLang`-Signal, `t(key)`, `format(key, {name: …})` für Platzhalter `{name}`. Geladen per `provideAppInitializer` (`init()`), bevor die App rendert.
 - **Lazy Chunk über Whitelist:** Jede Sprache ist ein eigener, mitgebündelter Chunk (kein Abruf zur Laufzeit von außen). Die erlaubten Sprachen stehen explizit in `DICTIONARIES` (`core/i18n/locale-messages.ts`) – **kein** Template-Literal im Importpfad, nur Codes aus dieser Liste werden geladen; ein unbekannter oder manipulierter Code (z. B. aus `localStorage`) fällt auf `de` zurück.
 - `localStorage` speichert nur den Sprachcode (`dockpit-lang`); `<html lang>` wird gesetzt. `registerLocaleData(de)` + `LOCALE_ID` `'de'` für Zahlen/Datum.
@@ -157,7 +161,7 @@ Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Sc
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n, 4 Signal Forms + `Retry-After` fertig; als Nächstes 5 MatDialog) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
+Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n, 4 Signal Forms + `Retry-After`, 5 MatDialog + Bestätigung fertig; als Nächstes 6 MonitorService) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
