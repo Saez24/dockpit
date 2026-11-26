@@ -104,6 +104,21 @@ describe('Containers', () => {
     await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([]); });
   });
 
+  it('zeigt den Ladestatus bis zum ersten Ergebnis und dann den Leerzustand', async () => {
+    fixture.destroy();
+    fixture = TestBed.createComponent(Containers);
+    await settle();
+    const page: HTMLElement = fixture.nativeElement;
+    const status = page.querySelector('[role="status"]');
+    expect(status?.textContent).toContain(de['common.loading']);
+    expect(page.textContent).not.toContain(de['containers.empty']);
+
+    ctrl.expectOne('/api/docker/containers').flush([]);
+    await settle();
+    expect(status?.textContent?.trim()).toBe('');
+    expect(page.textContent).toContain(de['containers.empty']);
+  });
+
   describe('Fehlerregion', () => {
     it('ist immer im DOM und anfangs leer', () => {
       expect(alertRegion()).not.toBeNull();

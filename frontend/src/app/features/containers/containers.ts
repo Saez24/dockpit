@@ -32,6 +32,9 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
       }
       @if (loadError()) { <p class="err">{{ loadError() }}</p> }
     </div>
+    <div role="status">
+      @if (initialLoading()) { <p class="muted">{{ locale.t('common.loading') }}</p> }
+    </div>
     <div class="card scroll-x">
       <table>
         <thead><tr>
@@ -81,6 +84,9 @@ export class Containers {
     computation: (value, prev) => value ?? prev?.value ?? [],
   });
   protected readonly loaded = computed(() => this.list.hasValue());
+  protected readonly initialLoading = computed(() =>
+    this.list.isLoading() && !this.loaded() && !this.loadError(),
+  );
 
   /** Neue Liste (neues Array) → Stats der laufenden Container neu laden. */
   private readonly statsRes = resource({
