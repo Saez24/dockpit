@@ -168,7 +168,7 @@ Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Sc
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Das letzte Frontend-Gate bestand mit Produktionsbuild und 281 Tests. Die initiale geschätzte Transfergröße beträgt 83,27 kB. Der statische Sicherheitsreview und der erweiterte Chromium-Test über `dockpitd` sind abgeschlossen. Die Ergebnisse und die noch offenen Browserfälle stehen unter „Frontend – Dashboard & Design“ in `docs/ROADMAP.md`.
+Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Container ohne Namen oder veröffentlichte Ports bleiben seit `b1ab786` bedienbar. Das letzte Frontend-Gate bestand mit Produktionsbuild und 282 Tests. Die initiale geschätzte Transfergröße beträgt 83,28 kB. Der statische Sicherheitsreview und der erweiterte Chromium-Test über `dockpitd` sind abgeschlossen. Die Ergebnisse und die noch offenen Browserfälle stehen unter „Frontend – Dashboard & Design“ in `docs/ROADMAP.md`.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
@@ -178,7 +178,7 @@ Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte d
 6. Altes Polling im Dashboard entfernen.
 7. Backend-Aufräumen (eigener Backend-PR): `/api/system/metrics` und `/api/system/info` samt Code entfernen, `docs/API.md` Abschnitt „Veraltet“ streichen.
 8. Tests: `MonitorService` mit Fake-`EventSource` (Frames, `session` expired/revoked, Fehler → reconnecting, `too_many_streams` → unavailable, Referenzzählung, Ringpuffer-Überlauf + `historyVersion`); Komponententest Thread-Gruppierung mit `topology` (SMT 2 Threads/Kern, offline-Thread, ohne Frequenz); Fehlercode-Mapping inkl. 429.
-9. Im Produktionsbuild wurden genau ein Stream, Reconnect nach TCP-Abbruch, Sitzungswiderruf im zweiten Browser-Tab und eine Konsole ohne CSP-Verletzung geprüft. Synthetische Sichtbarkeitswechsel haben den Stream geschlossen und genau einmal wieder geöffnet. Tatsächliche Desktop-Tabwechsel und die Zeit bis zu den ersten Werten nach dem Reload bleiben zu prüfen.
+9. Im Produktionsbuild wurden genau ein Stream, Reconnect nach TCP-Abbruch, Sitzungswiderruf im zweiten Browser-Tab und eine Konsole ohne CSP-Verletzung geprüft. In Chromium unter Xvfb schloss der echte Wechsel in einen anderen Tab den Stream. Die Rückkehr öffnete genau einen neuen Stream.
 
 ## 9. Abnahmekriterien
 
@@ -189,6 +189,12 @@ Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte d
 - Ablauf der Session bzw. Logout in anderem Tab führt sauber zum Login, ohne Reconnect-Schleife.
 - Dienst-Neustart: Anzeige wechselt auf „reconnecting“ und erholt sich selbst.
 - Container-Seite: Lade-, Leer- und Fehlerzustand sind erkennbar. Bei einem vorübergehenden Listenfehler bleiben vorhandene Einträge sichtbar.
+
+### Lokale Performance-Messung
+
+Produktionsbuild über `dockpitd` und Loopback, Chromium unter Xvfb. Vom Navigationsstart bis zum ersten CPU-Wert im DOM dauerte ein normaler Reload im Median 379,8 ms (367,7–411,4 ms), mit Cache-Bypass 425,3 ms (416,4–446,8 ms), jeweils sieben Läufe. Das Ziel von etwa 300 ms wurde verfehlt. Der Sampler wartet beim ersten Abonnenten bereits 300 ms auf die zweite Messung für CPU- und Netzraten.
+
+In der sichtbaren Thread-Ansicht beanspruchten alle Chromium-Prozesse über 20 Sekunden 4,85 % eines Kerns und der Hauptthread des Dashboard-Renderers 0,67 %. In der Kern-Ansicht lagen die Werte über 10 Sekunden bei 2,30 % und 0,59 %. Bei ausgeblendetem Tab sanken sie über 12 Sekunden auf 0,67 % und 0,01 %, der Stream war geschlossen. Das Ziel von unter 2 % für den ganzen Browser wurde in beiden sichtbaren Ansichten verfehlt. Die CPU-Kurve aktualisierte sich über 19 Intervalle in der Thread-Ansicht und neun in der Kern-Ansicht ungefähr einmal pro Sekunde. Der Browser meldete in diesen Zeitfenstern keine langen Tasks ab 50 ms.
 
 ## 10. Später (nicht Teil dieser Stufe)
 

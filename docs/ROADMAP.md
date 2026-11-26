@@ -40,7 +40,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ Einzelne Browser-Prüfungen offen (Schritte 1–10 fertig)
+## Frontend – Dashboard & Design ⏳ Performance-Ziele offen (Schritte 1–10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
@@ -59,8 +59,8 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Gate: `ng build` grün, `ng test` 124/124 (vorher 92). Elena: Schritt 5 **freigegeben**, `isOwnApi`-Fix freigegeben.
     - Abweichung Standard: `devteam:angular-standards` §5 nennt noch `mat.define-theme`, aktuelle Material-Doku (context7) nutzt `mat.theme` → per `/devteam:standards-refresh angular` nachziehen.
   - ⏳ Offen aus Schritt 5:
-    - Browser-Prüfungen aus Schritt 5 sind unten aufgeführt. Offen sind der S1-Drosselungsfall, der zusammenhängende Nachweis der Request-Grenzen für Passwort und `X-CSRF-Token` sowie `closeOnNavigation` mit laufender Aktion. Die direkte Prüfung von `dist/index.html` war durch Berechtigungen blockiert.
-    - `npm audit` für die neuen Material-/CDK-Abhängigkeiten noch nicht gelaufen
+    - S1, Request-Grenzen und `closeOnNavigation` im Produktionsbrowser geprüft (Ergebnisse unten). Die direkte Prüfung von `dist/index.html` war durch Berechtigungen blockiert.
+    - ✅ `npm audit --package-lock-only --omit=dev`: 0 gemeldete Schwachstellen in den Produktionsabhängigkeiten.
     - ✅ Fehlertext der Container-Seite wird vom nächsten 5-s-Refresh gelöscht → dauerhafte `role="alert"`-Region (Schritt 6)
   - ⏳ Offen aus Schritt 4:
     - ✅ Main-Chunk +~5 kB gzip durch Signal Forms im Elevate-Dialog → Dialog lazy (Schritt 5)
@@ -89,7 +89,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Login-Seite zeigt den Hinweis bei `expired`/`revoked` noch nicht an
     - Kein Retry-Button bei `unavailable` (nur Rückkehr in den Tab)
     - `en.json` fehlt (Key-Parität, siehe Schritt 4)
-    - Der Wechsel zwischen Desktop-Tabs bleibt für die Browser-Abnahme offen. Das Verhalten auf `visibilitychange` ist in Chromium geprüft (siehe unten).
+    - ✅ Desktop-Tabwechsel in Chromium unter Xvfb geprüft: Ausblenden schließt den Stream, Rückkehr öffnet genau einen.
     - Backend-PR: `/api/system/metrics` und `/info` entfernen (Frontend nutzt sie nicht mehr; `FRONTEND.md` §8 Punkt 7)
   - ✅ Schritt 7 – Pipes/Sparkline/Bar (`a29c04b`): Details `FRONTEND.md` §4/§7.
     - `shared/format/{units.ts,unit-pipes.ts}`: pure standalone Pipes `bytes`, `kib`, `bytesPerSec`, `pct` (nicht `percent` – Angulars `percent` rechnet ×100), `watt`, `uptime`. Faktor 1024, `Intl.NumberFormat` mit `LOCALE_ID`, Einheiten nur aus `de.json` über `{value}`; `null`/NaN/±Inf/negativ → `common.noValue` „–“; Rundung „1024,0 KiB“ springt in die nächste Einheit; höchstens PiB.
@@ -114,7 +114,9 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ✅ Chromium-Kurztest am Produktionsbuild über lokal gebautes `dockpitd` mit Helper-/Docker-Testdoppeln: Login/Logout, CSP ohne Verletzung, Stil-Nonces und Wechsel je Reload, Elevate einschließlich Autofokus und Fokusrückgabe, CSRF und Passwort im API-Request, ein Dashboard-SSE-Stream, Schließen beim Routenwechsel und Container-Leerzustand. Chromium meldete Hinweise zu den von ihm nicht erkannten `Permissions-Policy`-Direktiven `ambient-light-sensor` und `battery`.
   - ✅ Erweiterter Chromium-Test am Produktionsbuild über `dockpitd`: Ein echter TCP-Abbruch führt zu `reconnecting`, genau einem neuen Stream und anschließend `live`. Synthetische `visibilitychange`-Ereignisse schließen den Stream bei ausgeblendetem Dokument und öffnen beim Einblenden genau einen Stream. Tab und Umschalt+Tab bleiben im Elevate-Dialog, Escape schließt ihn und gibt den Fokus zurück. Bei blockiertem Elevate-Chunk bleibt der Dialog geschlossen, die Aktion unterbleibt und Logout funktioniert. Ein serverseitiger SSE-Widerruf nach Logout in einem anderen Browser-Tab leitet zum Login weiter und schließt alle SSE-Verbindungen.
   - ✅ Letztes Gate: Produktionsbuild erfolgreich, 281/281 Tests, initial 83,27 kB geschätzter Transfer.
-  - ⏳ Noch offen gemäß `FRONTEND.md` §§5 und 9: tatsächlicher Desktop-Tabwechsel (im Headless-Lauf nicht verfügbar), Performance-Messung unter 2 % Browser-CPU im Leerlauf und Werte nach etwa 300 ms beim Reload sowie die offenen Dialogfälle aus Schritt 5. Push und PR sind vom Nutzer freigegeben.
+  - ✅ Weitere Produktionsbrowser-Prüfungen: In Chromium unter Xvfb schließt ein nativer Tabwechsel den Stream und die Rückkehr öffnet genau einen. Bei etwa 700 ms verzögertem Lazy-Chunk und wiederholtem Klick öffnet sich genau ein Elevate-Dialog. Das Elevate-Testpasswort erscheint ausschließlich im Body des Elevate-Requests. Der CSRF-Header erschien auf zwei eigenen API-Requests und fehlte in allen 14 beobachteten Nicht-API-Requests. Browser-Zurück schließt die ausstehende Restart-Bestätigung, gibt den Aktionsknopf frei und löst keinen Container-Request zur Änderung aus.
+  - ✅ Container-Regression behoben (`b1ab786`): `names: null` verwendet die Container-ID, `ports: null` lässt die Port-Spalte leer. Im Produktionsbrowser blieb die Zeile bei einem vorübergehenden Docker-Listenfehler bedienbar und der Fehler verschwand beim nächsten erfolgreichen Poll. Produktionsbuild grün, 282/282 Tests, initial 83,28 kB geschätzter Transfer.
+  - ⏳ Performance gemäß `FRONTEND.md` §9: Die Messung im lokalen Chromium/Xvfb-Aufbau hat die Ziele für Reload und gesamte Browser-CPU verfehlt. Die CPU-Anzeige aktualisierte sich im 1-Sekunden-Takt. Messaufbau und Werte stehen in `FRONTEND.md`.
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
     - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
