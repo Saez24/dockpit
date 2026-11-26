@@ -40,10 +40,22 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit als nächstes
+## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–2 von 10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, i18n vorbereitet (`src/i18n/de.json`, `LocaleService`). Blueprint: `docs/FRONTEND.md`
+- Umsetzung nach Kilians 10-Schritte-Plan auf `feature/frontend-dashboard`:
+  - ✅ Schritt 1 – Strict Mode (`7202c68`): `strict` + `strictTemplates` + `typeCheckHostBindings` (0 Fehler); erste Spec `core/auth/auth.interceptor.spec.ts` (26 Tests, Vitest, zoneless TestBed). Security-Fix: CSRF-Token und 401/403-Logik nur für relative `/api/`-URLs (`isOwnApi`); `style=""`-Attribute entfernt.
+  - ✅ Schritt 2 – Struktur (`7202c68`): `core/{api,auth}`, `shared/placeholder`, `shell/` (Shell + `elevate-dialog`), `features/{dashboard,containers,login,setup}`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>`.
+  - ⏳ Schritt 3 (i18n) / 4 (Signal Forms): `setup.ts` zeigt rohen Server-Fehlercode → auf `errors.<code>` aus `de.json` abbilden.
+  - ⏳ Schritt 4 (Signal Forms): `FormsModule`/`ngModel` in `login`, `setup`, `elevate-dialog` durch Signal Forms ersetzen.
+  - ⏳ Schritt 6 (MonitorService): `dashboard`/`containers` nutzen `subscribe` + `setInterval` in der Komponente → `MonitorService` (Stream) bzw. `httpResource` (disks, summary, Container-Liste).
+  - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
+    - `login`/`setup` rufen `HttpClient` direkt → in einen Service verschieben (z. B. `SetupService`; Regel: Komponenten nie direkt `HttpClient`)
+    - `api.service`: Container-ID mit `encodeURIComponent` in die URL setzen
+    - `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` fehlt noch (Pflicht laut `FRONTEND.md` §5, vor Abnahme)
+    - Shell später ggf. als Layout-Route statt fest in `app.ts`
+  - ⏳ Eigener Schritt, später (User): `.github/dependabot.yml` (npm + GitHub Actions) fehlt – über `/devteam:deps-update`, eigener Commit/PR
 
 ## Packaging/Helper-Härtung ⏳ (nach dem Frontend; Lars, Review Elena)
 - Setup-Code nicht mehr ins Journal/apt-Log – nur `/run/dockpit/setup-code` (0600) + Hinweis auf `dockpit-helper setup-info`

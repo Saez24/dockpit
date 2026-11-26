@@ -4,7 +4,7 @@ Stand: 0.2.3 · Ergänzt `docs/API.md` (dort stehen Frame-Format, Endpunkte und 
 
 ## 1. Ausgangslage und Ziel
 
-Das aktuelle Dashboard (`frontend/src/app/pages/dashboard.ts`) pollt `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**). **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
+Das aktuelle Dashboard (`frontend/src/app/features/dashboard/dashboard.ts`) pollt `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**). **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
 
 Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polling im Sekundentakt, keine unnötigen Neuzeichnungen, nichts läuft im Hintergrund, wenn niemand hinsieht.
 
@@ -17,6 +17,13 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
   Zustand: idle|connecting|live|reconnecting|expired|revoked|unavailable
 ```
 
+- **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
+  - `core/api/` (`api.service.ts`), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec) – app-weite Services, nur hier `HttpClient`
+  - `shared/` – wiederverwendbare Bausteine (bisher `placeholder`)
+  - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>` (später ggf. als Layout-Route)
+  - `features/{dashboard,containers,login,setup}/` – je eine Seite
+  - `MonitorService` kommt nach `core/` (Pfad unten entsprechend).
+- **TypeScript/Templates:** `strict`, `strictTemplates`, `typeCheckHostBindings` sind an; Build muss mit 0 Fehlern laufen.
 - **Angular-Basis:** standalone, Signals, **zoneless** (kein `zone.js`, kein `NgZone.runOutsideAngular` nötig). `ChangeDetectionStrategy.OnPush` **nicht** annotieren – seit v22 Default.
 - **`MonitorService`** (`core/monitor.service.ts`): Besitzt die einzige `EventSource`. Stellt bereit:
   - `frame = signal<Frame | null>(null)` – letzter Frame
@@ -108,7 +115,8 @@ Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offe
 ## 5. CSP und Sicherheit im Frontend (verbindlich)
 
 Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-<N>'` (siehe `API.md` → Auslieferung).
-- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an.
+- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an. **Stand `7202c68`: Attribut fehlt noch** (offener Punkt, siehe `ROADMAP.md`).
+- **Auth-Interceptor:** CSRF-Header und 401/403-Behandlung nur für relative `/api/`-URLs (`isOwnApi`), nie für fremde Ursprünge – so gelangt das Token nicht an Dritte. Abgedeckt durch `core/auth/auth.interceptor.spec.ts`.
 - `angular.json`: `optimization.styles.inlineCritical: false` (sonst erzeugt der Build einen `onload`-Inline-Handler, den die CSP blockiert). Keine Inline-Skripte in `index.html`.
 - **Keine `style="…"`-Attribute** in Templates oder `index.html`. Dynamische Werte über Klassen oder `[style.width.%]`-Bindings.
 - Kein `[innerHTML]` mit Serverdaten; Sensor-/Schnittstellennamen und `message` nur als Text interpolieren.
@@ -130,6 +138,8 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln in `src/i18n/de.json` (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`. Schlüsselgruppen: `dashboard.*`, `tiles.cpu.*`, `tiles.mem.*`, `tiles.net.*`, `tiles.disks.*`, `tiles.power.*`, `tiles.docker.*`, `stream.state.*`, `errors.<code>` (ein Schlüssel je API-Fehlercode). Texte liefert Jelena.
 
 ## 8. Aufgabenliste (Reihenfolge)
+
+Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur fertig) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
