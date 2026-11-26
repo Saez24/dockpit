@@ -91,3 +91,18 @@ export function formatUptime(v: number | null | undefined, ctx: UnitContext): st
   if (h > 0) return ctx.format('units.duration.hoursMinutes', { h, min });
   return ctx.format('units.duration.minutes', { min });
 }
+
+/** Reine Zahl mit festen Nachkommastellen (z. B. Load Average „0,52“, Frequenz „3.400“). */
+export function formatNumber(v: number | null | undefined, ctx: UnitContext, digits = 0): string {
+  return isMeasurable(v) ? fixed(v, ctx.localeId, digits) : ctx.t('common.noValue');
+}
+
+/** Verbindungsgeschwindigkeit in Mbit/s (`speedMbps`) → „100 Mbit/s“ / „2,5 Gbit/s“ (Faktor 1000 wie bei Netzwerkkarten). */
+export function formatLinkSpeed(v: number | null | undefined, ctx: UnitContext): string {
+  if (!isMeasurable(v) || v === 0) return ctx.t('common.noValue');
+  if (v >= 1000) {
+    const g = v / 1000;
+    return ctx.format('units.link.gbit', { value: fixed(g, ctx.localeId, Number.isInteger(g) ? 0 : 1) });
+  }
+  return ctx.format('units.link.mbit', { value: fixed(v, ctx.localeId, 0) });
+}

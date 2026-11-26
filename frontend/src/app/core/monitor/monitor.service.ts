@@ -201,9 +201,10 @@ export class MonitorService {
   }
 
   private onFrame(data: string): void {
-    let f: Frame;
+    if (data.length > FRAME_LIMITS.payloadChars) return;
+    let f: unknown;
     try {
-      f = JSON.parse(data) as Frame;
+      f = JSON.parse(data);
     } catch {
       return; // kaputtes Bild ignorieren, nächstes kommt in 1 s
     }
@@ -286,18 +287,58 @@ export class MonitorService {
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string';
+/** Optionales Feld: fehlt (`undefined`) oder erfüllt `check`. `null` ist nicht erlaubt (API.md lässt Felder weg statt `null`). */
+const opt = (v: unknown, check: (v: unknown) => boolean): boolean => v === undefined || check(v);
+/** Array mit höchstens `max` Einträgen, die alle `check` erfüllen. */
+const arrayOf = (v: unknown, max: number, check: (v: unknown) => boolean): boolean =>
+  Array.isArray(v) && v.length <= max && v.every(check);
 
-/** Prüft die Felder, die Dienst und Templates benutzen; sonst wird das Bild verworfen. */
-function isFrame(f: unknown): f is Frame {
-  if (!isObj(f) || !isNum(f['uptime'])) return false;
+/**
+ * Obergrenzen gegen kaputte oder manipulierte Bilder: Die Kacheln rendern je Eintrag DOM-Knoten.
+ * Weit über realer Hardware (Linux `NR_CPUS` typ. ≤ 8192, Frame ≈ 1,5 KB bei 16 Threads).
+ * Das Textlimit lässt auch JSON-Escapes bei maximaler Anzahl und Länge der Felder zu.
+ */
+export const FRAME_LIMITS = { threads: 8192, ifaces: 512, sources: 256, text: 256, payloadChars: 4 * 1024 * 1024 } as const;
+const isText = (v: unknown): v is string => isStr(v) && v.length <= FRAME_LIMITS.text;
+const isNonNegative = (v: unknown): v is number => isNum(v) && v >= 0;
+const isNonNegativeInt = (v: unknown): boolean => isNonNegative(v) && Number.isSafeInteger(v);
+/** Thread-Last in % oder `-1` (offline). */
+const isThreadLoad = (v: unknown): boolean => v === -1 || isNonNegative(v);
+const POWER_KINDS: readonly unknown[] = ['rapl', 'hwmon', 'battery'];
+
+function isIface(v: unknown): boolean {
+  return isObj(v) && isText(v['name']) && isNonNegative(v['rxBps']) && isNonNegative(v['txBps'])
+    && typeof v['physical'] === 'boolean' && opt(v['speedMbps'], isNonNegativeInt);
+}
+
+function isPowerSource(v: unknown): boolean {
+  return isObj(v) && isText(v['id']) && isText(v['name']) && POWER_KINDS.includes(v['kind']) && isNonNegative(v['watts'])
+    && opt(v['nested'], (n) => typeof n === 'boolean') && opt(v['state'], isText);
+}
+
+/**
+ * Prüft jedes Feld, das Dienst und Kacheln auswerten (Elena I3); sonst wird das Bild verworfen.
+ * Optionale Felder dürfen fehlen. CPU-Prozentwerte können bei inkonsistenten Kernel-Zählern
+ * über 100 liegen. Ein unbekannter Sensor-Kind verwirft das Bild, da UI und API zusammen ausgeliefert werden.
+ */
+export function isFrame(f: unknown): f is Frame {
+  if (!isObj(f) || !['t', 'dt', 'uptime'].every((key) => isNonNegativeInt(f[key]))) return false;
   const { cpu, mem, net, power } = f;
-  return isObj(cpu) && isNum(cpu['total']) && Array.isArray(cpu['threads'])
-    && Array.isArray(cpu['load']) && cpu['load'].length === 3 && cpu['load'].every(isNum)
-    && isObj(mem) && isNum(mem['totalKB']) && isNum(mem['usedKB'])
-    && isObj(net) && isNum(net['rxBps']) && isNum(net['txBps']) && Array.isArray(net['ifaces'])
+  return isObj(cpu)
+    && ['total', 'user', 'system', 'iowait', 'steal'].every((k) => isNonNegative(cpu[k]))
+    && arrayOf(cpu['threads'], FRAME_LIMITS.threads, isThreadLoad)
+    && opt(cpu['freqMHz'], (v) => arrayOf(v, FRAME_LIMITS.threads, isNonNegativeInt))
+    && arrayOf(cpu['load'], 3, isNonNegative) && (cpu['load'] as unknown[]).length === 3
+    && isObj(mem)
+    && ['totalKB', 'usedKB', 'availKB', 'cachedKB', 'swapTotalKB', 'swapUsedKB'].every((k) => isNonNegativeInt(mem[k]))
+    && isObj(net) && isNonNegative(net['rxBps']) && isNonNegative(net['txBps'])
+    && arrayOf(net['ifaces'], FRAME_LIMITS.ifaces, isIface)
     && isObj(power) && typeof power['available'] === 'boolean'
-    && (power['totalW'] === undefined || isNum(power['totalW']));
+    && opt(power['totalW'], isNonNegative) && opt(power['totalSource'], isText)
+    && opt(power['note'], (v) => isStr(v) && v.length <= 4 * FRAME_LIMITS.text)
+    && opt(power['sources'], (v) => arrayOf(v, FRAME_LIMITS.sources, isPowerSource));
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);

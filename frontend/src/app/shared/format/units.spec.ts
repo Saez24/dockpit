@@ -1,7 +1,7 @@
 import { registerLocaleData } from '@angular/common';
 import localeDe from '@angular/common/locales/de';
 import de from '../../../i18n/de.json';
-import { UnitContext, formatBytes, formatBytesPerSec, formatKib, formatPercent, formatUptime, formatWatt, isMeasurable } from './units';
+import { UnitContext, formatBytes, formatBytesPerSec, formatKib, formatLinkSpeed, formatNumber, formatPercent, formatUptime, formatWatt, isMeasurable } from './units';
 
 registerLocaleData(localeDe);
 
@@ -142,5 +142,25 @@ describe('formatUptime', () => {
 
   it('ungültige Werte → Platzhalter', () => {
     for (const v of INVALID) expect(formatUptime(v, ctx), String(v)).toBe(NO);
+  });
+});
+
+describe('formatNumber', () => {
+  it('feste Nachkommastellen mit deutschem Komma, ungültig → Platzhalter', () => {
+    expect(formatNumber(0.5, ctx, 2)).toBe('0,50');
+    expect(formatNumber(3.074, ctx, 2)).toBe('3,07');
+    expect(formatNumber(3400, ctx)).toBe('3.400');
+    for (const v of INVALID) expect(formatNumber(v, ctx, 2), String(v)).toBe(NO);
+  });
+});
+
+describe('formatLinkSpeed', () => {
+  it('Mbit/s bis 999, darüber Gbit/s; 0 und ungültig → Platzhalter', () => {
+    expect(formatLinkSpeed(100, ctx)).toBe('100\u00a0Mbit/s');
+    expect(formatLinkSpeed(1000, ctx)).toBe('1\u00a0Gbit/s');
+    expect(formatLinkSpeed(2500, ctx)).toBe('2,5\u00a0Gbit/s');
+    expect(formatLinkSpeed(10000, ctx)).toBe('10\u00a0Gbit/s');
+    expect(formatLinkSpeed(0, ctx)).toBe(NO);
+    for (const v of INVALID) expect(formatLinkSpeed(v, ctx), String(v)).toBe(NO);
   });
 });

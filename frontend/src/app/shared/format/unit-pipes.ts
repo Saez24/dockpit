@@ -1,6 +1,6 @@
 import { LOCALE_ID, Pipe, PipeTransform, inject } from '@angular/core';
 import { LocaleService } from '../../core/i18n/locale.service';
-import { UnitContext, formatBytes, formatBytesPerSec, formatKib, formatPercent, formatUptime, formatWatt } from './units';
+import { UnitContext, formatBytes, formatBytesPerSec, formatKib, formatLinkSpeed, formatNumber, formatPercent, formatUptime, formatWatt } from './units';
 
 /**
  * Kontext für die Einheiten-Pipes: Zahlen über `LOCALE_ID`, Einheiten über `LocaleService`.
@@ -67,5 +67,23 @@ export class UptimePipe implements PipeTransform {
   private readonly ctx = unitContext();
   transform(value: number | null | undefined): string {
     return formatUptime(value, this.ctx);
+  }
+}
+
+/** `{{ load | num: 2 }}` → „0,52“ – Zahl ohne Einheit über `Intl.NumberFormat` mit `LOCALE_ID`. */
+@Pipe({ name: 'num' })
+export class NumPipe implements PipeTransform {
+  private readonly ctx = unitContext();
+  transform(value: number | null | undefined, digits = 0): string {
+    return formatNumber(value, this.ctx, digits);
+  }
+}
+
+/** `{{ iface.speedMbps | linkSpeed }}` → „1 Gbit/s“. */
+@Pipe({ name: 'linkSpeed' })
+export class LinkSpeedPipe implements PipeTransform {
+  private readonly ctx = unitContext();
+  transform(value: number | null | undefined): string {
+    return formatLinkSpeed(value, this.ctx);
   }
 }

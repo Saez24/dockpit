@@ -12,9 +12,14 @@ h2 { margin: 0 0 1rem; font-size: 1.3rem; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.25rem; }
 .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .muted { color: var(--muted); }
-.bar { height: 8px; border-radius: 4px; background: var(--hover); overflow: hidden; margin: .4rem 0; }
-.bar > span { display: block; height: 100%; background: var(--accent); transition: width .4s; }
-.bar.warn > span { background: var(--warn); } .bar.bad > span { background: var(--bad); }
+// Kacheln (features/dashboard/tiles): Titel, große Zahl, Screenreader-Text.
+.tile-title { margin: 0 0 .25rem; font-size: .9rem; font-weight: 500; color: var(--muted); }
+.big { margin: 0 0 .25rem; font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.big .unit { font-size: 1rem; font-weight: 400; color: var(--muted); }
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 button { background: var(--hover); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: .3rem .7rem; cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--accent); } button:disabled { opacity: .5; cursor: default; }
 table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--border); }

@@ -5,7 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import de from '../../../i18n/de.json';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
-import { BytesPerSecPipe, BytesPipe, KibPipe, PctPipe, UptimePipe, WattPipe } from './unit-pipes';
+import { BytesPerSecPipe, BytesPipe, KibPipe, LinkSpeedPipe, NumPipe, PctPipe, UptimePipe, WattPipe } from './unit-pipes';
 
 registerLocaleData(localeDe);
 
@@ -65,6 +65,9 @@ describe('Einheiten-Pipes', () => {
       expect(new PctPipe().transform(33.333, 2)).toBe('33,33\u00a0%');
       expect(new WattPipe().transform(-5)).toBe(de['common.noValue']);
       expect(new UptimePipe().transform(86400)).toBe('1\u00a0Tg. 0\u00a0Std.');
+      expect(new NumPipe().transform(1.254, 2)).toBe('1,25');
+      expect(new NumPipe().transform(null, 2)).toBe(de['common.noValue']);
+      expect(new LinkSpeedPipe().transform(1000)).toBe('1\u00a0Gbit/s');
     });
   });
 });

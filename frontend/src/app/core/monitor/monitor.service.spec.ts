@@ -5,7 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { AuthService } from '../auth/auth.service';
 import { Frame } from '../api/types';
-import { EVENT_SOURCE_FACTORY, EventSourceLike, HISTORY_SIZE, MonitorService } from './monitor.service';
+import { EVENT_SOURCE_FACTORY, EventSourceLike, FRAME_LIMITS, HISTORY_SIZE, MonitorService, isFrame } from './monitor.service';
 
 /** Fake-EventSource: Tests lösen Frames, `session`-Events und Fehler selbst aus. */
 class FakeEventSource implements EventSourceLike {
@@ -136,6 +136,95 @@ describe('MonitorService', () => {
     expect(svc.frame()).toBeNull();
     expect(svc.historyVersion()).toBe(0);
     lease.stop();
+  });
+
+  describe('isFrame (Elena I3: Arrays, Strings, Zahlen strukturell)', () => {
+    /** Vollständiges Bild mit allen optionalen Feldern. */
+    const full = (): Record<string, any> => ({
+      ...frame(),
+      cpu: { total: 20, user: 10, system: 5, iowait: 1, steal: 0, threads: [10, 45.5, -1, 0], freqMHz: [3400, 3612, 0, 800], load: [0.5, 1.25, 3.07] },
+      net: {
+        rxBps: 125000, txBps: 250000,
+        ifaces: [{ name: 'eth0', rxBps: 125000, txBps: 250000, physical: true, speedMbps: 1000 }, { name: 'docker0', rxBps: 0, txBps: 0, physical: false }],
+      },
+      power: {
+        available: true, totalW: 14.2, totalSource: 'rapl-package', note: '',
+        sources: [
+          { id: 'intel-rapl:0', name: 'package-0', kind: 'rapl', watts: 14.2 },
+          { id: 'intel-rapl:0:0', name: 'core', kind: 'rapl', watts: 9.8, nested: true },
+          { id: 'BAT0', name: 'BAT0', kind: 'battery', watts: 16.5, state: 'discharging' },
+        ],
+      },
+    });
+    const without = (patch: (f: Record<string, any>) => void) => {
+      const f = full();
+      patch(f);
+      return isFrame(JSON.parse(JSON.stringify(f)));
+    };
+
+    it('akzeptiert vollständige Bilder und fehlende optionale Felder', () => {
+      expect(isFrame(full())).toBe(true);
+      expect(isFrame(frame())).toBe(true);
+      expect(without((f) => delete f['cpu'].freqMHz)).toBe(true);
+      expect(without((f) => delete f['net'].ifaces[0].speedMbps)).toBe(true);
+      expect(without((f) => { delete f['power'].sources; delete f['power'].totalW; delete f['power'].totalSource; })).toBe(true);
+      expect(without((f) => (f['power'] = { available: false, note: 'Keine Sensoren in VMs', sources: [] }))).toBe(true);
+      expect(without((f) => (f['cpu'].threads = []))).toBe(true);
+    });
+
+    it.each<[string, (f: Record<string, any>) => void]>([
+      ['t fehlt', (f) => delete f['t']],
+      ['dt negativ', (f) => (f['dt'] = -1)],
+      ['cpu.total negativ', (f) => (f['cpu'].total = -1)],
+      ['cpu.user fehlt', (f) => delete f['cpu'].user],
+      ['cpu.steal kein Zahlwert', (f) => (f['cpu'].steal = '0')],
+      ['cpu.threads kein Array', (f) => (f['cpu'].threads = { 0: 1 })],
+      ['cpu.threads mit String', (f) => (f['cpu'].threads = [1, '2'])],
+      ['cpu.threads mit null', (f) => (f['cpu'].threads = [1, null])],
+      ['cpu.threads negativ ≠ -1', (f) => (f['cpu'].threads = [1, -2])],
+      ['cpu.threads zu lang', (f) => (f['cpu'].threads = new Array(FRAME_LIMITS.threads + 1).fill(0))],
+      ['cpu.freqMHz null', (f) => (f['cpu'].freqMHz = null)],
+      ['cpu.freqMHz mit String', (f) => (f['cpu'].freqMHz = [3400, 'x'])],
+      ['cpu.freqMHz negativ', (f) => (f['cpu'].freqMHz = [-1])],
+      ['cpu.load mit null', (f) => (f['cpu'].load = [1, null, 2])],
+      ['mem.cachedKB fehlt', (f) => delete f['mem'].cachedKB],
+      ['mem.availKB Bruchzahl', (f) => (f['mem'].availKB = 0.5)],
+      ['net.txBps negativ', (f) => (f['net'].txBps = -1)],
+      ['mem.swapTotalKB String', (f) => (f['mem'].swapTotalKB = '0')],
+      ['net.ifaces Eintrag null', (f) => (f['net'].ifaces = [null])],
+      ['net.ifaces Name keine Zeichenkette', (f) => (f['net'].ifaces[0].name = 42)],
+      ['net.ifaces Name zu lang', (f) => (f['net'].ifaces[0].name = 'x'.repeat(FRAME_LIMITS.text + 1))],
+      ['net.ifaces rxBps fehlt', (f) => delete f['net'].ifaces[0].rxBps],
+      ['net.ifaces physical kein bool', (f) => (f['net'].ifaces[0].physical = 'true')],
+      ['net.ifaces speedMbps null', (f) => (f['net'].ifaces[0].speedMbps = null)],
+      ['net.ifaces zu lang', (f) => (f['net'].ifaces = new Array(FRAME_LIMITS.ifaces + 1).fill(f['net'].ifaces[1]))],
+      ['power.note keine Zeichenkette', (f) => (f['power'].note = { html: '<b>x</b>' })],
+      ['power.note null', (f) => (f['power'].note = null)],
+      ['power.totalSource Zahl', (f) => (f['power'].totalSource = 1)],
+      ['power.sources kein Array', (f) => (f['power'].sources = 'rapl')],
+      ['power.sources Eintrag ohne watts', (f) => delete f['power'].sources[0].watts],
+      ['power.sources negative Leistung', (f) => (f['power'].sources[0].watts = -1)],
+      ['power.sources unbekannter kind', (f) => (f['power'].sources[0].kind = 'acpi')],
+      ['power.sources nested kein bool', (f) => (f['power'].sources[1].nested = 1)],
+      ['power.sources state Zahl', (f) => (f['power'].sources[2].state = 3)],
+      ['power.sources name Objekt', (f) => (f['power'].sources[0].name = ['package-0'])],
+    ])('verwirft: %s', (_name, patch) => {
+      expect(without(patch)).toBe(false);
+    });
+
+    it('verworfene Bilder ändern weder frame noch Verlauf', () => {
+      const lease = svc.start();
+      flushStatic();
+      const f = full();
+      f['net'].ifaces[0].name = 42;
+      last().emitFrame(JSON.stringify(f));
+      last().emitFrame(JSON.stringify({ ...full(), padding: 'x'.repeat(FRAME_LIMITS.payloadChars) }));
+      expect(svc.frame()).toBeNull();
+      expect(svc.historyVersion()).toBe(0);
+      last().emitFrame(JSON.stringify(full()));
+      expect(svc.frame()?.net.ifaces.length).toBe(2);
+      lease.stop();
+    });
   });
 
   it('Ringpuffer-Überlauf: Länge bleibt 120, älteste Werte fallen raus, Version zählt weiter', () => {
