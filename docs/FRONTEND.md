@@ -135,7 +135,7 @@ Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offe
 ## 5. CSP und Sicherheit im Frontend (verbindlich)
 
 Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-<N>'` (siehe `API.md` → Auslieferung).
-- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an. **Gesetzt seit `b39e07e`.** Offen: Browser-Prüfung mit Produktions-Build über `dockpitd` (Nonce an jedem `<style>`, je Reload neu, keine Verletzung bei offenen Dialogen; siehe `ROADMAP.md`).
+- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an. **Gesetzt seit `b39e07e`.** Im Chromium-Test am Produktionsbuild über `dockpitd` trugen die Laufzeitstile die Nonce, sie wechselte beim Reload und offene Dialoge lösten keine CSP-Verletzung aus.
 - **Auth-Interceptor:** CSRF-Header und 401/403-Behandlung nur für relative `/api/`-URLs (`isOwnApi`), nie für fremde Ursprünge – so gelangt das Token nicht an Dritte. `isPublicApi` trifft volle Pfade exakt oder als Unterpfad (seit `b39e07e`). Abgedeckt durch `core/auth/auth.interceptor.spec.ts`; Elena-Review freigegeben.
 - `angular.json`: Produktion `optimization.styles.inlineCritical: false` (**gesetzt seit `b39e07e`**; sonst erzeugt der Build einen `onload`-Inline-Handler, den die CSP blockiert). Keine Inline-Skripte in `index.html`.
 - **Keine `style="…"`-Attribute** in Templates oder `index.html`. Dynamische Werte über Klassen oder SVG `[attr.width]` (z. B. `shared/bar`); keine `[style.*]`-Bindings für Balken.
@@ -168,7 +168,7 @@ Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Sc
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Das letzte Frontend-Gate bestand mit Produktionsbuild und 281 Tests. Der statische Sicherheitsreview und ein Chromium-Kurztest über `dockpitd` sind abgeschlossen. Die Ergebnisse und die noch offenen Browserfälle stehen unter „Frontend – Dashboard & Design“ in `docs/ROADMAP.md`.
+Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Das letzte Frontend-Gate bestand mit Produktionsbuild und 281 Tests. Die initiale geschätzte Transfergröße beträgt 83,27 kB. Der statische Sicherheitsreview und der erweiterte Chromium-Test über `dockpitd` sind abgeschlossen. Die Ergebnisse und die noch offenen Browserfälle stehen unter „Frontend – Dashboard & Design“ in `docs/ROADMAP.md`.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
@@ -178,7 +178,7 @@ Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte d
 6. Altes Polling im Dashboard entfernen.
 7. Backend-Aufräumen (eigener Backend-PR): `/api/system/metrics` und `/api/system/info` samt Code entfernen, `docs/API.md` Abschnitt „Veraltet“ streichen.
 8. Tests: `MonitorService` mit Fake-`EventSource` (Frames, `session` expired/revoked, Fehler → reconnecting, `too_many_streams` → unavailable, Referenzzählung, Ringpuffer-Überlauf + `historyVersion`); Komponententest Thread-Gruppierung mit `topology` (SMT 2 Threads/Kern, offline-Thread, ohne Frequenz); Fehlercode-Mapping inkl. 429.
-9. Manuell prüfen: DevTools → genau **ein** offener `stream`-Request; Tab wechseln schließt ihn; Reload zeigt innerhalb ~300 ms Werte; Konsole ohne CSP-Verletzungen.
+9. Im Produktionsbuild wurden genau ein Stream, Reconnect nach TCP-Abbruch, Sitzungswiderruf im zweiten Browser-Tab und eine Konsole ohne CSP-Verletzung geprüft. Synthetische Sichtbarkeitswechsel haben den Stream geschlossen und genau einmal wieder geöffnet. Tatsächliche Desktop-Tabwechsel und die Zeit bis zu den ersten Werten nach dem Reload bleiben zu prüfen.
 
 ## 9. Abnahmekriterien
 
