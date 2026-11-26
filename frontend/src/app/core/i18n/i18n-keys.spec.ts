@@ -21,6 +21,7 @@ const KEY_PATTERNS = [
   /\b(?:locale|this)\.(?:t|format)\(\s*'([^']+)'/g, // locale.t('a.b'), this.locale.format('a.b', …)
   /\blocale\.t\([^'"\n]*?\?\s*'([^']+)'\s*:\s*'([^']+)'/g, // locale.t(busy() ? 'a' : 'b')
   /\b(?:labelKey|titleKey):\s*'([^']+)'/g, // Navigations- und Routendaten
+  /\bmessage:\s*'([a-z]\w*\.[\w.]+)'/g, // Signal-Forms-Validatoren: required(p.x, { message: 'form.required' })
 ];
 
 function sourceFiles(dir: string): string[] {
@@ -61,7 +62,7 @@ describe('i18n-Schlüssel', () => {
     const keys = usedKeys();
     expect(keys.size).toBeGreaterThan(50);
     // Stichproben für jedes Muster (direkt, Ternär, Routendaten)
-    for (const k of ['containers.title', 'login.submitBusy', 'shell.elevation.tooltipEnd', 'nav.shares']) {
+    for (const k of ['containers.title', 'login.submitBusy', 'shell.elevation.tooltipEnd', 'nav.shares', 'setup.passwordsMismatch']) {
       expect(keys.has(k), k).toBe(true);
     }
   });

@@ -2,6 +2,7 @@ import { DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, PLATFORM_ID, inject, isDevMode, signal } from '@angular/core';
 import { isApiError } from '../api/api-error';
+import { retryAfterSeconds } from '../api/retry-after';
 import { DEFAULT_LANG, LOCALE_LOADER, Lang, LocaleMessages, isSupportedLang } from './locale-messages';
 
 export type FormatParams = Readonly<Record<string, string | number>>;
@@ -9,8 +10,6 @@ export type FormatParams = Readonly<Record<string, string | number>>;
 const STORAGE_KEY = 'dockpit-lang';
 /** Nur Kleinbuchstaben und Unterstrich: verhindert beliebige Schlüssel aus Serverdaten. */
 const ERROR_CODE = /^[a-z][a-z_]{0,63}$/;
-/** Retry-After nur als Sekundenzahl (das sendet dockpitd). */
-const RETRY_AFTER_SECONDS = /^\d{1,6}$/;
 const PLACEHOLDER = /\{(\w+)\}/g;
 
 /**
@@ -80,10 +79,8 @@ export class LocaleService {
     if (code === 'invalid_input' && body.message) return body.message;
 
     if (code === 'rate_limited') {
-      const retry = err.headers.get('Retry-After')?.trim();
-      if (retry && RETRY_AFTER_SECONDS.test(retry)) {
-        return this.format('errors.rate_limited_wait', { seconds: Number(retry) });
-      }
+      const seconds = retryAfterSeconds(err);
+      if (seconds !== null) return this.format('errors.rate_limited_wait', { seconds });
     }
 
     const key = `errors.${code}`;
