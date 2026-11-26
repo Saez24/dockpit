@@ -26,7 +26,8 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 - Anmelden dürfen Mitglieder der Gruppen `dockpit-admin` oder `sudo` (mit Linux-Passwort). **root kann sich bewusst nicht anmelden.**
 - Ohne Zusatzrechte ist der Zugriff **eingeschränkt** (ansehen). Für ändernde Aktionen (aktuell Container starten/stoppen, später
   Updates, Benutzer, Freigaben) schaltet man oben rechts **„Verwaltungszugriff“** per erneuter Passworteingabe frei.
-  Das dürfen nur Mitglieder der Gruppe `sudo` (oder `wheel`). Der Zugriff endet nach 15 Minuten Inaktivität oder per Klick.
+  Das dürfen nur Mitglieder der Gruppe `sudo` (oder `wheel`). Der Zugriff endet nach 15 Minuten Inaktivität, spätestens nach
+  60 Minuten oder per Klick.
 - Weiteren Benutzer freischalten: `sudo usermod -aG dockpit-admin BENUTZER` (nur ansehen) bzw. zusätzlich `-aG sudo` (Verwaltungszugriff).
 
 ### Hinweise zu Docker-Compose-Versionen
@@ -41,19 +42,34 @@ journalctl -u dockpitd -u dockpit-helper -f   # Logs
 sudo nano /etc/default/dockpit                # Port/Optionen; danach: sudo systemctl restart dockpitd
 sudo tail -f /var/log/dockpit/audit.log       # Audit-Log (Logins, Container-Aktionen)
 ```
+### Optionen von `dockpitd` (Auszug, vollständig: `dockpitd -h`)
+| Flag | Default | Zweck |
+|---|---|---|
+| `-cookie-secure` | `true` | `Secure`-Attribut am Session-Cookie. Browser akzeptieren es auch auf `http://localhost`; `false` nur im Notfall (Warnung im Log), im Betrieb nie. |
+| `-trusted-proxies` | leer (keiner) | Kommagetrennte IPs/CIDRs vertrauenswürdiger Reverse-Proxys, z. B. `127.0.0.1,10.0.0.0/24`. Nur von diesen wird `X-Forwarded-For` ausgewertet (echte Client-IP für Rate-Limit und Audit-Log). |
+| `-log-level` | `info` | `debug`, `info`, `warn`, `error`; JSON-Logs ins Journal. Ungültiger Wert → Dienst startet nicht. |
+
+**Hinter einem Reverse-Proxy** (nginx, Caddy, Traefik): Proxy per TLS zu Dockpit verbinden oder Dockpit nur auf `127.0.0.1`
+lauschen lassen, und die Proxy-Adresse in `-trusted-proxies` eintragen – sonst zählt das Login-Rate-Limit alle Anfragen als eine
+IP (die des Proxys). Der Proxy muss den `Host`-/`Origin`-Header unverändert durchreichen (Cross-Origin-Schutz) und darf
+SSE nicht puffern (nginx: `proxy_buffering off` für `/api/system/stream`).
+
 Firewall: Port 8443/tcp freigeben, falls eine Firewall aktiv ist (z. B. `sudo ufw allow 8443/tcp`).
 Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Zertifikat, Logs und Benutzer entfernen).
 
 ## Paket selbst bauen
-Voraussetzungen: `golang` (≥ 1.24), `gcc`, `libpam0g-dev`, `nodejs`/`npm`, `dpkg-dev`.
+Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.4; ältere Go-Versionen laden sie automatisch nach, sofern `GOTOOLCHAIN` das erlaubt), `gcc`, `libpam0g-dev`, `nodejs`/`npm`, `dpkg-dev`.
 ```bash
 make deb          # erzeugt dist/dockpit_<version>_amd64.deb
 ```
 
 ## Sicherheit in Kürze
 - Der Web-Dienst läuft als `dockpit`, nur der Helper als root; der Helper akzeptiert ausschließlich diesen Unix-Benutzer (Dateirechte + SO_PEERCRED).
-- Mitgliedschaft in der Gruppe `docker` entspricht root-Rechten. Das ist bei Docker-Verwaltung unvermeidbar, sollte aber bekannt sein.
-- Hinter einem Reverse-Proxy: Dockpit wertet keine `X-Forwarded-For`-Header aus; das Rate-Limit sieht dann nur die Proxy-IP.
+- **Bekanntes, bewusst akzeptiertes Risiko:** Der Benutzer `dockpit` ist Mitglied der Gruppe `docker`. Zugriff auf den
+  Docker-Socket entspricht faktisch root-Rechten – wer `dockpitd` übernimmt, kann über Docker den Host übernehmen. Gegenmaßnahme
+  geplant vor 0.5: ein Docker-Proxy mit Endpunkt-Allowlist (siehe `docs/ROADMAP.md`). Bis dahin: Dockpit nicht ins Internet
+  stellen, nur aus dem vertrauenswürdigen Netz erreichbar machen.
+- Hinter einem Reverse-Proxy wird `X-Forwarded-For` nur von Adressen aus `-trusted-proxies` ausgewertet (siehe Optionen oben).
 - Sessions liegen im Arbeitsspeicher: Ein Dienstneustart meldet alle ab.
 
 ## Teststatus

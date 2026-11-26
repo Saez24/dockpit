@@ -1,36 +1,38 @@
 # Frontend-Blueprint – Dashboard (Echtzeit)
 
-Stand: 0.2.2 · Ergänzt `docs/API.md` (dort steht das Frame-Format). Dieses Dokument beschreibt, **wie** das Frontend gebaut wird.
+Stand: 0.2.3 · Ergänzt `docs/API.md` (dort stehen Frame-Format, Endpunkte und Fehlercodes – bei Abweichung gilt `API.md`). Dieses Dokument beschreibt, **wie** das Frontend gebaut wird.
 
 ## 1. Ausgangslage und Ziel
 
-Das aktuelle Dashboard (`frontend/src/app/pages/dashboard.ts`) pollt `GET /api/system/metrics` und `GET /api/system/info`. Das war eine bewusste Übergangslösung, weil sich der Backend-Stream erst danach ergab. **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` umstellen, danach die alten Endpunkte im Backend entfernen.
+Das aktuelle Dashboard (`frontend/src/app/pages/dashboard.ts`) pollt `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**). **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
 
-Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polling, keine unnötigen Neuzeichnungen, nichts läuft im Hintergrund, wenn niemand hinsieht.
+Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polling im Sekundentakt, keine unnötigen Neuzeichnungen, nichts läuft im Hintergrund, wenn niemand hinsieht.
 
 ## 2. Architektur
 
 ```
-MonitorService (root, Singleton)         Dashboard-Seite (OnPush, Signals)
-  EventSource /api/system/stream   --->   cpuTotal, threads, mem, net, power  (signals)
-  static()  (einmal laden)                 Verlaufspuffer (Ringpuffer je Kurve)
-  Zustand: connecting|live|reconnecting|expired|unavailable
+MonitorService (root, Singleton)         Dashboard-Seite (Signals)
+  EventSource /api/system/stream   --->   cpuTotal, threads, mem, net, power, uptime  (signals)
+  static()  (einmal laden)                 Verlaufspuffer (Ringpuffer je Kurve) + historyVersion
+  Zustand: idle|connecting|live|reconnecting|expired|revoked|unavailable
 ```
 
+- **Angular-Basis:** standalone, Signals, **zoneless** (kein `zone.js`, kein `NgZone.runOutsideAngular` nötig). `ChangeDetectionStrategy.OnPush` **nicht** annotieren – seit v22 Default.
 - **`MonitorService`** (`core/monitor.service.ts`): Besitzt die einzige `EventSource`. Stellt bereit:
   - `frame = signal<Frame | null>(null)` – letzter Frame
-  - `state = signal<'idle'|'connecting'|'live'|'reconnecting'|'expired'|'unavailable'>('idle')`
+  - `state = signal<'idle'|'connecting'|'live'|'reconnecting'|'expired'|'revoked'|'unavailable'>('idle')`
   - `static = signal<StaticInfo | null>(null)`
   - `history`: Ringpuffer (fest 120 Werte ≈ 2 Min. bei 1 Hz) für `cpu.total`, `net.rxBps`, `net.txBps`, `power.totalW`, `mem.used%`; als `Float32Array` + Schreibindex, **keine** wachsenden Arrays.
-  - `start(opts?: {every?: number})` / `stop()`; Zähler für mehrere Verbraucher (Referenzzählung), damit zwei Komponenten nicht zwei Streams öffnen.
-- **Lebenszyklus:** Stream nur öffnen, solange eine Seite ihn braucht (Dashboard sichtbar). Beim Verlassen der Route `stop()`. Bei `document.visibilityState === 'hidden'` Stream schließen und beim Zurückkehren neu öffnen (der Server liefert sofort den letzten bekannten Frame). Das spart Server- und Browserlast.
-- **Außerhalb von Angulars Zonen:** Frames in `NgZone.runOutsideAngular` empfangen und nur das Signal setzen; Komponenten sind `ChangeDetectionStrategy.OnPush`.
+  - `historyVersion = signal(0)`: Der Ringpuffer wird in-place beschrieben, das allein löst keine Änderung aus. Nach jedem Schreiben `historyVersion.update(v => v + 1)`; Sparklines lesen `historyVersion()` in ihrem `computed`/`effect`.
+  - `start(opts?: {every?: number})` / `stop()`; Referenzzählung, damit zwei Komponenten nicht zwei Streams öffnen.
+- **Lebenszyklus:** Stream nur öffnen, solange eine Seite ihn braucht (Dashboard sichtbar). Beim Verlassen der Route `stop()`. Bei `document.visibilityState === 'hidden'` Stream schließen und beim Zurückkehren neu öffnen (der Server liefert sofort den letzten bekannten Frame).
 - **Kein RxJS-Zwang:** `EventSource` direkt + Signals genügt. Kein `interval`, kein `HttpClient` für den Stream (der Auth-Interceptor greift bei `EventSource` nicht – Cookie genügt für GET).
+- **Disks & Docker-Summary:** eigener kleiner Service bzw. `resource()`/`httpResource()`, Abfrage beim Öffnen und dann alle **30–60 s**, nur solange das Dashboard sichtbar ist.
 
-### TypeScript-Typen (aus `docs/API.md`)
+### TypeScript-Typen (Feldnamen exakt wie `docs/API.md`)
 ```ts
 export interface Frame {
-  t: number; dt: number;
+  t: number; dt: number; uptime: number;            // uptime in Sekunden seit Systemstart
   cpu: { total: number; user: number; system: number; iowait: number; steal: number;
          threads: number[]; freqMHz?: number[]; load: [number, number, number] };
   mem: { totalKB: number; usedKB: number; availKB: number; cachedKB: number;
@@ -42,28 +44,46 @@ export interface Frame {
                        nested?: boolean; state?: string }[] };
 }
 export interface StaticInfo {
+  hostname: string; osPrettyName: string; kernel: string;   // unbekannt = ""
   cpuModel: string; threads: number; cores: number; packages: number; memTotalKB: number;
   topology: { cpu: number; core: number; package: number }[];
 }
+export interface DiskInfo {
+  mount: string; device: string; fsType: string;
+  totalBytes: number; usedBytes: number; availBytes: number;
+  state: 'ok' | 'timeout' | 'error';                        // bei timeout/error alle Größen 0
+}
+export interface DockerSummary { running: number; paused: number; stopped: number; unhealthy: number; total: number }
+export interface ApiError { error: string; message?: string }  // message nur bei invalid_input
 ```
 
 ## 3. Fehler- und Sonderfälle (verbindlich)
 
+**Grundregel:** Das Frontend verzweigt **nur über `error`-Codes**, nie über Texte. Angezeigte Texte kommen aus `de.json` (Schlüssel je Code, z. B. `errors.rate_limited`). Einzige Ausnahme: `invalid_input` → `message` wird angezeigt (als Text, nie als HTML).
+
 | Situation | Erkennung | Verhalten |
 |---|---|---|
-| Nicht angemeldet / Session abgelaufen beim Aufbau | `onerror` + `GET /api/auth/me` → 401 | zum Login (Interceptor-Logik wiederverwenden) |
-| Session läuft während des Streams ab | Event `session` (Daten `expired`) | `es.close()`, State `expired`, Hinweis „Sitzung abgelaufen“, Weiterleitung zum Login |
-| Verbindung weg (Netz, Neustart des Dienstes) | `onerror`, `readyState` = CONNECTING | State `reconnecting`, letzte Werte ausgegraut mit Hinweis; `EventSource` verbindet selbst neu |
-| Zu viele Streams (32) | Aufbau schlägt mit 503 fehl, kein Auto-Reconnect-Erfolg | State `unavailable`, Hinweis „Zu viele offene Ansichten“ |
+| Nicht angemeldet / Session abgelaufen beim Aufbau | `onerror` + `GET /api/auth/me` → `401 unauthorized` | zum Login (Interceptor-Logik wiederverwenden) |
+| Session läuft während des Streams ab | Event `session`, Daten `expired` | `es.close()`, State `expired`, Hinweis „Sitzung abgelaufen“, zum Login |
+| Abgemeldet (auch in anderem Tab) | Event `session`, Daten `revoked` | `es.close()`, State `revoked`, sofort zum Login, **kein** Reconnect |
+| Verbindung weg (Netz, Dienst-Neustart) | `onerror`, `readyState` = CONNECTING | State `reconnecting`, letzte Werte ausgegraut mit Hinweis; `EventSource` verbindet selbst neu |
+| Zu viele Streams (32 gesamt, **4 je Session**) | Aufbau schlägt fehl (`503 too_many_streams`), `me` ist 200 | `es.close()`, State `unavailable`, Hinweis „Zu viele offene Ansichten – andere Tabs schließen“ |
+| Login/Erhöhung zu oft falsch | `429 rate_limited` + Header `Retry-After` | Wartezeit (Sekunden) anzeigen, Button bis dahin deaktiviert |
+| Aktion ohne Verwaltungszugriff | `403 elevation_required` | Erhöhungsdialog öffnen, danach Aktion erneut anbieten |
+| Verwaltungszugriff abgelaufen | `elevatedUntil` erreicht (max. 60 min absolut) | Anzeige zurücksetzen, nächste Aktion → Dialog |
 | Keine Energiesensoren (VM) | `power.available === false` | Kachel zeigt neutralen Zustand mit `power.note`, **kein Fehler** |
 | Thread offline | `threads[i] === -1` | Balken grau, Text „offline“ |
-| Keine Frequenz | `freqMHz` fehlt | Frequenzanzeige ausblenden |
+| Keine Frequenz | `freqMHz` fehlt bzw. Wert `0` | Frequenzanzeige ausblenden bzw. „–“ |
+| Mount hängt | `disk.state` ist `timeout` oder `error` | Zeile mit Hinweis „antwortet nicht“ / „Fehler“, keine Prozentzahl |
+| Docker nicht da | `503 docker_unavailable` / `502 docker_error` | Container-Kachel neutral mit Hinweis, Rest des Dashboards läuft weiter |
 
-Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offen lässt, wird nach 30 Min. Inaktivität (nur Stream, keine Klicks) abgemeldet. Das ist gewollt; die Oberfläche muss das sauber anzeigen und nicht in eine Fehlerschleife laufen.
+Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offen lässt, wird nach 30 Min. Inaktivität abgemeldet. Das ist gewollt; die Oberfläche muss das sauber anzeigen und nicht in eine Fehlerschleife laufen.
 
 ## 4. Darstellung
 
-**Kopfzeile Dashboard:** Hostname, CPU-Modell (aus `static`), Verbindungsstatus-Punkt (grün/gelb/rot), Load Average.
+**Design (wie DataForge):** Apple-Style, ruhig, viel Weißraum. Angular Material **M3 sparsam** (Buttons, Dialoge, Menüs, Tooltips, Form-Felder) mit **eigenen Design-Tokens** (Farben, Radien, Abstände als CSS-Custom-Properties, hell/dunkel). Schrift **DM Sans** (Text) und **DM Mono** (Zahlen, IDs), **Material-Icons** – alles **lokal gebündelt**, keine CDNs. Zahlen tabellarisch (`font-variant-numeric: tabular-nums`), damit nichts springt.
+
+**Kopfzeile Dashboard:** `hostname`, `osPrettyName` · `kernel`, CPU-Modell (aus `static`), Laufzeit aus `frame.uptime` („3 T 4 Std.“), Verbindungsstatus-Punkt (grün/gelb/rot + Text), Load Average.
 
 **Kachel CPU**
 - Große Zahl: `cpu.total` in %, darunter Aufschlüsselung (User/System/IOWait/Steal).
@@ -73,47 +93,66 @@ Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offe
 
 **Kachel RAM:** gestapelter Balken `used` / `cached` / `frei`, Zahlen in GiB; Swap nur zeigen, wenn `swapTotalKB > 0`. Verlaufskurve optional.
 
-**Kachel Netzwerk:** Summe ↓/↑ (physisch) groß, darunter Liste der Schnittstellen. Physische zuerst, virtuelle (Docker-Bridges) eingeklappt. Einheit automatisch (B/s, KB/s, MB/s; Anzeige in Byte, nicht Bit, oder Umschalter). Auslastung relativ zu `speedMbps`, falls bekannt.
+**Kachel Netzwerk:** Summe ↓/↑ (physisch) groß, darunter Liste der Schnittstellen. Physische zuerst, virtuelle (Docker-Bridges) eingeklappt. Einheit automatisch (B/s, KB/s, MB/s; Anzeige in Byte). Auslastung relativ zu `speedMbps`, falls bekannt.
+
+**Kachel Laufwerke** (`/api/system/disks`): je Mount Balken mit `used / (used + avail)` (wie `df`), Größen in GB/TB, `fsType` klein daneben; `timeout`/`error` als neutraler Hinweis.
 
 **Kachel Energie**
 - `available`: große Zahl `totalW` in Watt, Quelle beschriften (`rapl-package` = „CPU-Gehäuse“, `rapl-psys` = „Plattform“, `battery` = „Akku-Entladung“), Verlauf, Hochrechnung „≈ x kWh / Monat“ (`W × 24 × 30 / 1000`) mit Hinweis, dass es eine Schätzung ist.
 - Unterzonen (`nested`) in der Detailliste zeigen, **nie** zur Summe addieren.
 - `!available`: Kachel mit Erklärung (`note`), nicht rot.
-- Wichtig für Ehrlichkeit: RAPL ist **nicht** die Steckdosenleistung. Ein Info-Tooltip erklärt das.
+- RAPL ist **nicht** die Steckdosenleistung – Info-Tooltip erklärt das.
 
-**Kachel Container** bleibt vorerst bei der bestehenden Seite (Docker-Stats-API); wird später durch einen eigenen, günstigen Backend-Stream ersetzt.
+**Kachel Container** (`/api/docker/summary`): laufend / pausiert / gestoppt / unhealthy, Link zur Container-Seite. Die Container-Seite selbst bleibt vorerst bei der Liste + Stats-API.
 
-## 5. Performance-Regeln für das Frontend
+## 5. CSP und Sicherheit im Frontend (verbindlich)
 
-1. Pro Browser-Tab genau ein Stream.
+Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-<N>'` (siehe `API.md` → Auslieferung).
+- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an.
+- `angular.json`: `optimization.styles.inlineCritical: false` (sonst erzeugt der Build einen `onload`-Inline-Handler, den die CSP blockiert). Keine Inline-Skripte in `index.html`.
+- **Keine `style="…"`-Attribute** in Templates oder `index.html`. Dynamische Werte über Klassen oder `[style.width.%]`-Bindings.
+- Kein `[innerHTML]` mit Serverdaten; Sensor-/Schnittstellennamen und `message` nur als Text interpolieren.
+- Keine CDNs, alle Assets (Schriften, Icons) im Bundle.
+
+## 6. Performance-Regeln für das Frontend
+
+1. Pro Browser-Tab genau ein Stream (Server-Limit: 4 je Session).
 2. Stream schließen bei Routenwechsel und bei unsichtbarem Tab; bei Hintergrundbetrieb notfalls `?every=5`.
-3. Verlauf mit Canvas oder schlankem SVG-`<path>` zeichnen, **kein** Diagramm-Framework mit Animationen. Kurven ohne Übergangsanimation; ein `requestAnimationFrame` pro Frame genügt.
+3. Verlauf als schlankes **SVG-`<path>`** (oder Canvas), **kein** Diagramm-Framework mit Animationen. Kurven ohne Übergangsanimation; Neuberechnung des `d`-Attributs über `historyVersion`.
 4. Keine Arrays pro Frame neu bauen, wenn vermeidbar: Thread-Balken per Index binden (`@for ... track $index`).
-5. Zahlen für die Anzeige auf ganze Prozent bzw. eine Nachkommastelle runden; Signale nur setzen, wenn sich der gerundete Wert ändert, um unnötige Änderungserkennung zu sparen.
-6. Keine Bibliothek nur für Formatierung von Bytes/Watt; kleine Pipes selbst schreiben.
-7. Barrierefreiheit: Farbe nie als einziger Träger (Zahl/Text dazu); `aria-live="off"` für die sich ändernden Werte (kein Screenreader-Dauerfeuer), Statuswechsel (verbunden/getrennt) mit `aria-live="polite"`.
+5. Zahlen für die Anzeige runden; Signale nur setzen, wenn sich der gerundete Wert ändert (`equal`-Option), um unnötige Änderungserkennung zu sparen.
+6. Keine Bibliothek nur für Formatierung von Bytes/Watt/Dauer; kleine Pipes selbst schreiben.
+7. `disks` und `docker/summary` höchstens alle 30–60 s.
+8. Barrierefreiheit: Farbe nie als einziger Träger (Zahl/Text dazu); `aria-live="off"` für sich ändernde Werte, Statuswechsel (verbunden/getrennt) mit `aria-live="polite"`.
 
-## 6. Aufgabenliste (Reihenfolge)
+## 7. i18n
 
-1. `types.ts` mit `Frame` und `StaticInfo`.
-2. `MonitorService` inkl. Ringpuffer, Referenzzählung, Sichtbarkeits-Logik, Zustandsautomat aus Abschnitt 3.
-3. Kleine Bausteine: `Sparkline`-Komponente (Canvas), `Bar`-Komponente, Pipes (`bytesPerSec`, `kib`, `watt`).
-4. Kacheln CPU, RAM, Netzwerk, Energie als eigenständige OnPush-Komponenten; Dashboard-Seite setzt sie zusammen.
-5. Altes Polling im Dashboard entfernen.
-6. Backend-Aufräumen: `/api/system/metrics` und `/api/system/info` samt Code in `internal/system` entfernen, `docs/API.md` Abschnitt „Veraltet“ streichen.
-7. Tests: `MonitorService` mit Fake-`EventSource` (Frames, `session`-Event, Fehler → reconnecting, Referenzzählung, Ringpuffer-Überlauf); Komponententest für Thread-Gruppierung mit `topology` (SMT 2 Threads/Kern, offline-Thread, ohne Frequenz).
-8. Manuell prüfen: DevTools → Netzwerk zeigt genau **einen** offenen `stream`-Request; Tab wechseln schließt ihn; Reload zeigt innerhalb ~300 ms Werte.
+Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln in `src/i18n/de.json` (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`. Schlüsselgruppen: `dashboard.*`, `tiles.cpu.*`, `tiles.mem.*`, `tiles.net.*`, `tiles.disks.*`, `tiles.power.*`, `tiles.docker.*`, `stream.state.*`, `errors.<code>` (ein Schlüssel je API-Fehlercode). Texte liefert Jelena.
 
-## 7. Abnahmekriterien
+## 8. Aufgabenliste (Reihenfolge)
 
-- Genau ein SSE-Request im Dashboard, kein wiederkehrender `metrics`-Request mehr.
+1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
+2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
+3. `MonitorService` inkl. Ringpuffer + `historyVersion`, Referenzzählung, Sichtbarkeits-Logik, Zustandsautomat aus §3.
+4. Kleine Bausteine: `Sparkline` (SVG-path), `Bar`, Pipes (`bytesPerSec`, `bytes`, `kib`, `watt`, `uptime`).
+5. Kacheln CPU, RAM, Netzwerk, Laufwerke, Energie, Container als eigenständige Komponenten; Dashboard-Seite setzt sie zusammen.
+6. Altes Polling im Dashboard entfernen.
+7. Backend-Aufräumen (eigener Backend-PR): `/api/system/metrics` und `/api/system/info` samt Code entfernen, `docs/API.md` Abschnitt „Veraltet“ streichen.
+8. Tests: `MonitorService` mit Fake-`EventSource` (Frames, `session` expired/revoked, Fehler → reconnecting, `too_many_streams` → unavailable, Referenzzählung, Ringpuffer-Überlauf + `historyVersion`); Komponententest Thread-Gruppierung mit `topology` (SMT 2 Threads/Kern, offline-Thread, ohne Frequenz); Fehlercode-Mapping inkl. 429.
+9. Manuell prüfen: DevTools → genau **ein** offener `stream`-Request; Tab wechseln schließt ihn; Reload zeigt innerhalb ~300 ms Werte; Konsole ohne CSP-Verletzungen.
+
+## 9. Abnahmekriterien
+
+- Genau ein SSE-Request im Dashboard, kein `metrics`-/`info`-Request mehr; `disks`/`summary` höchstens alle 30 s.
 - Gesamtlast und alle Threads (inkl. Kern-Gruppierung) laufen flüssig im 1-Sekunden-Takt; Browser-CPU im Leerlauf des Tabs unter 2 %.
+- Keine CSP-Verletzung in der Konsole (Build mit Produktionskonfiguration, ausgeliefert von `dockpitd`).
 - VM ohne Sensoren: Energie-Kachel zeigt Erklärung, keinen Fehler.
-- Ablauf der Session führt sauber zum Login, ohne Reconnect-Schleife.
+- Ablauf der Session bzw. Logout in anderem Tab führt sauber zum Login, ohne Reconnect-Schleife.
 - Dienst-Neustart: Anzeige wechselt auf „reconnecting“ und erholt sich selbst.
 
-## 8. Später (nicht Teil dieser Stufe)
+## 10. Später (nicht Teil dieser Stufe)
 
 - Container-Auslastung per eigenem Stream aus cgroup-Dateien (Backend-Aufgabe zuerst).
 - Plattenlast (Durchsatz/IOPS), Temperaturen als weitere Kacheln im selben Stream.
 - Einstellbares Intervall (250 ms–10 s) im UI, Anzeige „Aktualisierung alle x s“.
+- Weitere Sprachen (zusätzliche `<lang>.json`).

@@ -1,6 +1,7 @@
 # Roadmap
 
 Zielsystem zuerst Debian (12/13), weitere Distributionen über eine Abstraktionsschicht (apt, dnf, pacman).
+Reihenfolge der nächsten Blöcke: **Backend-Härtung → Frontend → Packaging/Helper-Härtung**, je ein Bereich pro PR.
 
 ## 0.1 – Gerüst ✅
 - System-Metriken (CPU, RAM, Laufwerke, Netzwerk), Container-Liste mit Start/Stop/Neustart, Angular-Shell.
@@ -10,24 +11,60 @@ Zielsystem zuerst Debian (12/13), weitere Distributionen über eine Abstraktions
 - ✅ HTTPS (selbstsigniert automatisch oder eigenes Zertifikat); Klartext nur auf Loopback
 - ✅ Audit-Log (JSON-Zeilen) für Login und Docker-Aktionen
 - ✅ Rechte-Trennung: Web-Dienst ohne Root, Helper per Unix-Socket (Dateirechte + SO_PEERCRED)
-- ⏳ Offen: systemd-Units auf echtem System testen, Sessions persistent/mehrere Instanzen, Reverse-Proxy-Header, .deb
+- ✅ Reverse-Proxy-Header (`-trusted-proxies`, siehe 0.2.3)
+- ⏳ Offen: systemd-Units auf echtem Debian testen, .deb-Härtung (→ Packaging/Helper-Härtung), Sessions persistent/mehrere Instanzen (später)
 
 ## 0.2.1 – Ersteinrichtung & Verwaltungszugriff ✅
 - ✅ Einrichtungsseite mit einmaligem Code (nur root sichtbar), legt ersten Admin als Linux-Benutzer an; CLI `add-admin`/`setup-info`
-- ✅ „Verwaltungszugriff“-Button (Passwort erneut, nur Gruppe sudo/wheel, 15 Min. gleitend), ändernde Aktionen erfordern ihn
-- ⏳ Ab 0.3: Der Helper soll privilegierte Operationen zusätzlich nur mit einem vom Helper selbst ausgestellten Erhöhungs-Token ausführen
-  (Verteidigung in der Tiefe, falls der Web-Dienst kompromittiert wird)
+- ✅ „Verwaltungszugriff“-Button (Passwort erneut, nur Gruppe sudo/wheel, 15 min gleitend, höchstens 60 min), ändernde Aktionen erfordern ihn
+- ⏳ Erhöhungs-Token vom Helper → siehe 0.3
 
-## 0.2.2 – Echtzeit-Systemmonitor ✅
+## 0.2.2 – Echtzeit-Systemmonitor ✅ (Backend)
 - ✅ CPU gesamt + je Thread (+ Frequenz, Topologie), RAM/Swap, Netzwerk (physisch vs. virtuell), Energie (RAPL via Helper, hwmon, Batterie) als SSE-Stream
 - ✅ Geteilter Sampler nur bei Zuschauern, 0 Allokationen pro Tick, API-Beschreibung in `docs/API.md`
-- ⏳ Offen: Frontend für den Stream (Claude Code), Container-Auslastung effizient über cgroup-Dateien statt Docker-Stats-API, Plattenlast (IOPS/Durchsatz), Temperaturen
+- ⏳ Offen: Frontend für den Stream (→ Frontend), danach `/api/system/info` + `/metrics` entfernen
+- ⏳ Später: Container-Auslastung über cgroup-Dateien statt Docker-Stats-API, Plattenlast (IOPS/Durchsatz), Temperaturen
+
+## 0.2.3 – Härtung (Review-Runde) ✅
+Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `feature/backend-hardening`.
+- ✅ Go 1.26 / Toolchain go1.27.4, `log/slog`, Graceful Shutdown
+- ✅ Security-Header, CSP mit Nonce pro Antwort (`__CSP_NONCE__` in `index.html`), `http.CrossOriginProtection`
+- ✅ SPA-Auslieferung über `os.Root`, kein Verzeichnislisting, Dotfiles → 404
+- ✅ Einheitliche Fehlercodes `{"error":"code"}` (+ `message` nur bei `invalid_input`), `X-Request-ID`
+- ✅ Login: Backoff je Benutzer (keine Aussperrung), harte Sperre je IP (/64), begrenzte Maps
+- ✅ Logout beendet SSE sofort (`event: session` / `revoked`); Verwaltungszugriff absolut max. 60 min; 4 Streams/Session
+- ✅ Feste Docker-Routen `start|stop|restart`, `GET /api/docker/summary`, `GET /api/system/disks` (statfs mit Timeout)
+- ✅ `static` um `hostname`/`osPrettyName`/`kernel`, Frame um `uptime`; UTF-8-Fix, Sampler-Race-Fix
+- ✅ Neue Flags `-cookie-secure` (Default `true`), `-trusted-proxies`, `-log-level`
+- Elena: **freigegeben** – ✅ L1 Rate-Limit-Verdrängung (aktive Sperren werden nie verdrängt, volle Tabelle → 429), ✅ L2 Benutzername im Setup-Audit geprüft
+- ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
+- Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
+
+## Frontend – Dashboard & Design ⏳ in Arbeit als nächstes
+- Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
+- Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
+- Nur Deutsch, i18n vorbereitet (`src/i18n/de.json`, `LocaleService`). Blueprint: `docs/FRONTEND.md`
+
+## Packaging/Helper-Härtung ⏳ (nach dem Frontend; Lars, Review Elena)
+- Setup-Code nicht mehr ins Journal/apt-Log – nur `/run/dockpit/setup-code` (0600) + Hinweis auf `dockpit-helper setup-info`
+- systemd-Hardening beider Units, auf Debian-12/13-VM testen (`systemd-analyze security`); Units nach `/usr/lib/systemd/system`
+- Helper: PAM-Semaphore, eigenes Rate-Limit und eigenes Audit; RAPL-Werte cachen/runden (PLATYPUS)
+- Maintainer-Skripte: `deb-systemd-helper`, `adduser --system`, `$SUDO_USER` nur bei Erstinstallation; `/usr/bin/passwd` mit `--`; lintian sauber
+- Unit-Flags `-cookie-secure` / `-trusted-proxies` in `/etc/default/dockpit` prüfen
 
 ## 0.3 – Benutzer & Gruppen
 - Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)
+- **Erhöhungs-Token vom Helper** (Verteidigung in der Tiefe, Design Lars):
+  - `/v1/elevate` stellt Token aus (32 B, Helper speichert nur sha256; 15 min gleitend / 60 min absolut; max. 4 je Benutzer, 64 gesamt)
+  - `dockpitd` hält das Token nur serverseitig, jede ändernde Op schickt es mit; der Helper nimmt den Benutzer aus dem Token, nicht aus der Anfrage
+  - Destruktive Ops zweistufig: `preview` → `confirmNonce` (2 min, einmalig) → `execute`; eigenes Helper-Audit
+  - `/v1/elevate/drop` bei Logout und Abgabe
 
 ## 0.4 – SMB-Freigaben
 - Freigaben als Include-Datei unter `/etc/samba/conf.d/`, Samba-Benutzer (`smbpasswd`), `testparm`-Validierung vor Reload
+
+## Vor 0.5 – Docker-Proxy
+- `dockpitd` nicht mehr direkt am Docker-Socket: Proxy mit Endpunkt-Allowlist (nur benötigte Methoden/Pfade), damit ein kompromittierter Web-Dienst nicht root wird
 
 ## 0.5 – Docker vertiefen
 - Logs live, Compose-Stacks, Netzwerke, Volumes, Images
@@ -38,7 +75,7 @@ Zielsystem zuerst Debian (12/13), weitere Distributionen über eine Abstraktions
 
 ## Später
 - Storage: SMART, Mounts, ext4/XFS/Btrfs/ZFS, mdadm-RAID, Snapshots, Quotas (zuerst nur lesend)
-- Weitere Distributionen, .deb-Paket, Mehr-Host-Betrieb
+- Weitere Distributionen, Mehr-Host-Betrieb, persistente Sessions
 
 ## Leitplanken
 - Destruktive Aktionen: Bestätigung per Namenseingabe, Vorschau der Befehle, Audit-Log
