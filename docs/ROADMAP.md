@@ -131,12 +131,30 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Mainboard und Firmware aus optionalen DMI-Daten. CPU- und Mainboard-Kacheln zeigen verfügbare Temperatur- und Leistungsdaten. Laufwerke zeigen ganze Geräte mit SMART-Status, Temperatur, Kapazität und direkt zuordenbarer Dateisystembelegung.
 - Dashboard-Containerkachel mit Namen, Status und Filter für laufende Container. Die separate Container-Seite bietet Suche, Ressourcenwerte und aufklappbare Ports und Metadaten. Container-Erstellung, Compose und Image-Updates folgen mit eigenen API- und Berechtigungsverträgen.
 
+## Freigabe-Review vor PR nach `main` (Elena, 2026-11-26) ✅ mit Auflagen erfüllt
+- Urteil: Freigabe mit Auflagen, keine Blocker. SMART-Operation entspricht dem festen Katalog (keine Parameter, feste Argumentliste, Whitelist + Lstat, nur lesend, ohne Erhöhung/Audit wie `/v1/power`). Frontend seit `57fb1d2` ohne Befunde.
+- M1 ✅ Katalog „Helper-Operationen (Unix-Socket)“ in `API.md` (Lars; Capabilities gegen Kernel-Quelle master geprüft)
+- M2 ✅ Bereichsmischung in `d9bbd02` (Backend + Packaging + Frontend) vom User als Ausnahme genehmigt, im PR vermerkt
+- M3 ✅ Tests `104bc1a` (Whitelist, Peer-Credentials, FuzzParseReading ~2,4 Mio. Läufe)
+- M4 ✅ `govulncheck ./...`: No vulnerabilities found (vom User ausgeführt)
+- Spätere Punkte K1–K6: siehe „Packaging/Helper-Härtung“
+
 ## Packaging/Helper-Härtung ⏳ (nach dem Frontend; Lars, Review Elena)
 - Setup-Code nicht mehr ins Journal/apt-Log – nur `/run/dockpit/setup-code` (0600) + Hinweis auf `dockpit-helper setup-info`
 - systemd-Hardening beider Units, auf Debian-12/13-VM testen (`systemd-analyze security`); Units nach `/usr/lib/systemd/system`
 - Helper: PAM-Semaphore, eigenes Rate-Limit und eigenes Audit; RAPL-Werte cachen/runden (PLATYPUS)
 - Maintainer-Skripte: `deb-systemd-helper`, `adduser --system`, `$SUDO_USER` nur bei Erstinstallation; `/usr/bin/passwd` mit `--`; lintian sauber
 - Unit-Flags `-cookie-secure` / `-trusted-proxies` in `/etc/default/dockpit` prüfen
+- SMART-Helper (`GET /v1/drives/smart`, Spec in `API.md`), offene Punkte aus Elenas Review:
+  - K1 Helper-Unit härten: `CapabilityBoundingSet=` mit `CAP_SYS_RAWIO` (SATA) + `CAP_SYS_ADMIN` (NVMe), `DevicePolicy=closed` + `DeviceAllow=block-sd r`, `block-blkext r`, `char-nvme r`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`; `systemd-analyze security` festhalten; VM-Test mit SATA und NVMe
+  - K2 `smartmontools` von `Depends` nach `Recommends` (zieht sonst den `smartd`-Daemon mit), Hinweis in `INSTALL.md`
+  - K3 Helper-Fehler in `sysmon/drives.go:43` serverseitig gedrosselt loggen
+  - K4 Scan-Budget: Teilergebnisse übernehmen statt alten Stand; erst filtern, dann auf 64 kürzen (`smart.go:77/88`)
+  - K5 Hängende Geräte (D-State) überspringen statt den Scan zu blockieren
+  - K6 `DriveDevices` im Helper ohne hwmon-Temperaturen
+  - Standard: `linux-standards` §4 um `CAP_SYS_ADMIN` für NVMe ergänzen (`/devteam:standards-refresh linux`)
+  - Test: Blockgerät-Prüfung in `drivesmart` als `isBlockDevice(fs.FileInfo)` herauslösen und mit Datei/Symlink testen (M3 (b) nur teilweise abgedeckt, Gregor)
+  - Regel-Konflikt: `.claude/rules/linux.md` verlangt Erhöhung + Audit für *jede* Helper-Operation, `linux-standards` §1 nur für ändernde → Regeldatei auf „jede ändernde Operation“ präzisieren (User-Entscheidung)
 
 ## 0.3 – Benutzer & Gruppen
 - Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)
