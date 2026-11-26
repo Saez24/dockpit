@@ -33,7 +33,7 @@ func ReadStatic(proc, sys string) Static {
 	}
 	var s Static
 	if b, err := os.ReadFile(filepath.Join(proc, "cpuinfo")); err == nil {
-		for _, l := range strings.Split(string(b), "\n") {
+		for l := range strings.SplitSeq(string(b), "\n") {
 			k, v, ok := strings.Cut(l, ":")
 			if !ok {
 				continue

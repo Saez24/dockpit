@@ -351,7 +351,7 @@ func BenchmarkSampleAndEncode(b *testing.B) {
 	os.MkdirAll(filepath.Join(f.proc, "net"), 0o755)
 	var sb strings.Builder
 	sb.WriteString("cpu  1000 0 500 8000 10 0 5 0 0 0\n")
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		fmt.Fprintf(&sb, "cpu%d %d 0 30 500 0 0 0 0 0 0\n", i, 100+i)
 	}
 	sb.WriteString("intr 1\n")

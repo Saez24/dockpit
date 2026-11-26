@@ -120,8 +120,7 @@ func TestValidation(t *testing.T) {
 		{"alex", "kurz"}, {"alex", "ein-langes-passwort\nroot:hack"}, {"admin", "ein-langes-passwort"},
 	} {
 		err := m.Create(code, c.user, c.pass, false)
-		var inv helperapi.InvalidInput
-		if !errors.As(err, &inv) {
+		if _, ok := errors.AsType[helperapi.InvalidInput](err); !ok {
 			t.Fatalf("%q/%q: erwartet InvalidInput, war %v", c.user, c.pass, err)
 		}
 	}
@@ -134,7 +133,7 @@ func TestCodeRotatesAfterBadAttemptsAndExpiry(t *testing.T) {
 	m, _, now := newMgr(t, emptyGroups)
 	m.EnsureCode()
 	first := ReadCode(m.CodeFile)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		m.Create("FALSCH", "alex", "ein-langes-passwort", false)
 	}
 	second := ReadCode(m.CodeFile)

@@ -15,6 +15,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -67,7 +68,7 @@ func (m *Manager) Needed() bool {
 		if len(p) < 4 || !contains(m.AdminGroups, p[0]) {
 			continue
 		}
-		for _, mem := range strings.Split(p[3], ",") {
+		for mem := range strings.SplitSeq(p[3], ",") {
 			if mem = strings.TrimSpace(mem); mem != "" && mem != "root" {
 				return false
 			}
@@ -181,12 +182,7 @@ func newCode() string {
 }
 
 func contains(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(l, s)
 }
 
 func runCmd(stdin string, name string, args ...string) error {

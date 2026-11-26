@@ -140,7 +140,7 @@ func TestLoginOriginCheck(t *testing.T) {
 
 func TestRateLimit(t *testing.T) {
 	e := setup(t)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if w := e.do("POST", "/login", `{"username":"alex","password":"x"}`, nil, nil); w.Code != 401 {
 			t.Fatalf("Versuch %d: %d", i, w.Code)
 		}
@@ -164,7 +164,7 @@ func TestSessionExpiry(t *testing.T) {
 		t.Fatalf("Idle-Timeout erwartet 401, war %d", w.Code)
 	}
 	c, _ = e.login(t)
-	for i := 0; i < 26; i++ { // aktiv bleiben, aber 12h-Maximum überschreiten
+	for range 26 { // aktiv bleiben, aber 12h-Maximum überschreiten
 		e.now = e.now.Add(29 * time.Minute)
 		_ = e.do("GET", "/me", "", nil, c)
 	}
@@ -209,7 +209,7 @@ func TestElevation(t *testing.T) {
 		t.Fatalf("erhöht erwartet 204, war %d", w.Code)
 	}
 	// gleitende Verlängerung: aktiv bleiben über die TTL hinaus
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		e.now = e.now.Add(10 * time.Minute)
 		if w := e.do("POST", "/admin", "", h, c); w.Code != 204 {
 			t.Fatalf("Schritt %d: erwartet 204, war %d", i, w.Code)
@@ -237,7 +237,7 @@ func TestElevateNeedsCSRFAndRateLimit(t *testing.T) {
 		t.Fatalf("ohne CSRF erwartet 403, war %d", w.Code)
 	}
 	h := map[string]string{"X-CSRF-Token": tok}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.do("POST", "/elevate", `{"password":"x"}`, h, c)
 	}
 	if w := e.do("POST", "/elevate", `{"password":"geheim"}`, h, c); w.Code != 429 {

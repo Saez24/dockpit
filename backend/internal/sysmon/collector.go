@@ -154,7 +154,7 @@ func (c *Collector) sampleCPU(f *Frame, first bool) {
 			idx, i = int(n)+1, next
 		}
 		var v [8]uint64
-		for k := 0; k < 8; k++ {
+		for k := range 8 {
 			x, next, ok := scanUint(l, i)
 			if !ok {
 				break
@@ -231,7 +231,7 @@ func (c *Collector) sampleCPU(f *Frame, first bool) {
 		c.freqTried = append(c.freqTried, false)
 	}
 	any := false
-	for i := 0; i < n; i++ {
+	for i := range n {
 		mhz := 0
 		if c.present[i+1] {
 			if !c.freqTried[i] {
@@ -260,7 +260,7 @@ func (c *Collector) sampleLoad(f *Frame) {
 		return
 	}
 	i := 0
-	for k := 0; k < 3; k++ {
+	for k := range 3 {
 		for i < len(b) && b[i] == ' ' {
 			i++
 		}
@@ -353,7 +353,7 @@ func (c *Collector) sampleNet(f *Frame, dt float64, first bool) {
 		name := l[s:k]
 		var v [16]uint64
 		i := k + 1
-		for n := 0; n < 16; n++ {
+		for n := range 16 {
 			x, next, ok := scanUint(l, i)
 			if !ok {
 				break
