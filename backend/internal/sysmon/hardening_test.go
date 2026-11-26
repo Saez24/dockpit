@@ -81,6 +81,17 @@ func TestStaticHostInfo(t *testing.T) {
 	if s := ReadStatic(cfg); s.OSPrettyName != "Debian GNU/Linux 13 (trixie)" {
 		t.Errorf("OSPrettyName = %q", s.OSPrettyName)
 	}
+	w(f.sys, "class/dmi/id/board_vendor", "Example\n")
+	w(f.sys, "class/dmi/id/board_name", "Board A\n")
+	w(f.sys, "class/dmi/id/board_version", "1.0\n")
+	w(f.sys, "class/dmi/id/bios_vendor", "Example Firmware\n")
+	w(f.sys, "class/dmi/id/bios_version", "2.0\n")
+	w(f.sys, "class/dmi/id/bios_date", "11/26/2026\n")
+	s := ReadStatic(cfg)
+	if s.BoardVendor != "Example" || s.BoardName != "Board A" || s.BoardVersion != "1.0" ||
+		s.BIOSVendor != "Example Firmware" || s.BIOSVersion != "2.0" || s.BIOSDate != "11/26/2026" {
+		t.Errorf("unexpected board or BIOS information: %+v", s)
+	}
 }
 
 func newTestHub(t *testing.T, maxSubs, perOwner int) *Hub {

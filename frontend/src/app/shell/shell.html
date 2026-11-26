@@ -1,0 +1,53 @@
+@if (auth.user(); as user) {
+  <header>
+    <div class="topbar">
+      <h1>{{ locale.t('common.appName') }}</h1>
+      <nav [attr.aria-label]="locale.t('shell.ariaNav')">
+        @for (n of nav; track n.path) {
+          <a [routerLink]="n.path" routerLinkActive="active" ariaCurrentWhenActive="page">{{ locale.t(n.labelKey) }}</a>
+        }
+      </nav>
+      <div class="actions">
+        <div class="access" role="group" [attr.aria-label]="locale.t('shell.ariaStatus')">
+          @if (auth.canElevate()) {
+            <button type="button" class="admin" [class.on]="auth.elevated()" (click)="toggleAdmin()"
+              [title]="locale.t(auth.elevated() ? 'shell.elevation.tooltipEnd' : 'shell.elevation.tooltipRequest')">
+              <span class="dot" aria-hidden="true"></span>
+              @if (auth.elevated()) {
+                {{ locale.format('shell.elevation.labelActive', { min: auth.minutesLeft() }) }}
+              } @else {
+                {{ locale.t('shell.elevation.labelInactive') }}
+              }
+            </button>
+          } @else {
+            <button type="button" class="admin" disabled [title]="locale.t('shell.elevation.unavailable')">
+              <span class="dot" aria-hidden="true"></span> {{ locale.t('shell.elevation.labelRestricted') }}
+            </button>
+          }
+        </div>
+        @if (dashboardLayout.available()) {
+          <button type="button" class="layout-lock" [attr.aria-pressed]="dashboardLayout.editing()"
+            [attr.aria-label]="locale.t('dashboard.editLayout')"
+            [title]="locale.t(dashboardLayout.editing() ? 'dashboard.layoutLock' : 'dashboard.editLayout')"
+            (click)="dashboardLayout.toggle()">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <rect x="5" y="11" width="14" height="10" rx="2" />
+              @if (dashboardLayout.editing()) {
+                <path d="M8 11V7a4 4 0 0 1 8 0" />
+              } @else {
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              }
+              <path d="M12 15v2" />
+            </svg>
+          </button>
+        }
+        <div class="who">
+          <span class="muted">{{ user }}</span>
+          <button type="button" (click)="logout()" [attr.aria-label]="locale.format('shell.logoutAria', { name: user })">{{ locale.t('shell.logout') }}</button>
+        </div>
+      </div>
+    </div>
+  </header>
+}
+<main><router-outlet /></main>

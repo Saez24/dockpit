@@ -149,6 +149,10 @@ Session: 30 min Inaktivität bzw. 12 h Gesamtdauer; je Benutzer höchstens 16 gl
 ```
 `topology` zeigt, welche Threads (logische CPUs) zu welchem **physischen Kern** gehören – für die Gruppierung der Kern-Anzeige (SMT/Hyper-Threading). Unbekannte Werte sind `""`.
 
+Wenn Linux die Angaben über DMI bereitstellt, enthält die Antwort außerdem `boardVendor`, `boardName`, `boardVersion`, `biosVendor`, `biosVersion` und `biosDate`. Fehlende Angaben werden ausgelassen.
+
+Bei Hybrid-CPUs kann jeder Topologieeintrag zusätzlich `coreType: "performance"` oder `coreType: "efficiency"` enthalten. Die Zuordnung stammt aus den vom Linux-Kernel gemeldeten CPU-Listen der Hybrid-PMUs. Ohne diese Information, etwa bei vielen VMs, fehlt das Feld.
+
 ### `GET /api/system/disks` – Dateisysteme
 ```json
 [ { "mount": "/", "device": "/dev/nvme0n1p2", "fsType": "ext4",
@@ -161,8 +165,16 @@ Session: 30 min Inaktivität bzw. 12 h Gesamtdauer; je Benutzer höchstens 16 gl
 - Ausgeblendet: Pseudo-Dateisysteme (proc, sysfs, tmpfs, overlay, cgroup, squashfs …), Pfade unter `/proc`, `/sys`, `/dev`, Docker-intern; Bind-Mounts desselben Geräts erscheinen nur einmal. Reihenfolge wie in der Mount-Tabelle (Root zuerst).
 - Empfehlung: alle 30–60 s abfragen, nicht im Sekundentakt.
 
+### `GET /api/system/drives` – Ganze Laufwerke
+
+Liefert je vom Kernel als Datenträger erkanntem Blockgerät `device`, optional `model` und die Gerätegröße in `capacityBytes`. Partitionen erscheinen als Belegungsanteil ihres Laufwerks. `usedBytes` und `filesystemBytes` beziehen sich auf direkt zuordenbare, gemountete lokale Dateisysteme. Fehlt eine eindeutige Zuordnung oder Messung, bleiben die Belegungsfelder aus. Netzwerk-Mounts stehen weiterhin in `/api/system/disks`.
+
+`smart` meldet `passed`, `failed` oder `unknown`. `temperatureC` ist optional. Virtuelle Laufwerke können sichtbar sein, ohne SMART oder eine Temperatur bereitzustellen.
+
 ### `GET /api/system/stream` – Echtzeit-Messwerte (Server-Sent Events)
 Ein dauerhaft offener Request (`text/event-stream`), Standard **1 Bild pro Sekunde**. Optional `?every=N`: nur jedes N-te Bild (1–60, sonst `400`), z. B. `every=5` für eine Seite im Hintergrund.
+
+Wenn Linux passende Sensoren meldet, enthält das Bild optional `temperatures.cpuC` (CPU-Paket bzw. CPU-Sensor) und `temperatures.boardC` (explizit als System/Mainboard beschrifteter Sensor), jeweils in °C.
 
 ```ts
 const es = new EventSource('/api/system/stream');          // Cookie wird automatisch mitgesendet
@@ -242,11 +254,39 @@ Aus der Container-Liste berechnet (ohne Stats-API, billig). `stopped` = weder `r
     "created": 1795600000, "ports": [ { "ip": "0.0.0.0", "privatePort": 80, "publicPort": 8080, "type": "tcp" } ] } ]
 ```
 
+Optionale Felder: `networks` enthält Netzwerkname, IP und MAC, soweit Docker sie meldet. `mounts` enthält `source` (Volume-Name oder Host-Pfad eines Bind-Mounts) und `destination` im Container.
+
 ### `GET /api/docker/containers/{id}/stats`
 `200 {"cpuPercent": 3.2, "memUsageBytes": 52428800, "memLimitBytes": 8589934592}` · `404 not_found` · `400 bad_request` (ID).
 
 ### `POST /api/docker/containers/{id}/start|stop|restart`
 Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
+
+---
+
+## Helper-Operationen (Unix-Socket)
+
+Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper` über `/run/dockpit/helper.sock` an (`0660`, Gruppe des Web-Dienstes). Jede Verbindung wird per `SO_PEERCRED` geprüft; nur die UID von `dockpitd` ist erlaubt, alle anderen bekommen `403`. Feste Routen ohne Exec- oder Datei-Endpunkt. JSON-Bodys: `MaxBytesReader` 4 KiB + `DisallowUnknownFields`.
+
+| Operation | Parameter | Wirkung | Erhöhung / Audit |
+|---|---|---|---|
+| `POST /v1/auth` | `username`, `password` | PAM-Prüfung, dann Gruppenfreigabe; Fehler einheitlich `401` nach 500 ms | – / nur PAM-eigenes Log |
+| `POST /v1/elevate` | `username`, `password` | wie `auth` + Mitglied einer Erhöhungsgruppe | – / nur PAM-eigenes Log |
+| `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap` (seit CVE-2020-8694 nur für root lesbar) | nur lesend: keine / kein Audit |
+| `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
+| `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |
+| `POST /v1/setup/create` | `code`, `username`, `password`, `sudo` | `groupadd --force --system dockpit-admin [sudo]`, `useradd --no-create-home --shell /usr/sbin/nologin --groups …`, `chpasswd` (Passwort über stdin). Rollback: `userdel` bei `chpasswd`-Fehler | Einrichtungscode / Journal-Zeile (kein Helper-Audit) |
+
+### `GET /v1/drives/smart` – SMART-Kurzstatus
+
+- **Parameter:** keine. Der Aufrufer bestimmt weder Geräte noch Optionen. Der Helper ermittelt die Geräte selbst aus `/sys/class/block`: nur ganze Datenträger, deren Pfad unter `/sys/devices` nicht in `virtual/` liegt. Damit fallen loop, dm, md und zram weg (`sysmon.DriveDevices`).
+- **Validierung je Gerät:** Whitelist `^/dev/(sd[a-z]{1,4}|nvme[0-9]{1,6}n[0-9]{1,6})$`. `os.Lstat` muss ein Blockgerät ergeben, Symlinks und Zeichengeräte werden abgelehnt. Andere Geräte (`vd*`, `xvd*`, `mmcblk*`, `nvmeXcYnZ`) bleiben `unknown`.
+- **Befehl:** `/usr/sbin/smartctl -j -H -A [-n standby] -- /dev/<dev>`. `-n standby` gilt nur für `/dev/sd*` und weckt keine schlafenden Platten. Aufruf über `exec.CommandContext`, ohne Shell, Env nur `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `LANG=C`. stderr wird verworfen. Exit-Bits 0/1 (Aufruf-/Öffnungsfehler) verwerfen die Messung; die übrigen Bits sind Gesundheitsmeldungen, das JSON wird trotzdem ausgewertet.
+- **Grenzen:** Ergebnis 60 s gecacht (gemeinsam für alle Clients, ab Scan-Beginn); immer nur ein Scan gleichzeitig. Während eines Scans kommt der letzte Stand zurück. Scan ≤ 4 s (danach letzter Stand), je Gerät ≤ 1,2 s + 250 ms `WaitDelay`, 4 parallel, ≤ 64 Geräte, stdout ≤ 128 KiB (sonst verworfen). Der Client wartet ≤ 5 s und liest die Antwort mit ≤ 64 KiB.
+- **Über die Rechtegrenze:** nur `{"/dev/<dev>": {"passed": bool, "temperatureC": number}}`, beide Felder optional. Temperatur nur im Bereich −40…150 °C. Keine Seriennummer, keine WWN, kein Modell, keine Rohattribute.
+- **Rechte (Kernel-Quelle):** `CAP_SYS_RAWIO` für SATA, denn ATA-Passthrough (`ATA_12`/`ATA_16`) über `SG_IO` steht nicht in der Liste von `scsi_cmd_allowed()` (`drivers/scsi/scsi_ioctl.c`). `CAP_SYS_ADMIN` für NVMe: `NVME_IOCTL_ADMIN_CMD` läuft auch auf `/dev/nvmeXnY` über den Controller-Pfad, und `nvme_admin_cmd_allowed()` (`drivers/nvme/host/ioctl.c`) lässt Get Log Page nur mit `CAP_SYS_ADMIN` zu. Lesender Zugriff auf `/dev` (`root:disk 0660`) ist nötig, also kein `PrivateDevices=yes`, sondern `DevicePolicy=closed` + `DeviceAllow=block-sd r`, `block-blkext r`, `char-nvme r` (offen: K1).
+- **Ohne smartctl, im Container oder in der VM:** Fehlt `/usr/sbin/smartctl`, kommt eine leere Map zurück. Ohne passende Geräte ebenfalls. `dockpitd` zeigt dann `smart: "unknown"`, und die Temperatur kommt weiter aus hwmon, falls vorhanden.
+- **Rollback:** entfällt (nur lesend). **Audit:** keins, nur Änderungen werden auditiert.
 
 ---
 

@@ -57,6 +57,8 @@ SSE nicht puffern (nginx: `proxy_buffering off` für `/api/system/stream`).
 Firewall: Port 8443/tcp freigeben, falls eine Firewall aktiv ist (z. B. `sudo ufw allow 8443/tcp`).
 Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Zertifikat, Logs und Benutzer entfernen).
 
+APT installiert bei Bedarf auch `smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
+
 ## Paket selbst bauen
 Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.4; ältere Go-Versionen laden sie automatisch nach, sofern `GOTOOLCHAIN` das erlaubt), `gcc`, `libpam0g-dev`, `nodejs`/`npm`, `dpkg-dev`.
 ```bash

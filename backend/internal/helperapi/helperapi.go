@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/rapl"
 )
 
@@ -132,6 +133,26 @@ func (c *Client) PowerCounters(ctx context.Context) ([]rapl.Counter, error) {
 	return out, nil
 }
 
+// DriveSMART reads a cached SMART snapshot over the privileged Unix socket.
+func (c *Client) DriveSMART(ctx context.Context) (map[string]drivesmart.Reading, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://helper/v1/drives/smart", nil)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("read drive SMART: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("helper SMART: %s", resp.Status)
+	}
+	var readings map[string]drivesmart.Reading
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&readings); err != nil {
+		return nil, fmt.Errorf("decode SMART readings: %w", err)
+	}
+	return readings, nil
+}
+
 func (c *Client) SetupNeeded(ctx context.Context) (bool, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://helper/v1/setup/status", nil)
 	resp, err := c.http.Do(req)
@@ -186,6 +207,8 @@ type Server struct {
 	Setup SetupBackend
 	// Power liefert Energiezähler (optional); wird vom Helper mit rapl.Read(sys) belegt.
 	Power func() []rapl.Counter
+	// SMART provides health readings for locally discovered disks.
+	SMART func(context.Context) map[string]drivesmart.Reading
 	// ClientUID: nur dieser Unix-Benutzer darf den Helper ansprechen.
 	ClientUID uint32
 	// FailDelay bremst fehlgeschlagene Versuche (Brute-Force).
@@ -222,6 +245,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/power", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(s.Power())
+		})
+	}
+	if s.SMART != nil {
+		mux.HandleFunc("GET /v1/drives/smart", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(s.SMART(r.Context()))
 		})
 	}
 	if s.Setup != nil {

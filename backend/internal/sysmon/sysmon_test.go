@@ -185,12 +185,18 @@ func TestInterfaceDisappears(t *testing.T) {
 func TestStatic(t *testing.T) {
 	f := newFake(t)
 	f.setMem()
+	w(f.sys, "devices/cpu_core/cpus", "0-1\n")
+	w(f.sys, "devices/cpu_atom/cpus", "2\n")
 	s := ReadStatic(Config{Proc: f.proc, Sys: f.sys, Etc: filepath.Join(f.proc, "etc"), UsrLib: filepath.Join(f.proc, "usrlib")})
 	if s.Threads != 4 || s.Cores != 2 || s.Packages != 1 || s.CPUModel != "Test CPU @ 3.00GHz" || s.MemKB != 8000000 {
 		t.Fatalf("%+v", s)
 	}
 	if s.Topology[1].Core != 0 || s.Topology[2].Core != 1 {
 		t.Fatalf("Topologie: %+v", s.Topology)
+	}
+	if s.Topology[0].CoreType != "performance" || s.Topology[1].CoreType != "performance" ||
+		s.Topology[2].CoreType != "efficiency" || s.Topology[3].CoreType != "" {
+		t.Fatalf("unexpected hybrid core types: %+v", s.Topology)
 	}
 }
 

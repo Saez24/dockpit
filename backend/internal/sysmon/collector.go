@@ -81,7 +81,8 @@ type Frame struct {
 		RxBps, TxBps float64
 		Ifaces       []IfaceRate
 	}
-	Power PowerFrame
+	Power        PowerFrame
+	Temperatures temperatures
 }
 
 type Collector struct {
@@ -99,6 +100,7 @@ type Collector struct {
 	prevT          time.Time
 	primed         bool
 	pw             powerCollector
+	sensors        temperatureSensors
 	f              Frame
 }
 
@@ -115,6 +117,7 @@ func NewCollector(cfg Config) *Collector {
 		nets: map[string]*netState{},
 	}
 	c.pw = newPowerCollector(cfg)
+	c.sensors = findTemperatureSensors(cfg.Sys)
 	return c
 }
 
@@ -128,6 +131,7 @@ func (c *Collector) Close() {
 		}
 	}
 	c.pw.close()
+	c.sensors.close()
 }
 
 // Sample liest alle Quellen und berechnet Raten gegenüber dem letzten Aufruf.
@@ -145,6 +149,7 @@ func (c *Collector) Sample(ctx context.Context, now time.Time) (*Frame, bool) {
 	c.sampleMem(f)
 	c.sampleNet(f, dt, first)
 	c.pw.sample(ctx, &f.Power, dt, first)
+	f.Temperatures = c.sensors.sample()
 
 	c.prevT, c.primed = now, true
 	return f, !first
@@ -527,6 +532,7 @@ func (f *Frame) AppendJSON(b []byte) []byte {
 	}
 	b = append(b, `]},"power":`...)
 	b = f.Power.appendJSON(b)
+	b = f.Temperatures.appendJSON(b)
 	return append(b, '}')
 }
 

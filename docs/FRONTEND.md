@@ -4,7 +4,7 @@ Stand: 0.2.3 · Ergänzt `docs/API.md` (dort stehen Frame-Format, Endpunkte und 
 
 ## 1. Ausgangslage und Ziel
 
-Das aktuelle Dashboard (`frontend/src/app/pages/dashboard.ts`) pollt `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**). **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
+Bis Schritt 5 pollte das Dashboard `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**); seit `280a997` fragt das Frontend sie nicht mehr ab. **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
 
 Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polling im Sekundentakt, keine unnötigen Neuzeichnungen, nichts läuft im Hintergrund, wenn niemand hinsieht.
 
@@ -13,21 +13,40 @@ Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polli
 ```
 MonitorService (root, Singleton)         Dashboard-Seite (Signals)
   EventSource /api/system/stream   --->   cpuTotal, threads, mem, net, power, uptime  (signals)
-  static()  (einmal laden)                 Verlaufspuffer (Ringpuffer je Kurve) + historyVersion
+  staticInfo (einmal laden)                Verlaufspuffer (Ringpuffer je Kurve) + historyVersion
   Zustand: idle|connecting|live|reconnecting|expired|revoked|unavailable
 ```
 
+- **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
+  - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`, `types.ts`, `resources.ts`), `core/monitor/` (`monitor.service.ts`, `ring-buffer.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service inkl. `probe()`, `auth.interceptor.ts` + Spec, `setup.service.ts`, `elevate-dialog-loader.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
+  - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`, `confirm-dialog/`, seit `a29c04b` `format/` (Einheiten-Pipes), `sparkline/`, `bar/`, siehe §4)
+  - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert seit `b39e07e` nur `<app-shell/>` (später ggf. als Layout-Route)
+  - `features/{dashboard,containers,login,setup}/` – je eine Seite. Unter `features/dashboard/tiles/` liegen die sechs eigenständigen Dashboard-Kacheln mit Signal-Inputs.
+- **TypeScript/Templates:** `strict`, `strictTemplates`, `typeCheckHostBindings` sind an; Build muss mit 0 Fehlern laufen.
+- **Formulare (seit `03cb3b3`):** Login, Setup und Elevate-Dialog nutzen **Signal Forms** aus `@angular/forms/signals` (`form`, `FormField`/`[formField]`, `required`, `validate`, `submit`; v22 publicApi) – kein `FormsModule`/`ngModel`.
+  - Validierung **nur im Schema**: natives `required`/`disabled` an `[formField]`-Inputs ist nicht erlaubt (Compilerfehler NG8022).
+  - Validator-`message` ist **immer ein i18n-Schlüssel** (z. B. `form.required`, `form.invalid`); Anzeige über `shared/field-errors/field-errors.ts` mit `aria-invalid` und `aria-describedby`. Server-Fehler stehen in einem `role="alert"`-Element.
+  - Model leeren: zusätzlich `reset()` aufrufen, sonst zieht das DOM nicht mit (beobachtet, nicht offiziell dokumentiert).
+  - `SetupService` (`core/auth/setup.service.ts`, `@Service()`): `GET /api/setup/status`, `POST /api/setup`.
+  - Setup-Passwort „mindestens 12 Zeichen“ prüft derzeit nur das Backend (`422`); `minLength(12)` im Schema ist optional offen.
+- **Dialoge (seit `b39e07e`):** `@angular/material` + `@angular/cdk` 22.3.0, minimales M3-Theme in `src/styles.scss` über `mat.theme` + `$overrides` auf die vorhandenen CSS-Variablen (`devteam:angular-standards` §5 nennt noch `mat.define-theme` – Abweichung, Standard per `/devteam:standards-refresh angular` nachziehen). Dialog-Buttons vorerst nativ, Material-Buttons im Design-Schritt.
+  - **Elevate-Dialog** über `MatDialog`, lazy per `ELEVATE_DIALOG_LOADER` (`core/auth/elevate-dialog-loader.ts`, Muster wie `LOCALE_LOADER`). `AuthService` besitzt das geteilte Erhöhungs-Promise, die `Retry-After`-Sperre (`elevateLock`) und `openSeq` (kein Doppel-Öffnen). a11y: `mat-dialog-title` → `aria-labelledby`, `ariaDescribedBy: 'el-desc'`, `autoFocus` aufs Passwortfeld, `restoreFocus`.
+  - **Bestätigung** `shared/confirm-dialog/` (lazy): `ConfirmService.ask(…)` → `Promise<boolean>`. Namenseingabe exakt (Groß-/Kleinschreibung), Befehlsvorschau `POST /containers/<id>/stop|restart` als Text in `<pre><code>` + `confirm.*PreviewNote`, Audit-Hinweis. Container Stop/Neustart nur nach Bestätigung, Start ohne. Lädt der Chunk nicht → `errors.unknown`, **kein** API-Aufruf.
+  - Container-IDs gehen per `encodeURIComponent` in die URL (`api.service`).
 - **Angular-Basis:** standalone, Signals, **zoneless** (kein `zone.js`, kein `NgZone.runOutsideAngular` nötig). `ChangeDetectionStrategy.OnPush` **nicht** annotieren – seit v22 Default.
-- **`MonitorService`** (`core/monitor.service.ts`): Besitzt die einzige `EventSource`. Stellt bereit:
-  - `frame = signal<Frame | null>(null)` – letzter Frame
-  - `state = signal<'idle'|'connecting'|'live'|'reconnecting'|'expired'|'revoked'|'unavailable'>('idle')`
-  - `static = signal<StaticInfo | null>(null)`
-  - `history`: Ringpuffer (fest 120 Werte ≈ 2 Min. bei 1 Hz) für `cpu.total`, `net.rxBps`, `net.txBps`, `power.totalW`, `mem.used%`; als `Float32Array` + Schreibindex, **keine** wachsenden Arrays.
+- **`MonitorService`** (`core/monitor/monitor.service.ts`, seit `280a997`): Besitzt die einzige `EventSource` (über `EVENT_SOURCE_FACTORY`, in Tests austauschbar). Stellt bereit:
+  - `frame = signal<Frame | null>(null)` – letzter Frame. Seit Schritt 8 (Elena I3) prüft `isFrame()` Pflichtfelder, Zahlen, optionale Felder und verschachtelte Kacheldaten. `FRAME_LIMITS` begrenzt SSE-Text vor dem Parsen auf 4.194.304 UTF-16-Codeeinheiten, Threads und Frequenzen auf je 8192, Netzwerkschnittstellen auf 512 und Energiequellen auf 256. Fehlende optionale Felder sind zulässig. `null` und unbekannte Energiequelltypen führen zur Ablehnung des gesamten Frames. `dockpitd` und Frontend werden gemeinsam ausgeliefert.
+  - `state = signal<MonitorState>('idle')` mit `'idle'|'connecting'|'live'|'reconnecting'|'expired'|'revoked'|'unavailable'`
+  - `staticInfo = signal<StaticInfo | null>(null)` – `GET /api/system/static`, einmal beim ersten Abo geladen
+  - `history`: je ein `RingBuffer` (`core/monitor/ring-buffer.ts`, fest `HISTORY_SIZE` = 120 Werte ≈ 2 Min. bei 1 Hz) für `cpu`, `rx`, `tx`, `power`, `memPct`; in-place, **keine** wachsenden Arrays; fehlender Wert = `NaN`.
   - `historyVersion = signal(0)`: Der Ringpuffer wird in-place beschrieben, das allein löst keine Änderung aus. Nach jedem Schreiben `historyVersion.update(v => v + 1)`; Sparklines lesen `historyVersion()` in ihrem `computed`/`effect`.
-  - `start(opts?: {every?: number})` / `stop()`; Referenzzählung, damit zwei Komponenten nicht zwei Streams öffnen.
-- **Lebenszyklus:** Stream nur öffnen, solange eine Seite ihn braucht (Dashboard sichtbar). Beim Verlassen der Route `stop()`. Bei `document.visibilityState === 'hidden'` Stream schließen und beim Zurückkehren neu öffnen (der Server liefert sofort den letzten bekannten Frame).
-- **Kein RxJS-Zwang:** `EventSource` direkt + Signals genügt. Kein `interval`, kein `HttpClient` für den Stream (der Auth-Interceptor greift bei `EventSource` nicht – Cookie genügt für GET).
-- **Disks & Docker-Summary:** eigener kleiner Service bzw. `resource()`/`httpResource()`, Abfrage beim Öffnen und dann alle **30–60 s**, nur solange das Dashboard sichtbar ist.
+  - `start(opts?: {every?: number}): MonitorLease` – jedes Abo bekommt ein eigenes, idempotentes `stop()` (**kein** globales `stop()`); Referenzzählung über die Abos, damit zwei Komponenten nicht zwei Streams öffnen. `every` 1–60 (ungültig → 1), bei mehreren Abos gewinnt das **kleinste**.
+  - `reset()`: schließt alles, verwirft Frame, Verlauf, `staticInfo` und Abos. Läuft per `effect` bei Logout/Benutzerwechsel; ein Zustand `expired`/`revoked` bleibt für den Login-Hinweis erhalten.
+- **Lebenszyklus:** Stream nur offen, solange es Abos gibt (Dashboard). Die Seite ruft `stop()` ihres Abos in `DestroyRef.onDestroy`. Bei `document.visibilityState === 'hidden'` wird der Stream geschlossen, State `idle` (**kein** eigener Pausen-Zustand); beim Zurückkehren neu geöffnet (der Server liefert sofort den letzten bekannten Frame).
+- **Kein RxJS-Zwang:** `EventSource` direkt + Signals genügt. Kein `interval`, kein `HttpClient` für den Stream (der Auth-Interceptor greift bei `EventSource` nicht – Cookie genügt für GET, kein `withCredentials`). Den Grund eines abgelehnten Aufbaus klärt `AuthService.probe()` (`GET /api/auth/me`).
+- **Disks, Docker-Summary, Container-Liste:** `httpResource` aus `core/api/resources.ts` (`disksResource`, `dockerSummaryResource`, `containersResource`); `reloadEvery(ms, …)` lädt nur bei sichtbarem Tab neu (nach Rückkehr sofort, wenn das Intervall verstrichen ist; keine gestapelten Anfragen). Dashboard: disks + summary alle **30 s**. Container-Seite: Liste alle 5 s, Stats per `resource()`.
+- **Container-Seite, Fehler:** dauerhafte `role="alert"`-Region (wird vom Refresh nicht geleert). Ein Aktionsfehler bleibt bis zur nächsten erfolgreichen Aktion oder bis „Meldung schließen“ (`containers.dismissError`), ein Ladefehler bis zum nächsten erfolgreichen Refresh.
+- **Container-Seite, Status:** Bis zur ersten Antwort zeigt eine `role="status"`-Region „Lädt …“. Eine erfolgreich geladene leere Liste zeigt „Keine Container gefunden.“ Laufende Aktualisierungen nutzen die vorhandene Liste und die zuletzt geladenen Stats.
 
 ### TypeScript-Typen (Feldnamen exakt wie `docs/API.md`)
 ```ts
@@ -63,12 +82,14 @@ export interface ApiError { error: string; message?: string }  // message nur be
 
 | Situation | Erkennung | Verhalten |
 |---|---|---|
-| Nicht angemeldet / Session abgelaufen beim Aufbau | `onerror` + `GET /api/auth/me` → `401 unauthorized` | zum Login (Interceptor-Logik wiederverwenden) |
-| Session läuft während des Streams ab | Event `session`, Daten `expired` | `es.close()`, State `expired`, Hinweis „Sitzung abgelaufen“, zum Login |
-| Abgemeldet (auch in anderem Tab) | Event `session`, Daten `revoked` | `es.close()`, State `revoked`, sofort zum Login, **kein** Reconnect |
-| Verbindung weg (Netz, Dienst-Neustart) | `onerror`, `readyState` = CONNECTING | State `reconnecting`, letzte Werte ausgegraut mit Hinweis; `EventSource` verbindet selbst neu |
-| Zu viele Streams (32 gesamt, **4 je Session**) | Aufbau schlägt fehl (`503 too_many_streams`), `me` ist 200 | `es.close()`, State `unavailable`, Hinweis „Zu viele offene Ansichten – andere Tabs schließen“ |
-| Login/Erhöhung zu oft falsch | `429 rate_limited` + Header `Retry-After` | Wartezeit (Sekunden) anzeigen, Button bis dahin deaktiviert |
+| Nicht angemeldet / Session abgelaufen beim Aufbau | `onerror` bei `readyState` = CLOSED + `AuthService.probe()` → `401` | State `expired`, Daten leeren, zum Login, **kein** Reconnect |
+| Session läuft während des Streams ab | Event `session`, Daten `expired` | `es.close()`, State `expired`, Daten leeren, zum Login (Hinweis „Sitzung abgelaufen“ auf der Login-Seite noch offen) |
+| Abgemeldet (auch in anderem Tab) | Event `session`, Daten `revoked` | `es.close()`, State `revoked`, Daten leeren, sofort zum Login, **kein** Reconnect |
+| Verbindung weg (Netz, Dienst-Neustart) | `onerror`, `readyState` = CONNECTING | State `reconnecting`; `EventSource` verbindet selbst neu (Server sendet `retry: 3000`) |
+| Aufbau abgelehnt, Dienst nicht erreichbar | `onerror` bei CLOSED, `probe()` → Netzfehler/5xx/429 | State `reconnecting`, eigener Neuversuch mit Backoff 3 s → 30 s (verdoppelt, Reset beim ersten gültigen Frame) |
+| Zu viele Streams (32 gesamt, **4 je Session**) | Aufbau schlägt fehl (`503 too_many_streams`), `probe()` ist 200 | `es.close()`, State `unavailable`, Hinweis `errors.too_many_streams`; **keine** Schleife – Rückkehr in den Tab = genau ein neuer Versuch (Retry-Button noch offen) |
+| Login/Erhöhung zu oft falsch | `429 rate_limited` + Header `Retry-After` | Wartezeit (Sekunden) anzeigen, Button bis dahin deaktiviert (umgesetzt in Login, Setup, Elevate, siehe unten) |
+| Erhöhung mit falschem Passwort | `401` im Elevate-Dialog | `elevate.invalidPassword` statt `errors.invalid_credentials` |
 | Aktion ohne Verwaltungszugriff | `403 elevation_required` | Erhöhungsdialog öffnen, danach Aktion erneut anbieten |
 | Verwaltungszugriff abgelaufen | `elevatedUntil` erreicht (max. 60 min absolut) | Anzeige zurücksetzen, nächste Aktion → Dialog |
 | Keine Energiesensoren (VM) | `power.available === false` | Kachel zeigt neutralen Zustand mit `power.note`, **kein Fehler** |
@@ -77,40 +98,47 @@ export interface ApiError { error: string; message?: string }  // message nur be
 | Mount hängt | `disk.state` ist `timeout` oder `error` | Zeile mit Hinweis „antwortet nicht“ / „Fehler“, keine Prozentzahl |
 | Docker nicht da | `503 docker_unavailable` / `502 docker_error` | Container-Kachel neutral mit Hinweis, Rest des Dashboards läuft weiter |
 
+**`Retry-After` (`core/api/retry-after.ts`, seit `03cb3b3`):** `retryAfterSeconds(err)` wertet den Header nur bei `429` aus, akzeptiert nur Ganzzahl-Sekunden, begrenzt auf 3600; `0`, HTTP-Datum und ungültige Werte werden ignoriert. `createCountdown()` zählt gegen eine feste Endzeit (kein Drift), Aufräumen per `DestroyRef`. Alle drei Formulare sperren Submit bis 0 und zeigen `common.retryIn`; der Countdown steht bewusst **nicht** in einer Live-Region, `errors.rate_limited` wird einmal in `role="alert"` angesagt. `LocaleService.errorText` nutzt denselben Helfer.
+
+**Reconnect-Last (Elena K2, bewusst akzeptiert):** Fällt der Server aus, versucht jeder offene, sichtbare Tab die Verbindung alle ~3 s neu (Browser-Retry nach `retry: 3000`, sonst Backoff 3–30 s) – je Tab höchstens **eine** Verbindung, versteckte Tabs gar keine. Kein zusätzlicher Client-Backoff für den Browser-Retry.
+
 Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offen lässt, wird nach 30 Min. Inaktivität abgemeldet. Das ist gewollt; die Oberfläche muss das sauber anzeigen und nicht in eine Fehlerschleife laufen.
 
 ## 4. Darstellung
 
 **Design (wie DataForge):** Apple-Style, ruhig, viel Weißraum. Angular Material **M3 sparsam** (Buttons, Dialoge, Menüs, Tooltips, Form-Felder) mit **eigenen Design-Tokens** (Farben, Radien, Abstände als CSS-Custom-Properties, hell/dunkel). Schrift **DM Sans** (Text) und **DM Mono** (Zahlen, IDs), **Material-Icons** – alles **lokal gebündelt**, keine CDNs. Zahlen tabellarisch (`font-variant-numeric: tabular-nums`), damit nichts springt.
 
-**Kopfzeile Dashboard:** `hostname`, `osPrettyName` · `kernel`, CPU-Modell (aus `static`), Laufzeit aus `frame.uptime` („3 T 4 Std.“), Verbindungsstatus-Punkt (grün/gelb/rot + Text), Load Average.
+**Einheiten.** Die Standalone-Pipes unter `shared/format/` formatieren Größen (`bytes`, `kib`), Raten (`bytesPerSec`), Prozentwerte (`pct`), Leistung (`watt`), Laufzeit (`uptime`), Load Average (`num`) und Link-Geschwindigkeiten (`linkSpeed`). Größen verwenden IEC-Einheiten mit Faktor 1024 bis PiB. Bei gerundetem „1024,0 KiB“ wechselt die Anzeige zur nächsten Einheit. Zahlen werden über `Intl.NumberFormat` und `LOCALE_ID` lokalisiert. `de.json` liefert die Einheitentexte mit geschütztem Leerzeichen zwischen Zahl und Einheit. `null`, NaN, unendliche oder negative Werte erscheinen als „–“ (`common.noValue`). `shared/sparkline` zeichnet einen SVG-Pfad bei Änderungen der `historyVersion()` und stellt NaN als Lücke dar. `shared/bar` verwendet ein SVG-Rechteck mit `[attr.width]`, `role="meter"`, `aria-value*` und den Schwellen `warnAt`/`badAt`.
+
+**Kopfzeile Dashboard:** `hostname`, `osPrettyName` · `kernel`, CPU-Modell (aus `static`), Laufzeit aus `frame.uptime` („3 Tg. 4 Std.“, Pipe `uptime`), Verbindungsstatus-Punkt (grün/gelb/rot + Text), Load Average.
 
 **Kachel CPU**
 - Große Zahl: `cpu.total` in %, darunter Aufschlüsselung (User/System/IOWait/Steal).
 - Verlaufskurve (120 Werte).
-- **Threads/Kerne:** Raster, gruppiert nach `static.topology` (ein Kasten je physischem Kern, darin die Threads als Balken). Umschalter „Kerne | Threads“: Kerne = Mittelwert der zugehörigen Threads. Bei mehr als 16 Threads kompakte Darstellung (kleine Balken ohne Zahl, Zahl im Tooltip).
+- Standardansicht sind Threads, gruppiert nach `static.topology`. Bei SMT wechselt „Kerne | Threads“ zwischen logischen CPUs und dem Mittelwert je physischem Kern. Die Kernzählung beginnt bei 1, die logischen CPU-IDs stammen vom Host. Bei mehreren Sockeln erscheinen die Sockel-IDs. Bei fehlender oder ungültiger Topologie verwendet die Anzeige einzelne Threads. Ab 17 Balken blendet die kompakte Ansicht die Zahlen aus. „Details“ macht sie für Tastatur und Touch sichtbar.
 - Frequenz je Thread nur anzeigen, wenn vorhanden.
 
-**Kachel RAM:** gestapelter Balken `used` / `cached` / `frei`, Zahlen in GiB; Swap nur zeigen, wenn `swapTotalKB > 0`. Verlaufskurve optional.
+**Kachel RAM:** gestapelter Balken `used` / `cached` / `frei`, Zahlen in GiB (Pipe `kib`); Swap nur zeigen, wenn `swapTotalKB > 0`. Verlaufskurve optional.
 
-**Kachel Netzwerk:** Summe ↓/↑ (physisch) groß, darunter Liste der Schnittstellen. Physische zuerst, virtuelle (Docker-Bridges) eingeklappt. Einheit automatisch (B/s, KB/s, MB/s; Anzeige in Byte). Auslastung relativ zu `speedMbps`, falls bekannt.
+**Kachel Netzwerk:** Summe ↓/↑ (physisch) groß, darunter die beschriftete Empfangskurve und die Schnittstellenliste. Physische Schnittstellen erscheinen zuerst, virtuelle sind eingeklappt. Bei bekannter Link-Geschwindigkeit zeigt die Kachel die Auslastung der stärker ausgelasteten Richtung.
 
-**Kachel Laufwerke** (`/api/system/disks`): je Mount Balken mit `used / (used + avail)` (wie `df`), Größen in GB/TB, `fsType` klein daneben; `timeout`/`error` als neutraler Hinweis.
+**Kachel Laufwerke** (`/api/system/disks`): je Mount Balken mit `used / (used + avail)` (wie `df`), Größen in GiB/TiB (Pipe `bytes`), `fsType` klein daneben; `timeout`/`error` als neutraler Hinweis.
 
 **Kachel Energie**
 - `available`: große Zahl `totalW` in Watt, Quelle beschriften (`rapl-package` = „CPU-Gehäuse“, `rapl-psys` = „Plattform“, `battery` = „Akku-Entladung“), Verlauf, Hochrechnung „≈ x kWh / Monat“ (`W × 24 × 30 / 1000`) mit Hinweis, dass es eine Schätzung ist.
 - Unterzonen (`nested`) in der Detailliste zeigen, **nie** zur Summe addieren.
 - `!available`: Kachel mit Erklärung (`note`), nicht rot.
-- RAPL ist **nicht** die Steckdosenleistung – Info-Tooltip erklärt das.
+- Bei RAPL-Gesamtmessungen erklärt ein sichtbarer Hinweis den Bezug zur Steckdosenleistung.
 
 **Kachel Container** (`/api/docker/summary`): laufend / pausiert / gestoppt / unhealthy, Link zur Container-Seite. Die Container-Seite selbst bleibt vorerst bei der Liste + Stats-API.
 
 ## 5. CSP und Sicherheit im Frontend (verbindlich)
 
 Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-<N>'` (siehe `API.md` → Auslieferung).
-- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an.
-- `angular.json`: `optimization.styles.inlineCritical: false` (sonst erzeugt der Build einen `onload`-Inline-Handler, den die CSP blockiert). Keine Inline-Skripte in `index.html`.
-- **Keine `style="…"`-Attribute** in Templates oder `index.html`. Dynamische Werte über Klassen oder `[style.width.%]`-Bindings.
+- `index.html`: `<app-root ngCspNonce="__CSP_NONCE__"></app-root>` – der Server ersetzt den Platzhalter je Antwort. Angular/Material hängen ihre Laufzeit-`<style>`-Tags dann mit dieser Nonce an. **Gesetzt seit `b39e07e`.** Im Chromium-Test am Produktionsbuild über `dockpitd` trugen die Laufzeitstile die Nonce, sie wechselte beim Reload und offene Dialoge lösten keine CSP-Verletzung aus.
+- **Auth-Interceptor:** CSRF-Header und 401/403-Behandlung nur für relative `/api/`-URLs (`isOwnApi`), nie für fremde Ursprünge – so gelangt das Token nicht an Dritte. `isPublicApi` trifft volle Pfade exakt oder als Unterpfad (seit `b39e07e`). Abgedeckt durch `core/auth/auth.interceptor.spec.ts`; Elena-Review freigegeben.
+- `angular.json`: Produktion `optimization.styles.inlineCritical: false` (**gesetzt seit `b39e07e`**; sonst erzeugt der Build einen `onload`-Inline-Handler, den die CSP blockiert). Keine Inline-Skripte in `index.html`.
+- **Keine `style="…"`-Attribute** in Templates oder `index.html`. Dynamische Werte über Klassen oder SVG `[attr.width]` (z. B. `shared/bar`); keine `[style.*]`-Bindings für Balken.
 - Kein `[innerHTML]` mit Serverdaten; Sensor-/Schnittstellennamen und `message` nur als Text interpolieren.
 - Keine CDNs, alle Assets (Schriften, Icons) im Bundle.
 
@@ -123,13 +151,24 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 5. Zahlen für die Anzeige runden; Signale nur setzen, wenn sich der gerundete Wert ändert (`equal`-Option), um unnötige Änderungserkennung zu sparen.
 6. Keine Bibliothek nur für Formatierung von Bytes/Watt/Dauer; kleine Pipes selbst schreiben.
 7. `disks` und `docker/summary` höchstens alle 30–60 s.
-8. Barrierefreiheit: Farbe nie als einziger Träger (Zahl/Text dazu); `aria-live="off"` für sich ändernde Werte, Statuswechsel (verbunden/getrennt) mit `aria-live="polite"`.
+8. Barrierefreiheit: Farbe nie als einziger Träger (Zahl/Text dazu); `aria-live="off"` für sich ändernde Werte, Statuswechsel (verbunden/getrennt) mit `aria-live="polite"` – umgesetzt: im Dashboard steht **nur** der Statustext (`stream.ariaStatus` „Status: {state}“) in der Live-Region.
 
 ## 7. i18n
 
-Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln in `src/i18n/de.json` (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`. Schlüsselgruppen: `dashboard.*`, `tiles.cpu.*`, `tiles.mem.*`, `tiles.net.*`, `tiles.disks.*`, `tiles.power.*`, `tiles.docker.*`, `stream.state.*`, `errors.<code>` (ein Schlüssel je API-Fehlercode). Texte liefert Jelena.
+Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`, kein `i18n="@@id"`. Stand `21b3b38`:
+
+- **Wörterbuch.** `frontend/src/i18n/de.json` enthält 204 flache Schlüssel (Stand `ad65790`). Gruppen sind `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `units.*`, `placeholder` und `errors.<code>`. `errors.*` deckt alle 17 API-Fehlercodes aus `API.md` ab und enthält zusätzlich `errors.rate_limited_wait` mit `{seconds}`, `errors.network` und `errors.unknown`. Jelena hat die Kacheltexte geprüft.
+- **`LocaleService`** (`core/i18n/locale.service.ts`): `currentLang`-Signal, `t(key)`, `format(key, {name: …})` für Platzhalter `{name}`. Geladen per `provideAppInitializer` (`init()`), bevor die App rendert.
+- **Lazy Chunk über Whitelist:** Jede Sprache ist ein eigener, mitgebündelter Chunk (kein Abruf zur Laufzeit von außen). Die erlaubten Sprachen stehen explizit in `DICTIONARIES` (`core/i18n/locale-messages.ts`) – **kein** Template-Literal im Importpfad, nur Codes aus dieser Liste werden geladen; ein unbekannter oder manipulierter Code (z. B. aus `localStorage`) fällt auf `de` zurück.
+- `localStorage` speichert nur den Sprachcode (`dockpit-lang`); `<html lang>` wird gesetzt. `registerLocaleData(de)` + `LOCALE_ID` `'de'` für Zahlen/Datum.
+- **Keine `TranslatePipe`:** Templates rufen `locale.t()` / `locale.format()` direkt auf (Signal-basiert, zoneless).
+- **Fehlertexte:** `errorText(err)` verzweigt nur über den `error`-Code (Regexp-Whitelist, siehe §3): `invalid_input` → `message` als Text, `rate_limited` + `Retry-After` → `errors.rate_limited_wait` (Sekunden über `retryAfterSeconds`, siehe §3), Status `0` → `errors.network`, sonst `errors.<code>` bzw. `errors.unknown`. Typen in `core/api/api-error.ts` (`ApiError`, `isApiError`). Templates zeigen nie rohe Server-Codes.
+- **Schlüssel-Prüfung:** `core/i18n/i18n-keys.spec.ts` scannt den Quelltext statisch – jeder verwendete Schlüssel und jeder Fehlercode aus `API.md` muss in `de.json` stehen.
+- Weitere Sprache = neue `<lang>.json` + Eintrag in `DICTIONARIES`; sie muss **denselben Schlüsselsatz** wie `de.json` haben (derzeit gibt es nur `de.json`). ✅ Einheiten-Suffixe (`%`, `MB`, `W`, `↓`/`↑`) sind mit den Pipes aus dem Code gewandert (Schritt 7, `a29c04b`; Einheiten nur noch in `units.*`). Pure Pipes reagieren auf einen Sprachwechsel erst beim nächsten Wert (heute irrelevant, nur `de`).
 
 ## 8. Aufgabenliste (Reihenfolge)
+
+Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte den Ladezustand der Container-Seite (`1451eef`), Schritt 10 aktualisierte die Dokumentation. Container ohne Namen oder veröffentlichte Ports bleiben seit `b1ab786` bedienbar. Das letzte Frontend-Gate bestand mit Produktionsbuild und 282 Tests. Die initiale geschätzte Transfergröße beträgt 83,28 kB. Der statische Sicherheitsreview und der erweiterte Chromium-Test über `dockpitd` sind abgeschlossen. Die Ergebnisse und die noch offenen Browserfälle stehen unter „Frontend – Dashboard & Design“ in `docs/ROADMAP.md`.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
@@ -139,16 +178,23 @@ Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Sc
 6. Altes Polling im Dashboard entfernen.
 7. Backend-Aufräumen (eigener Backend-PR): `/api/system/metrics` und `/api/system/info` samt Code entfernen, `docs/API.md` Abschnitt „Veraltet“ streichen.
 8. Tests: `MonitorService` mit Fake-`EventSource` (Frames, `session` expired/revoked, Fehler → reconnecting, `too_many_streams` → unavailable, Referenzzählung, Ringpuffer-Überlauf + `historyVersion`); Komponententest Thread-Gruppierung mit `topology` (SMT 2 Threads/Kern, offline-Thread, ohne Frequenz); Fehlercode-Mapping inkl. 429.
-9. Manuell prüfen: DevTools → genau **ein** offener `stream`-Request; Tab wechseln schließt ihn; Reload zeigt innerhalb ~300 ms Werte; Konsole ohne CSP-Verletzungen.
+9. Im Produktionsbuild wurden genau ein Stream, Reconnect nach TCP-Abbruch, Sitzungswiderruf im zweiten Browser-Tab und eine Konsole ohne CSP-Verletzung geprüft. In Chromium unter Xvfb schloss der echte Wechsel in einen anderen Tab den Stream. Die Rückkehr öffnete genau einen neuen Stream.
 
 ## 9. Abnahmekriterien
 
-- Genau ein SSE-Request im Dashboard, kein `metrics`-/`info`-Request mehr; `disks`/`summary` höchstens alle 30 s.
+- Genau ein SSE-Request im sichtbaren Dashboard. Beim Tabwechsel schließt der Stream, bei Rückkehr öffnet er erneut. Die Daten kommen aus `stream`, `static`, `disks` und `docker/summary`. Die beiden letzten Requests laufen höchstens alle 30 s.
 - Gesamtlast und alle Threads (inkl. Kern-Gruppierung) laufen flüssig im 1-Sekunden-Takt; Browser-CPU im Leerlauf des Tabs unter 2 %.
 - Keine CSP-Verletzung in der Konsole (Build mit Produktionskonfiguration, ausgeliefert von `dockpitd`).
 - VM ohne Sensoren: Energie-Kachel zeigt Erklärung, keinen Fehler.
 - Ablauf der Session bzw. Logout in anderem Tab führt sauber zum Login, ohne Reconnect-Schleife.
 - Dienst-Neustart: Anzeige wechselt auf „reconnecting“ und erholt sich selbst.
+- Container-Seite: Lade-, Leer- und Fehlerzustand sind erkennbar. Bei einem vorübergehenden Listenfehler bleiben vorhandene Einträge sichtbar.
+
+### Lokale Performance-Messung
+
+Produktionsbuild über `dockpitd` und Loopback, Chromium unter Xvfb. Vom Navigationsstart bis zum ersten CPU-Wert im DOM dauerte ein normaler Reload im Median 379,8 ms (367,7–411,4 ms), mit Cache-Bypass 425,3 ms (416,4–446,8 ms), jeweils sieben Läufe. Das Ziel von etwa 300 ms wurde verfehlt. Der Sampler wartet beim ersten Abonnenten bereits 300 ms auf die zweite Messung für CPU- und Netzraten.
+
+In der sichtbaren Thread-Ansicht beanspruchten alle Chromium-Prozesse über 20 Sekunden 4,85 % eines Kerns und der Hauptthread des Dashboard-Renderers 0,67 %. In der Kern-Ansicht lagen die Werte über 10 Sekunden bei 2,30 % und 0,59 %. Bei ausgeblendetem Tab sanken sie über 12 Sekunden auf 0,67 % und 0,01 %, der Stream war geschlossen. Das Ziel von unter 2 % für den ganzen Browser wurde in beiden sichtbaren Ansichten verfehlt. Die CPU-Kurve aktualisierte sich über 19 Intervalle in der Thread-Ansicht und neun in der Kern-Ansicht ungefähr einmal pro Sekunde. Der Browser meldete in diesen Zeitfenstern keine langen Tasks ab 50 ms.
 
 ## 10. Später (nicht Teil dieser Stufe)
 

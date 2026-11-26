@@ -12,4 +12,4 @@ dev:  # siehe README: Helper (sudo) + Web-Dienst + "cd frontend && npx ng serve"
 	@echo "2) ./bin/dockpitd -helper-socket /tmp/dockpit-helper.sock"
 	@echo "3) cd frontend && npx ng serve"
 deb: build
-	./packaging/build-deb.sh
+	sh ./packaging/build-deb.sh

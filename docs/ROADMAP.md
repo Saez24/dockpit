@@ -40,10 +40,104 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit als nächstes
+## Frontend – Dashboard & Design ⏳ Performance-Ziele offen (Schritte 1–10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
-- Nur Deutsch, i18n vorbereitet (`src/i18n/de.json`, `LocaleService`). Blueprint: `docs/FRONTEND.md`
+- Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
+- Umsetzung nach Kilians 10-Schritte-Plan auf `feature/frontend-dashboard`:
+  - ✅ Schritt 1 – Strict Mode (`7202c68`): `strict` + `strictTemplates` + `typeCheckHostBindings` (0 Fehler); erste Spec `core/auth/auth.interceptor.spec.ts` (26 Tests, Vitest, zoneless TestBed). Security-Fix: CSRF-Token und 401/403-Logik nur für relative `/api/`-URLs (`isOwnApi`); `style=""`-Attribute entfernt.
+  - ✅ Schritt 2 – Struktur (`7202c68`): `core/{api,auth}`, `shared/placeholder`, `shell/` (Shell + `elevate-dialog`), `features/{dashboard,containers,login,setup}`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>`.
+  - ✅ Schritt 3 – i18n (`21b3b38`): `src/i18n/de.json` flach (176 Schlüssel, Texte Jelena; inkl. `errors.<code>` für alle 17 API-Codes + `rate_limited_wait`, `network`, `unknown`); `core/i18n/locale.service.ts` (`t()`, `format()`, `provideAppInitializer`, lazy Chunk über Sprach-Whitelist, `LOCALE_ID 'de'`); `errorText(err)` nur über Codes, alle Templates ohne rohe Server-Codes (erledigt damit auch „Setup-Fehlercode mappen“); `core/api/api-error.ts`; Spec `core/i18n/i18n-keys.spec.ts`. Gate: `ng build` grün, `ng test` 54/54.
+  - ✅ Schritt 4 – Login/Setup/Elevate (`03cb3b3`): Signal Forms aus `@angular/forms/signals` (`form`, `FormField`/`[formField]`, `required`, `validate`, `submit`; v22 publicApi) statt `FormsModule`/`ngModel`. Validierung nur im Schema (natives `required`/`disabled` an `[formField]` → NG8022); Validator-`message` immer i18n-Schlüssel, Anzeige über `shared/field-errors/field-errors.ts` (`aria-invalid`/`aria-describedby`), Server-Fehler in `role="alert"`. `core/auth/setup.service.ts` (`@Service()`, `GET /api/setup/status`, `POST /api/setup`) – keine Komponente nutzt `HttpClient` direkt. `core/api/retry-after.ts`: `retryAfterSeconds(err)` (nur 429, Ganzzahl-Sekunden, max. 3600, 0/Datum/ungültig ignoriert) + `createCountdown()` (feste Endzeit, Aufräumen per `DestroyRef`); alle drei Formulare sperren Submit bis 0 und zeigen `common.retryIn` (Countdown bewusst nicht in Live-Region, `errors.rate_limited` einmal in `role="alert"`); `LocaleService.errorText` nutzt denselben Helfer. Elevate 401 → `elevate.invalidPassword` (Jelena: abgenommen). Neue Keys `elevate.invalidPassword`, `common.retryIn`, `form.required`, `form.invalid` (de.json: 180). Gate: `ng build` grün, `ng test` 92/92 (vorher 54).
+  - ✅ Schritt 5 – MatDialog (`b39e07e`): `@angular/material` + `@angular/cdk` 22.3.0; minimales M3-Theme in `src/styles.scss` über `mat.theme` + `$overrides` auf die vorhandenen CSS-Variablen. Dialog-Buttons noch nativ, Material-Buttons im Design-Schritt (Isabel).
+    - Elevate-Dialog auf `MatDialog`, lazy über `core/auth/elevate-dialog-loader.ts` (`ELEVATE_DIALOG_LOADER`, Muster wie `LOCALE_LOADER`); `AuthService` besitzt das geteilte Erhöhungs-Promise, die `Retry-After`-Sperre (`elevateLock`) und die Öffnungsfolge `openSeq` (kein Doppel-Öffnen, Elena S1); `app.ts` rendert nur `<app-shell/>`. `mat-dialog-title` → `aria-labelledby`, `ariaDescribedBy` `el-desc`, `autoFocus` aufs Passwort, `restoreFocus`.
+    - `shared/confirm-dialog/` (`ConfirmService.ask` → `Promise<boolean>`, lazy): Namenseingabe exakt (Groß-/Kleinschreibung), Vorschau `POST /containers/<id>/stop|restart` als Text in `<pre><code>` + `previewNote`, Audit-Hinweis; Container Stop/Neustart mit Bestätigung, Start ohne; Ladefehler → `errors.unknown`, kein API-Aufruf.
+    - `api.service`: Container-ID per `encodeURIComponent`; `auth.interceptor`: `isPublicApi` trifft volle Pfade exakt oder als Unterpfad (Elena N1).
+    - CSP: `ngCspNonce="__CSP_NONCE__"` an `<app-root>` und Produktion `inlineCritical: false` gesetzt.
+    - i18n (Jelena): 179 Schlüssel; neu `confirm.stopPreviewNote`, `confirm.restartPreviewNote`; `confirm.audit` umformuliert; gestrichen `shell.elevation.requestAria`/`endAria`, `elevate.ariaDialog`.
+    - Bundle: initial 341,40 → 296,70 kB roh, 91,04 → 79,86 kB Transfer; Lazy-Chunks `elevate-dialog` 1,56 kB, `confirm-dialog` 1,29 kB gzip, Material/CDK geteilt 17,75 kB.
+    - Gate: `ng build` grün, `ng test` 124/124 (vorher 92). Elena: Schritt 5 **freigegeben**, `isOwnApi`-Fix freigegeben.
+    - Abweichung Standard: `devteam:angular-standards` §5 nennt noch `mat.define-theme`, aktuelle Material-Doku (context7) nutzt `mat.theme` → per `/devteam:standards-refresh angular` nachziehen.
+  - ⏳ Offen aus Schritt 5:
+    - S1, Request-Grenzen und `closeOnNavigation` im Produktionsbrowser geprüft (Ergebnisse unten). Die direkte Prüfung von `dist/index.html` war durch Berechtigungen blockiert.
+    - ✅ `npm audit --package-lock-only --omit=dev`: 0 gemeldete Schwachstellen in den Produktionsabhängigkeiten.
+    - ✅ Fehlertext der Container-Seite wird vom nächsten 5-s-Refresh gelöscht → dauerhafte `role="alert"`-Region (Schritt 6)
+  - ⏳ Offen aus Schritt 4:
+    - ✅ Main-Chunk +~5 kB gzip durch Signal Forms im Elevate-Dialog → Dialog lazy (Schritt 5)
+    - Setup-Passwort „mindestens 12 Zeichen“ nur im Backend (422) geprüft → optional `minLength(12)` im Schema mit eigenem Key
+    - Model-Leeren braucht `reset()`, damit das DOM mitzieht (beobachtet, nicht dokumentiert) → bei Angular-Updates prüfen
+    - Weitere Sprachdateien müssen denselben Key-Satz haben (derzeit nur `de.json`)
+  - ⏳ Offen aus Schritt 3 (i18n):
+    - ✅ `shell.elevation.requestAria`/`endAria` und `elevate.ariaDialog` gestrichen (Schritt 5, Jelena)
+    - ✅ Elevate-Dialog bei 401: eigener Schlüssel `elevate.invalidPassword` (Schritt 4, Jelena abgenommen)
+    - `login.subtitle` jetzt sichtbar; kleine Kompositionen (`tiles.net.title` · total, `setup.sudoHelp` + `sudoNote`) → Jelena/Isabel kurz prüfen
+    - ✅ Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) noch im Code → Pipes (Schritt 7)
+  - ✅ Vor Frontend-PR: Elena-Review des `isOwnApi`-Fixes (Schritt 1) – freigegeben (Schritt 5)
+  - ✅ Schritt 6 – MonitorService (`280a997`, Fix `460f621`): `core/monitor/monitor.service.ts` + `ring-buffer.ts`, `core/api/{types,resources}.ts`, `AuthService.probe()` (`/api/auth/me`). Details: `FRONTEND.md` §2/§3.
+    - API: `start(opts)` gibt ein Abo mit eigenem `stop()` zurück (kein globales `stop()`, `every` 1–60, kleinstes gewinnt); Signal `staticInfo`; `reset()` per `effect` bei Logout/Benutzerwechsel (behält `expired`/`revoked` für den Login-Hinweis); `isFrame()` verwirft ungültige Bilder.
+    - Zustände: versteckter Tab → `idle`; Fehler bei CONNECTING → `reconnecting` (Browser-Retry, `retry: 3000`); Fehler bei CLOSED → `probe()`: 401 → `expired`, 200 → `unavailable` (z. B. `too_many_streams`, keine Schleife, Rückkehr in den Tab = ein Versuch), Netz/5xx/429 → Backoff 3–30 s; `expired`/`revoked` → Daten leeren, `/login`, kein Reconnect.
+    - Dashboard: genau ein Stream, disks/summary per `httpResource` alle 30 s nur bei sichtbarem Tab, **keine** Requests mehr auf `/api/system/metrics|info`; `aria-live="polite"` nur für den Statustext.
+    - Container-Seite: Liste `httpResource` alle 5 s (nur sichtbar), Stats `resource()`; dauerhafte `role="alert"`-Region (Aktionsfehler bis erfolgreiche Folgeaktion oder „Meldung schließen“ `containers.dismissError`, Ladefehler bis erfolgreicher Refresh).
+    - i18n (Jelena: ok): 180 Schlüssel; geändert `stream.ariaStatus`, `stream.hint.revoked`, `stream.state.connecting`/`reconnecting`, `errors.too_many_streams`.
+    - Bundle initial 79,86 → 82,45 kB Transfer. Gate: `ng build` grün, `ng test` 155/155 (vorher 124).
+    - Elena: `280a997` und Nachprüfung `460f621` **freigegeben** (S1/K1 behoben, keine neue Schwachstelle). K2 (je Tab alle ~3 s Reconnect bei Serverausfall, max. eine Verbindung pro Tab) akzeptiert, dokumentiert in `FRONTEND.md` §3.
+  - ⏳ Offen aus Schritt 6:
+    - ✅ Elena I3 in Schritt 8 erledigt. `isFrame()` prüft die von den Kacheln benötigten verschachtelten Daten.
+    - Elena I1 (optional): `monitor.reset()` zusätzlich synchron in `Shell.logout()`
+    - Elena I2 (Funktion, fail-safe): Benutzerwechsel ohne Navigation (z. B. Login in anderem Tab) lässt das Dashboard bis zur nächsten Navigation in `idle` ohne Stream
+    - Elena I4 (vorbestehend, Bedienung, keine Lücke): 401 einer Anfrage der alten Sitzung nach neuem Login beendet die neue Sitzung clientseitig (Interceptor)
+    - Login-Seite zeigt den Hinweis bei `expired`/`revoked` noch nicht an
+    - Kein Retry-Button bei `unavailable` (nur Rückkehr in den Tab)
+    - `en.json` fehlt (Key-Parität, siehe Schritt 4)
+    - ✅ Desktop-Tabwechsel in Chromium unter Xvfb geprüft: Ausblenden schließt den Stream, Rückkehr öffnet genau einen.
+    - Backend-PR: `/api/system/metrics` und `/info` entfernen (Frontend nutzt sie nicht mehr; `FRONTEND.md` §8 Punkt 7)
+  - ✅ Schritt 7 – Pipes/Sparkline/Bar (`a29c04b`): Details `FRONTEND.md` §4/§7.
+    - `shared/format/{units.ts,unit-pipes.ts}`: pure standalone Pipes `bytes`, `kib`, `bytesPerSec`, `pct` (nicht `percent` – Angulars `percent` rechnet ×100), `watt`, `uptime`. Faktor 1024, `Intl.NumberFormat` mit `LOCALE_ID`, Einheiten nur aus `de.json` über `{value}`; `null`/NaN/±Inf/negativ → `common.noValue` „–“; Rundung „1024,0 KiB“ springt in die nächste Einheit; höchstens PiB.
+    - `shared/sparkline`: SVG-`path`, `computed` liest `MonitorService.historyVersion()`; `role="img"` + `aria-label` `common.historyAria`; NaN = Lücke. Noch nicht im Dashboard verwendet.
+    - `shared/bar`: SVG-`<rect [attr.width]>`, `role="meter"` + `aria-value*`, `warnAt`/`badAt` → `.warn`/`.bad`; kein `style`-Attribut.
+    - Dashboard/Container nutzen die Pipes (`fmt()`, `mb()`, `toFixed`, harte `%`/`W`/`↓↑` entfernt); Zahlen jetzt deutsch formatiert, Container-RAM mit automatischer Einheit.
+    - i18n (Jelena): 196 Schlüssel; neue Gruppe `units.*` (`bytes.*`, `rate.*`, `percent`, `watt`, `duration.*` – umbenannt von `dashboard.uptime.*`), `common.historyAria`, `tiles.net.rates`. Geschütztes Leerzeichen zwischen Zahl und Einheit, IEC KiB/MiB/GiB/TiB/PiB, „Tg.“ statt „T“.
+    - Gate: `ng build` grün, initial 82,45 → 82,69 kB Transfer; `ng test` 214/214 (vorher 155).
+  - ⏳ Offen aus Schritt 7:
+    - ✅ alte `.bar` + `[style.width.%]` durch `<app-bar>` ersetzt, `.bar`-Regeln entfernt, Sparkline in Kacheln (Schritt 8)
+    - ✅ Netz-Pfeile `aria-hidden` + `tiles.net.ratesAria` in `.visually-hidden` (Schritt 8)
+    - ✅ Load Average über neue Pipe `num` („Last 0,50 / 1,25 / 3,07“) (Schritt 8)
+    - ✅ Geschützte Leerzeichen in den genannten Schlüsseln gesetzt und von Jelena geprüft (Schritt 8)
+    - Pure Pipes reagieren auf Sprachwechsel erst beim nächsten Wert (heute irrelevant, nur `de`)
+  - ✅ Schritt 8 – Kacheln (`ad65790`, 2026-11-26). Produktionsbuild erfolgreich, 280/280 Tests in 20 Dateien. Initial 309,36 kB roh und 83,32 kB geschätzter Transfer, Lazy-Chunk `dashboard` 10,18 kB geschätzter Transfer.
+    - Kilian hat sechs Standalone-Kacheln mit Signal-Inputs umgesetzt. Das Dashboard bündelt Kopfzeile, SSE und 30-s-Ressourcen. Die Pipes `num` und `linkSpeed` formatieren Load Average und Link-Geschwindigkeiten.
+    - Isabels Review führte zum CPU-Detailschalter für Tastatur und Touch, zu sichtbaren Sockel-IDs, einer beschrifteten Empfangskurve und einem sichtbaren Hinweis bei RAPL-Gesamtmessung. Jelenas Textreview ist eingearbeitet. Die Schlüssel `tiles.net.ratesAria` und `tiles.disks.usageAria` beschreiben gesendete Raten und die Belegung je Mount. `de.json` enthält 204 Schlüssel.
+    - Elena hat Schritte 7 und 8 statisch geprüft. I3 ist erledigt. `isFrame()` prüft Pflichtfelder einschließlich `t`/`dt`, verschachtelte Strukturen, Zahlen und optionale Felder. Obergrenzen greifen für SSE-Text, Arrays und Zeichenketten. Unbekannte Energiequelltypen und `null` führen zur Ablehnung des Frames. CPU-Werte über 100 bleiben bei Unstimmigkeiten der Kernel-Zähler zulässig.
+  - ✅ Schritt 9 – Container-Seite (`1451eef`): sichtbarer Ladestatus bis zur ersten Antwort. Danach zeigt die Seite Einträge, den Leerzustand oder die bestehende Fehlermeldung. Gate: `ng build` grün, `ng test` 281/281.
+  - ✅ Schritt 10 – Dokumentation: Frontend-Stand, Container-Zustände und ausstehende Abnahme in `FRONTEND.md` abgeglichen.
+  - ✅ Statischer Abschlussreview durch Elena bis `e1babed`: kein neuer Freigabeblocker in den geprüften Quellpfaden für CSRF, Elevate, Docker-Autorisierung und CSP.
+  - ✅ Chromium-Kurztest am Produktionsbuild über lokal gebautes `dockpitd` mit Helper-/Docker-Testdoppeln: Login/Logout, CSP ohne Verletzung, Stil-Nonces und Wechsel je Reload, Elevate einschließlich Autofokus und Fokusrückgabe, CSRF und Passwort im API-Request, ein Dashboard-SSE-Stream, Schließen beim Routenwechsel und Container-Leerzustand. Chromium meldete Hinweise zu den von ihm nicht erkannten `Permissions-Policy`-Direktiven `ambient-light-sensor` und `battery`.
+  - ✅ Erweiterter Chromium-Test am Produktionsbuild über `dockpitd`: Ein echter TCP-Abbruch führt zu `reconnecting`, genau einem neuen Stream und anschließend `live`. Synthetische `visibilitychange`-Ereignisse schließen den Stream bei ausgeblendetem Dokument und öffnen beim Einblenden genau einen Stream. Tab und Umschalt+Tab bleiben im Elevate-Dialog, Escape schließt ihn und gibt den Fokus zurück. Bei blockiertem Elevate-Chunk bleibt der Dialog geschlossen, die Aktion unterbleibt und Logout funktioniert. Ein serverseitiger SSE-Widerruf nach Logout in einem anderen Browser-Tab leitet zum Login weiter und schließt alle SSE-Verbindungen.
+  - ✅ Letztes Gate: Produktionsbuild erfolgreich, 281/281 Tests, initial 83,27 kB geschätzter Transfer.
+  - ✅ Weitere Produktionsbrowser-Prüfungen: In Chromium unter Xvfb schließt ein nativer Tabwechsel den Stream und die Rückkehr öffnet genau einen. Bei etwa 700 ms verzögertem Lazy-Chunk und wiederholtem Klick öffnet sich genau ein Elevate-Dialog. Das Elevate-Testpasswort erscheint ausschließlich im Body des Elevate-Requests. Der CSRF-Header erschien auf zwei eigenen API-Requests und fehlte in allen 14 beobachteten Nicht-API-Requests. Browser-Zurück schließt die ausstehende Restart-Bestätigung, gibt den Aktionsknopf frei und löst keinen Container-Request zur Änderung aus.
+  - ✅ Container-Regression behoben (`b1ab786`): `names: null` verwendet die Container-ID, `ports: null` lässt die Port-Spalte leer. Im Produktionsbrowser blieb die Zeile bei einem vorübergehenden Docker-Listenfehler bedienbar und der Fehler verschwand beim nächsten erfolgreichen Poll. Produktionsbuild grün, 282/282 Tests, initial 83,28 kB geschätzter Transfer.
+  - ⏳ Performance gemäß `FRONTEND.md` §9: Die Messung im lokalen Chromium/Xvfb-Aufbau hat die Ziele für Reload und gesamte Browser-CPU verfehlt. Die CPU-Anzeige aktualisierte sich im 1-Sekunden-Takt. Messaufbau und Werte stehen in `FRONTEND.md`.
+  - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
+    - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
+    - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
+    - ✅ `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` (Schritt 5)
+    - Shell später ggf. als Layout-Route statt fest in `app.ts`
+  - ⏳ Eigener Schritt, später (User): `.github/dependabot.yml` (npm + GitHub Actions) fehlt – über `/devteam:deps-update`, eigener Commit/PR
+
+## Frontend – Dashboard-Anpassung nach VM-Test
+
+- Responsive, höhenunabhängige Kachelspalten bis 1980 px. Die Hauptnavigation steht oben und markiert die aktive Seite. Das Schloss in der Kopfleiste schaltet das Anordnen ein und aus. Die Reihenfolge wird im Browser gespeichert und kann per Tastatur geändert werden.
+- CPU: Gesamtlast als Balken, aufklappbare Aufschlüsselung nach Benutzer, System, E/A-Wartezeit und Steal. Erkannte P-Kerne gruppieren ihre HT-Threads mit getrennten Lastwerten. E-Kerne und logische CPUs ohne bestätigten Kerntyp erscheinen einzeln. RAM und Swap erhalten Ringdiagramme mit Zahlenlegenden.
+- Mainboard und Firmware aus optionalen DMI-Daten. CPU- und Mainboard-Kacheln zeigen verfügbare Temperatur- und Leistungsdaten. Laufwerke zeigen ganze Geräte mit SMART-Status, Temperatur, Kapazität und direkt zuordenbarer Dateisystembelegung.
+- Dashboard-Containerkachel mit Namen, Status und Filter für laufende Container. Die separate Container-Seite bietet Suche, Ressourcenwerte und aufklappbare Ports und Metadaten. Container-Erstellung, Compose und Image-Updates folgen mit eigenen API- und Berechtigungsverträgen.
+
+## Freigabe-Review vor PR nach `main` (Elena, 2026-11-26) ✅ mit Auflagen erfüllt
+- Urteil: Freigabe mit Auflagen, keine Blocker. SMART-Operation entspricht dem festen Katalog (keine Parameter, feste Argumentliste, Whitelist + Lstat, nur lesend, ohne Erhöhung/Audit wie `/v1/power`). Frontend seit `57fb1d2` ohne Befunde.
+- M1 ✅ Katalog „Helper-Operationen (Unix-Socket)“ in `API.md` (Lars; Capabilities gegen Kernel-Quelle master geprüft)
+- M2 ✅ Bereichsmischung in `d9bbd02` (Backend + Packaging + Frontend) vom User als Ausnahme genehmigt, im PR vermerkt
+- M3 ✅ Tests `104bc1a` (Whitelist, Peer-Credentials, FuzzParseReading ~2,4 Mio. Läufe)
+- M4 ✅ `govulncheck ./...`: No vulnerabilities found (vom User ausgeführt)
+- Spätere Punkte K1–K6: siehe „Packaging/Helper-Härtung“
 
 ## Packaging/Helper-Härtung ⏳ (nach dem Frontend; Lars, Review Elena)
 - Setup-Code nicht mehr ins Journal/apt-Log – nur `/run/dockpit/setup-code` (0600) + Hinweis auf `dockpit-helper setup-info`
@@ -51,6 +145,16 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Helper: PAM-Semaphore, eigenes Rate-Limit und eigenes Audit; RAPL-Werte cachen/runden (PLATYPUS)
 - Maintainer-Skripte: `deb-systemd-helper`, `adduser --system`, `$SUDO_USER` nur bei Erstinstallation; `/usr/bin/passwd` mit `--`; lintian sauber
 - Unit-Flags `-cookie-secure` / `-trusted-proxies` in `/etc/default/dockpit` prüfen
+- SMART-Helper (`GET /v1/drives/smart`, Spec in `API.md`), offene Punkte aus Elenas Review:
+  - K1 Helper-Unit härten: `CapabilityBoundingSet=` mit `CAP_SYS_RAWIO` (SATA) + `CAP_SYS_ADMIN` (NVMe), `DevicePolicy=closed` + `DeviceAllow=block-sd r`, `block-blkext r`, `char-nvme r`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`; `systemd-analyze security` festhalten; VM-Test mit SATA und NVMe
+  - K2 `smartmontools` von `Depends` nach `Recommends` (zieht sonst den `smartd`-Daemon mit), Hinweis in `INSTALL.md`
+  - K3 Helper-Fehler in `sysmon/drives.go:43` serverseitig gedrosselt loggen
+  - K4 Scan-Budget: Teilergebnisse übernehmen statt alten Stand; erst filtern, dann auf 64 kürzen (`smart.go:77/88`)
+  - K5 Hängende Geräte (D-State) überspringen statt den Scan zu blockieren
+  - K6 `DriveDevices` im Helper ohne hwmon-Temperaturen
+  - Standard: `linux-standards` §4 um `CAP_SYS_ADMIN` für NVMe ergänzen (`/devteam:standards-refresh linux`)
+  - Test: Blockgerät-Prüfung in `drivesmart` als `isBlockDevice(fs.FileInfo)` herauslösen und mit Datei/Symlink testen (M3 (b) nur teilweise abgedeckt, Gregor)
+  - Regel-Konflikt: `.claude/rules/linux.md` verlangt Erhöhung + Audit für *jede* Helper-Operation, `linux-standards` §1 nur für ändernde → Regeldatei auf „jede ändernde Operation“ präzisieren (User-Entscheidung)
 
 ## 0.3 – Benutzer & Gruppen
 - Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)

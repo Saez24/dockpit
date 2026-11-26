@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/system/static", s.systemStatic)
 	protected.HandleFunc("GET /api/system/stream", s.systemStream)
 	protected.HandleFunc("GET /api/system/disks", s.systemDisks)
+	protected.HandleFunc("GET /api/system/drives", s.systemDrives)
 	// Deprecated: replaced by static/stream/disks, removed after the frontend PR.
 	protected.HandleFunc("GET /api/system/info", func(w http.ResponseWriter, _ *http.Request) {
 		httpjson.Write(w, http.StatusOK, system.GetInfo())
@@ -132,6 +133,17 @@ func (s *Server) systemDisks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpjson.Write(w, http.StatusOK, disks)
+}
+
+// systemDrives returns whole block devices and available hardware measurements.
+func (s *Server) systemDrives(w http.ResponseWriter, r *http.Request) {
+	drives, err := s.disks.Drives(r.Context(), s.sysCfg)
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "list drives", "err", err)
+		httpjson.Error(w, http.StatusInternalServerError, httpjson.CodeInternal)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, drives)
 }
 
 // systemMetrics is the deprecated polling endpoint. Disks come from the

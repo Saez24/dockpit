@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -59,13 +60,28 @@ func New(socket string) *Client {
 
 // Container is the API view of a container.
 type Container struct {
-	ID      string   `json:"id"`
-	Names   []string `json:"names"`
-	Image   string   `json:"image"`
-	State   string   `json:"state"`
-	Status  string   `json:"status"`
-	Created int64    `json:"created"`
-	Ports   []Port   `json:"ports"`
+	ID       string             `json:"id"`
+	Names    []string           `json:"names"`
+	Image    string             `json:"image"`
+	State    string             `json:"state"`
+	Status   string             `json:"status"`
+	Created  int64              `json:"created"`
+	Ports    []Port             `json:"ports"`
+	Networks []ContainerNetwork `json:"networks,omitempty"`
+	Mounts   []ContainerMount   `json:"mounts,omitempty"`
+}
+
+// ContainerNetwork describes a network attachment exposed by the Docker list.
+type ContainerNetwork struct {
+	Name string `json:"name"`
+	IP   string `json:"ip,omitempty"`
+	MAC  string `json:"mac,omitempty"`
+}
+
+// ContainerMount maps a bind mount or Docker volume to its container path.
+type ContainerMount struct {
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
 }
 
 // Port is a published or exposed container port.
@@ -126,13 +142,26 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 }
 
 type rawContainer struct {
-	ID      string   `json:"Id"`
-	Names   []string `json:"Names"`
-	Image   string   `json:"Image"`
-	State   string   `json:"State"`
-	Status  string   `json:"Status"`
-	Created int64    `json:"Created"`
-	Ports   []struct {
+	ID              string   `json:"Id"`
+	Names           []string `json:"Names"`
+	Image           string   `json:"Image"`
+	State           string   `json:"State"`
+	Status          string   `json:"Status"`
+	Created         int64    `json:"Created"`
+	NetworkSettings struct {
+		Networks map[string]struct {
+			IPAddress   string `json:"IPAddress"`
+			IPv6Address string `json:"GlobalIPv6Address"`
+			MAC         string `json:"MacAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
+	Mounts []struct {
+		Type        string `json:"Type"`
+		Name        string `json:"Name"`
+		Source      string `json:"Source"`
+		Destination string `json:"Destination"`
+	} `json:"Mounts"`
+	Ports []struct {
 		IP          string `json:"IP"`
 		PrivatePort int    `json:"PrivatePort"`
 		PublicPort  int    `json:"PublicPort"`
@@ -172,6 +201,22 @@ func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 		}
 		for _, p := range r.Ports {
 			ct.Ports = append(ct.Ports, Port{p.IP, p.PrivatePort, p.PublicPort, p.Type})
+		}
+		for name, network := range r.NetworkSettings.Networks {
+			ip := network.IPAddress
+			if ip == "" {
+				ip = network.IPv6Address
+			}
+			ct.Networks = append(ct.Networks, ContainerNetwork{Name: name, IP: ip, MAC: network.MAC})
+		}
+		sort.Slice(ct.Networks, func(i, j int) bool { return ct.Networks[i].Name < ct.Networks[j].Name })
+		for _, mount := range r.Mounts {
+			switch mount.Type {
+			case "bind":
+				ct.Mounts = append(ct.Mounts, ContainerMount{Source: mount.Source, Destination: mount.Destination})
+			case "volume":
+				ct.Mounts = append(ct.Mounts, ContainerMount{Source: mount.Name, Destination: mount.Destination})
+			}
 		}
 		out = append(out, ct)
 	}

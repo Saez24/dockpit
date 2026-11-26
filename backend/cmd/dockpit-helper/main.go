@@ -21,10 +21,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/helperapi"
 	"github.com/Saez24/dockpit/internal/pam"
 	"github.com/Saez24/dockpit/internal/rapl"
 	"github.com/Saez24/dockpit/internal/setup"
+	"github.com/Saez24/dockpit/internal/sysmon"
 )
 
 const (
@@ -68,6 +70,7 @@ func main() {
 		},
 		Setup: su,
 		Power: func() []rapl.Counter { return rapl.Read("/sys") },
+		SMART: drivesmart.New(sysmon.DriveDevices).Read,
 	}
 
 	dir := filepath.Dir(*sock)

@@ -152,6 +152,11 @@ func (d *DiskReader) Disks(ctx context.Context) ([]Disk, error) {
 		return nil, fmt.Errorf("read mounts: %w", err)
 	}
 	mounts := parseMounts(b)
+	return d.measure(ctx, mounts), nil
+}
+
+// measure bounds statfs work for callers that select their own set of mounts.
+func (d *DiskReader) measure(ctx context.Context, mounts []mountEntry) []Disk {
 	ctx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
 
@@ -205,7 +210,7 @@ func (d *DiskReader) Disks(ctx context.Context) ([]Disk, error) {
 		}
 		out = append(out, disk)
 	}
-	return out, nil
+	return out
 }
 
 func statfs(path string) (FSStat, error) {
