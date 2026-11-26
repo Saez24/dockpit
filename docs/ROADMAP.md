@@ -177,9 +177,18 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 ## 0.6 – System
 - apt update/upgrade mit Live-Ausgabe, Reboot-Hinweis; Ordner-Rechte und ACLs
 
+## Releases & Plattformen ⏳ (Niko CI/Releases, Lars Paketierung)
+- Eine Versionsquelle: Version aus dem Git-Tag (`vX.Y.Z`) statt fest `0.2.2` in `packaging/build-deb.sh`; INSTALL/README nutzen `<version>` (Docs angeglichen 2026-11-26, Skript noch offen – Packaging-Commit)
+- GitHub Releases: CI baut bei Tag die Pakete, hängt sie mit SHA256-Prüfsummen an das Release an; CI-Gate (Go + Angular) auch für PRs (derzeit 0 Checks)
+- arm64: `dockpitd` per `GOARCH=arm64` (ohne cgo), Helper mit cgo/PAM → Cross-Compiler oder nativer arm64-Runner; RAPL/hwmon/DMI auf ARM tolerant
+- RPM (Fedora/RHEL-Familie): PAM-Stack, Gruppe `wheel` statt `sudo`, SELinux-Kontexte, `useradd`-Unterschiede
+- Arch Linux: PKGBUILD (AUR), systemd-Units wiederverwenden
+- Node.js: immer aktuelle LTS für Entwicklung/Build (nicht auf dem Server); in `package.json` `engines` + `.nvmrc` festhalten und per `/devteam:deps-update` pflegen
+- Vor Veröffentlichung des Repos: „Private vulnerability reporting“ in den GitHub-Einstellungen aktivieren (README verweist darauf)
+
 ## Später
 - Storage: SMART, Mounts, ext4/XFS/Btrfs/ZFS, mdadm-RAID, Snapshots, Quotas (zuerst nur lesend)
-- Weitere Distributionen, Mehr-Host-Betrieb, persistente Sessions
+- Mehr-Host-Betrieb, persistente Sessions (weitere Distributionen: siehe „Releases & Plattformen“)
 
 ## Leitplanken
 - Destruktive Aktionen: Bestätigung per Namenseingabe, Vorschau der Befehle, Audit-Log

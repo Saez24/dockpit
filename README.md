@@ -4,8 +4,9 @@ Schlankes Web-Cockpit für Linux-Server und Homeserver: eine Unraid-ähnliche Ü
 Debian-Server. Docker-Container und Systemauslastung heute, Benutzer und SMB-Freigaben später – in einer
 Oberfläche, ohne eigenes Betriebssystem.
 
-> **Status: Vorabversion (0.2.x).** Referenzsystem ist Debian 12/13. Getestet wurde bisher vor allem auf
-> Ubuntu 24.04; die systemd-Units sind auf einem echten Debian noch nicht geprüft. **Dockpit ist noch nicht
+> **Status: Vorabversion (0.2.x).** Referenzsystem ist Debian 12/13, getestet auf Debian 13 (amd64).
+> Pakete gibt es derzeit nur als `.deb` für amd64; arm64, RPM-basierte Distributionen und Arch Linux sind
+> geplant (siehe [`docs/ROADMAP.md`](docs/ROADMAP.md)). **Dockpit ist noch nicht
 > für den Betrieb aus dem Internet gedacht** – nur im vertrauenswürdigen Netz betreiben (siehe
 > [Sicherheitsmodell](#sicherheitsmodell)).
 
@@ -106,7 +107,7 @@ sudo dockpit-helper setup-info     # Einrichtungscode + Zertifikats-Fingerabdruc
 startet beide Dienste. Danach im Browser `https://<server-ip>:8443` öffnen (selbstsigniertes Zertifikat einmalig
 bestätigen) und mit dem Einrichtungscode den ersten Administrator anlegen.
 
-Es gibt noch keine fertigen Release-Pakete. Paket selbst bauen (Voraussetzungen siehe [Entwicklung](#entwicklung),
+Fertige Pakete sollen künftig als GitHub-Releases erscheinen; bis dahin das Paket selbst bauen (Voraussetzungen siehe [Entwicklung](#entwicklung),
 zusätzlich `dpkg-dev`):
 
 ```bash
@@ -118,7 +119,8 @@ VERSION=0.2.3 make deb     # Ergebnis: dist/dockpit_0.2.3_amd64.deb
 **Voraussetzungen**
 - Go ≥ 1.26 (`go.mod`: `go 1.26`, Toolchain `go1.27.4` – wird bei Bedarf automatisch geladen, sofern `GOTOOLCHAIN` es erlaubt)
 - `gcc` und `libpam0g-dev` für den Helper (cgo/PAM); der Web-Dienst baut ohne cgo
-- Node.js mit npm in einer von Angular 22 unterstützten Version (Frontend: Angular 22.3, TypeScript 6.0, Vitest)
+- Node.js in der aktuellen LTS-Version mit npm (Frontend: Angular 22.3, TypeScript 6.0, Vitest). Node wird nur zum
+  Entwickeln und Bauen gebraucht – auf dem Server liefert `dockpitd` die fertig gebaute Oberfläche aus.
 
 **Bauen und Testen**
 

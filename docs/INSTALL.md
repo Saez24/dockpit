@@ -1,9 +1,9 @@
-# Installation auf Debian / Ubuntu
+# Installation auf Debian
 
 ## Schnellstart (empfohlen): .deb-Paket
 
 ```bash
-sudo apt install ./dockpit_0.2.2_amd64.deb
+sudo apt install ./dockpit_<version>_amd64.deb
 ```
 `apt` installiert dabei automatisch fehlende Abhängigkeiten: **Docker** (`docker.io` oder `docker-ce`) und **Docker Compose**
 (`docker-compose`, `docker-compose-v2` oder `docker-compose-plugin`). Das Paket legt den Benutzer `dockpit` an, richtet beide
@@ -60,7 +60,7 @@ Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Zertifikat, Logs und
 APT installiert bei Bedarf auch `smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
 
 ## Paket selbst bauen
-Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.4; ältere Go-Versionen laden sie automatisch nach, sofern `GOTOOLCHAIN` das erlaubt), `gcc`, `libpam0g-dev`, `nodejs`/`npm`, `dpkg-dev`.
+Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.4; ältere Go-Versionen laden sie automatisch nach, sofern `GOTOOLCHAIN` das erlaubt), `gcc`, `libpam0g-dev`, Node.js (aktuelle LTS) mit `npm`, `dpkg-dev`. Node wird nur für den Build gebraucht, nicht auf dem Server.
 ```bash
 make deb          # erzeugt dist/dockpit_<version>_amd64.deb
 ```
@@ -75,10 +75,11 @@ make deb          # erzeugt dist/dockpit_<version>_amd64.deb
 - Sessions liegen im Arbeitsspeicher: Ein Dienstneustart meldet alle ab.
 
 ## Teststatus
-Geprüft (Ubuntu 24.04, amd64): Installation per `apt`, Ersteinrichtung mit Einrichtungscode (falscher Code, schwaches Passwort,
+Geprüft (Debian 13, amd64, VM; ältere Einzelprüfungen zusätzlich in einem Ubuntu-24.04-Container ohne systemd): Installation per `apt`, Ersteinrichtung mit Einrichtungscode (falscher Code, schwaches Passwort,
 reservierter Name, zweite Einrichtung abgewiesen), Login über PAM, Verwaltungszugriff (ohne Rechte 403, falsches Passwort 401,
 mit Rechten ok, Abgabe), Benutzer ohne `sudo` kann nicht erhöhen, TLS, Container-Liste/Statistiken/Start/Stop/Neustart gegen einen
-echten Docker-Daemon, Betrieb als unprivilegierter Benutzer, Unit-Tests mit Race-Detector. Der Angular-Dialog und der Button wurden
-gebaut, aber nicht im Browser angeschaut.
-**Nicht geprüft:** das Verhalten der systemd-Units auf einem laufenden systemd (hier ohne systemd getestet) und Debian selbst.
+echten Docker-Daemon, Betrieb als unprivilegierter Benutzer, Unit-Tests mit Race-Detector, Dashboard und Container-Seite im Browser
+(Produktions-Build über `dockpitd`).
+**Nicht geprüft:** Debian 12, gehärtete systemd-Units (`systemd-analyze security`, siehe Meilenstein „Packaging/Helper-Härtung“),
+arm64 und andere Distributionen.
 Falls ein Dienst nicht startet: `journalctl -u dockpitd -u dockpit-helper`.
