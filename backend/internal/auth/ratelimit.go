@@ -13,14 +13,22 @@ import (
 //
 // Attempts are reserved before the credential check runs, which closes the race
 // in which many parallel requests all pass the check before any failure is recorded.
+//
+// IP and user entries have separate caps, so a flood of one kind cannot push out
+// the other. Entries that currently block (active, see [limiter.active]) are never
+// evicted: if a kind is full of active entries, new keys of that kind are rejected
+// (fail closed) instead of resetting someone's backoff or lock.
 type limiter struct {
 	maxFail    int
 	window     time.Duration
 	backoffMax time.Duration
-	maxEntries int
+	maxIPs     int
+	maxUsers   int
 
-	mu sync.Mutex
-	m  map[string]*limitEntry
+	mu     sync.Mutex
+	m      map[string]*limitEntry
+	nIPs   int
+	nUsers int
 }
 
 type limitEntry struct {
@@ -40,9 +48,9 @@ type Ticket struct {
 	prevNext time.Time
 }
 
-func newLimiter(maxFail int, window, backoffMax time.Duration, maxEntries int) *limiter {
-	return &limiter{maxFail: maxFail, window: window, backoffMax: backoffMax, maxEntries: maxEntries,
-		m: map[string]*limitEntry{}}
+func newLimiter(maxFail int, window, backoffMax time.Duration, maxIPs, maxUsers int) *limiter {
+	return &limiter{maxFail: maxFail, window: window, backoffMax: backoffMax,
+		maxIPs: maxIPs, maxUsers: maxUsers, m: map[string]*limitEntry{}}
 }
 
 func (l *limiter) expired(e *limitEntry, now time.Time) bool {
@@ -52,13 +60,22 @@ func (l *limiter) expired(e *limitEntry, now time.Time) bool {
 	return now.Sub(e.first) > l.window
 }
 
+// active reports whether e carries a lock or backoff and therefore must not be evicted.
+func (l *limiter) active(e *limitEntry, now time.Time) bool {
+	return e.count >= l.maxFail || now.Before(e.next)
+}
+
 func (l *limiter) backoff(count int) time.Duration {
 	k := min(count-l.maxFail, 30)
 	return min(time.Second<<k, l.backoffMax)
 }
 
+// fullWait is the Retry-After for attempts rejected because the table is full.
+func (l *limiter) fullWait() time.Duration { return max(l.backoffMax, time.Second) }
+
 // reserve checks both keys and, if neither is blocked, counts the attempt.
-// userKey may be empty. It returns the wait time when blocked.
+// userKey may be empty. It returns the wait time when blocked. An attempt whose
+// key is new is also blocked when no slot for that key kind can be freed.
 func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket, time.Duration) {
 	t := now()
 	l.mu.Lock()
@@ -67,7 +84,7 @@ func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket,
 	var wait time.Duration
 	if e := l.m[ipKey]; e != nil {
 		if l.expired(e, t) {
-			delete(l.m, ipKey)
+			l.deleteLocked(ipKey)
 		} else if e.count >= l.maxFail {
 			wait = max(wait, l.window-t.Sub(e.first))
 		}
@@ -75,7 +92,7 @@ func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket,
 	if userKey != "" {
 		if e := l.m[userKey]; e != nil {
 			if l.expired(e, t) {
-				delete(l.m, userKey)
+				l.deleteLocked(userKey)
 			} else if t.Before(e.next) {
 				wait = max(wait, e.next.Sub(t))
 			}
@@ -83,6 +100,11 @@ func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket,
 	}
 	if wait > 0 {
 		return nil, wait
+	}
+	// Make room for both new keys before changing anything, so a rejected
+	// attempt leaves no partial bookkeeping behind.
+	if !l.roomLocked(ipKey, false, t) || (userKey != "" && !l.roomLocked(userKey, true, t)) {
+		return nil, l.fullWait()
 	}
 
 	tk := &Ticket{l: l, now: now, ipKey: ipKey, userKey: userKey}
@@ -101,33 +123,78 @@ func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket,
 	return tk, 0
 }
 
-// entry returns the entry for key, creating it (and making room) if needed. Caller holds mu.
+// roomLocked reports whether key exists or a slot of its kind is free, evicting
+// expired entries and then the least recently used inactive entry of that kind
+// if needed. Caller holds mu.
+func (l *limiter) roomLocked(key string, user bool, now time.Time) bool {
+	if l.m[key] != nil {
+		return true
+	}
+	if !l.fullLocked(user) {
+		return true
+	}
+	l.pruneLocked(now)
+	if !l.fullLocked(user) {
+		return true
+	}
+	var oldK string
+	var oldT time.Time
+	for k, e := range l.m {
+		if e.user != user || l.active(e, now) {
+			continue
+		}
+		if oldK == "" || e.last.Before(oldT) {
+			oldK, oldT = k, e.last
+		}
+	}
+	if oldK == "" {
+		return false // every entry of this kind blocks someone: fail closed
+	}
+	l.deleteLocked(oldK)
+	return true
+}
+
+func (l *limiter) fullLocked(user bool) bool {
+	if user {
+		return l.nUsers >= l.maxUsers
+	}
+	return l.nIPs >= l.maxIPs
+}
+
+// entry returns the entry for key, creating it if needed. The caller holds mu
+// and has made room with roomLocked.
 func (l *limiter) entry(key string, user bool, now time.Time) *limitEntry {
 	if e := l.m[key]; e != nil {
 		return e
 	}
-	if len(l.m) >= l.maxEntries {
-		l.pruneLocked(now)
-	}
-	if len(l.m) >= l.maxEntries { // still full: evict the least recently used entry
-		var oldK string
-		var oldT time.Time
-		for k, e := range l.m {
-			if oldK == "" || e.last.Before(oldT) {
-				oldK, oldT = k, e.last
-			}
-		}
-		delete(l.m, oldK)
-	}
 	e := &limitEntry{user: user, first: now, last: now}
 	l.m[key] = e
+	if user {
+		l.nUsers++
+	} else {
+		l.nIPs++
+	}
 	return e
+}
+
+// deleteLocked removes key and keeps the per-kind counters in sync. Caller holds mu.
+func (l *limiter) deleteLocked(key string) {
+	e := l.m[key]
+	if e == nil {
+		return
+	}
+	delete(l.m, key)
+	if e.user {
+		l.nUsers--
+	} else {
+		l.nIPs--
+	}
 }
 
 func (l *limiter) pruneLocked(now time.Time) {
 	for k, e := range l.m {
 		if l.expired(e, now) {
-			delete(l.m, k)
+			l.deleteLocked(k)
 		}
 	}
 }
@@ -148,9 +215,9 @@ func (l *limiter) len() int {
 func (t *Ticket) Succeeded() {
 	t.l.mu.Lock()
 	defer t.l.mu.Unlock()
-	delete(t.l.m, t.ipKey)
+	t.l.deleteLocked(t.ipKey)
 	if t.userKey != "" {
-		delete(t.l.m, t.userKey)
+		t.l.deleteLocked(t.userKey)
 	}
 }
 
@@ -173,13 +240,13 @@ func (t *Ticket) Aborted() {
 	defer t.l.mu.Unlock()
 	if e := t.l.m[t.ipKey]; e != nil {
 		if e.count--; e.count <= 0 {
-			delete(t.l.m, t.ipKey)
+			t.l.deleteLocked(t.ipKey)
 		}
 	}
 	if u := t.l.m[t.userKey]; t.userKey != "" && u != nil {
 		u.next = t.prevNext
 		if u.count--; u.count <= 0 {
-			delete(t.l.m, t.userKey)
+			t.l.deleteLocked(t.userKey)
 		}
 	}
 }

@@ -110,7 +110,7 @@ func TestHelperOutageDoesNotCount(t *testing.T) {
 
 // Parallel attempts must not all pass the check before the first failure is recorded.
 func TestReservationClosesRace(t *testing.T) {
-	l := newLimiter(5, 15*time.Minute, 30*time.Second, 100)
+	l := newLimiter(5, 15*time.Minute, 30*time.Second, 100, 100)
 	now := func() time.Time { return time.Unix(0, 0) }
 	var mu sync.Mutex
 	passed := 0
@@ -131,7 +131,7 @@ func TestReservationClosesRace(t *testing.T) {
 }
 
 func TestLimiterIsBounded(t *testing.T) {
-	e := setupCfg(t, Config{MaxLimitEntries: 20})
+	e := setupCfg(t, Config{MaxLimitIPs: 10, MaxLimitUsers: 10})
 	for i := range 100 {
 		e.remote = fmt.Sprintf("192.0.2.%d:1", i%250)
 		e.do("POST", "/login", fmt.Sprintf(`{"username":"u%d","password":"x"}`, i), nil, nil)

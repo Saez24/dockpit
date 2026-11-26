@@ -64,7 +64,8 @@ type Config struct {
 	UserBackoffMax     time.Duration // cap of the per-user delay; default 30 s
 	MaxSessions        int           // default 1024
 	MaxSessionsPerUser int           // default 16
-	MaxLimitEntries    int           // default 10000
+	MaxLimitIPs        int           // cap of tracked client IPs; default 10000
+	MaxLimitUsers      int           // cap of tracked user names; default 10000
 	JanitorInterval    time.Duration // default 1 min
 	Logger             *slog.Logger  // default: discard
 	Now                func() time.Time
@@ -107,8 +108,11 @@ func New(b Backend, a *audit.Logger, cfg Config) *Manager {
 	if cfg.MaxSessionsPerUser == 0 {
 		cfg.MaxSessionsPerUser = 16
 	}
-	if cfg.MaxLimitEntries == 0 {
-		cfg.MaxLimitEntries = 10000
+	if cfg.MaxLimitIPs == 0 {
+		cfg.MaxLimitIPs = 10000
+	}
+	if cfg.MaxLimitUsers == 0 {
+		cfg.MaxLimitUsers = 10000
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -118,7 +122,7 @@ func New(b Backend, a *audit.Logger, cfg Config) *Manager {
 	}
 	return &Manager{
 		cfg: cfg, backend: b, audit: a, log: cfg.Logger,
-		limit:  newLimiter(cfg.MaxFailures, cfg.LockWindow, cfg.UserBackoffMax, cfg.MaxLimitEntries),
+		limit:  newLimiter(cfg.MaxFailures, cfg.LockWindow, cfg.UserBackoffMax, cfg.MaxLimitIPs, cfg.MaxLimitUsers),
 		byHash: map[[32]byte]*session{},
 	}
 }
