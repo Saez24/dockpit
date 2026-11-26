@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,12 @@ import (
 
 type fakeBackend struct{}
 
+var errDown = errors.New("helper down")
+
 func (fakeBackend) Authenticate(_ context.Context, u, p string) (*helperapi.AuthResponse, error) {
+	if u == "down" {
+		return nil, errDown
+	}
 	if u == "alex" && p == "geheim" {
 		return &helperapi.AuthResponse{OK: true, User: u, CanElevate: true}, nil
 	}
@@ -31,14 +37,21 @@ func (fakeBackend) Elevate(_ context.Context, u, p string) error {
 }
 
 type env struct {
-	m   *Manager
-	h   http.Handler
-	now time.Time
+	m      *Manager
+	h      http.Handler
+	now    time.Time
+	remote string
 }
 
 func setup(t *testing.T) *env {
-	e := &env{now: time.Unix(1_700_000_000, 0)}
-	e.m = New(fakeBackend{}, audit.New(io.Discard), Config{Now: func() time.Time { return e.now }})
+	return setupCfg(t, Config{})
+}
+
+func setupCfg(t *testing.T, cfg Config) *env {
+	t.Helper()
+	e := &env{now: time.Unix(1_700_000_000, 0), remote: "10.0.0.5:4242"}
+	cfg.Now = func() time.Time { return e.now }
+	e.m = New(fakeBackend{}, audit.New(io.Discard), cfg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", e.m.Login)
 	prot := http.NewServeMux()
@@ -60,7 +73,10 @@ func setup(t *testing.T) *env {
 
 func (e *env) do(method, path, body string, hdr map[string]string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.RemoteAddr = "10.0.0.5:4242"
+	r.RemoteAddr = e.remote
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	for k, v := range hdr {
 		r.Header.Set(k, v)
 	}

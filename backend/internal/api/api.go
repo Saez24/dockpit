@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -155,9 +154,8 @@ func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	key := "s:" + ip
-	if wait := s.Auth.Blocked(key); wait > 0 {
+	tk, wait := s.Auth.Reserve(r, "setup", "")
+	if tk == nil {
 		s.Audit.Event(r, req.Username, "setup_blocked", "zu viele Fehlversuche")
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Zu viele Versuche. Bitte später erneut versuchen."})
@@ -167,18 +165,21 @@ func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 	var inv helperapi.InvalidInput
 	switch {
 	case err == nil:
-		s.Auth.ClearFails(key)
+		tk.Succeeded()
 		s.Audit.Event(r, req.Username, "setup_admin_created", "")
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	case errors.Is(err, helperapi.ErrBadCode):
-		s.Auth.RecordFail(key)
+		tk.Failed()
 		s.Audit.Event(r, req.Username, "setup_bad_code", "")
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Einrichtungscode ungültig oder abgelaufen"})
 	case errors.Is(err, helperapi.ErrAlreadySetup):
+		tk.Aborted()
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Dockpit ist bereits eingerichtet"})
 	case errors.As(err, &inv):
+		tk.Aborted()
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": string(inv)})
 	default:
+		tk.Aborted()
 		s.Audit.Event(r, req.Username, "setup_error", err.Error())
 		httpError(w, http.StatusBadGateway, err)
 	}
