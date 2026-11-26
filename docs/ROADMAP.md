@@ -40,7 +40,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–6 von 10 fertig)
+## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–7 von 10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
@@ -71,7 +71,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - ✅ `shell.elevation.requestAria`/`endAria` und `elevate.ariaDialog` gestrichen (Schritt 5, Jelena)
     - ✅ Elevate-Dialog bei 401: eigener Schlüssel `elevate.invalidPassword` (Schritt 4, Jelena abgenommen)
     - `login.subtitle` jetzt sichtbar; kleine Kompositionen (`tiles.net.title` · total, `setup.sudoHelp` + `sudoNote`) → Jelena/Isabel kurz prüfen
-    - Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) noch im Code → Pipes in Schritt 7
+    - ✅ Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) noch im Code → Pipes (Schritt 7)
   - ✅ Vor Frontend-PR: Elena-Review des `isOwnApi`-Fixes (Schritt 1) – freigegeben (Schritt 5)
   - ✅ Schritt 6 – MonitorService (`280a997`, Fix `460f621`): `core/monitor/monitor.service.ts` + `ring-buffer.ts`, `core/api/{types,resources}.ts`, `AuthService.probe()` (`/api/auth/me`). Details: `FRONTEND.md` §2/§3.
     - API: `start(opts)` gibt ein Abo mit eigenem `stop()` zurück (kein globales `stop()`, `every` 1–60, kleinstes gewinnt); Signal `staticInfo`; `reset()` per `effect` bei Logout/Benutzerwechsel (behält `expired`/`revoked` für den Login-Hinweis); `isFrame()` verwirft ungültige Bilder.
@@ -91,8 +91,20 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - `en.json` fehlt (Key-Parität, siehe Schritt 4)
     - Browser-Prüfung Prod-Build über `dockpitd`: genau ein `stream`-Request, Tabwechsel schließt ihn, keine CSP-Verstöße (zusätzlich zu den Punkten aus Schritt 5)
     - Backend-PR: `/api/system/metrics` und `/info` entfernen (Frontend nutzt sie nicht mehr; `FRONTEND.md` §8 Punkt 7)
-  - ⏳ Schritt 7 – Pipes/Sparkline/Bar (als Nächstes): Einheiten `%`, `W`, `MB`, `↓`/`↑` und die 1024/KB-Formatierung aus dem Code in Pipes.
-  - ⏳ Schritt 8 – Kacheln: eigenständige Kachel-Komponenten, Thread-Raster nach `topology` + Topology-Komponententest (`FRONTEND.md` §8 Punkt 8).
+  - ✅ Schritt 7 – Pipes/Sparkline/Bar (`a29c04b`): Details `FRONTEND.md` §4/§7.
+    - `shared/format/{units.ts,unit-pipes.ts}`: pure standalone Pipes `bytes`, `kib`, `bytesPerSec`, `pct` (nicht `percent` – Angulars `percent` rechnet ×100), `watt`, `uptime`. Faktor 1024, `Intl.NumberFormat` mit `LOCALE_ID`, Einheiten nur aus `de.json` über `{value}`; `null`/NaN/±Inf/negativ → `common.noValue` „–“; Rundung „1024,0 KiB“ springt in die nächste Einheit; höchstens PiB.
+    - `shared/sparkline`: SVG-`path`, `computed` liest `MonitorService.historyVersion()`; `role="img"` + `aria-label` `common.historyAria`; NaN = Lücke. Noch nicht im Dashboard verwendet.
+    - `shared/bar`: SVG-`<rect [attr.width]>`, `role="meter"` + `aria-value*`, `warnAt`/`badAt` → `.warn`/`.bad`; kein `style`-Attribut.
+    - Dashboard/Container nutzen die Pipes (`fmt()`, `mb()`, `toFixed`, harte `%`/`W`/`↓↑` entfernt); Zahlen jetzt deutsch formatiert, Container-RAM mit automatischer Einheit.
+    - i18n (Jelena): 196 Schlüssel; neue Gruppe `units.*` (`bytes.*`, `rate.*`, `percent`, `watt`, `duration.*` – umbenannt von `dashboard.uptime.*`), `common.historyAria`, `tiles.net.rates`. Geschütztes Leerzeichen zwischen Zahl und Einheit, IEC KiB/MiB/GiB/TiB/PiB, „Tg.“ statt „T“.
+    - Gate: `ng build` grün, initial 82,45 → 82,69 kB Transfer; `ng test` 214/214 (vorher 155).
+  - ⏳ Offen aus Schritt 7:
+    - Schritt 8: alte `.bar` + `[style.width.%]` im Dashboard durch `<app-bar>` ersetzen, `.bar`-Regeln aus `styles.scss` entfernen; Sparkline erstmals in Kacheln nutzen
+    - Netz-Kachel: Pfeile ↓/↑ für Screenreader (`tiles.net.ratesAria` nutzen oder Pfeile `aria-hidden`) – Isabel
+    - Load average noch roh („0.5 0.4 0.3“, kein deutsches Komma) → Zahlformat in Schritt 8
+    - Jelena: geschütztes Leerzeichen auch in `tiles.net.utilization`, `tiles.cpu.freq`, `tiles.power.estimate`, `tiles.*Aria`, `common.historyLabel` und nach den Pfeilen in `tiles.net.rates`
+    - Pure Pipes reagieren auf Sprachwechsel erst beim nächsten Wert (heute irrelevant, nur `de`)
+  - ⏳ Schritt 8 – Kacheln (als Nächstes): eigenständige Kachel-Komponenten, Thread-Raster nach `topology` + Topology-Komponententest (`FRONTEND.md` §8 Punkt 8).
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
     - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)

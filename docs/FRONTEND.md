@@ -19,7 +19,7 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
 
 - **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
   - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`, `types.ts`, `resources.ts`), `core/monitor/` (`monitor.service.ts`, `ring-buffer.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service inkl. `probe()`, `auth.interceptor.ts` + Spec, `setup.service.ts`, `elevate-dialog-loader.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
-  - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`, `confirm-dialog/`)
+  - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`, `confirm-dialog/`, seit `a29c04b` `format/` (Einheiten-Pipes), `sparkline/`, `bar/`, siehe §4)
   - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert seit `b39e07e` nur `<app-shell/>` (später ggf. als Layout-Route)
   - `features/{dashboard,containers,login,setup}/` – je eine Seite
 - **TypeScript/Templates:** `strict`, `strictTemplates`, `typeCheckHostBindings` sind an; Build muss mit 0 Fehlern laufen.
@@ -107,7 +107,9 @@ Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offe
 
 **Design (wie DataForge):** Apple-Style, ruhig, viel Weißraum. Angular Material **M3 sparsam** (Buttons, Dialoge, Menüs, Tooltips, Form-Felder) mit **eigenen Design-Tokens** (Farben, Radien, Abstände als CSS-Custom-Properties, hell/dunkel). Schrift **DM Sans** (Text) und **DM Mono** (Zahlen, IDs), **Material-Icons** – alles **lokal gebündelt**, keine CDNs. Zahlen tabellarisch (`font-variant-numeric: tabular-nums`), damit nichts springt.
 
-**Kopfzeile Dashboard:** `hostname`, `osPrettyName` · `kernel`, CPU-Modell (aus `static`), Laufzeit aus `frame.uptime` („3 T 4 Std.“), Verbindungsstatus-Punkt (grün/gelb/rot + Text), Load Average.
+**Einheiten (seit `a29c04b`, `shared/format/{units.ts,unit-pipes.ts}`):** pure standalone Pipes `bytes`, `kib`, `bytesPerSec`, `pct` (bewusst nicht `percent` – Angulars `percent` rechnet ×100), `watt`, `uptime`. Faktor 1024, IEC-Einheiten KiB/MiB/GiB/TiB/PiB (höchstens PiB), Zahlen über `Intl.NumberFormat` mit `LOCALE_ID` (deutsches Komma), Einheitentext nur aus `de.json` (`units.*` mit `{value}`, geschütztes Leerzeichen zwischen Zahl und Einheit). `null`/NaN/±Inf/negativ → `common.noValue` „–“. Rundet ein Wert auf „1024,0 KiB“, springt er in die nächste Einheit. Bausteine: `shared/sparkline` (SVG-`path`, `computed` liest `historyVersion()`, `role="img"` + `common.historyAria`, NaN = Lücke) und `shared/bar` (SVG-`<rect [attr.width]>`, `role="meter"` + `aria-value*`, `warnAt`/`badAt` → `.warn`/`.bad`, kein `style`-Attribut). Load Average ist noch roh formatiert (Schritt 8).
+
+**Kopfzeile Dashboard:** `hostname`, `osPrettyName` · `kernel`, CPU-Modell (aus `static`), Laufzeit aus `frame.uptime` („3 Tg. 4 Std.“, Pipe `uptime`), Verbindungsstatus-Punkt (grün/gelb/rot + Text), Load Average.
 
 **Kachel CPU**
 - Große Zahl: `cpu.total` in %, darunter Aufschlüsselung (User/System/IOWait/Steal).
@@ -115,11 +117,11 @@ Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offe
 - **Threads/Kerne:** Raster, gruppiert nach `static.topology` (ein Kasten je physischem Kern, darin die Threads als Balken). Umschalter „Kerne | Threads“: Kerne = Mittelwert der zugehörigen Threads. Bei mehr als 16 Threads kompakte Darstellung (kleine Balken ohne Zahl, Zahl im Tooltip).
 - Frequenz je Thread nur anzeigen, wenn vorhanden.
 
-**Kachel RAM:** gestapelter Balken `used` / `cached` / `frei`, Zahlen in GiB; Swap nur zeigen, wenn `swapTotalKB > 0`. Verlaufskurve optional.
+**Kachel RAM:** gestapelter Balken `used` / `cached` / `frei`, Zahlen in GiB (Pipe `kib`); Swap nur zeigen, wenn `swapTotalKB > 0`. Verlaufskurve optional.
 
-**Kachel Netzwerk:** Summe ↓/↑ (physisch) groß, darunter Liste der Schnittstellen. Physische zuerst, virtuelle (Docker-Bridges) eingeklappt. Einheit automatisch (B/s, KB/s, MB/s; Anzeige in Byte). Auslastung relativ zu `speedMbps`, falls bekannt.
+**Kachel Netzwerk:** Summe ↓/↑ (physisch) groß, darunter Liste der Schnittstellen. Physische zuerst, virtuelle (Docker-Bridges) eingeklappt. Einheit automatisch (B/s, KiB/s, MiB/s, GiB/s; Anzeige in Byte, Pipe `bytesPerSec`). Auslastung relativ zu `speedMbps`, falls bekannt.
 
-**Kachel Laufwerke** (`/api/system/disks`): je Mount Balken mit `used / (used + avail)` (wie `df`), Größen in GB/TB, `fsType` klein daneben; `timeout`/`error` als neutraler Hinweis.
+**Kachel Laufwerke** (`/api/system/disks`): je Mount Balken mit `used / (used + avail)` (wie `df`), Größen in GiB/TiB (Pipe `bytes`), `fsType` klein daneben; `timeout`/`error` als neutraler Hinweis.
 
 **Kachel Energie**
 - `available`: große Zahl `totalW` in Watt, Quelle beschriften (`rapl-package` = „CPU-Gehäuse“, `rapl-psys` = „Plattform“, `battery` = „Akku-Entladung“), Verlauf, Hochrechnung „≈ x kWh / Monat“ (`W × 24 × 30 / 1000`) mit Hinweis, dass es eine Schätzung ist.
@@ -154,18 +156,18 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 
 Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`, kein `i18n="@@id"`. Stand `21b3b38`:
 
-- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 180 Schlüssel (Stand `460f621`; Schritt 6: neu `containers.dismissError`, Texte geändert `stream.ariaStatus`, `stream.hint.revoked`, `stream.state.connecting`/`reconnecting`, `errors.too_many_streams`). Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
+- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 196 Schlüssel (Stand `a29c04b`; Schritt 7: neue Gruppe `units.*` – `units.bytes.*`, `units.rate.*`, `units.percent`, `units.watt`, `units.duration.*` (umbenannt von `dashboard.uptime.*`) –, dazu `common.historyAria`, `tiles.net.rates`; Schritt 6: neu `containers.dismissError`, Texte geändert `stream.ariaStatus`, `stream.hint.revoked`, `stream.state.connecting`/`reconnecting`, `errors.too_many_streams`). Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `units.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
 - **`LocaleService`** (`core/i18n/locale.service.ts`): `currentLang`-Signal, `t(key)`, `format(key, {name: …})` für Platzhalter `{name}`. Geladen per `provideAppInitializer` (`init()`), bevor die App rendert.
 - **Lazy Chunk über Whitelist:** Jede Sprache ist ein eigener, mitgebündelter Chunk (kein Abruf zur Laufzeit von außen). Die erlaubten Sprachen stehen explizit in `DICTIONARIES` (`core/i18n/locale-messages.ts`) – **kein** Template-Literal im Importpfad, nur Codes aus dieser Liste werden geladen; ein unbekannter oder manipulierter Code (z. B. aus `localStorage`) fällt auf `de` zurück.
 - `localStorage` speichert nur den Sprachcode (`dockpit-lang`); `<html lang>` wird gesetzt. `registerLocaleData(de)` + `LOCALE_ID` `'de'` für Zahlen/Datum.
 - **Keine `TranslatePipe`:** Templates rufen `locale.t()` / `locale.format()` direkt auf (Signal-basiert, zoneless).
 - **Fehlertexte:** `errorText(err)` verzweigt nur über den `error`-Code (Regexp-Whitelist, siehe §3): `invalid_input` → `message` als Text, `rate_limited` + `Retry-After` → `errors.rate_limited_wait` (Sekunden über `retryAfterSeconds`, siehe §3), Status `0` → `errors.network`, sonst `errors.<code>` bzw. `errors.unknown`. Typen in `core/api/api-error.ts` (`ApiError`, `isApiError`). Templates zeigen nie rohe Server-Codes.
 - **Schlüssel-Prüfung:** `core/i18n/i18n-keys.spec.ts` scannt den Quelltext statisch – jeder verwendete Schlüssel und jeder Fehlercode aus `API.md` muss in `de.json` stehen.
-- Weitere Sprache = neue `<lang>.json` + Eintrag in `DICTIONARIES`; sie muss **denselben Schlüsselsatz** wie `de.json` haben (derzeit gibt es nur `de.json`). Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) wandern mit den Pipes (§8 Punkt 4, Kilian-Schritt 7) aus dem Code.
+- Weitere Sprache = neue `<lang>.json` + Eintrag in `DICTIONARIES`; sie muss **denselben Schlüsselsatz** wie `de.json` haben (derzeit gibt es nur `de.json`). ✅ Einheiten-Suffixe (`%`, `MB`, `W`, `↓`/`↑`) sind mit den Pipes aus dem Code gewandert (Schritt 7, `a29c04b`; Einheiten nur noch in `units.*`). Pure Pipes reagieren auf einen Sprachwechsel erst beim nächsten Wert (heute irrelevant, nur `de`).
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n, 4 Signal Forms + `Retry-After`, 5 MatDialog + Bestätigung, 6 `MonitorService` + `httpResource` fertig – damit auch Aufgaben 2, 3 und 6 unten; als Nächstes 7 Pipes/Sparkline/Bar) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
+Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n, 4 Signal Forms + `Retry-After`, 5 MatDialog + Bestätigung, 6 `MonitorService` + `httpResource`, 7 Pipes/Sparkline/Bar fertig – damit auch Aufgaben 2, 3, 4 und 6 unten; als Nächstes 8 Kacheln) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).
