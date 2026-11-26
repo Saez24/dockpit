@@ -46,8 +46,9 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
         <tbody>
           @for (c of rows(); track c.id) {
             @let s = stats()[c.id];
+            @let name = containerName(c);
             <tr>
-              <td>{{ c.names[0] }}</td>
+              <td>{{ name }}</td>
               <td class="muted">{{ c.image }}</td>
               <td [class.err]="c.state !== 'running'">{{ c.status }}</td>
               <td>{{ s ? (s.cpuPercent | pct: 1) : locale.t('common.noValue') }}</td>
@@ -56,12 +57,12 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
               <td>
                 @if (c.state === 'running') {
                   <button [disabled]="busy()" (click)="act(c, 'restart')"
-                    [attr.aria-label]="locale.format('containers.ariaRestart', { name: c.names[0] })">{{ locale.t('containers.actionRestart') }}</button>
+                    [attr.aria-label]="locale.format('containers.ariaRestart', { name })">{{ locale.t('containers.actionRestart') }}</button>
                   <button [disabled]="busy()" (click)="act(c, 'stop')"
-                    [attr.aria-label]="locale.format('containers.ariaStop', { name: c.names[0] })">{{ locale.t('containers.actionStop') }}</button>
+                    [attr.aria-label]="locale.format('containers.ariaStop', { name })">{{ locale.t('containers.actionStop') }}</button>
                 } @else {
                   <button [disabled]="busy()" (click)="act(c, 'start')"
-                    [attr.aria-label]="locale.format('containers.ariaStart', { name: c.names[0] })">{{ locale.t('containers.actionStart') }}</button>
+                    [attr.aria-label]="locale.format('containers.ariaStart', { name })">{{ locale.t('containers.actionStart') }}</button>
                 }
               </td>
             </tr>
@@ -124,14 +125,19 @@ export class Containers {
     reloadEvery(CONTAINERS_REFRESH_MS, this.list);
   }
 
-  protected ports = (c: ContainerInfo) =>
-    c.ports.filter((p) => p.publicPort).map((p) => `${p.publicPort}→${p.privatePort}`).join(', ');
+  protected containerName(c: ContainerInfo): string {
+    return c.names?.[0] ?? c.id;
+  }
+
+  protected ports(c: ContainerInfo): string {
+    return c.ports?.filter((p) => p.publicPort).map((p) => `${p.publicPort}→${p.privatePort}`).join(', ') ?? '';
+  }
 
   protected async act(c: ContainerInfo, a: ContainerAction) {
     this.busy.set(true); // kein zweiter Klick, solange Dialog oder Anfrage laufen
     try {
       if (a !== 'start') {
-        const name = c.names[0] ?? c.id;
+        const name = this.containerName(c);
         const ok = await this.confirm.ask(a === 'stop'
           ? {
             title: this.locale.format('confirm.stopTitle', { name }),

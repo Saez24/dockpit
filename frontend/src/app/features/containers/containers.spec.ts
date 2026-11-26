@@ -104,6 +104,27 @@ describe('Containers', () => {
     await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([]); });
   });
 
+  it('zeigt einen laufenden Container mit null für Namen und Ports und verwendet seine ID für Aktionen', async () => {
+    fixture.destroy();
+    fixture = TestBed.createComponent(Containers);
+    el = fixture.nativeElement;
+    await settle();
+    ctrl.expectOne('/api/docker/containers').flush([{ ...running, names: null, ports: null }]);
+    await settle();
+    ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
+    await settle();
+
+    const cells = el.querySelectorAll('tbody td');
+    expect(cells[0].textContent).toBe(running.id);
+    expect(cells[5].textContent).toBe('');
+    expect(button(de['containers.ariaRestart'].replace('{name}', running.id)).disabled).toBe(false);
+    button(de['containers.ariaStop'].replace('{name}', running.id)).click();
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      name: running.id,
+      title: de['confirm.stopTitle'].replace('{name}', running.id),
+    })));
+  });
+
   it('zeigt den Ladestatus bis zum ersten Ergebnis und dann den Leerzustand', async () => {
     fixture.destroy();
     fixture = TestBed.createComponent(Containers);
