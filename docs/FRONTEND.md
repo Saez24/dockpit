@@ -18,12 +18,18 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
 ```
 
 - **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
-  - `core/api/` (`api.service.ts`, `api-error.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec) – app-weite Services, nur hier `HttpClient`
-  - `shared/` – wiederverwendbare Bausteine (bisher `placeholder`)
+  - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service, `auth.interceptor.ts` + Spec, `setup.service.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
+  - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`)
   - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>` (später ggf. als Layout-Route)
   - `features/{dashboard,containers,login,setup}/` – je eine Seite
   - `MonitorService` kommt nach `core/` (Pfad unten entsprechend).
 - **TypeScript/Templates:** `strict`, `strictTemplates`, `typeCheckHostBindings` sind an; Build muss mit 0 Fehlern laufen.
+- **Formulare (seit `03cb3b3`):** Login, Setup und Elevate-Dialog nutzen **Signal Forms** aus `@angular/forms/signals` (`form`, `FormField`/`[formField]`, `required`, `validate`, `submit`; v22 publicApi) – kein `FormsModule`/`ngModel`.
+  - Validierung **nur im Schema**: natives `required`/`disabled` an `[formField]`-Inputs ist nicht erlaubt (Compilerfehler NG8022).
+  - Validator-`message` ist **immer ein i18n-Schlüssel** (z. B. `form.required`, `form.invalid`); Anzeige über `shared/field-errors/field-errors.ts` mit `aria-invalid` und `aria-describedby`. Server-Fehler stehen in einem `role="alert"`-Element.
+  - Model leeren: zusätzlich `reset()` aufrufen, sonst zieht das DOM nicht mit (beobachtet, nicht offiziell dokumentiert).
+  - `SetupService` (`core/auth/setup.service.ts`, `@Service()`): `GET /api/setup/status`, `POST /api/setup`.
+  - Setup-Passwort „mindestens 12 Zeichen“ prüft derzeit nur das Backend (`422`); `minLength(12)` im Schema ist optional offen.
 - **Angular-Basis:** standalone, Signals, **zoneless** (kein `zone.js`, kein `NgZone.runOutsideAngular` nötig). `ChangeDetectionStrategy.OnPush` **nicht** annotieren – seit v22 Default.
 - **`MonitorService`** (`core/monitor.service.ts`): Besitzt die einzige `EventSource`. Stellt bereit:
   - `frame = signal<Frame | null>(null)` – letzter Frame
@@ -75,7 +81,8 @@ export interface ApiError { error: string; message?: string }  // message nur be
 | Abgemeldet (auch in anderem Tab) | Event `session`, Daten `revoked` | `es.close()`, State `revoked`, sofort zum Login, **kein** Reconnect |
 | Verbindung weg (Netz, Dienst-Neustart) | `onerror`, `readyState` = CONNECTING | State `reconnecting`, letzte Werte ausgegraut mit Hinweis; `EventSource` verbindet selbst neu |
 | Zu viele Streams (32 gesamt, **4 je Session**) | Aufbau schlägt fehl (`503 too_many_streams`), `me` ist 200 | `es.close()`, State `unavailable`, Hinweis „Zu viele offene Ansichten – andere Tabs schließen“ |
-| Login/Erhöhung zu oft falsch | `429 rate_limited` + Header `Retry-After` | Wartezeit (Sekunden) anzeigen, Button bis dahin deaktiviert |
+| Login/Erhöhung zu oft falsch | `429 rate_limited` + Header `Retry-After` | Wartezeit (Sekunden) anzeigen, Button bis dahin deaktiviert (umgesetzt in Login, Setup, Elevate, siehe unten) |
+| Erhöhung mit falschem Passwort | `401` im Elevate-Dialog | `elevate.invalidPassword` statt `errors.invalid_credentials` |
 | Aktion ohne Verwaltungszugriff | `403 elevation_required` | Erhöhungsdialog öffnen, danach Aktion erneut anbieten |
 | Verwaltungszugriff abgelaufen | `elevatedUntil` erreicht (max. 60 min absolut) | Anzeige zurücksetzen, nächste Aktion → Dialog |
 | Keine Energiesensoren (VM) | `power.available === false` | Kachel zeigt neutralen Zustand mit `power.note`, **kein Fehler** |
@@ -83,6 +90,8 @@ export interface ApiError { error: string; message?: string }  // message nur be
 | Keine Frequenz | `freqMHz` fehlt bzw. Wert `0` | Frequenzanzeige ausblenden bzw. „–“ |
 | Mount hängt | `disk.state` ist `timeout` oder `error` | Zeile mit Hinweis „antwortet nicht“ / „Fehler“, keine Prozentzahl |
 | Docker nicht da | `503 docker_unavailable` / `502 docker_error` | Container-Kachel neutral mit Hinweis, Rest des Dashboards läuft weiter |
+
+**`Retry-After` (`core/api/retry-after.ts`, seit `03cb3b3`):** `retryAfterSeconds(err)` wertet den Header nur bei `429` aus, akzeptiert nur Ganzzahl-Sekunden, begrenzt auf 3600; `0`, HTTP-Datum und ungültige Werte werden ignoriert. `createCountdown()` zählt gegen eine feste Endzeit (kein Drift), Aufräumen per `DestroyRef`. Alle drei Formulare sperren Submit bis 0 und zeigen `common.retryIn`; der Countdown steht bewusst **nicht** in einer Live-Region, `errors.rate_limited` wird einmal in `role="alert"` angesagt. `LocaleService.errorText` nutzt denselben Helfer.
 
 Der Stream **verlängert die Session nicht**. Wer das Dashboard stundenlang offen lässt, wird nach 30 Min. Inaktivität abgemeldet. Das ist gewollt; die Oberfläche muss das sauber anzeigen und nicht in eine Fehlerschleife laufen.
 
@@ -137,18 +146,18 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 
 Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`, kein `i18n="@@id"`. Stand `21b3b38`:
 
-- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 176 Schlüssel. Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
+- **Wörterbuch:** `frontend/src/i18n/de.json`, **flach** `"schlüssel": "Text"` (keine Verschachtelung), 180 Schlüssel (Stand `03cb3b3`; neu in Schritt 4: `elevate.invalidPassword`, `common.retryIn`, `form.required`, `form.invalid`). Gruppen: `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `placeholder`, `errors.<code>` (alle 17 API-Fehlercodes aus `API.md` + `errors.rate_limited_wait` mit `{seconds}`, `errors.network`, `errors.unknown`). Texte liefert Jelena.
 - **`LocaleService`** (`core/i18n/locale.service.ts`): `currentLang`-Signal, `t(key)`, `format(key, {name: …})` für Platzhalter `{name}`. Geladen per `provideAppInitializer` (`init()`), bevor die App rendert.
 - **Lazy Chunk über Whitelist:** Jede Sprache ist ein eigener, mitgebündelter Chunk (kein Abruf zur Laufzeit von außen). Die erlaubten Sprachen stehen explizit in `DICTIONARIES` (`core/i18n/locale-messages.ts`) – **kein** Template-Literal im Importpfad, nur Codes aus dieser Liste werden geladen; ein unbekannter oder manipulierter Code (z. B. aus `localStorage`) fällt auf `de` zurück.
 - `localStorage` speichert nur den Sprachcode (`dockpit-lang`); `<html lang>` wird gesetzt. `registerLocaleData(de)` + `LOCALE_ID` `'de'` für Zahlen/Datum.
 - **Keine `TranslatePipe`:** Templates rufen `locale.t()` / `locale.format()` direkt auf (Signal-basiert, zoneless).
-- **Fehlertexte:** `errorText(err)` verzweigt nur über den `error`-Code (Regexp-Whitelist, siehe §3): `invalid_input` → `message` als Text, `rate_limited` + `Retry-After` → `errors.rate_limited_wait`, Status `0` → `errors.network`, sonst `errors.<code>` bzw. `errors.unknown`. Typen in `core/api/api-error.ts` (`ApiError`, `isApiError`). Templates zeigen nie rohe Server-Codes.
+- **Fehlertexte:** `errorText(err)` verzweigt nur über den `error`-Code (Regexp-Whitelist, siehe §3): `invalid_input` → `message` als Text, `rate_limited` + `Retry-After` → `errors.rate_limited_wait` (Sekunden über `retryAfterSeconds`, siehe §3), Status `0` → `errors.network`, sonst `errors.<code>` bzw. `errors.unknown`. Typen in `core/api/api-error.ts` (`ApiError`, `isApiError`). Templates zeigen nie rohe Server-Codes.
 - **Schlüssel-Prüfung:** `core/i18n/i18n-keys.spec.ts` scannt den Quelltext statisch – jeder verwendete Schlüssel und jeder Fehlercode aus `API.md` muss in `de.json` stehen.
-- Weitere Sprache = neue `<lang>.json` + Eintrag in `DICTIONARIES`. Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) wandern mit den Pipes (§8 Punkt 4, Kilian-Schritt 7) aus dem Code.
+- Weitere Sprache = neue `<lang>.json` + Eintrag in `DICTIONARIES`; sie muss **denselben Schlüsselsatz** wie `de.json` haben (derzeit gibt es nur `de.json`). Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) wandern mit den Pipes (§8 Punkt 4, Kilian-Schritt 7) aus dem Code.
 
 ## 8. Aufgabenliste (Reihenfolge)
 
-Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n fertig) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
+Umsetzungsstand nach Kilians 10-Schritte-Plan (Schritte 1 Strict Mode + erste Spec, 2 Ordnerstruktur, 3 i18n, 4 Signal Forms + `Retry-After` fertig; als Nächstes 5 MatDialog) und offene Punkte: `docs/ROADMAP.md` → „Frontend – Dashboard & Design“. Die Liste unten bleibt die fachliche Reihenfolge.
 
 1. Design-Grundlage: Tokens, Material-M3-Theme, DM Sans/DM Mono + Material-Icons lokal, `LocaleService` + `de.json`, CSP-Einstellungen aus §5.
 2. `types.ts` mit `Frame`, `StaticInfo`, `DiskInfo`, `DockerSummary`, `ApiError`; Fehlerbehandlung über Codes (inkl. `Retry-After`).

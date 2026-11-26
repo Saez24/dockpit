@@ -40,7 +40,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
-## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–3 von 10 fertig)
+## Frontend – Dashboard & Design ⏳ in Arbeit (Schritte 1–4 von 10 fertig)
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
 - Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
@@ -48,16 +48,22 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ✅ Schritt 1 – Strict Mode (`7202c68`): `strict` + `strictTemplates` + `typeCheckHostBindings` (0 Fehler); erste Spec `core/auth/auth.interceptor.spec.ts` (26 Tests, Vitest, zoneless TestBed). Security-Fix: CSRF-Token und 401/403-Logik nur für relative `/api/`-URLs (`isOwnApi`); `style=""`-Attribute entfernt.
   - ✅ Schritt 2 – Struktur (`7202c68`): `core/{api,auth}`, `shared/placeholder`, `shell/` (Shell + `elevate-dialog`), `features/{dashboard,containers,login,setup}`; `app.ts` rendert nur `<app-shell/>` + `<app-elevate-dialog/>`.
   - ✅ Schritt 3 – i18n (`21b3b38`): `src/i18n/de.json` flach (176 Schlüssel, Texte Jelena; inkl. `errors.<code>` für alle 17 API-Codes + `rate_limited_wait`, `network`, `unknown`); `core/i18n/locale.service.ts` (`t()`, `format()`, `provideAppInitializer`, lazy Chunk über Sprach-Whitelist, `LOCALE_ID 'de'`); `errorText(err)` nur über Codes, alle Templates ohne rohe Server-Codes (erledigt damit auch „Setup-Fehlercode mappen“); `core/api/api-error.ts`; Spec `core/i18n/i18n-keys.spec.ts`. Gate: `ng build` grün, `ng test` 54/54.
-  - ⏳ Schritt 4 – Login/Setup (als Nächstes): `FormsModule`/`ngModel` in `login`, `setup`, `elevate-dialog` durch Signal Forms ersetzen; Fehlercodes; `Retry-After`-Countdown mit deaktiviertem Button.
+  - ✅ Schritt 4 – Login/Setup/Elevate (`03cb3b3`): Signal Forms aus `@angular/forms/signals` (`form`, `FormField`/`[formField]`, `required`, `validate`, `submit`; v22 publicApi) statt `FormsModule`/`ngModel`. Validierung nur im Schema (natives `required`/`disabled` an `[formField]` → NG8022); Validator-`message` immer i18n-Schlüssel, Anzeige über `shared/field-errors/field-errors.ts` (`aria-invalid`/`aria-describedby`), Server-Fehler in `role="alert"`. `core/auth/setup.service.ts` (`@Service()`, `GET /api/setup/status`, `POST /api/setup`) – keine Komponente nutzt `HttpClient` direkt. `core/api/retry-after.ts`: `retryAfterSeconds(err)` (nur 429, Ganzzahl-Sekunden, max. 3600, 0/Datum/ungültig ignoriert) + `createCountdown()` (feste Endzeit, Aufräumen per `DestroyRef`); alle drei Formulare sperren Submit bis 0 und zeigen `common.retryIn` (Countdown bewusst nicht in Live-Region, `errors.rate_limited` einmal in `role="alert"`); `LocaleService.errorText` nutzt denselben Helfer. Elevate 401 → `elevate.invalidPassword` (Jelena: abgenommen). Neue Keys `elevate.invalidPassword`, `common.retryIn`, `form.required`, `form.invalid` (de.json: 180). Gate: `ng build` grün, `ng test` 92/92 (vorher 54).
+  - ⏳ Schritt 5 – MatDialog (als Nächstes): `MatDialog` einführen: Elevate-Dialog umstellen und lazy laden; destruktive Bestätigung mit Namenseingabe (Texte `confirm.*`), Befehlsvorschau, Audit-Hinweis.
+  - ⏳ Offen aus Schritt 4:
+    - Main-Chunk +~5 kB gzip durch Signal Forms im Elevate-Dialog → in Schritt 5 Dialog lazy laden
+    - Setup-Passwort „mindestens 12 Zeichen“ nur im Backend (422) geprüft → optional `minLength(12)` im Schema mit eigenem Key
+    - Model-Leeren braucht `reset()`, damit das DOM mitzieht (beobachtet, nicht dokumentiert) → bei Angular-Updates prüfen
+    - Weitere Sprachdateien müssen denselben Key-Satz haben (derzeit nur `de.json`)
   - ⏳ Offen aus Schritt 3 (i18n):
     - `shell.elevation.requestAria`/`endAria` und `elevate.ariaDialog` ungenutzt (WCAG 2.5.3 bzw. `aria-labelledby` vorhanden) → Isabel/Jelena: als `aria-describedby` nutzen oder streichen
-    - Elevate-Dialog zeigt bei 401 `errors.invalid_credentials` („Anmeldung fehlgeschlagen…“) → eigener Schlüssel `elevate.invalidPassword` (Jelena)
+    - ✅ Elevate-Dialog bei 401: eigener Schlüssel `elevate.invalidPassword` (Schritt 4, Jelena abgenommen)
     - `login.subtitle` jetzt sichtbar; kleine Kompositionen (`tiles.net.title` · total, `setup.sudoHelp` + `sudoNote`) → Jelena/Isabel kurz prüfen
     - Einheiten-Suffixe (`%`, `MB`, `↓`/`↑`) noch im Code → Pipes in Schritt 7
   - ⏳ Vor Frontend-PR: Elena-Review des `isOwnApi`-Fixes (Schritt 1)
   - ⏳ Schritt 6 (MonitorService): `dashboard`/`containers` nutzen `subscribe` + `setInterval` in der Komponente → `MonitorService` (Stream) bzw. `httpResource` (disks, summary, Container-Liste).
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
-    - `login`/`setup` rufen `HttpClient` direkt → in einen Service verschieben (z. B. `SetupService`; Regel: Komponenten nie direkt `HttpClient`)
+    - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
     - `api.service`: Container-ID mit `encodeURIComponent` in die URL setzen
     - `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` fehlt noch (Pflicht laut `FRONTEND.md` §5, vor Abnahme)
     - Shell später ggf. als Layout-Route statt fest in `app.ts`
