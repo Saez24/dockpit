@@ -1,31 +1,194 @@
-# Dockpit API – Echtzeit-Systemmonitor (für das Frontend)
+# Dockpit API
 
-Alle Endpunkte liegen unter `/api/…`, erfordern eine angemeldete Session (Cookie `dockpit_session`) und sind same-origin.
-GET-Anfragen brauchen kein CSRF-Token. Antwort ohne Login: `401`.
+Alle Endpunkte liegen unter `/api/…`, sprechen JSON und sind **same-origin** (die Angular-App wird von `dockpitd` selbst ausgeliefert). Alles außerhalb von `/api/` ist die Web-Oberfläche (siehe [Auslieferung der Oberfläche](#auslieferung-der-oberfläche)).
 
-## `GET /api/system/static` – Hardware-Infos (einmalig laden)
+## Grundregeln
+
+### Zugriffsstufen
+
+| Stufe | Bedeutung |
+|---|---|
+| **öffentlich** | ohne Anmeldung erreichbar |
+| **Session** | gültiges Session-Cookie `dockpit_session` (`HttpOnly; Secure; SameSite=Strict`, Pfad `/`) |
+| **Verwaltungszugriff** | Session **und** erhöhter Zugriff über `POST /api/auth/elevate` (gleitend 15 min, absolut höchstens 60 min ab Freischaltung) |
+
+Ohne gültige Session antwortet **jeder** nicht öffentliche Pfad unter `/api/` mit `401 {"error":"unauthorized"}` – auch unbekannte Pfade (keine Routen-Aufzählung ohne Login).
+
+### Schreibende Anfragen (POST)
+
+- **CSRF:** Mit Session braucht jede nicht-GET-Anfrage den Header `X-CSRF-Token: <csrfToken>` (aus `login`/`me`/`elevate`). Fehlt er oder ist er falsch → `403 forbidden`.
+- **Cross-Origin-Schutz:** Browser-Anfragen mit `Sec-Fetch-Site: cross-site|same-site` oder fremdem `Origin` werden abgewiesen (`403 forbidden`), auch für öffentliche Endpunkte.
+- **JSON-Bodies:** `Content-Type: application/json` ist Pflicht (`415 unsupported_media_type`), höchstens 4 KiB, genau ein JSON-Wert, **unbekannte Felder sind ein Fehler** (`400 bad_request`).
+- POSTs ohne Body (logout, drop-elevation, Container-Aktionen) senden keinen Body.
+
+### Fehlerformat
+
+Jeder Fehler hat denselben Aufbau; das Frontend verzweigt **nur über den Code**, nie über Texte:
+
 ```json
-{ "cpuModel": "Intel(R) Xeon(R) ...", "threads": 8, "cores": 4, "packages": 1, "memTotalKB": 16384000,
+{ "error": "<code>" }
+```
+
+Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"invalid_input","message":"Benutzername ist bereits vergeben"}`. Technische Details stehen ausschließlich im Server-Log; jede Antwort trägt den Header `X-Request-ID`, über den sich der Log-Eintrag finden lässt.
+
+| Status | `error` | Bedeutung |
+|---|---|---|
+| 400 | `bad_request` | Ungültige Anfrage/Parameter (z. B. Benutzername, Container-ID, `every`) |
+| 401 | `unauthorized` | Keine oder abgelaufene Session → zum Login |
+| 401 | `invalid_credentials` | Login bzw. Erhöhung: Passwort falsch oder keine Berechtigung |
+| 403 | `forbidden` | CSRF-Token/Origin-Prüfung fehlgeschlagen |
+| 403 | `elevation_required` | Aktion braucht Verwaltungszugriff → Erhöhungsdialog |
+| 403 | `invalid_setup_code` | Einrichtungscode falsch oder abgelaufen |
+| 404 | `not_found` | Unbekannte Route, Datei oder Container |
+| 405 | `method_not_allowed` | Falsche Methode (Header `Allow`) |
+| 409 | `already_set_up` | Ersteinrichtung bereits erfolgt |
+| 415 | `unsupported_media_type` | Body ist nicht `application/json` |
+| 422 | `invalid_input` | Validierung fehlgeschlagen, siehe `message` |
+| 429 | `rate_limited` | Zu viele Versuche, Header `Retry-After` (Sekunden) |
+| 500 | `internal` | Interner Fehler |
+| 502 | `docker_error` | Docker hat mit einem Fehler geantwortet |
+| 502 | `helper_unavailable` | Root-Helper nicht erreichbar |
+| 503 | `docker_unavailable` | Docker-Socket nicht erreichbar |
+| 503 | `too_many_streams` | Stream-Limit erreicht (gesamt 32, je Session 4) |
+
+### Rate-Limits (429)
+
+- **Login:** je Client-IP (IPv6: je /64) harte Sperre für 15 min nach 5 Fehlversuchen. Je **Benutzername** keine Sperre, sondern wachsende Wartezeit ab dem 5. Fehlversuch (1 s, 2 s, 4 s … höchstens 30 s) – ein Angreifer kann den Administrator so nicht aussperren.
+- **Erhöhung** (`elevate`): dieselben Regeln, getrennt vom Login gezählt.
+- **Ersteinrichtung:** je IP 5 falsche Codes / 15 min.
+- Ist der Helper nicht erreichbar (`502`), zählt der Versuch nicht.
+- Antwort: `429 {"error":"rate_limited"}` mit `Retry-After: <Sekunden>` – die UI sollte die Wartezeit anzeigen.
+- Hinter einem Reverse-Proxy zählt nur dann die echte Client-IP, wenn der Proxy über `-trusted-proxies` eingetragen ist (sonst gilt die Proxy-Adresse).
+
+### Sicherheits-Header (alle Antworten)
+
+`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'nonce-<N>'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (Sensoren, Kamera, Mikrofon, Payment, USB … aus), `Cross-Origin-Opener-Policy: same-origin`, `X-Frame-Options: DENY`, `Strict-Transport-Security` nur bei TLS. API-Antworten: `Cache-Control: no-store`.
+
+---
+
+## Endpunkte – Übersicht
+
+| Methode & Pfad | Zugriff | Zweck |
+|---|---|---|
+| `GET /api/health` | öffentlich | Lebenszeichen |
+| `GET /api/setup/status` | öffentlich | Ist eine Ersteinrichtung nötig? |
+| `POST /api/setup` | öffentlich (+ Einrichtungscode) | Ersten Administrator anlegen |
+| `POST /api/auth/login` | öffentlich | Anmelden |
+| `POST /api/auth/logout` | Session | Abmelden (beendet auch laufende Streams) |
+| `GET /api/auth/me` | Session | Sitzungsinfo + CSRF-Token |
+| `POST /api/auth/elevate` | Session | Verwaltungszugriff anfordern |
+| `POST /api/auth/drop-elevation` | Session | Verwaltungszugriff abgeben |
+| `GET /api/system/static` | Session | Host- und Hardware-Infos |
+| `GET /api/system/stream` | Session | Echtzeit-Messwerte (SSE) |
+| `GET /api/system/disks` | Session | Dateisysteme mit Belegung |
+| `GET /api/system/info` | Session | **veraltet** |
+| `GET /api/system/metrics` | Session | **veraltet** |
+| `GET /api/docker/summary` | Session | Container-Zähler |
+| `GET /api/docker/containers` | Session | Container-Liste |
+| `GET /api/docker/containers/{id}/stats` | Session | Ressourcen-Snapshot eines Containers |
+| `POST /api/docker/containers/{id}/start` | Verwaltungszugriff | Container starten |
+| `POST /api/docker/containers/{id}/stop` | Verwaltungszugriff | Container stoppen |
+| `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
+
+`{id}`: Container-ID oder -Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Andere Aktionen gibt es nicht (`404`).
+
+---
+
+## Allgemein & Ersteinrichtung
+
+### `GET /api/health`
+`200 {"status":"ok"}`
+
+### `GET /api/setup/status`
+`200 {"needed": true}` – `true`, solange kein Administrator existiert. Helper nicht erreichbar: `502 helper_unavailable`.
+
+### `POST /api/setup`
+```json
+{ "code": "ABCD-EFGH", "username": "alex", "password": "…", "sudo": true }
+```
+`200 {"ok":true}` · `403 invalid_setup_code` · `409 already_set_up` · `422 invalid_input` (+ `message`) · `429 rate_limited` · `502 helper_unavailable`.
+
+## Anmeldung & Sitzung
+
+### `POST /api/auth/login`
+```json
+{ "username": "alex", "password": "…" }
+```
+Benutzername: 1–64 Zeichen `A–Z a–z 0–9 _ . @ -`, nicht mit `.`, `@` oder `-` beginnend; Passwort 1–1024 Byte. Verstöße → `400 bad_request` (zählen nicht zum Rate-Limit).
+
+`200` setzt das Session-Cookie und liefert:
+```json
+{ "user": "alex", "csrfToken": "…", "canElevate": true, "elevated": false, "elevatedUntil": 0 }
+```
+Fehler: `401 invalid_credentials` · `429 rate_limited` · `502 helper_unavailable`.
+
+Session: 30 min Inaktivität bzw. 12 h Gesamtdauer; je Benutzer höchstens 16 gleichzeitige Sessions (die älteste wird verdrängt).
+
+### `GET /api/auth/me`
+`200` wie Login-Antwort. `401 unauthorized` → Login.
+
+### `POST /api/auth/logout`
+`204`. Session wird serverseitig ungültig; offene Monitor-Streams dieser Session enden sofort mit `event: session` / `data: revoked`.
+
+### `POST /api/auth/elevate`
+```json
+{ "password": "…" }
+```
+`200` wie Login-Antwort mit `"elevated": true, "elevatedUntil": <Unix-ms>`. Jede Aktion mit Verwaltungszugriff verlängert um 15 min, aber nie über 60 min nach der Freischaltung hinaus – danach erneut `elevate`. Fehler: `401 invalid_credentials` · `429 rate_limited` · `502 helper_unavailable`.
+
+### `POST /api/auth/drop-elevation`
+`200` wie Login-Antwort mit `"elevated": false`.
+
+## System
+
+### `GET /api/system/static` – Host- und Hardware-Infos (einmalig laden)
+```json
+{ "hostname": "nas", "osPrettyName": "Debian GNU/Linux 13 (trixie)", "kernel": "6.12.48+deb13-amd64",
+  "cpuModel": "Intel(R) Xeon(R) ...", "threads": 8, "cores": 4, "packages": 1, "memTotalKB": 16384000,
   "topology": [ {"cpu":0,"core":0,"package":0}, {"cpu":1,"core":0,"package":0}, {"cpu":2,"core":1,"package":0} ] }
 ```
-`topology` zeigt, welche Threads (logische CPUs) zu welchem **physischen Kern** gehören – für die Gruppierung der Kern-Anzeige (SMT/Hyper-Threading).
+`topology` zeigt, welche Threads (logische CPUs) zu welchem **physischen Kern** gehören – für die Gruppierung der Kern-Anzeige (SMT/Hyper-Threading). Unbekannte Werte sind `""`.
 
-## `GET /api/system/stream` – Echtzeit-Messwerte (Server-Sent Events)
-Ein dauerhaft offener Request (`text/event-stream`), Standard **1 Bild pro Sekunde**. Optional `?every=N`: nur jedes N-te Bild (1–60), z. B. `every=5` für eine Seite im Hintergrund.
+### `GET /api/system/disks` – Dateisysteme
+```json
+[ { "mount": "/", "device": "/dev/nvme0n1p2", "fsType": "ext4",
+    "totalBytes": 502468108288, "usedBytes": 120000000000, "availBytes": 357000000000, "state": "ok" },
+  { "mount": "/mnt/nas", "device": "nas:/export", "fsType": "nfs4",
+    "totalBytes": 0, "usedBytes": 0, "availBytes": 0, "state": "timeout" } ]
+```
+- `state`: `ok` · `timeout` (Mount antwortet nicht innerhalb von 2 s, z. B. hängender NFS/CIFS-Server – die Anfrage blockiert trotzdem nicht) · `error` (statfs fehlgeschlagen). Bei `timeout`/`error` sind die Größen `0`.
+- `availBytes` = für normale Benutzer frei (ohne root-Reserve); daher gilt i. d. R. `used + avail < total`. Auslastung in % = `used / (used + avail)` (wie `df`).
+- Ausgeblendet: Pseudo-Dateisysteme (proc, sysfs, tmpfs, overlay, cgroup, squashfs …), Pfade unter `/proc`, `/sys`, `/dev`, Docker-intern; Bind-Mounts desselben Geräts erscheinen nur einmal. Reihenfolge wie in der Mount-Tabelle (Root zuerst).
+- Empfehlung: alle 30–60 s abfragen, nicht im Sekundentakt.
+
+### `GET /api/system/stream` – Echtzeit-Messwerte (Server-Sent Events)
+Ein dauerhaft offener Request (`text/event-stream`), Standard **1 Bild pro Sekunde**. Optional `?every=N`: nur jedes N-te Bild (1–60, sonst `400`), z. B. `every=5` für eine Seite im Hintergrund.
 
 ```ts
 const es = new EventSource('/api/system/stream');          // Cookie wird automatisch mitgesendet
 es.onmessage = (e) => { const f = JSON.parse(e.data) as Frame; /* anzeigen */ };
-es.addEventListener('session', () => { es.close(); /* Session abgelaufen -> zum Login */ });
+es.addEventListener('session', (e) => { es.close(); /* e.data: "expired" | "revoked" -> zum Login */ });
 // Bei Verbindungsabbruch verbindet EventSource automatisch neu (Server schlägt 3 s vor).
-// Bei 401 (nicht angemeldet) schlägt der Aufbau fehl -> onerror: nach /api/auth/me prüfen, ggf. zum Login.
+// Bei 401/503 schlägt der Aufbau fehl -> onerror: GET /api/auth/me prüfen, ggf. zum Login.
 ```
 
-### Frame
+**SSE-Ereignisse**
+
+| Ereignis | Inhalt | Bedeutung |
+|---|---|---|
+| `retry: 3000` | – | Wiederverbindungs-Vorschlag (einmalig zu Beginn) |
+| `message` (ohne `event:`) | `data: <Frame-JSON>` | Messwerte |
+| `: ping` | Kommentar | alle 15 s, hält Proxies offen (vom Browser ignoriert) |
+| `event: session` | `data: expired` | Session abgelaufen (Inaktivität/Höchstdauer, geprüft alle 30 s) |
+| `event: session` | `data: revoked` | Abgemeldet/widerrufen – sofort |
+
+Der Server beendet den Stream außerdem beim Herunterfahren; `EventSource` verbindet dann selbst neu.
+
 ```jsonc
 {
   "t": 1795637934502,            // Messzeitpunkt, Unix-Millisekunden
   "dt": 1000,                    // Messintervall dieses Bildes in ms (erstes Bild nach dem Verbinden ~300 ms)
+  "uptime": 864000,              // Laufzeit seit dem Systemstart in Sekunden
   "cpu": {
     "total": 12.3,               // Gesamtlast in %, Mittel über alle Threads (0–100)
     "user": 8.1, "system": 3.9, "iowait": 0.2, "steal": 0.0,   // Anteile an der Gesamtzeit in %
@@ -51,18 +214,48 @@ es.addEventListener('session', () => { es.close(); /* Session abgelaufen -> zum 
   }
 }
 ```
+Zeichenketten im Frame (Schnittstellen- und Sensornamen) sind gültiges UTF-8; Steuerzeichen werden escaped.
 
-### Hinweise für die Darstellung
+#### Hinweise für die Darstellung
 - **Raten kommen fertig berechnet** (Prozent, Byte/s, Watt) – das Frontend muss keine Differenzen bilden.
 - **Energie – was die Zahl bedeutet:** `rapl-package` = Leistung des CPU-Gehäuses (Intel/AMD RAPL), **nicht** die Steckdosenleistung; `rapl-psys` (Intel „Platform“) kommt der Gesamtplattform nahe; `battery` = Entladeleistung am Laptop ≈ Gesamtverbrauch. Unterzonen (`nested: true`: core, uncore, dram) nicht zur Summe addieren. In **virtuellen Maschinen gibt es meist gar keine Sensoren** (`available:false` + `note`) – die Oberfläche sollte das als normalen Zustand zeigen. Sinnvoll ist auch eine Hochrechnung in kWh/Monat aus `totalW`.
 - **Threads vs. Kerne:** `threads[i]` gehört laut `static.topology` zu Kern `core`; man kann Kerne als Mittel ihrer Threads darstellen.
 - Der **erste** Frame nach dem Verbinden kommt sofort (letzter bekannter Wert, falls jünger als ~3 s), der nächste echte nach ~300 ms.
 - Der Stream **verlängert die Session nicht**: Nach 30 Min. Inaktivität (bzw. 12 h Gesamtdauer) sendet der Server `event: session` und beendet ihn.
-- Höchstens 32 gleichzeitige Streams (`503` darüber). Ein Browser-Tab genügt – Tabs im Hintergrund besser schließen oder `every` erhöhen.
+- **Limits:** höchstens 32 Streams gesamt und **4 je Session** (`503 too_many_streams` darüber). Ein Stream je Tab genügt – Tabs im Hintergrund besser schließen oder `every` erhöhen.
 - Frame-Größe ≈ 0,7 KB (2 Threads) bis ≈ 1,5 KB (16 Threads) → < 2 KB/s je Client.
 
-## Veraltet
-`GET /api/system/metrics` (Roh-Zähler, Polling) und `GET /api/system/info` bleiben vorerst für das bisherige Dashboard erhalten; neue Oberflächen nutzen `stream` + `static`.
+### Veraltet: `GET /api/system/info`, `GET /api/system/metrics`
+> **Deprecated** – werden nach dem Frontend-PR entfernt. Ersatz: `info` → `static` (hostname, osPrettyName, kernel) + `uptime` im Stream; `metrics` → `stream` + `disks`. Neue Oberflächen dürfen sie nicht mehr verwenden. `metrics.disks` stammt inzwischen ebenfalls aus der zeitbegrenzten Disk-Abfrage (nur Mounts mit `state: ok`).
+
+## Docker
+
+### `GET /api/docker/summary` – Kurzübersicht
+```json
+{ "running": 12, "paused": 0, "stopped": 3, "unhealthy": 1, "total": 15 }
+```
+Aus der Container-Liste berechnet (ohne Stats-API, billig). `stopped` = weder `running` noch `paused` (exited, created, dead …). `unhealthy` zählt Container mit fehlschlagendem Healthcheck (unabhängig vom Zustand). Fehler: `503 docker_unavailable` · `502 docker_error`.
+
+### `GET /api/docker/containers`
+```json
+[ { "id": "3f2a…", "names": ["web"], "image": "nginx:1.27", "state": "running", "status": "Up 2 hours (healthy)",
+    "created": 1795600000, "ports": [ { "ip": "0.0.0.0", "privatePort": 80, "publicPort": 8080, "type": "tcp" } ] } ]
+```
+
+### `GET /api/docker/containers/{id}/stats`
+`200 {"cpuPercent": 3.2, "memUsageBytes": 52428800, "memLimitBytes": 8589934592}` · `404 not_found` · `400 bad_request` (ID).
+
+### `POST /api/docker/containers/{id}/start|stop|restart`
+Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
+
+---
+
+## Auslieferung der Oberfläche
+
+- Alles außerhalb von `/api/` liefert `dockpitd` aus dem Verzeichnis `-web` (über `os.Root`, Symlinks können nicht aus dem Verzeichnis heraus zeigen).
+- **Kein Verzeichnislisting.** Dateien werden direkt geliefert; Pfade **ohne Dateiendung**, die keine Datei sind (Angular-Routen wie `/docker/containers`, auch Verzeichnisse), bekommen `index.html`. Unbekannte Pfade **mit** Endung → `404 not_found`. Dotfiles (`/.git/…`) → `404`. Nur `GET`/`HEAD`.
+- **CSP-Nonce:** Jede Antwort hat eine frische Nonce im `style-src`. In `index.html` wird jedes Vorkommen von `__CSP_NONCE__` durch diese Nonce ersetzt – das Frontend setzt dafür `<app-root ngCspNonce="__CSP_NONCE__">`. `index.html` wird mit `Cache-Control: no-store` ausgeliefert; die gehashten Bundles normal (mit `Last-Modified`).
+- `script-src 'self'` ohne Nonce: **keine Inline-Skripte** in `index.html` (auch nicht vom Build erzeugte: Angular-Option `optimization.styles.inlineCritical` muss aus sein, sonst blockiert die CSP den `onload`-Handler).
 
 ## Ressourcenverbrauch (Messung)
 Ubuntu 24.04-VM mit 2 vCPUs, `dockpitd` ohne Docker-Daemon: **Leerlauf 0 ms CPU/10 s, ≈ 8 MB RSS**; mit 1 bzw. 5 offenen Streams (1 Hz) **< 1 ms CPU pro Sekunde** (unter der Messauflösung von 10 ms), ≈ 9 MB RSS. Ohne Zuschauer läuft keine Messschleife. Ein Sample inkl. JSON-Kodierung kostet ≈ 5 µs bei 0 Heap-Allokationen (Benchmark mit 16 Threads auf nachgebildeten /proc-Dateien; echte Kernel-Lesezeit kommt hinzu).
