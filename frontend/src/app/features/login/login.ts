@@ -1,25 +1,27 @@
 import { HttpClient } from '@angular/common/http';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
+import { LocaleService } from '../../core/i18n/locale.service';
 
 @Component({
   imports: [FormsModule],
   styles: `.box { max-width: 340px; margin: 12vh auto; } input { width: 100%; margin: .25rem 0 1rem; padding: .6rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; } button { width: 100%; padding: .6rem; }`,
   template: `
-    <form class="box card" (ngSubmit)="submit()">
-      <h2>Dockpit</h2>
-      @if (created) { <p class="ok">Administrator angelegt. Du kannst dich jetzt anmelden.</p> }
-      <label>Benutzername<input name="u" [(ngModel)]="username" autocomplete="username" autofocus required /></label>
-      <label>Passwort<input name="p" type="password" [(ngModel)]="password" autocomplete="current-password" required /></label>
+    <form class="box card" [attr.aria-label]="locale.t('login.ariaForm')" (ngSubmit)="submit()">
+      <h2>{{ locale.t('login.title') }}</h2>
+      <p class="muted">{{ locale.t('login.subtitle') }}</p>
+      @if (created) { <p class="ok">{{ locale.t('login.setupDone') }}</p> }
+      <label>{{ locale.t('login.username') }}<input name="u" [(ngModel)]="username" autocomplete="username" autofocus required /></label>
+      <label>{{ locale.t('login.password') }}<input name="p" type="password" [(ngModel)]="password" autocomplete="current-password" required /></label>
       @if (error()) { <p class="err">{{ error() }}</p> }
-      <button type="submit" [disabled]="busy()">Anmelden</button>
+      <button type="submit" [disabled]="busy()">{{ locale.t(busy() ? 'login.submitBusy' : 'login.submit') }}</button>
     </form>`,
 })
 export class Login implements OnInit {
+  protected readonly locale = inject(LocaleService);
   private http = inject(HttpClient);
   protected created = inject(ActivatedRoute).snapshot.queryParamMap.get('setup') === 'ok';
   private auth = inject(AuthService);
@@ -43,9 +45,7 @@ export class Login implements OnInit {
       this.password = '';
       this.router.navigateByUrl('/dashboard');
     } catch (e) {
-      const s = (e as HttpErrorResponse).status;
-      this.error.set(s === 429 ? 'Zu viele Versuche. Bitte später erneut versuchen.'
-        : s === 401 ? 'Anmeldung fehlgeschlagen.' : 'Anmeldedienst nicht erreichbar.');
+      this.error.set(this.locale.errorText(e));
     } finally { this.busy.set(false); }
   }
 }

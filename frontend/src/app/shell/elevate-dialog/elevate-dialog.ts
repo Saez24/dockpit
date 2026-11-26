@@ -1,7 +1,10 @@
 import { Component, ElementRef, effect, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { HttpErrorResponse } from '@angular/common/http';
 import { AuthService } from '../../core/auth/auth.service';
+import { LocaleService } from '../../core/i18n/locale.service';
+
+/** Inaktivitätsfrist des Verwaltungszugriffs laut docs/API.md (jede Aktion verlängert um 15 min). */
+const ELEVATION_IDLE_MINUTES = 15;
 
 @Component({
   selector: 'app-elevate-dialog',
@@ -14,14 +17,15 @@ import { AuthService } from '../../core/auth/auth.service';
     @if (auth.dialogOpen()) {
       <div class="backdrop" (click)="cancel()">
         <form class="box card" role="dialog" aria-modal="true" aria-labelledby="el-t" (click)="$event.stopPropagation()" (ngSubmit)="submit()" (keydown.escape)="cancel()">
-          <h2 id="el-t">Verwaltungszugriff</h2>
-          <p class="muted">Für diese Aktion sind erweiterte Rechte nötig. Bestätige mit deinem Passwort
-            ({{ auth.user() }}). Der Zugriff endet nach 15 Minuten Inaktivität oder wenn du ihn selbst beendest.</p>
-          <input #pw name="pw" type="password" [(ngModel)]="password" autocomplete="current-password" placeholder="Passwort" required />
+          <h2 id="el-t">{{ locale.t('elevate.title') }}</h2>
+          <p class="muted">{{ locale.format('elevate.body', { name: auth.user() ?? '' }) }}
+            {{ locale.format('elevate.expiry', { minutes: idleMinutes }) }}</p>
+          <input #pw name="pw" type="password" [(ngModel)]="password" autocomplete="current-password"
+            [placeholder]="locale.t('elevate.password')" [attr.aria-label]="locale.t('elevate.password')" required />
           @if (error()) { <p class="err">{{ error() }}</p> }
           <div class="row">
-            <button type="button" (click)="cancel()">Abbrechen</button>
-            <button type="submit" [disabled]="busy()">Freischalten</button>
+            <button type="button" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
+            <button type="submit" [disabled]="busy()">{{ locale.t('elevate.submit') }}</button>
           </div>
         </form>
       </div>
@@ -29,6 +33,8 @@ import { AuthService } from '../../core/auth/auth.service';
 })
 export class ElevateDialog {
   protected auth = inject(AuthService);
+  protected readonly locale = inject(LocaleService);
+  protected readonly idleMinutes = ELEVATION_IDLE_MINUTES;
   protected password = '';
   protected busy = signal(false);
   protected error = signal('');
@@ -49,10 +55,7 @@ export class ElevateDialog {
       await this.auth.elevate(this.password);
       this.password = '';
     } catch (e) {
-      const s = (e as HttpErrorResponse).status;
-      this.error.set(s === 429 ? 'Zu viele Versuche. Bitte später erneut versuchen.'
-        : s === 401 ? 'Passwort falsch oder dein Benutzer darf keinen Verwaltungszugriff erhalten (Gruppe sudo).'
-        : 'Dienst nicht erreichbar.');
+      this.error.set(this.locale.errorText(e));
     } finally { this.busy.set(false); }
   }
 

@@ -1,26 +1,32 @@
-@if (auth.user()) {
+@if (auth.user(); as user) {
   <aside>
-    <h1>Dockpit</h1>
-    <nav>
+    <h1>{{ locale.t('common.appName') }}</h1>
+    <nav [attr.aria-label]="locale.t('shell.ariaNav')">
       @for (n of nav; track n.path) {
-        <a [routerLink]="n.path" routerLinkActive="active">{{ n.label }}</a>
+        <a [routerLink]="n.path" routerLinkActive="active">{{ locale.t(n.labelKey) }}</a>
       }
     </nav>
-    <div class="who muted">{{ auth.user() }} <button (click)="logout()">Abmelden</button></div>
+    <div class="who muted">{{ user }}
+      <button (click)="logout()" [attr.aria-label]="locale.format('shell.logoutAria', { name: user })">{{ locale.t('shell.logout') }}</button>
+    </div>
   </aside>
 }
 <div class="content">
   @if (auth.user()) {
-    <header class="topbar">
+    <header class="topbar" [attr.aria-label]="locale.t('shell.ariaStatus')">
       @if (auth.canElevate()) {
         <button class="admin" [class.on]="auth.elevated()" (click)="toggleAdmin()"
-          [title]="auth.elevated() ? 'Klicken, um den Verwaltungszugriff zu beenden' : 'Erweiterte Rechte mit Passwort freischalten'">
+          [title]="locale.t(auth.elevated() ? 'shell.elevation.tooltipEnd' : 'shell.elevation.tooltipRequest')">
           <span class="dot"></span>
-          @if (auth.elevated()) { Verwaltungszugriff aktiv · {{ auth.minutesLeft() }} Min. } @else { Eingeschränkter Zugriff · Verwaltungszugriff anfordern }
+          @if (auth.elevated()) {
+            {{ locale.format('shell.elevation.labelActive', { min: auth.minutesLeft() }) }}
+          } @else {
+            {{ locale.t('shell.elevation.labelInactive') }}
+          }
         </button>
       } @else {
-        <button class="admin" disabled title="Dein Benutzer ist nicht in der Gruppe sudo und kann keinen Verwaltungszugriff erhalten.">
-          <span class="dot"></span> Eingeschränkter Zugriff
+        <button class="admin" disabled [title]="locale.t('shell.elevation.unavailable')">
+          <span class="dot"></span> {{ locale.t('shell.elevation.labelRestricted') }}
         </button>
       }
     </header>

@@ -1,39 +1,49 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { ApiService, ContainerInfo, ContainerStats } from '../../core/api/api.service';
+import { LocaleService } from '../../core/i18n/locale.service';
 
 @Component({
   styles: `.scroll-x { overflow-x: auto; }`,
   template: `
-    <h2>Container</h2>
+    <h2>{{ locale.t('containers.title') }}</h2>
     @if (error()) { <p class="err">{{ error() }}</p> }
     <div class="card scroll-x">
       <table>
-        <thead><tr><th>Name</th><th>Image</th><th>Status</th><th>CPU</th><th>RAM</th><th>Ports</th><th></th></tr></thead>
+        <thead><tr>
+          <th>{{ locale.t('containers.colName') }}</th><th>{{ locale.t('containers.colImage') }}</th>
+          <th>{{ locale.t('containers.colStatus') }}</th><th>{{ locale.t('containers.colCpu') }}</th>
+          <th>{{ locale.t('containers.colRam') }}</th><th>{{ locale.t('containers.colPorts') }}</th>
+          <th>{{ locale.t('containers.colActions') }}</th>
+        </tr></thead>
         <tbody>
           @for (c of list(); track c.id) {
             <tr>
               <td>{{ c.names[0] }}</td>
               <td class="muted">{{ c.image }}</td>
               <td [class.err]="c.state !== 'running'">{{ c.status }}</td>
-              <td>{{ stats()[c.id] ? stats()[c.id].cpuPercent.toFixed(1) + ' %' : '–' }}</td>
-              <td>{{ stats()[c.id] ? mb(stats()[c.id].memUsageBytes) : '–' }}</td>
+              <td>{{ stats()[c.id] ? stats()[c.id].cpuPercent.toFixed(1) + ' %' : locale.t('common.noValue') }}</td>
+              <td>{{ stats()[c.id] ? mb(stats()[c.id].memUsageBytes) : locale.t('common.noValue') }}</td>
               <td class="muted">{{ ports(c) }}</td>
               <td>
                 @if (c.state === 'running') {
-                  <button [disabled]="busy()" (click)="act(c, 'restart')">Neustart</button>
-                  <button [disabled]="busy()" (click)="act(c, 'stop')">Stop</button>
+                  <button [disabled]="busy()" (click)="act(c, 'restart')"
+                    [attr.aria-label]="locale.format('containers.ariaRestart', { name: c.names[0] })">{{ locale.t('containers.actionRestart') }}</button>
+                  <button [disabled]="busy()" (click)="act(c, 'stop')"
+                    [attr.aria-label]="locale.format('containers.ariaStop', { name: c.names[0] })">{{ locale.t('containers.actionStop') }}</button>
                 } @else {
-                  <button [disabled]="busy()" (click)="act(c, 'start')">Start</button>
+                  <button [disabled]="busy()" (click)="act(c, 'start')"
+                    [attr.aria-label]="locale.format('containers.ariaStart', { name: c.names[0] })">{{ locale.t('containers.actionStart') }}</button>
                 }
               </td>
             </tr>
-          } @empty { <tr><td colspan="7" class="muted">Keine Container gefunden.</td></tr> }
+          } @empty { <tr><td colspan="7" class="muted">{{ locale.t('containers.empty') }}</td></tr> }
         </tbody>
       </table>
     </div>`,
 })
 export class Containers implements OnInit, OnDestroy {
   private api = inject(ApiService);
+  protected readonly locale = inject(LocaleService);
   protected list = signal<ContainerInfo[]>([]);
   protected stats = signal<Record<string, ContainerStats>>({});
   protected error = signal('');
@@ -51,7 +61,7 @@ export class Containers implements OnInit, OnDestroy {
     this.busy.set(true);
     this.api.containerAction(c.id, a).subscribe({
       next: () => { this.busy.set(false); this.load(); },
-      error: (e) => { this.busy.set(false); this.error.set(e.error?.error === 'elevation_required' ? 'Dafür ist Verwaltungszugriff nötig.' : (e.error?.error ?? e.message)); },
+      error: (e: unknown) => { this.busy.set(false); this.error.set(this.locale.errorText(e)); },
     });
   }
 
@@ -62,7 +72,7 @@ export class Containers implements OnInit, OnDestroy {
         l.filter((c) => c.state === 'running').forEach((c) =>
           this.api.containerStats(c.id).subscribe((s) => this.stats.update((o) => ({ ...o, [c.id]: s }))));
       },
-      error: (e) => this.error.set(e.error?.error ?? 'Docker nicht erreichbar'),
+      error: (e: unknown) => this.error.set(this.locale.errorText(e)),
     });
   }
 }
