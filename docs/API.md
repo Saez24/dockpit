@@ -290,10 +290,13 @@ Edit-Fehler verwenden `{"error":"<code>"}` mit optionaler `message`. `invalid_in
 - **Audit-Felder zu Anpassungen:** Die Ereignisse `preview` und `apply_start` (Helper-Journal und `dockpitd`-Audit, slog-JSON) enthalten `adjustment_paths` und `adjustments_dropped`. `adjustment_paths` listet nur die Pfade serverseitiger Anpassungen (`adjustments[].path`), nie deren Werte. Die Liste ist dedupliziert, auf 64 Einträge begrenzt, jeder Eintrag ist UTF-8-sicher auf 1024 Byte gekürzt. `adjustments_dropped` zählt die Einträge über der Grenze. `dockpitd` begrenzt die Liste des Helpers erneut.
 - **Grenzen der Edit-Audit-Ereignisse:** Der Helper begrenzt jedes Edit-Ereignis, das er zurückgibt oder auditiert (Inspect, Vorschau, Apply, Job-Ereignisse). `dockpitd` begrenzt es in seiner Audit-Senke noch einmal.
   - `paths` ist dedupliziert und auf 256 Einträge begrenzt. Jeder Eintrag ist UTF-8-sicher auf 1024 Byte gekürzt, leere Einträge entfallen. `paths_dropped` zählt die wegen der Anzahl ausgelassenen Pfade.
-  - `codes` ist dedupliziert und auf 256 Einträge begrenzt, jeder Eintrag auf 64 Byte gekürzt. `codes_dropped` zählt die ausgelassenen Codes.
+  - `codes` ist dedupliziert und auf 128 Einträge begrenzt, jeder Eintrag auf 64 Byte gekürzt. Zeichen außerhalb von `[A-Za-z0-9_.:-]` werden zu `_`. Codes, die dadurch gleich werden, werden ohne Hinweis zusammengefasst. `codes_dropped` zählt die wegen der Anzahl ausgelassenen Codes.
   - `values` enthält alte und neue Werte nur für Pfade, die unverändert in `paths` erhalten bleiben und nicht sensibel sind (siehe **Maskierung**). Jeder Wert ist auf 1024 Byte gekürzt. Ein gekürzter oder ausgelassener Pfad verliert seine Werte, damit kein Wert einem anderen Pfad zugeordnet wird.
-  - Vom Helper empfangene Zähler (`paths_dropped`, `codes_dropped`, `adjustments_dropped`) setzt `dockpitd` auf den Bereich 0 bis 2^20, bevor es die eigenen Auslassungen addiert.
-  - Eine Gesamtgrenze für die kodierte Audit-Zeile fehlt noch (ROADMAP, Elena A3).
+  - Skalare Felder sind gültiges UTF-8 und werden an einer Zeichengrenze gekürzt. Grenzen in Byte: `operation` und `outcome` 32; `user`, `trigger_user` und `step` 64; Container-ID, neue ID, Job-ID, Image-ID alt/neu und `note` 128; `name` und `backup` 256; Image alt/neu 512.
+  - **Gesamtgrenze:** Die ganze kodierte Audit-Zeile (JSON nach Escaping) ist höchstens 32 KiB groß und liegt damit unter journald `LineMax` (48 KiB). Ist sie größer, entfallen der Reihe nach `values`, dann `paths`, dann `adjustment_paths`. `codes` und skalare Felder entfallen nie. Wegen der Größe entfallene Einträge zählt kein Zähler; dass gekürzt wurde, zeigt nur `truncated: true`.
+  - `truncated` (bool) steht im Helper-Journal, im `dockpitd`-Audit und im Envelope vom Helper an `dockpitd`.
+  - Die Zähler `paths_dropped`, `codes_dropped` und `adjustments_dropped` sättigen als Summe bei 2^20. Vom Helper empfangene Zähler setzt `dockpitd` auf den Bereich 0 bis 2^20, bevor es die eigenen Auslassungen addiert.
+  - Im ungünstigsten Fall (alle skalaren Felder an der Grenze und 128 Codes) passt neben den Pflichtfeldern nur noch etwa ein Pfad mit vielen zu maskierenden Zeichen in die Zeile.
 
 ---
 
