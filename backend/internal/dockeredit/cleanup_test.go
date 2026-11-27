@@ -1,9 +1,11 @@
 package dockeredit
 
 import (
+	"bytes"
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -164,39 +166,73 @@ func TestCleanupReportsRarely(t *testing.T) {
 	}
 }
 
-// removeHookEngine lets a test decide how ContainerRemove fails.
-type removeHookEngine struct {
+// hookEngine lets a test intercept ContainerInspect and ContainerRemove;
+// a nil hook passes the call to the fake engine.
+type hookEngine struct {
 	*fakeEngine
-	remove func() error
+	inspect func(ctx context.Context, id string) error
+	remove  func(ctx context.Context, id string) error
 }
 
-func (e *removeHookEngine) ContainerRemove(context.Context, string, bool) error { return e.remove() }
+func (e *hookEngine) ContainerInspect(ctx context.Context, id string, size bool) ([]byte, error) {
+	if e.inspect != nil {
+		if err := e.inspect(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return e.fakeEngine.ContainerInspect(ctx, id, size)
+}
 
-// TestCleanupInterruptedIsNoFailure covers N-1: an interrupted run (budget
-// end, shutdown) is neither counted nor audited, while a real engine error
-// and the per-call timeout still are.
-func TestCleanupInterruptedIsNoFailure(t *testing.T) {
+func (e *hookEngine) ContainerRemove(ctx context.Context, id string, force bool) error {
+	if e.remove != nil {
+		if err := e.remove(ctx, id); err != nil {
+			return err
+		}
+	}
+	return e.fakeEngine.ContainerRemove(ctx, id, force)
+}
+
+// TestCleanOneRunEnd covers N-1 and M2-2: an end of the run (budget,
+// shutdown) during the read-only checks is neither counted nor audited and
+// no removal starts; a removal already started runs detached from the run
+// and its result is always audited; real errors still count.
+func TestCleanOneRunEnd(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	id1, id2 := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	errBoom := fmt.Errorf("%w: boom", ErrEngine)
 	tests := []struct {
-		name    string
-		remove  func(cancel context.CancelFunc) error
-		counted bool
+		name        string
+		inspect     func(cancel context.CancelFunc, id string) error
+		remove      func(cancel context.CancelFunc) error
+		outcome     string // "" = no audit
+		failures    int
+		drop        bool
+		interrupted bool
+		removeCalls int
 	}{
-		{"run cancelled", func(cancel context.CancelFunc) error {
+		{name: "run ends during inspect", inspect: func(cancel context.CancelFunc, _ string) error {
 			cancel()
 			return fmt.Errorf("%w: %w", ErrEngine, context.Canceled)
-		}, false},
-		{"run budget exhausted", func(cancel context.CancelFunc) error {
+		}, failures: 2, interrupted: true},
+		{name: "run ends before remove", inspect: func(cancel context.CancelFunc, id string) error {
+			if id == id2 {
+				cancel() // the check itself succeeds
+			}
+			return nil
+		}, failures: 2, interrupted: true},
+		{name: "per-call timeout on inspect", inspect: func(context.CancelFunc, string) error {
+			return fmt.Errorf("%w: %w", ErrEngine, context.DeadlineExceeded)
+		}, outcome: CleanFailed, failures: 3},
+		{name: "remove succeeds while run ends", remove: func(cancel context.CancelFunc) error {
 			cancel()
-			return fmt.Errorf("%w: %w", ErrEngine, context.DeadlineExceeded)
-		}, false},
-		{"per-call timeout", func(context.CancelFunc) error {
-			return fmt.Errorf("%w: %w", ErrEngine, context.DeadlineExceeded)
-		}, true},
-		{"engine error", func(context.CancelFunc) error {
-			return fmt.Errorf("%w: boom", ErrEngine)
-		}, true},
+			return nil
+		}, outcome: CleanRemoved, failures: 2, drop: true, removeCalls: 1},
+		{name: "remove fails while run ends", remove: func(cancel context.CancelFunc) error {
+			cancel()
+			return errBoom
+		}, outcome: CleanFailed, failures: 3, removeCalls: 1},
+		{name: "remove fails", remove: func(context.CancelFunc) error { return errBoom },
+			outcome: CleanFailed, failures: 3, removeCalls: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,28 +241,126 @@ func TestCleanupInterruptedIsNoFailure(t *testing.T) {
 			backupFixture(e, id1, id2, "web", false, "no")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			s.Engine = &removeHookEngine{fakeEngine: e, remove: func() error { return tc.remove(cancel) }}
+			h := &hookEngine{fakeEngine: e}
+			if tc.inspect != nil {
+				h.inspect = func(_ context.Context, id string) error { return tc.inspect(cancel, id) }
+			}
+			removeCalls := 0
+			h.remove = func(rc context.Context, _ string) error {
+				removeCalls++
+				if tc.remove == nil {
+					return nil
+				}
+				err := tc.remove(cancel)
+				if rc.Err() != nil {
+					t.Errorf("remove context ended with the run: %v", rc.Err())
+				}
+				if _, ok := rc.Deadline(); !ok {
+					t.Error("remove context has no deadline")
+				}
+				return err
+			}
+			s.Engine = h
 			b := entry(id1, id2, "web", now.Add(-time.Minute))
 			b.Failures = 2
 
-			drop, changed := s.cleanOne(ctx, &b, map[string]bool{}, now)
+			drop, changed, interrupted := s.cleanOne(ctx, &b, map[string]bool{}, now)
 
-			if drop {
-				t.Error("cleanOne dropped the entry")
+			if drop != tc.drop || interrupted != tc.interrupted || b.Failures != tc.failures || removeCalls != tc.removeCalls {
+				t.Errorf("drop %v, interrupted %v, failures %d, remove calls %d; want %v, %v, %d, %d",
+					drop, interrupted, b.Failures, removeCalls, tc.drop, tc.interrupted, tc.failures, tc.removeCalls)
 			}
 			ev := a.find("backup_cleanup")
-			if tc.counted {
-				if b.Failures != 3 || !changed || len(ev) != 1 || ev[0].Outcome != CleanFailed {
-					t.Errorf("failures = %d, changed = %v, audit = %+v; want 3, true, one %s", b.Failures, changed, ev, CleanFailed)
+			switch {
+			case tc.outcome == "" && (len(ev) != 0 || changed || !b.LastReport.IsZero()):
+				t.Errorf("audit = %+v, changed %v, lastReport %v; want none, false, zero", ev, changed, b.LastReport)
+			case tc.outcome != "" && (len(ev) != 1 || ev[0].Outcome != tc.outcome || !changed):
+				t.Errorf("audit = %+v, changed %v; want one %s, true", ev, changed, tc.outcome)
+			}
+		})
+	}
+}
+
+// TestCleanupBudgetWarning covers M2-1: a run ended early warns once, with
+// the number of interrupted and untouched entries; a full run does not.
+func TestCleanupBudgetWarning(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ids := []string{strings.Repeat("1", 64), strings.Repeat("3", 64), strings.Repeat("5", 64)}
+	newIDs := []string{strings.Repeat("2", 64), strings.Repeat("4", 64), strings.Repeat("6", 64)}
+	tests := []struct {
+		name         string
+		endAtInspect string // backup ID whose inspect ends the run
+		endAtRemove  string // backup ID whose removal ends the run
+		want         int    // deferred; 0 = no warning
+	}{
+		{name: "full run"},
+		{name: "ends during first inspect", endAtInspect: ids[0], want: 3},
+		{name: "ends during second inspect", endAtInspect: ids[1], want: 2},
+		{name: "ends during first remove", endAtRemove: ids[0], want: 2},
+		{name: "ends during last remove", endAtRemove: ids[2], want: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, e, a := newJobService(t, "")
+			var logs bytes.Buffer
+			s.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+			s.Now = func() time.Time { return now }
+			list := make([]BackupEntry, 0, len(ids))
+			for i, id := range ids {
+				name := fmt.Sprintf("web%d", i)
+				backupFixture(e, id, newIDs[i], name, false, "no")
+				list = append(list, entry(id, newIDs[i], name, now.Add(-time.Minute)))
+			}
+			if err := s.store().putBackups(list); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.Engine = &hookEngine{fakeEngine: e,
+				inspect: func(_ context.Context, id string) error {
+					if id == tc.endAtInspect {
+						cancel()
+						return context.Canceled
+					}
+					return nil
+				},
+				remove: func(_ context.Context, id string) error {
+					if id == tc.endAtRemove {
+						cancel()
+					}
+					return nil
+				},
+			}
+
+			s.cleanup(ctx)
+
+			var warnings []map[string]any
+			for line := range strings.Lines(logs.String()) {
+				var rec map[string]any
+				if err := json.Unmarshal([]byte(line), &rec); err != nil {
+					t.Fatalf("log line %q: %v", line, err)
 				}
-				return
+				if rec["msg"] == "backup cleanup run budget exhausted" {
+					warnings = append(warnings, rec)
+				}
 			}
-			if b.Failures != 2 || changed || len(ev) != 0 || !b.LastReport.IsZero() {
-				t.Errorf("failures = %d, changed = %v, audit = %+v, lastReport = %v; want 2, false, none, zero",
-					b.Failures, changed, ev, b.LastReport)
+			switch {
+			case tc.want == 0 && len(warnings) != 0:
+				t.Errorf("warnings = %v, want none", warnings)
+			case tc.want != 0 && (len(warnings) != 1 || warnings[0]["deferred"] != float64(tc.want) || warnings[0]["level"] != "WARN"):
+				t.Errorf("warnings = %v, want one WARN with deferred=%d", warnings, tc.want)
 			}
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				t.Errorf("ctx.Err() = %v, want canceled", ctx.Err())
+			for _, ev := range a.find("backup_cleanup") {
+				if ev.Outcome != CleanRemoved {
+					t.Errorf("audit outcome %q, want only %s", ev.Outcome, CleanRemoved)
+				}
+			}
+			kept, err := s.store().backups()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != 0 && len(kept) != tc.want {
+				t.Errorf("backup list = %d entries, want the %d deferred", len(kept), tc.want)
 			}
 		})
 	}
