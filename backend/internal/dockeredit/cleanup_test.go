@@ -2,6 +2,8 @@ package dockeredit
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +161,73 @@ func TestCleanupReportsRarely(t *testing.T) {
 	s.cleanup(t.Context())
 	if e.view(id1) != nil {
 		t.Error("backup not removed once Docker works again")
+	}
+}
+
+// removeHookEngine lets a test decide how ContainerRemove fails.
+type removeHookEngine struct {
+	*fakeEngine
+	remove func() error
+}
+
+func (e *removeHookEngine) ContainerRemove(context.Context, string, bool) error { return e.remove() }
+
+// TestCleanupInterruptedIsNoFailure covers N-1: an interrupted run (budget
+// end, shutdown) is neither counted nor audited, while a real engine error
+// and the per-call timeout still are.
+func TestCleanupInterruptedIsNoFailure(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	id1, id2 := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	tests := []struct {
+		name    string
+		remove  func(cancel context.CancelFunc) error
+		counted bool
+	}{
+		{"run cancelled", func(cancel context.CancelFunc) error {
+			cancel()
+			return fmt.Errorf("%w: %w", ErrEngine, context.Canceled)
+		}, false},
+		{"run budget exhausted", func(cancel context.CancelFunc) error {
+			cancel()
+			return fmt.Errorf("%w: %w", ErrEngine, context.DeadlineExceeded)
+		}, false},
+		{"per-call timeout", func(context.CancelFunc) error {
+			return fmt.Errorf("%w: %w", ErrEngine, context.DeadlineExceeded)
+		}, true},
+		{"engine error", func(context.CancelFunc) error {
+			return fmt.Errorf("%w: boom", ErrEngine)
+		}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, e, a := newJobService(t, "")
+			s.Now = func() time.Time { return now }
+			backupFixture(e, id1, id2, "web", false, "no")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.Engine = &removeHookEngine{fakeEngine: e, remove: func() error { return tc.remove(cancel) }}
+			b := entry(id1, id2, "web", now.Add(-time.Minute))
+			b.Failures = 2
+
+			drop, changed := s.cleanOne(ctx, &b, map[string]bool{}, now)
+
+			if drop {
+				t.Error("cleanOne dropped the entry")
+			}
+			ev := a.find("backup_cleanup")
+			if tc.counted {
+				if b.Failures != 3 || !changed || len(ev) != 1 || ev[0].Outcome != CleanFailed {
+					t.Errorf("failures = %d, changed = %v, audit = %+v; want 3, true, one %s", b.Failures, changed, ev, CleanFailed)
+				}
+				return
+			}
+			if b.Failures != 2 || changed || len(ev) != 0 || !b.LastReport.IsZero() {
+				t.Errorf("failures = %d, changed = %v, audit = %+v, lastReport = %v; want 2, false, none, zero",
+					b.Failures, changed, ev, b.LastReport)
+			}
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				t.Errorf("ctx.Err() = %v, want canceled", ctx.Err())
+			}
+		})
 	}
 }

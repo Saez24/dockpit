@@ -100,6 +100,15 @@ func (s *Service) cleanOne(ctx context.Context, b *BackupEntry, open map[string]
 		})
 	}
 	failed := func(err error) (bool, bool) {
+		// N-1: the run's budget ran out or the service is stopping. That
+		// is not the backup's fault: no failure count, no audit, no
+		// change; the next run picks the entry up again. Only the outer
+		// ctx is checked on purpose: the per-call 30 s timeout of c
+		// expiring while the run still has budget is a real failure.
+		if ctx.Err() != nil {
+			s.log().Debug("backup cleanup interrupted", "backup", b.BackupID, "reason", ctx.Err())
+			return false, changed
+		}
 		s.log().Warn("backup cleanup failed", "backup", b.BackupID, "error", err)
 		b.Failures++
 		changed = true
