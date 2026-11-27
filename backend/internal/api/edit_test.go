@@ -322,9 +322,10 @@ func TestEditAuditBoundsHelperLists(t *testing.T) {
 			paths[dockeredit.MaxAuditPaths+1]: {"", "DROPPED_VALUE"},
 			"user":                            {"0", "NOT_A_PATH"},
 		},
-		"Codes":        append(append([]string{}, codes...), codes[0], strings.Repeat("x", 500)),
-		"PathsDropped": int64(1) << 40,
-		"CodesDropped": -3,
+		"Codes":         append(append([]string{}, codes...), codes[0], strings.Repeat("x", 500)),
+		"PathsDropped":  int64(1) << 40,
+		"CodesDropped":  -3,
+		"ValuesDropped": 3,
 	}
 	auditJSON, err := json.Marshal(helperAudit)
 	if err != nil {
@@ -354,7 +355,9 @@ func TestEditAuditBoundsHelperLists(t *testing.T) {
 		Values       map[string][2]string `json:"values"`
 		Codes        []string             `json:"codes"`
 		CodesDropped int                  `json:"codes_dropped"`
-		Truncated    bool                 `json:"truncated"`
+		// ValuesDropped is a pointer: the line omits the key when zero.
+		ValuesDropped *int `json:"values_dropped"`
+		Truncated     bool `json:"truncated"`
 	}
 	var found int
 	for line := range strings.Lines(logs.String()) {
@@ -390,9 +393,81 @@ func TestEditAuditBoundsHelperLists(t *testing.T) {
 	if rec.CodesDropped != 2 {
 		t.Errorf("codes_dropped = %d, want 2", rec.CodesDropped)
 	}
+	// 3 received plus the values of the cut long path and of the path
+	// beyond the limit; the sensitive and the non-path value do not count.
+	if rec.ValuesDropped == nil || *rec.ValuesDropped != 5 {
+		t.Errorf("values_dropped = %v, want 5", rec.ValuesDropped)
+	}
 	for _, v := range []string{"LONG_OLD", "SECRET_OLD", "SECRET_NEW", "DROPPED_VALUE", "NOT_A_PATH"} {
 		if strings.Contains(logs.String(), v) {
 			t.Errorf("value %q in audit log", v)
 		}
+	}
+}
+
+// TestSetEditAuditCopiesCounters checks that the helper's counters,
+// ValuesDropped included (A3-2), reach the web event.
+func TestSetEditAuditCopiesCounters(t *testing.T) {
+	details := &dockeredit.AuditEvent{
+		Outcome: "success", PathsDropped: 1, CodesDropped: 2, AdjustmentsDropped: 3, ValuesDropped: 4, Truncated: true,
+	}
+	ev := dockeredit.AuditEvent{Operation: "preview", User: "admin"}
+	setEditAudit(&ev, details)
+	if ev.PathsDropped != 1 || ev.CodesDropped != 2 || ev.AdjustmentsDropped != 3 || ev.ValuesDropped != 4 || !ev.Truncated {
+		t.Errorf("setEditAudit counters = %d/%d/%d/%d truncated %v, want 1/2/3/4 true",
+			ev.PathsDropped, ev.CodesDropped, ev.AdjustmentsDropped, ev.ValuesDropped, ev.Truncated)
+	}
+	if ev.User != "admin" || ev.Operation != "preview" {
+		t.Errorf("setEditAudit changed the web actor: %q %q", ev.User, ev.Operation)
+	}
+}
+
+// TestEditFailureCodes checks A3-6: violation codes are added to the
+// event once each, in first-seen order after the codes it already has,
+// while the response keeps every violation.
+func TestEditFailureCodes(t *testing.T) {
+	v := func(codes ...string) []dockeredit.Violation {
+		out := make([]dockeredit.Violation, 0, len(codes))
+		for _, c := range codes {
+			out = append(out, dockeredit.Violation{Code: c, Path: "p." + c})
+		}
+		return out
+	}
+	tests := []struct {
+		name       string
+		have       []string
+		violations []dockeredit.Violation
+		want       []string
+	}{
+		{"none", nil, nil, nil},
+		{"duplicates collapsed", nil, v("b", "a", "b", "c", "a"), []string{"b", "a", "c"}},
+		{"existing codes kept first", []string{"a", "x"}, v("c", "a", "x", "c"), []string{"a", "x", "c"}},
+		{"duplicates already present stay", []string{"a", "a"}, v("a", "b"), []string{"a", "a", "b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Server{log: slog.New(slog.DiscardHandler)}
+			ev := &dockeredit.AuditEvent{Operation: "preview", Codes: slices.Clone(tt.have)}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("POST", editPath+"/preview", nil)
+			s.editFailure(w, r, ev, &helperapi.EditFailure{Status: 422, Code: "policy_violation", Violations: tt.violations})
+			if !slices.Equal(ev.Codes, tt.want) {
+				t.Errorf("codes = %q, want %q", ev.Codes, tt.want)
+			}
+			var body struct {
+				Violations []dockeredit.Violation `json:"violations"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("body %s: %v", w.Body, err)
+			}
+			if len(body.Violations) != len(tt.violations) {
+				t.Errorf("response violations = %d, want %d", len(body.Violations), len(tt.violations))
+			}
+			for i := range min(len(body.Violations), len(tt.violations)) {
+				if body.Violations[i].Code != tt.violations[i].Code || body.Violations[i].Path != tt.violations[i].Path {
+					t.Errorf("violation %d = %+v, want %+v", i, body.Violations[i], tt.violations[i])
+				}
+			}
+		})
 	}
 }

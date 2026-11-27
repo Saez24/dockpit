@@ -5,7 +5,6 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
-	"slices"
 
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -79,6 +78,7 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.ImageIDOld, ev.ImageIDNew = details.ImageIDOld, details.ImageIDNew
 	ev.Paths, ev.Values, ev.Codes = details.Paths, details.Values, details.Codes
 	ev.PathsDropped, ev.CodesDropped = details.PathsDropped, details.CodesDropped
+	ev.ValuesDropped = details.ValuesDropped
 	ev.AdjustmentPaths, ev.AdjustmentsDropped = details.AdjustmentPaths, details.AdjustmentsDropped
 	ev.Truncated = details.Truncated
 }
@@ -242,9 +242,16 @@ func (s *Server) editFailure(w http.ResponseWriter, r *http.Request, ev *dockere
 	body := editErrorBody{Body: httpjson.Body{Error: httpjson.Code(code), Message: message}}
 	if code == "policy_violation" || code == "invalid_input" || code == "port_in_use" || code == "compose_managed" {
 		violations := make([]editViolation, 0, len(failure.Violations))
+		// A3-6: a set instead of slices.Contains keeps this linear; codes
+		// are appended in first-seen order, Bound caps them as before.
+		seen := make(map[string]struct{}, len(ev.Codes)+len(failure.Violations))
+		for _, c := range ev.Codes {
+			seen[c] = struct{}{}
+		}
 		for _, v := range failure.Violations {
 			violations = append(violations, editViolation{v.Code, v.Path})
-			if !slices.Contains(ev.Codes, v.Code) {
+			if _, dup := seen[v.Code]; !dup {
+				seen[v.Code] = struct{}{}
 				ev.Codes = append(ev.Codes, v.Code)
 			}
 		}

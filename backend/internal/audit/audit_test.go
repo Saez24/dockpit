@@ -26,6 +26,7 @@ func worstEditEvent() dockeredit.AuditEvent {
 		Name: big, ImageOld: big, ImageNew: big, ImageIDOld: big, ImageIDNew: big,
 		Values:       map[string][2]string{},
 		PathsDropped: 1 << 62, CodesDropped: 1 << 62, AdjustmentsDropped: 1 << 62,
+		ValuesDropped: 1 << 62,
 	}
 	for i := range dockeredit.MaxAuditPaths + 10 {
 		p := heavy(fmt.Sprintf("ports[%d]", i), 1024)
@@ -107,7 +108,7 @@ func TestEditWorstCaseLine(t *testing.T) {
 func TestEditLineOverhead(t *testing.T) {
 	ev := dockeredit.AuditEvent{
 		PathsDropped: 1 << 62, CodesDropped: 1 << 62, AdjustmentsDropped: 1 << 62,
-		DurationMS: -1 << 63, Truncated: true,
+		ValuesDropped: 1 << 62, DurationMS: -1 << 63, Truncated: true,
 	}
 	for name, line := range sinks(t, ev) {
 		// Bound counts the empty strings and null lists itself; 400 bytes
@@ -140,6 +141,45 @@ func TestEditSmallEvent(t *testing.T) {
 		}
 		if want := map[string]string{"Edit": "docker_edit_preview", "HelperEdit": "helper_docker_edit_preview"}[name]; got.Audit != want {
 			t.Errorf("%s: audit = %q, want %q", name, got.Audit, want)
+		}
+	}
+}
+
+// TestEditValuesDropped checks A3-2 in both sinks: values_dropped carries
+// the received counter plus the values Bound drops, and is left out when
+// nothing was dropped.
+func TestEditValuesDropped(t *testing.T) {
+	paths := make([]string, 0, dockeredit.MaxAuditPaths+1)
+	for i := range dockeredit.MaxAuditPaths + 1 {
+		paths = append(paths, fmt.Sprintf("ports[%d/tcp]", i))
+	}
+	tests := []struct {
+		name string
+		ev   dockeredit.AuditEvent
+		want int // 0: key absent
+	}{
+		{"nothing dropped", dockeredit.AuditEvent{Operation: "preview", Paths: []string{"image"},
+			Values: map[string][2]string{"image": {"a", "b"}}}, 0},
+		{"received", dockeredit.AuditEvent{Operation: "preview", ValuesDropped: 4}, 4},
+		{"received plus local", dockeredit.AuditEvent{Operation: "preview", Paths: paths, ValuesDropped: 4,
+			Values: map[string][2]string{paths[dockeredit.MaxAuditPaths]: {"a", "b"}}}, 5},
+		{"saturated", dockeredit.AuditEvent{Operation: "preview", ValuesDropped: 1 << 62}, 1 << 20},
+	}
+	for _, tt := range tests {
+		for name, line := range sinks(t, tt.ev) {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				var got map[string]any
+				if err := json.Unmarshal(line, &got); err != nil {
+					t.Fatalf("line is not JSON: %v", err)
+				}
+				n, ok := got["values_dropped"]
+				switch {
+				case tt.want == 0 && ok:
+					t.Errorf("values_dropped = %v, want absent", n)
+				case tt.want != 0 && n != float64(tt.want):
+					t.Errorf("values_dropped = %v, want %d", n, tt.want)
+				}
+			})
 		}
 	}
 }

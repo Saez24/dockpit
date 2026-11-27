@@ -71,7 +71,9 @@ const (
 //     (shortened) path. Keys whose values must not be audited
 //     ([AuditValue], including every [Sensitive] path) are removed as well.
 //     Old and new value are cut to 1024 bytes of valid UTF-8. A nil map
-//     stays nil.
+//     stays nil. Auditable values lost because their (valid UTF-8) path
+//     was cut or left out are added to ValuesDropped; values removed on
+//     purpose or with a key that is no path of the event are not.
 //   - Codes: every character outside [A-Za-z0-9_.:-] becomes '_' (codes
 //     are identifiers, and this keeps them free of JSON escapes), then
 //     like Paths at most [MaxAuditCodes] distinct codes of at most 64
@@ -83,7 +85,8 @@ const (
 //     [MaxAuditEventBytes], Bound drops Values entries from the end in
 //     sorted key order, then Paths from the end (with their values), then
 //     AdjustmentPaths from the end, until it fits, and sets Truncated.
-//     Dropped paths are added to PathsDropped and AdjustmentsDropped.
+//     Dropped values and paths are added to ValuesDropped, PathsDropped
+//     and AdjustmentsDropped.
 //     Scalars and Codes are never dropped; their limits guarantee that
 //     they fit on their own.
 //
@@ -93,7 +96,8 @@ const (
 // escaping) and encoding/json.Marshal (HTML escaping, the helper's
 // envelope). The trimming is linear in the size of the event.
 //
-// Counters are clamped to [0, 1<<20]. Bound is idempotent and never
+// Counters are clamped to [0, 1<<20] and only grow by what this call drops;
+// a bounded event drops nothing more. Bound is idempotent and never
 // modifies the backing arrays or maps it got, so a value copy of an event
 // can be bounded without affecting the original.
 func (ev *AuditEvent) Bound() {
@@ -103,7 +107,8 @@ func (ev *AuditEvent) Bound() {
 	raw := ev.Paths
 	ev.Paths, dropped = boundStrings(raw, MaxAuditPaths, maxPathLen)
 	ev.PathsDropped = addDropped(ev.PathsDropped, dropped)
-	ev.Values = boundValues(ev.Values, raw, ev.Paths)
+	ev.Values, dropped = boundValues(ev.Values, raw, ev.Paths)
+	ev.ValuesDropped = addDropped(ev.ValuesDropped, dropped)
 
 	ev.Codes, dropped = boundStrings(codeChars(ev.Codes), MaxAuditCodes, maxAuditCodeLen)
 	ev.CodesDropped = addDropped(ev.CodesDropped, dropped)
@@ -157,13 +162,17 @@ func (ev *AuditEvent) fit(budget int) {
 	for i := len(values) - 1; i >= 0 && size > budget; i-- {
 		size -= values[i].size
 		delete(ev.Values, values[i].key)
+		ev.ValuesDropped = addDropped(ev.ValuesDropped, 1)
 	}
 	for n := len(ev.Paths); n > 0 && size > budget; n-- {
 		p := ev.Paths[n-1]
 		size -= jsonStringLen(p) + 1
 		// Values are all gone before the first path is dropped; delete
 		// anyway, so no value can outlive its path.
-		delete(ev.Values, p)
+		if _, ok := ev.Values[p]; ok {
+			delete(ev.Values, p)
+			ev.ValuesDropped = addDropped(ev.ValuesDropped, 1)
+		}
 		ev.Paths = ev.Paths[:n-1]
 		ev.PathsDropped = addDropped(ev.PathsDropped, 1)
 	}
@@ -302,31 +311,40 @@ func boundStrings(in []string, maxN, maxLen int) (kept []string, dropped int) {
 // boundValues returns the entries of values whose key is literally in raw
 // and also in kept (that is, kept unchanged by [boundStrings]) and whose
 // values may be audited, with each value cut to maxAuditValueLen bytes.
-func boundValues(values map[string][2]string, raw, kept []string) map[string][2]string {
+// dropped counts the auditable entries lost for size: the key is a
+// non-empty valid UTF-8 path of raw that [boundStrings] cut or left out by
+// the count limit. Entries removed on purpose ([AuditValue]), with a key
+// that is no path of raw or with invalid UTF-8 are not counted.
+func boundValues(values map[string][2]string, raw, kept []string) (out map[string][2]string, dropped int) {
 	if values == nil {
-		return nil
+		return nil, 0
 	}
 	keptSet := make(map[string]struct{}, len(kept))
 	for _, p := range kept {
 		keptSet[p] = struct{}{}
 	}
+	rawSet := make(map[string]struct{}, len(raw))
 	exact := make(map[string]struct{}, len(kept))
 	for _, p := range raw {
+		rawSet[p] = struct{}{}
 		if _, ok := keptSet[p]; ok {
 			exact[p] = struct{}{}
 		}
 	}
-	out := make(map[string][2]string, min(len(values), len(exact)))
+	out = make(map[string][2]string, min(len(values), len(exact)))
 	for k, v := range values {
-		if _, ok := exact[k]; !ok {
+		if !AuditValue(Change{Path: k, Sensitive: Sensitive(k)}) {
 			continue
 		}
-		if !AuditValue(Change{Path: k, Sensitive: Sensitive(k)}) {
+		if _, ok := exact[k]; !ok {
+			if _, inRaw := rawSet[k]; inRaw && k != "" && utf8.ValidString(k) {
+				dropped++
+			}
 			continue
 		}
 		out[k] = [2]string{clean(v[0], maxAuditValueLen), clean(v[1], maxAuditValueLen)}
 	}
-	return out
+	return out, dropped
 }
 
 // clean replaces invalid UTF-8 in s and cuts it to n bytes at a rune

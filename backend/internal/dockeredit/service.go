@@ -414,13 +414,18 @@ type AuditEvent struct {
 	ImageIDNew string
 	// Paths, Values and Codes are bounded by [AuditEvent.Bound];
 	// PathsDropped and CodesDropped count the paths and codes left out by
-	// the count limits and, for paths, by the size limit (A2, A3). Values
-	// dropped for size are not counted; Truncated marks them.
-	Paths        []string
-	Values       map[string][2]string
-	Codes        []string
-	PathsDropped int
-	CodesDropped int
+	// the count limits and, for paths, by the size limit (A2, A3).
+	// ValuesDropped counts the values left out for size: their path was
+	// cut or left out, or the line limit removed them (A3-2). Values
+	// withheld on purpose (sensitive or not auditable) are not counted.
+	// It is omitted from JSON when zero, so a helper that drops nothing
+	// stays compatible with a dockpitd that does not know the field.
+	Paths         []string
+	Values        map[string][2]string
+	Codes         []string
+	PathsDropped  int
+	CodesDropped  int
+	ValuesDropped int `json:",omitempty"`
 	// AdjustmentPaths are the paths of the server-side adjustments of
 	// preview and apply_start, bounded by [AdjustmentAuditPaths]. Their
 	// values are never recorded (S-2); AdjustmentsDropped counts the paths

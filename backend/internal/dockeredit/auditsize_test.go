@@ -27,6 +27,7 @@ func worstAuditEvent() AuditEvent {
 		Name: big, ImageOld: big, ImageNew: big, ImageIDOld: big, ImageIDNew: big,
 		Values:       map[string][2]string{},
 		PathsDropped: maxAuditDropped, CodesDropped: maxAuditDropped, AdjustmentsDropped: maxAuditDropped,
+		ValuesDropped: maxAuditDropped,
 	}
 	for i := range MaxAuditPaths + 10 {
 		p := escapeHeavy(fmt.Sprintf("mounts[%d]", i), maxPathLen)
@@ -193,12 +194,15 @@ func TestAuditEventBoundTrimOrder(t *testing.T) {
 		if len(keys) == 0 || len(keys) == 40 || !slices.Equal(keys, ev.Paths[:len(keys)]) {
 			t.Errorf("kept values %v, want a non-empty prefix of the sorted keys", keys)
 		}
+		if ev.ValuesDropped != 40-len(keys) {
+			t.Errorf("ValuesDropped = %d, want %d", ev.ValuesDropped, 40-len(keys))
+		}
 	})
 	t.Run("adjustments after paths", func(t *testing.T) {
 		ev := mk(3, MaxAuditAdjustments)
 		ev.Bound()
-		if !ev.Truncated || len(ev.Values) != 0 || len(ev.Paths) != 0 || ev.PathsDropped != 3 {
-			t.Fatalf("%d values, %d paths, dropped %d; want all values and paths gone", len(ev.Values), len(ev.Paths), ev.PathsDropped)
+		if !ev.Truncated || len(ev.Values) != 0 || len(ev.Paths) != 0 || ev.PathsDropped != 3 || ev.ValuesDropped != 3 {
+			t.Fatalf("%d values, %d paths, dropped %d/%d; want all values and paths gone", len(ev.Values), len(ev.Paths), ev.PathsDropped, ev.ValuesDropped)
 		}
 		if n := len(ev.AdjustmentPaths); n == 0 || n == MaxAuditAdjustments || ev.AdjustmentsDropped != MaxAuditAdjustments-n {
 			t.Errorf("%d adjustments kept, %d dropped", n, ev.AdjustmentsDropped)

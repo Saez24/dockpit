@@ -1,6 +1,8 @@
 package dockeredit
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -100,20 +102,23 @@ func TestAuditEventBoundValues(t *testing.T) {
 	cutKey := truncateUTF8(longKey, maxPathLen)
 	longValue := strings.Repeat("ö", maxAuditValueLen)
 	tests := []struct {
-		name   string
-		paths  []string
-		values map[string][2]string
-		want   map[string][2]string
+		name        string
+		paths       []string
+		values      map[string][2]string
+		want        map[string][2]string
+		wantDropped int // values left out for size (A3-2)
 	}{
-		{"nil stays nil", []string{"user"}, nil, nil},
-		{"empty stays empty", nil, map[string][2]string{}, map[string][2]string{}},
-		{"kept path keeps values", []string{"user", "image"}, map[string][2]string{"user": {"0", "1000"}}, map[string][2]string{"user": {"0", "1000"}}},
-		{"key not among paths", []string{"image"}, map[string][2]string{"user": {"0", "1000"}}, map[string][2]string{}},
-		{"path beyond limit loses values", paths, map[string][2]string{paths[MaxAuditPaths]: {"a", "b"}, paths[0]: {"c", "d"}}, map[string][2]string{paths[0]: {"c", "d"}}},
-		{"cut path loses values", []string{longKey}, map[string][2]string{longKey: {"a", "b"}}, map[string][2]string{}},
-		{"cut key not attributed to cut path", []string{longKey}, map[string][2]string{cutKey: {"a", "b"}}, map[string][2]string{}},
-		{"sensitive path has no values", []string{"env.TOKEN", "labels.x"}, map[string][2]string{"env.TOKEN": {"OLD_SECRET", "NEW_SECRET"}, "labels.x": {"a", "b"}}, map[string][2]string{}},
-		{"long and invalid values cut", []string{"image"}, map[string][2]string{"image": {longValue + "x", "a\xffb"}}, map[string][2]string{"image": {truncateUTF8(longValue, maxAuditValueLen), "a�b"}}},
+		{"nil stays nil", []string{"user"}, nil, nil, 0},
+		{"empty stays empty", nil, map[string][2]string{}, map[string][2]string{}, 0},
+		{"kept path keeps values", []string{"user", "image"}, map[string][2]string{"user": {"0", "1000"}}, map[string][2]string{"user": {"0", "1000"}}, 0},
+		{"key not among paths", []string{"image"}, map[string][2]string{"user": {"0", "1000"}}, map[string][2]string{}, 0},
+		{"path beyond limit loses values", paths, map[string][2]string{paths[MaxAuditPaths]: {"a", "b"}, paths[0]: {"c", "d"}}, map[string][2]string{paths[0]: {"c", "d"}}, 1},
+		{"cut path loses values", []string{longKey}, map[string][2]string{longKey: {"a", "b"}}, map[string][2]string{}, 1},
+		{"cut key not attributed to cut path", []string{longKey}, map[string][2]string{cutKey: {"a", "b"}}, map[string][2]string{}, 0},
+		{"sensitive path has no values", []string{"env.TOKEN", "labels.x"}, map[string][2]string{"env.TOKEN": {"OLD_SECRET", "NEW_SECRET"}, "labels.x": {"a", "b"}}, map[string][2]string{}, 0},
+		{"sensitive path beyond limit not counted", append(slices.Clone(paths), "env.TOKEN"), map[string][2]string{"env.TOKEN": {"OLD_SECRET", "NEW_SECRET"}}, map[string][2]string{}, 0},
+		{"invalid UTF-8 path not counted", []string{"image\xff"}, map[string][2]string{"image\xff": {"a", "b"}}, map[string][2]string{}, 0},
+		{"long and invalid values cut", []string{"image"}, map[string][2]string{"image": {longValue + "x", "a\xffb"}}, map[string][2]string{"image": {truncateUTF8(longValue, maxAuditValueLen), "a�b"}}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,6 +126,9 @@ func TestAuditEventBoundValues(t *testing.T) {
 			ev.Bound()
 			if !reflect.DeepEqual(ev.Values, tt.want) {
 				t.Errorf("Bound values = %d entries %v, want %d entries %v", len(ev.Values), slices.Sorted(maps.Keys(ev.Values)), len(tt.want), slices.Sorted(maps.Keys(tt.want)))
+			}
+			if ev.ValuesDropped != tt.wantDropped {
+				t.Errorf("Bound ValuesDropped = %d, want %d", ev.ValuesDropped, tt.wantDropped)
 			}
 			for k, v := range ev.Values {
 				if !slices.Contains(ev.Paths, k) {
@@ -158,6 +166,56 @@ func TestAuditEventBoundCopy(t *testing.T) {
 	cp.Bound()
 	if !reflect.DeepEqual(orig, before) {
 		t.Errorf("Bound modified the original event: %+v", orig)
+	}
+}
+
+// TestAuditEventValuesDropped checks A3-2 across repeated Bound calls and
+// the helper-to-dockpitd hop: a received counter is clamped and kept, only
+// new drops are added, and a bound event adds nothing.
+func TestAuditEventValuesDropped(t *testing.T) {
+	paths := numbered("ports[%d/tcp]", MaxAuditPaths+2)
+	over := map[string][2]string{paths[MaxAuditPaths]: {"a", "b"}, paths[MaxAuditPaths+1]: {"c", "d"}, paths[0]: {"e", "f"}}
+	tests := []struct {
+		name     string
+		received int
+		values   map[string][2]string
+		want     int
+	}{
+		{"nothing dropped", 0, map[string][2]string{paths[0]: {"e", "f"}}, 0},
+		{"two dropped", 0, over, 2},
+		{"received kept", 5, map[string][2]string{paths[0]: {"e", "f"}}, 5},
+		{"received plus local", 5, over, 7},
+		{"negative clamped", -9, over, 2},
+		{"saturated", 1 << 62, over, maxAuditDropped},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ev := AuditEvent{Paths: paths, Values: tt.values, ValuesDropped: tt.received}
+			for i := range 3 {
+				ev.Bound()
+				if ev.ValuesDropped != tt.want {
+					t.Fatalf("Bound #%d ValuesDropped = %d, want %d", i+1, ev.ValuesDropped, tt.want)
+				}
+			}
+			// The envelope hop: encode, decode strictly, bound again.
+			b, err := json.Marshal(ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bytes.Contains(b, []byte(`"ValuesDropped"`)); got != (tt.want != 0) {
+				t.Errorf("JSON %s ValuesDropped present = %v, want %v", b, got, tt.want != 0)
+			}
+			dec := json.NewDecoder(bytes.NewReader(b))
+			dec.DisallowUnknownFields()
+			var hop AuditEvent
+			if err := dec.Decode(&hop); err != nil {
+				t.Fatalf("strict decode: %v", err)
+			}
+			hop.Bound()
+			if hop.ValuesDropped != tt.want {
+				t.Errorf("after hop ValuesDropped = %d, want %d", hop.ValuesDropped, tt.want)
+			}
+		})
 	}
 }
 

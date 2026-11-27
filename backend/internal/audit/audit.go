@@ -57,12 +57,22 @@ func (a *Logger) Attrs(user, event string, attrs ...any) {
 // log keeps its own limits, whatever the helper or a handler put in.
 func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 	ev.Bound() // ev is a copy; Bound never touches the caller's slices or maps
-	a.Attrs(ev.User, "docker_edit_"+ev.Operation, "request_id", reqinfo.ID(r.Context()),
+	a.Attrs(ev.User, "docker_edit_"+ev.Operation, append([]any{"request_id", reqinfo.ID(r.Context()),
 		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
 		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
-		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values,
-		"codes", ev.Codes, "codes_dropped", ev.CodesDropped,
+		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
+		editTail(ev)...)...)
+}
+
+// editTail returns the attributes from values_dropped to truncated shared
+// by both edit sinks. values_dropped is left out when zero (A3-2).
+func editTail(ev dockeredit.AuditEvent) []any {
+	var attrs []any
+	if ev.ValuesDropped > 0 {
+		attrs = append(attrs, "values_dropped", ev.ValuesDropped)
+	}
+	return append(attrs, "codes", ev.Codes, "codes_dropped", ev.CodesDropped,
 		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
 		"truncated", ev.Truncated)
 }
@@ -73,13 +83,11 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 // [dockeredit.MaxAuditEventBytes] (A3).
 func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
 	ev.Bound() // ev is a copy; Bound never touches the caller's slices or maps
-	a.Attrs(ev.User, "helper_docker_edit_"+ev.Operation,
-		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
+	attrs := append([]any{"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
 		"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
-		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values,
-		"codes", ev.Codes, "codes_dropped", ev.CodesDropped,
-		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
-		"truncated", ev.Truncated,
+		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
+		editTail(ev)...)
+	a.Attrs(ev.User, "helper_docker_edit_"+ev.Operation, append(attrs,
 		"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
-		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)
+		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)...)
 }

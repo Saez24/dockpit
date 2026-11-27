@@ -288,6 +288,10 @@ func TestWriteEditResultBoundsAudit(t *testing.T) {
 	if !env.Audit.Truncated || env.Audit.PathsDropped == 0 {
 		t.Errorf("audit truncated %v, paths dropped %d; want marked", env.Audit.Truncated, env.Audit.PathsDropped)
 	}
+	// A3-2: the values lost for size travel with the envelope.
+	if want := len(ev.Values) - len(env.Audit.Values); env.Audit.ValuesDropped != want || want == 0 {
+		t.Errorf("audit values dropped = %d, want %d (> 0)", env.Audit.ValuesDropped, want)
+	}
 	if len(ev.Paths) != 4096 || len(ev.Values) != 4096 {
 		t.Error("writeEditResult modified the caller's event")
 	}
