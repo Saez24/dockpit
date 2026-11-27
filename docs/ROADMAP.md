@@ -189,7 +189,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 
 ## Releases & Plattformen ⏳ (Niko CI/Releases, Lars Paketierung)
 - Paketversion aus dem Git-Tag (`vX.Y.Z`), mit Entwicklungsversion für lokale Builds und optionalem `VERSION`-Override.
-- GitHub-Workflow für Go und Angular auf PRs und `main`. Tags auf `main` erzeugen nach den Gates ein Debian-amd64-Paket und `SHA256SUMS` für GitHub Releases. Erster Lauf auf GitHub steht aus.
+- GitHub-Workflow für Go und Angular auf PRs und `main`. Tags auf `main` erzeugen nach den Gates ein Debian-amd64-Paket und `SHA256SUMS` für GitHub Releases. Erster Lauf auf GitHub (PR `feature/docker-proxy`, 2026-11-27) grün; Debian-Release-Job erst beim ersten Tag erprobt.
 - arm64: `dockpitd` per `GOARCH=arm64` (ohne cgo), Helper mit cgo/PAM → Cross-Compiler oder nativer arm64-Runner; RAPL/hwmon/DMI auf ARM tolerant
 - RPM (Fedora/RHEL-Familie): PAM-Stack, Gruppe `wheel` statt `sudo`, SELinux-Kontexte, `useradd`-Unterschiede
 - Arch Linux: PKGBUILD (AUR), systemd-Units wiederverwenden
