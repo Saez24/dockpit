@@ -271,6 +271,9 @@ Alle vier Routen verlangen Verwaltungszugriff. POST verlangt außerdem `X-CSRF-T
 
 Die vollständigen Schemas stehen in [der Container-Edit-Spezifikation](specs/container-edit.md#3-operationskatalog-helper-socket). `inspect` kann bei `200` mit `editable: false` Befunde wie `compose_managed` oder `edit_unsupported` liefern.
 
+- **Maskierung:** Einträge in `changes[]` **und** `adjustments[]` (bei `inspect` und `preview`) tragen `sensitive: boolean`. Die Regel ist für beide gleich: `true` bei `env.*`, `labels.*`, `command`, `entrypoint`, `healthcheck.test` und `healthcheck` als Ganzes. Ist `sensitive` gesetzt, müssen Clients `old` und `new` maskieren und dürfen sie nur auf ausdrückliche Aktion zeigen. Clients leiten die Maskierung nur aus diesem Feld ab, nicht aus eigenen Pfadmustern.
+- **Labels:** Hinzufügen, Ändern **oder Entfernen** eines Schlüssels mit reserviertem Präfix (`com.docker.`, `io.dockpit.`) ergibt den Befund `label_reserved`. Bei einem privilegierten Präfix (`traefik.`, `caddy`, `ofelia.`, `com.centurylinklabs.watchtower.`, `diun.`, `docker-volume-backup.`), der nicht in `allowLabelPrefixes` der Host-Policy freigegeben ist, lautet er `label_privileged`. Pfad jeweils `labels.<key>`; Fehlercode `invalid_input` mit den Befunden in `violations[]` (siehe Fehlertabelle). Präfixe werden ohne Rücksicht auf Groß- und Kleinschreibung verglichen, der Schlüssel selbst exakt. Unveränderte Bestandslabels bleiben erlaubt. Labels mit demselben Wert wie im Image und das Job-Label `io.dockpit.edit.job` sind nicht betroffen, weil die Normalisierung sie entfernt. Das Entfernen ist gesperrt, weil etwa das Löschen einer Traefik-Auth-Middleware oder von `com.centurylinklabs.watchtower.enable=false` die Angriffsfläche vergrößert.
+
 | HTTP | Fehlercode | Bedeutung |
 |---|---|---|
 | 400 | `bad_request`, `invalid_input` | Ungültiger Pfadparameter, ungültiger JSON-Body oder Größenlimit |
