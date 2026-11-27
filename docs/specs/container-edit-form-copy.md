@@ -409,7 +409,7 @@ Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwör
 
 1. **Ports bei Host-Netzwerk:** `spec.go` lehnt Ports bei `network.mode = host` nicht ab, nur `hostname` (`spec.go:370`); der Server meldet die Warnung `host_network` (`service.go:682`). → Im Formular nur **Hinweis**, kein Blocker. Hostname bei Host-Netzwerk ist dagegen ein Fehler (Spiegel der Server-Regel).
 2. **`null` vs. leere Liste:** wird mit den TS-Typen in Schritt 3 (Kilian) festgelegt; „Wert aus dem Image“ = `null`, „eigene leere Liste“ = `[]`.
-3. **Restart-Wiederholungen:** Server erlaubt 0–1000 (`engine_write.go:23`); 0 bedeutet bei `on-failure` Docker-seitig „unbegrenzt“. Text so belassen.
+3. **Restart-Wiederholungen:** `Validate` erlaubt bei `on-failure` 0–100 (`spec.go:743`, maßgeblich für die Vorschau; `engine_write.go:23` ist mit 0–1000 nur die äußere Grenze); 0 bedeutet bei `on-failure` Docker-seitig „unbegrenzt“. Text so belassen.
 4. **Geräte:** freigebbar sind nur `/dev/dri`, `/dev/dri/renderD<N>`, `/dev/dri/card<N>` und `/dev/net/tun` (`device.go`, `deviceShape`). → Formular bietet diese als Auswahl an; der Hilfetext darf sie nennen.
 5. **Violation-Mapping:** Kilian bestätigt bei der Umsetzung.
 6. **Obsolete Schlüssel** (`edit.advanced`, `edit.json`, `edit.reveal`): im selben Commit entfernen, in dem das Formular sie ersetzt.
