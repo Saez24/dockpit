@@ -1,0 +1,119 @@
+// Zeilenliste (Spec §5). Abstands-Tokens mit Fallback, bis --space-*/--r-md in styles.scss stehen.
+:host {
+  display: block;
+  container-type: inline-size;
+}
+.count {
+  margin-bottom: var(--space-2, 8px);
+  font-variant-numeric: tabular-nums;
+}
+.head,
+.editor {
+  display: grid;
+  grid-template-columns: var(--row-cols, repeat(auto-fit, minmax(10rem, 1fr)));
+  gap: var(--space-2, 8px) var(--space-3, 12px);
+  align-items: start;
+}
+.head {
+  // Linke Marke (3px) + Zeilenpolster, rechte Aktionen bleiben frei.
+  padding: 0 calc(var(--space-4, 16px) + 3px);
+  margin-bottom: var(--space-1, 4px);
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.list {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin: 0 0 var(--space-3, 12px);
+  padding: 0;
+  list-style: none;
+}
+.row {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  border-radius: var(--r-md, 12px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  overflow-wrap: anywhere;
+}
+.row.is-new,
+.row.is-changed {
+  border-left-color: var(--accent);
+}
+.row.is-error {
+  border-color: var(--bad);
+}
+.row.is-removed .body {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+// Eingabewerte erben `text-decoration` nicht; entfernte Werte direkt durchstreichen.
+.row.is-removed .editor :is(input, .mat-mdc-select-value) {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+// Aktionen oben rechts (§5.1), auch in aufgeklappten `expandable`-Zeilen.
+.main {
+  display: flex;
+  gap: var(--space-3, 12px);
+  align-items: flex-start;
+}
+.body {
+  flex: 1;
+  min-width: 0;
+}
+.summary {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: small;
+}
+.summary + .editor {
+  margin-top: var(--space-3, 12px);
+}
+.badge {
+  display: inline-block;
+  margin-bottom: var(--space-1, 4px);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.actions,
+.move {
+  display: flex;
+  gap: var(--space-1, 4px);
+  flex-shrink: 0;
+}
+.actions button {
+  min-width: 44px;
+}
+// Kompakt: 44px-Button mittig zum 56px-Outline-Feld, auch mit Fehlertext darunter.
+:host(.rl-compact) .actions {
+  margin-top: 6px;
+}
+.hint,
+.err,
+.empty {
+  margin-top: var(--space-2, 8px);
+}
+.empty {
+  margin-bottom: var(--space-3, 12px);
+}
+
+// Unter 600px: Karten, Aktionen in einer Fußleiste (Hoch/Runter links).
+@container (max-width: 599px) {
+  .head {
+    display: none;
+  }
+  .editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .actions {
+    justify-content: flex-end;
+  }
+  .move {
+    margin-right: auto;
+  }
+}

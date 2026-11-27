@@ -13,6 +13,18 @@
   --warn: #d29922;
   --usage-orange: #f0883e;
   --bad: #f85149;
+  // Formular-Tokens (Spec container-edit-form §2).
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --font-mono: 'DM Mono', ui-monospace, monospace;
+  // Rahmen von Eingabefeldern: --muted erreicht ≥ 3:1 auf --panel (WCAG 1.4.11), --border nur dekorativ.
+  --field-outline: var(--muted);
   color-scheme: dark;
 }
 * {
@@ -73,7 +85,15 @@ h2 {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-button {
+// Sichtbarer Fokusring (Spec §9.6, WCAG 2.4.7): `outline` statt `box-shadow`, damit er auch in
+// `forced-colors` sichtbar bleibt. Material-Eingabefelder zeigen den Fokus über ihren Rahmen.
+:where(button, a, summary, textarea, input, [tabindex]):not(.mat-mdc-input-element):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+// Native Buttons; Material-Buttons (und Material-interne <button>) behalten ihr Theme (Spec §11).
+// `:where()` hält die Spezifität bei 0: jede Material- oder Komponentenregel gewinnt.
+:where(button:not(.mat-mdc-button-base, .mdc-switch, .mat-button-toggle-button, .mat-mdc-menu-item)) {
   background: var(--hover);
   color: var(--text);
   border: 1px solid var(--border);
@@ -81,10 +101,10 @@ button {
   padding: 0.3rem 0.7rem;
   cursor: pointer;
 }
-button:hover:not(:disabled) {
+:where(button:not(.mat-mdc-button-base, .mdc-switch, .mat-button-toggle-button, .mat-mdc-menu-item):hover:not(:disabled)) {
   border-color: var(--accent);
 }
-button:disabled {
+:where(button:not(.mat-mdc-button-base, .mdc-switch, .mat-button-toggle-button, .mat-mdc-menu-item):disabled) {
   opacity: 0.5;
   cursor: default;
 }
@@ -143,12 +163,44 @@ html {
       on-surface-variant: var(--muted),
       primary: var(--accent),
       error: var(--bad),
-      outline: var(--border)
+      // Rahmen von `matButton="outlined"` und `mat-button-toggle-group` ≥ 3:1; dekorative Linien bleiben --border.
+      outline: var(--field-outline),
+      outline-variant: var(--border)
+    )
+  );
+  // Deutlicher Fokusring an Material-Komponenten (Spec §9.6), in der Farbe des globalen Rings.
+  @include mat.strong-focus-indicators(
+    (
+      border-color: var(--accent),
+      border-width: 3px,
     )
   );
   @include mat.dialog-overrides(
     (
       container-shape: 20px,
+    )
+  );
+  // Eingabegrenzen ≥ 3:1 (Spec §9.5).
+  @include mat.form-field-overrides(
+    (
+      outlined-outline-color: var(--field-outline),
+      outlined-container-shape: var(--r-sm),
+    )
+  );
+  // Zielgröße 44 px (Spec §9.2).
+  @include mat.button-overrides(
+    (
+      text-container-height: 44px,
+      filled-container-height: 44px,
+      outlined-container-height: 44px,
+      tonal-container-height: 44px,
+      protected-container-height: 44px,
+    )
+  );
+  @include mat.button-toggle-overrides(
+    (
+      height: 44px,
+      shape: var(--r-sm),
     )
   );
 }

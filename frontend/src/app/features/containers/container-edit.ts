@@ -1,11 +1,34 @@
-import { DatePipe, JsonPipe } from '@angular/common';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DestroyRef, effect, inject, OnInit, signal } from '@angular/core';
+import { DatePipe, DOCUMENT, JsonPipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, OnInit, runInInjectionContext, signal,
+  untracked, ViewEncapsulation,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { MatButton } from '@angular/material/button';
+import { MatCheckbox } from '@angular/material/checkbox';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
-import { firstValueFrom, exhaustMap, takeWhile, timer } from 'rxjs';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { firstValueFrom } from 'rxjs';
+import { ContainerEditService } from '../../core/api/container-edit.service';
+import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditViolation } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
+import { deepEqual, ROW_LIST_ANNOUNCER } from '../../shared/row-list/row-list';
+import { EditAdvanced } from './edit/edit-advanced/edit-advanced';
+import { EditBasics } from './edit/edit-basics/edit-basics';
+import { EditDevices } from './edit/edit-devices/edit-devices';
+import { EditEnv } from './edit/edit-env/edit-env';
+import { messageText } from './edit/edit-field-errors';
+import { EditFormContext, focusId, FormIssue } from './edit/edit-form';
+import { parseSpecJson, SpecJsonResult } from './edit/edit-json';
+import { EditLabels } from './edit/edit-labels/edit-labels';
+import { EditMounts } from './edit/edit-mounts/edit-mounts';
+import { EditNetwork } from './edit/edit-network/edit-network';
+import { EditPorts } from './edit/edit-ports/edit-ports';
+import { EditSectionHead } from './edit/edit-section-head';
+import { type EditIssue, issueTarget, validateEditSpec, violationMessage } from './edit/edit-spec.validators';
 
 export type ContainerEditResult = 'refresh' | 'unavailable' | 'unsupported';
 
@@ -14,39 +37,11 @@ export interface ContainerEditData {
   name: string;
 }
 
-interface Violation { code: string; path?: string }
-interface Inspection {
-  id: string;
-  revision: string;
-  editable: boolean;
-  spec: { image: string } | null;
-  violations: Violation[];
-}
-interface Change { path: string; old: string; new: string; sensitive?: boolean }
-interface Preview {
-  confirmName: string;
-  confirmNonce: string;
-  expiresAt: string;
-  changes: Change[];
-  adjustments: Change[] | null;
-  impact: {
-    downtime: boolean;
-    willStart: boolean;
-    writableLayerLost: boolean;
-    anonymousVolumesKept: { name: string; target: string }[];
-    anonymousVolumesDetached: { name: string; target: string }[];
-    namedVolumesCreated: string[];
-    backupName: string;
-  };
-  warnings: string[];
-  calls: string[];
-  createBody: unknown;
-}
-const OUTCOME_LABELS = {
+const OUTCOME_LABELS: Readonly<Record<EditOutcome, string>> = {
   applied: 'edit.applied',
   rolled_back: 'edit.rolled_back',
   rollback_failed: 'edit.rollback_failed',
-} as const;
+};
 
 const WARNING_LABELS: Readonly<Partial<Record<string, string>>> = {
   host_network: 'edit.host_network',
@@ -55,30 +50,75 @@ const WARNING_LABELS: Readonly<Partial<Record<string, string>>> = {
   entrypoint_drops_image_cmd: 'edit.entrypoint_drops_image_cmd',
 };
 
-interface JobStatus {
-  outcome: keyof typeof OUTCOME_LABELS | null;
-  message: string;
+interface SummaryEntry {
+  text: string;
+  /** Fokusziel im Formular; `null` = nur Text (nicht zuordenbar bzw. JSON-Modus). */
+  id: string | null;
+  /** Ziel liegt in „Erweitert“: vor dem Fokussieren aufklappen (Inhalt lädt verzögert). */
+  advanced: boolean;
 }
 
+/** Fokussierbare Elemente, falls das Ziel ein Wrapper ist (mat-checkbox, Listenbereich). */
+const FOCUSABLE = 'input:not([type="hidden"]), textarea, select, button, [tabindex]:not([tabindex="-1"])';
+
+/** Eine `aria-live`-Region je Dialog (Spec §9.4); Zeilenlisten melden über `ROW_LIST_ANNOUNCER`. */
+class EditLiveRegion {
+  readonly message = signal('');
+  private flip = false;
+  /** Gleicher Text zweimal hintereinander wird durch ein unsichtbares Zeichen erneut angesagt. */
+  readonly announce = (text: string) => {
+    this.flip = !this.flip;
+    this.message.set(this.flip ? text : `${text}\u00a0`);
+  };
+}
+
+/**
+ * Ablauf des Bearbeiten-Dialogs: Inspektion → Formular (bzw. vorübergehend JSON) →
+ * Vorschau → Namen eintippen → Apply-Job → Ergebnis. Die Abschnitte liegen unter `edit/`.
+ */
 @Component({
-  imports: [MatDialogModule, DatePipe, JsonPipe],
-  styles: `
-    label { display: block; margin-block: .65rem; }
-    input:not([type=checkbox]), textarea { display: block; max-inline-size: 100%; }
-    textarea, input[type=text] { inline-size: 100%; }
-    textarea, pre { font-family: monospace; }
-    pre { white-space: pre-wrap; }
-    pre, li, code { overflow-wrap: anywhere; }
-    summary { cursor: pointer; }
-  `,
+  imports: [
+    MatDialogModule, MatButton, MatCheckbox, MatFormFieldModule, MatInputModule, DatePipe, JsonPipe,
+    EditBasics, EditNetwork, EditMounts, EditPorts, EditEnv, EditLabels, EditDevices, EditSectionHead, EditAdvanced,
+  ],
+  providers: [
+    { provide: EditLiveRegion, useFactory: () => new EditLiveRegion() },
+    { provide: ROW_LIST_ANNOUNCER, useFactory: () => inject(EditLiveRegion).announce },
+  ],
+  styleUrl: './container-edit.scss',
+  // Formular-Stile gelten für die Abschnittskomponenten (alle unter `.edit-body`).
+  encapsulation: ViewEncapsulation.None,
   template: `
-    <h2 mat-dialog-title>{{ locale.format('edit.title', { name: data.name }) }}</h2>
-    <mat-dialog-content>
+    <div class="edit-title">
+      <h2 mat-dialog-title>{{ locale.format('edit.title', { name: data.name }) }}</h2>
+      @if (editForm() && inspection()?.editable && !preview() && !jobId()) {
+        <div class="json-toggle">
+          <button matButton type="button" data-action="json" [attr.aria-pressed]="jsonMode()" aria-describedby="edit-json-help"
+            [disabled]="pending()" (click)="toggleJson()">
+            <span aria-hidden="true">{{ jsonMode() ? '●\u00a0' : '○\u00a0' }}</span>{{ locale.t('edit.json.enable') }}
+          </button>
+          <p class="hint" id="edit-json-help">{{ locale.t('edit.help.json.enable') }}</p>
+          @if (jsonError()) { <p class="err" id="edit-json-err" role="alert">{{ jsonError() }}</p> }
+        </div>
+      }
+    </div>
+    <mat-dialog-content class="edit-body" [attr.aria-busy]="pending()">
       @if (error()) { <p class="err" role="alert">{{ error() }}</p> }
-      @if (violations().length) {
-        <ul>@for (violation of violations(); track $index) {
-          <li>{{ violation.code }} @if (violation.path) { <code>{{ violation.path }}</code> }</li>
-        }</ul>
+      @if (summary().length && !preview() && !jobId()) {
+        <div class="error-summary" role="alert">
+          <h3 id="edit-summary" tabindex="-1">
+            {{ locale.format(summary().length === 1 ? 'edit.form.errors.title.one' : 'edit.form.errors.title.other', { n: summary().length }) }}
+          </h3>
+          <ul>
+            @for (entry of summary(); track $index) {
+              <li>
+                @if (entry.id) {
+                  <button matButton type="button" class="summary-link" (click)="focusField(entry)">{{ entry.text }}</button>
+                } @else { <span>{{ entry.text }}</span> }
+              </li>
+            }
+          </ul>
+        </div>
       }
       @if (jobId(); as id) {
         <div role="status">
@@ -88,100 +128,124 @@ interface JobStatus {
             @if (job.message) { <p>{{ job.message }}</p> }
           } @else if (pending()) { <p>{{ locale.t('edit.running') }}</p> }
         </div>
-      } @else if (preview(); as plan) {
-        <h3>{{ locale.t('confirm.previewTitle') }}</h3>
-        @if (plan.impact.downtime) { <p>{{ locale.t('edit.downtime') }}</p> }
-        @if (!plan.impact.willStart) { <p>{{ locale.t('edit.staysStopped') }}</p> }
-        @if (plan.impact.writableLayerLost) {
-          <p class="err">{{ locale.t('edit.layerLost') }}</p>
-        }
-        @for (volume of plan.impact.anonymousVolumesKept; track $index) {
-          <p>{{ locale.t('edit.volumeKept') }} <code>{{ volume.target }} · {{ volume.name }}</code></p>
-        }
-        @for (volume of plan.impact.anonymousVolumesDetached; track $index) {
-          <p>{{ locale.t('edit.volumeDetached') }} <code>{{ volume.target }} · {{ volume.name }}</code></p>
-        }
-        @for (name of plan.impact.namedVolumesCreated; track name) {
-          <p>{{ locale.t('edit.volumeCreated') }} <code>{{ name }}</code></p>
-        }
-        @if (keepBackup()) {
-          <p>{{ locale.t('edit.backupName') }} <code>{{ plan.impact.backupName }}</code></p>
-        }
-        @for (warning of plan.warnings; track $index) {
-          <p>{{ warningLabels[warning] ? locale.t(warningLabels[warning]!) : warning }}</p>
-        }
-        <ul>
-          @for (change of changes(); track $index) {
-            <li>
-              @if (change.sensitive) {
-                <details #sensitive (toggle)="0">
-                  <summary><code>{{ change.path }}</code> · {{ locale.t('edit.reveal') }}</summary>
-                  @if (sensitive.open) { <code>{{ change.old }} → {{ change.new }}</code> }
-                </details>
-              } @else {
-                <code>{{ change.path }} · {{ change.old }} → {{ change.new }}</code>
-              }
-            </li>
+      } @else {
+        @if (preview(); as plan) {
+          <h3>{{ locale.t('confirm.previewTitle') }}</h3>
+          @if (plan.impact.downtime) { <p>{{ locale.t('edit.downtime') }}</p> }
+          @if (!plan.impact.willStart) { <p>{{ locale.t('edit.staysStopped') }}</p> }
+          @if (plan.impact.writableLayerLost) {
+            <p class="err">{{ locale.t('edit.layerLost') }}</p>
           }
-        </ul>
-        <details>
-          <summary>{{ locale.t('edit.dockerCalls') }}</summary>
-          <pre>{{ plan.calls.join('\n') }}</pre>
-          <pre>{{ plan.createBody | json }}</pre>
-        </details>
-        <p class="muted">{{ locale.t('confirm.audit') }}</p>
-        <p>{{ locale.t('edit.expires') }} {{ plan.expiresAt | date:'HH:mm:ss' }}</p>
-        <label>
-          {{ locale.format('confirm.typeName', { name: plan.confirmName }) }}
-          <input type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
-            [value]="typed()" (input)="typed.set($event.target.value)" />
-        </label>
-      } @else if (inspection()?.spec) {
-        @if (inspection()?.editable) {
-          <fieldset [disabled]="pending()">
-            <label>
-              {{ locale.t('edit.image') }}
-              <input type="text" [value]="image()" [disabled]="advancedEdited()" (input)="changeImage($event.target.value)"
-                autocomplete="off" spellcheck="false" />
-            </label>
-            <details #advanced (toggle)="0">
-              <summary>{{ locale.t('edit.advanced') }}</summary>
-              @if (advanced.open) { <label>
-                {{ locale.t('edit.json') }}
-                <textarea #json rows="12" [value]="draft()" (input)="changeDraft(json.value)"
-                  autocomplete="off" spellcheck="false"></textarea>
-              </label> }
-            </details>
-            <label><input type="checkbox" [checked]="keepBackup()" (change)="keepBackup.set($event.target.checked)" />
-              {{ locale.t('edit.keepBackup') }}
-            </label>
-            <label>{{ locale.t('edit.wait') }}
-              <input type="number" min="10" max="120" step="1" [value]="waitSeconds()"
-                (input)="waitSeconds.set($event.target.valueAsNumber)" />
-            </label>
-          </fieldset>
-        } @else {
-          <details #readOnly (toggle)="0">
-            <summary>{{ locale.t('edit.advanced') }}</summary>
-            @if (readOnly.open) { <pre>{{ draft() }}</pre> }
+          @for (volume of plan.impact.anonymousVolumesKept; track $index) {
+            <p>{{ locale.t('edit.volumeKept') }} <code>{{ volume.target }} · {{ volume.name }}</code></p>
+          }
+          @for (volume of plan.impact.anonymousVolumesDetached; track $index) {
+            <p>{{ locale.t('edit.volumeDetached') }} <code>{{ volume.target }} · {{ volume.name }}</code></p>
+          }
+          @for (name of plan.impact.namedVolumesCreated; track name) {
+            <p>{{ locale.t('edit.volumeCreated') }} <code>{{ name }}</code></p>
+          }
+          @if (keepBackup()) {
+            <p>{{ locale.t('edit.backupName') }} <code>{{ plan.impact.backupName }}</code></p>
+          }
+          @for (warning of plan.warnings; track $index) {
+            <p>{{ warningLabels[warning] ? locale.t(warningLabels[warning]!) : warning }}</p>
+          }
+          <ul>
+            @for (change of changes(); track $index) {
+              <li>
+                @if (change.sensitive) {
+                  <details #sensitive (toggle)="0">
+                    <summary><code>{{ change.path }}</code> · {{ locale.t('edit.reveal') }}</summary>
+                    @if (sensitive.open) { <code>{{ change.old }} → {{ change.new }}</code> }
+                  </details>
+                } @else {
+                  <code>{{ change.path }} · {{ change.old }} → {{ change.new }}</code>
+                }
+              </li>
+            }
+          </ul>
+          <details>
+            <summary>{{ locale.t('edit.dockerCalls') }}</summary>
+            <pre>{{ plan.calls.join('\n') }}</pre>
+            <pre>{{ plan.createBody | json }}</pre>
           </details>
+          <p class="muted">{{ locale.t('confirm.audit') }}</p>
+          <p>{{ locale.t('edit.expires') }} {{ plan.expiresAt | date:'HH:mm:ss' }}</p>
+          <label class="confirm-name">
+            {{ locale.format('confirm.typeName', { name: plan.confirmName }) }}
+            <input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-confirm-name
+              [value]="typed()" (input)="typed.set($event.target.value)" />
+          </label>
+        }
+        @if (editForm(); as form) {
+          <!-- Bleibt während der Vorschau im DOM: Scrollposition und aufgeklappte Zeilen bleiben erhalten (Spec §10). -->
+          <div class="edit-form" [hidden]="!!preview()">
+            @if (jsonMode()) {
+              <label class="json-label" for="edit-json">{{ locale.t('edit.json.label') }}</label>
+              <p class="hint" id="edit-json-hint">{{ locale.t('edit.help.json') }}</p>
+              <textarea #json id="edit-json" class="json" rows="20" autocomplete="off" spellcheck="false"
+                [attr.aria-invalid]="!!jsonError()" [attr.aria-describedby]="jsonError() ? 'edit-json-hint edit-json-err' : 'edit-json-hint'"
+                [value]="jsonText()" [disabled]="pending()" [readOnly]="form.readOnly" (input)="changeJson(json.value)"></textarea>
+            } @else {
+              <app-edit-basics [ctx]="form" />
+              <app-edit-network [ctx]="form" />
+              <app-edit-mounts [ctx]="form" />
+              <app-edit-ports [ctx]="form" />
+              <app-edit-env [ctx]="form" />
+              <app-edit-labels [ctx]="form" />
+              <app-edit-devices [ctx]="form" />
+              <section class="advanced" aria-labelledby="es-advanced">
+                <app-edit-section-head headingId="es-advanced" controls="edit-advanced-body" [title]="locale.t('edit.form.section.advanced')"
+                  [expanded]="form.advancedOpen()" [errors]="form.submitted() ? form.advancedErrors() : 0"
+                  [changes]="form.changes().advanced" [readOnly]="form.readOnly"
+                  (toggled)="form.advancedOpen.set(!form.advancedOpen())" (reset)="form.reset('advanced')" />
+                <div id="edit-advanced-body">
+                  <!-- Eigener Chunk: lädt im Leerlauf vor, rendert erst beim Aufklappen. -->
+                  @defer (when form.advancedOpen(); prefetch on idle) {
+                    @if (form.advancedOpen()) { <app-edit-advanced [ctx]="form" /> }
+                  } @loading {
+                    <p class="muted">{{ locale.t('common.loading') }}</p>
+                  }
+                </div>
+              </section>
+            }
+            @if (inspection()?.editable) {
+              <section class="apply-options" aria-labelledby="edit-apply-options">
+                <h3 id="edit-apply-options" class="visually-hidden">{{ locale.t('edit.preview') }}</h3>
+                <mat-checkbox [checked]="keepBackup()" [disabled]="pending()" (change)="keepBackup.set($event.checked)">
+                  {{ locale.t('edit.keepBackup') }}
+                </mat-checkbox>
+                <div class="field-row">
+                  <label for="edit-wait">{{ locale.t('edit.wait') }}</label>
+                  <div class="field">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+                      <input matInput id="edit-wait" type="number" min="10" max="120" step="1" inputmode="numeric"
+                        [value]="waitSeconds()" [disabled]="pending()" (input)="waitSeconds.set($event.target.valueAsNumber)" />
+                    </mat-form-field>
+                  </div>
+                </div>
+              </section>
+            }
+          </div>
         }
       }
       @if (pending() && !jobId()) { <p role="status">{{ locale.t('common.loading') }}</p> }
+      <p class="visually-hidden" aria-live="polite" data-live>{{ live.message() }}</p>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button type="button" [disabled]="pending()" (click)="ref.close(blocked() ?? (jobId() || applyUncertain() ? 'refresh' : undefined))">
+      <button matButton type="button" [disabled]="pending()" (click)="ref.close(blocked() ?? (jobId() || applyUncertain() ? 'refresh' : undefined))">
         {{ locale.t('common.close') }}
       </button>
       @if (!pending() && jobId() && !status()?.outcome && error()) {
-        <button type="button" (click)="poll()">{{ locale.t('edit.retryStatus') }}</button>
+        <button matButton="filled" type="button" (click)="poll()">{{ locale.t('edit.retryStatus') }}</button>
       } @else if (preview(); as plan) {
-        <button type="button" (click)="preview.set(null)">{{ locale.t('edit.back') }}</button>
-        <button type="button" [disabled]="typed() !== plan.confirmName" (click)="apply(plan)">
+        <button matButton type="button" (click)="back()">{{ locale.t('edit.back') }}</button>
+        <button matButton="filled" type="button" [disabled]="typed() !== plan.confirmName" (click)="apply(plan)">
           {{ locale.t('edit.apply') }}
         </button>
       } @else if (!jobId() && inspection()?.editable && !applyUncertain()) {
-        <button type="button" [disabled]="pending()" (click)="makePreview()">
+        <button matButton="filled" type="button" data-action="preview" [disabled]="pending()" (click)="makePreview()">
           {{ locale.t('edit.preview') }}
         </button>
       }
@@ -194,32 +258,64 @@ export class ContainerEdit implements OnInit {
   protected readonly locale = inject(LocaleService);
   protected readonly outcomeLabels = OUTCOME_LABELS;
   protected readonly warningLabels = WARNING_LABELS;
-  private readonly http = inject(HttpClient);
+  private readonly api = inject(ContainerEditService);
   private readonly auth = inject(AuthService);
   private readonly user = this.auth.user();
   private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  protected readonly live = inject(EditLiveRegion);
 
-  protected readonly inspection = signal<Inspection | null>(null);
-  protected readonly preview = signal<Preview | null>(null);
+  protected readonly inspection = signal<EditInspection | null>(null);
+  protected readonly preview = signal<EditPreview | null>(null);
   protected readonly changes = computed(() => {
     const plan = this.preview();
     return plan ? [...plan.changes, ...(plan.adjustments ?? []).map((change) => ({
       ...change, sensitive: /^(env|labels|command|entrypoint|healthcheck\.test)(\.|\[|$)/.test(change.path),
     }))] : [];
   });
-  protected readonly draft = signal('');
-  protected readonly image = signal('');
-  protected readonly advancedEdited = signal(false);
+  /** Entwurf: Formularmodell samt Original (Schritt 6a). */
+  protected readonly editForm = signal<EditFormContext | null>(null);
+  /** JSON-Expertenmodus (Spec §8): Text wird roh gesendet, das Formular ruht. */
+  protected readonly jsonMode = signal(false);
+  protected readonly jsonText = signal('');
+  /** Text beim Wechsel ins JSON: unverändert zurück → Modell bleibt, wie es war. */
+  private jsonSource = '';
+  /** Meldung unter dem Schalter (Parsen bzw. Form), `''` = keine. */
+  protected readonly jsonError = signal('');
+  /** Client-Prüfung des JSON-Texts (`validateEditSpec`), nur Fehlerübersicht. */
+  private readonly jsonIssues = signal<EditIssue[]>([]);
   protected readonly typed = signal('');
   protected readonly keepBackup = signal(false);
   protected readonly waitSeconds = signal(30);
   protected readonly jobId = signal('');
-  protected readonly status = signal<JobStatus | null>(null);
+  protected readonly status = signal<EditJobStatus | null>(null);
   protected readonly error = signal('');
-  protected readonly violations = signal<Violation[]>([]);
+  /** Server-Verletzungen im Rohformat (JSON-Modus bzw. ohne Formular). */
+  protected readonly violations = signal<EditViolation[]>([]);
   protected readonly pending = signal(false);
   protected readonly blocked = signal<'unavailable' | 'unsupported' | undefined>(undefined);
   protected readonly applyUncertain = signal(false);
+
+  /** Fehlerübersicht (Spec §6): nach einem Vorschau-Versuch bzw. bei `editable: false`. */
+  protected readonly summary = computed<SummaryEntry[]>(() => {
+    const form = this.editForm();
+    if (form && !this.jsonMode()) {
+      if (!form.submitted() && this.inspection()?.editable) return [];
+      return form.errors().map((issue) => ({
+        text: this.issueText(issue), id: focusId(issue.target), advanced: issue.target.section === 'advanced',
+      }));
+    }
+    // JSON-Modus: nur Text, ohne Sprung zum Feld (Spec §8).
+    const client = this.jsonIssues().map((i) => ({
+      text: this.issueText({ ...i, source: 'client', target: issueTarget(i) }), id: null, advanced: false,
+    }));
+    return [...client, ...this.violations().map((v) => {
+      const msg = violationMessage(v);
+      return { text: messageText(this.locale, msg.key, msg.params), id: null, advanced: false };
+    })];
+  });
 
   constructor() {
     effect(() => {
@@ -239,60 +335,124 @@ export class ContainerEdit implements OnInit {
   async ngOnInit() {
     this.ref.disableClose = true;
     await this.run(async () => {
-      const result = await firstValueFrom(this.http.get<Inspection>(this.editPath(this.data.id)).pipe(takeUntilDestroyed(this.destroyRef)));
+      const result = await firstValueFrom(this.api.inspect(this.data.id).pipe(takeUntilDestroyed(this.destroyRef)));
       if (this.destroyRef.destroyed || this.auth.user() !== this.user || !this.auth.elevated()) return;
       this.inspection.set(result);
-      this.draft.set(result.spec ? JSON.stringify(result.spec, null, 2) : '');
-      this.image.set(result.spec?.image ?? '');
       this.violations.set(result.violations ?? []);
+      if (result.spec) {
+        const spec = result.spec;
+        const form = runInInjectionContext(this.injector, () =>
+          new EditFormContext(spec, { pending: this.pending, readOnly: !result.editable }));
+        form.setServerViolations(result.violations ?? []);
+        this.openAdvancedOnErrors(form);
+        this.editForm.set(form);
+      }
     });
+    // Spec §10: nach dem Laden steht der Fokus im Feld „Name“ (erst nach `pending`, sonst ist es deaktiviert).
+    if (this.editForm()) this.focusAfterRender('ef-name');
   }
 
-  protected changeImage(image: string) {
-    const spec = this.inspection()?.spec;
-    if (!spec || this.advancedEdited()) return;
-    this.image.set(image);
-    this.draft.set(JSON.stringify({ ...spec, image }, null, 2));
+  protected changeJson(value: string) {
+    this.jsonText.set(value);
+    this.jsonError.set('');
+    this.jsonIssues.set([]);
   }
 
-  protected changeDraft(value: string) {
-    this.advancedEdited.set(true);
-    this.draft.set(value);
-    try {
-      const spec = JSON.parse(value) as { image?: unknown } | null;
-      if (typeof spec?.image === 'string') this.image.set(spec.image);
-    } catch { /* Keep the last valid image while typing. */ }
+  /**
+   * Formular → JSON immer (auch mit Feldfehlern). JSON → Formular nur, wenn der Text
+   * parst, nur bekannte Schlüssel hat und die Typen passen; sonst bleibt der Modus,
+   * die Meldung nennt die Schlüssel. Der Fokus bleibt in beiden Fällen auf dem Schalter.
+   */
+  protected toggleJson() {
+    const form = this.editForm();
+    if (!form || this.pending()) return;
+    if (!this.jsonMode()) {
+      form.revealed.set(new Set());
+      this.jsonSource = JSON.stringify(form.spec(), null, 2);
+      this.jsonText.set(this.jsonSource);
+      this.jsonError.set('');
+      this.jsonIssues.set([]);
+      this.jsonMode.set(true);
+      return;
+    }
+    const text = this.jsonText();
+    if (text !== this.jsonSource) {
+      const parsed = parseSpecJson(text);
+      if (!parsed.ok) {
+        this.jsonError.set(this.jsonMessage(parsed));
+        return;
+      }
+      if (!deepEqual(parsed.spec, form.spec())) {
+        form.replaceSpec(parsed.spec);
+        this.live.announce(this.locale.t('edit.form.status.jsonApplied'));
+      }
+    }
+    this.jsonError.set('');
+    this.jsonIssues.set([]);
+    this.violations.set([]);
+    this.jsonMode.set(false);
   }
 
   protected async makePreview() {
     const inspected = this.inspection();
+    const form = this.editForm();
     const waitSeconds = this.waitSeconds();
-    if (!inspected?.editable || this.pending() || this.applyUncertain()) return;
+    if (!inspected?.editable || !form || this.pending() || this.applyUncertain()) return;
     this.violations.set([]);
-    const rawSpec = this.draft();
-    try {
-      const spec = JSON.parse(rawSpec) as { image?: unknown } | null;
-      if (typeof spec?.image !== 'string' || !Number.isInteger(waitSeconds) ||
-          waitSeconds < 10 || waitSeconds > 120) throw new Error();
-    } catch {
-      this.error.set(this.locale.t('edit.invalid'));
-      return;
+    form.clearServerViolations();
+    const waitOk = Number.isInteger(waitSeconds) && waitSeconds >= 10 && waitSeconds <= 120;
+    let rawSpec: string;
+    if (this.jsonMode()) {
+      // Roh senden: der Server muss doppelte Schlüssel und unbekannte Felder selbst sehen.
+      rawSpec = this.jsonText();
+      const parsed = parseSpecJson(rawSpec);
+      if (!parsed.ok) {
+        this.jsonError.set(this.jsonMessage(parsed));
+        this.focusAfterRender('edit-json');
+        return;
+      }
+      const issues = validateEditSpec(parsed.spec, { originalLabels: form.original.labels })
+        .filter((i) => i.severity === 'error');
+      this.jsonIssues.set(issues);
+      if (issues.length) {
+        this.error.set('');
+        this.focusAfterRender('edit-summary');
+        return;
+      }
+      if (!waitOk) {
+        this.error.set(this.locale.t('edit.invalid'));
+        return;
+      }
+    } else {
+      if (form.submit()) {
+        this.error.set('');
+        this.openAdvancedOnErrors(form);
+        this.focusAfterRender('edit-summary');
+        return;
+      }
+      if (!waitOk) {
+        this.error.set(this.locale.t('edit.invalid'));
+        return;
+      }
+      rawSpec = JSON.stringify(form.spec());
     }
     await this.run(async () => {
-      const options = JSON.stringify({
+      const plan = await firstValueFrom(this.api.preview(inspected.id, {
         revision: inspected.revision, keepBackup: this.keepBackup(), waitSeconds,
-      });
-      const body = `${options.slice(0, -1)},"spec":${rawSpec}}`;
-      const plan = await firstValueFrom(this.http.post<Preview>(`${this.editPath(inspected.id)}/preview`, body, {
-        headers: { 'Content-Type': 'application/json' },
-      }).pipe(takeUntilDestroyed(this.destroyRef)));
+      }, rawSpec).pipe(takeUntilDestroyed(this.destroyRef)));
       if (!this.inspection() || this.destroyRef.destroyed) return;
       this.typed.set('');
       this.preview.set(plan);
     });
+    if (this.summary().length) this.focusAfterRender('edit-summary');
   }
 
-  protected async apply(plan: Preview) {
+  protected back() {
+    this.preview.set(null);
+    this.focusAfterRender(null, '[data-action="preview"]');
+  }
+
+  protected async apply(plan: EditPreview) {
     const inspected = this.inspection();
     if (!inspected || this.pending() || this.preview() !== plan || this.typed() !== plan.confirmName) return;
     this.preview.set(null);
@@ -302,9 +462,8 @@ export class ContainerEdit implements OnInit {
       return;
     }
     await this.run(async () => {
-      const path = `${this.editPath(inspected.id)}/apply`;
       try {
-        const job = await firstValueFrom(this.http.post<{ jobId: string }>(path, {
+        const job = await firstValueFrom(this.api.apply(inspected.id, {
           confirmNonce: plan.confirmNonce, confirmName: plan.confirmName,
         }).pipe(takeUntilDestroyed(this.destroyRef)));
         if (this.auth.user() !== this.user) return;
@@ -324,27 +483,93 @@ export class ContainerEdit implements OnInit {
     const id = this.jobId();
     if (!id || this.pending()) return;
     await this.run(async () => {
-      const path = `/api/docker/edit-jobs/${encodeURIComponent(id)}`;
       await new Promise<void>((resolve, reject) => {
-        timer(0, 2000).pipe(
-          exhaustMap(() => this.http.get<JobStatus>(path)),
-          takeWhile((job) => !job.outcome, true),
-          takeUntilDestroyed(this.destroyRef),
-        ).subscribe({ next: (job) => { if (this.auth.user() === this.user) this.status.set(job); }, error: reject, complete: resolve });
+        this.api.watchJob(id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+          next: (job) => { if (this.auth.user() === this.user) this.status.set(job); },
+          error: reject, complete: resolve,
+        });
       });
     });
   }
 
-  private editPath(id: string): string {
-    return `/api/docker/containers/${encodeURIComponent(id)}/edit`;
+  /**
+   * Fehlerübersicht → Feld: Zeilen klappen über den Fehlerzustand auf, „Erweitert“
+   * wird hier geöffnet (Inhalt lädt verzögert); dann scrollen und fokussieren.
+   */
+  protected async focusField(entry: SummaryEntry) {
+    const form = this.editForm();
+    if (!entry.id) return;
+    if (entry.advanced && form && !form.advancedOpen()) form.advancedOpen.set(true);
+    const el = this.document.getElementById(entry.id) ?? await this.waitForElement(entry.id);
+    if (!el) return;
+    const native = el.matches(FOCUSABLE) || el.hasAttribute('tabindex');
+    const target = native ? el : el.querySelector<HTMLElement>(FOCUSABLE) ?? el;
+    if (target === el && !native) el.setAttribute('tabindex', '-1');
+    target.scrollIntoView?.({ block: 'center' });
+    target.focus();
+  }
+
+  /** Wartet, bis ein Element mit `id` im Dialog erscheint (z. B. nach dem Laden von „Erweitert“). */
+  private waitForElement(id: string, timeoutMs = 5000): Promise<HTMLElement | null> {
+    return new Promise((resolve) => {
+      const done = (el: HTMLElement | null) => {
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve(el);
+      };
+      const root = this.host.nativeElement;
+      const observer = new MutationObserver(() => {
+        const el = this.document.getElementById(id);
+        if (el && root.contains(el)) done(el);
+      });
+      const timer = setTimeout(() => done(null), timeoutMs);
+      // Nur den Dialog beobachten, nicht das ganze Dokument (Elena I-4).
+      observer.observe(root, { childList: true, subtree: true });
+    });
+  }
+
+  /** Spec §6: Fehler in „Erweitert“ klappen den Abschnitt auf. */
+  private openAdvancedOnErrors(form: EditFormContext) {
+    if (untracked(() => form.advancedErrors()) > 0) form.advancedOpen.set(true);
+  }
+
+  private jsonMessage(result: Exclude<SpecJsonResult, { ok: true }>): string {
+    switch (result.reason) {
+      case 'parse':
+        return this.locale.t('edit.validation.json.invalid');
+      case 'unknown':
+        return this.locale.format('edit.validation.json.unknownKeys', { keys: result.keys.join(', ') });
+      case 'type':
+        return this.locale.format('edit.validation.json.invalidTypes', { keys: result.keys.join(', ') });
+    }
+  }
+
+  private focusAfterRender(id: string | null, selector?: string) {
+    afterNextRender(() => {
+      const el = id ? this.document.getElementById(id) : this.document.querySelector<HTMLElement>(selector ?? '');
+      el?.focus();
+    }, { injector: this.injector });
+  }
+
+  private issueText(issue: FormIssue): string {
+    const t = issue.target;
+    const parts: string[] = [];
+    if (t.section) parts.push(this.locale.t(`edit.form.section.${t.section}`));
+    if (t.rowKey) parts.push(t.rowKey);
+    parts.push(messageText(this.locale, issue.messageKey, issue.params));
+    return parts.join(' · ');
   }
 
   private clearDraft() {
     this.inspection.set(null);
     this.preview.set(null);
     this.typed.set('');
-    this.draft.set('');
-    this.image.set('');
+    this.editForm.set(null);
+    this.jsonMode.set(false);
+    this.jsonText.set('');
+    this.jsonSource = '';
+    this.jsonError.set('');
+    this.jsonIssues.set([]);
     this.violations.set([]);
   }
 
@@ -360,7 +585,15 @@ export class ContainerEdit implements OnInit {
       if (!this.inspection() && error instanceof HttpErrorResponse && body?.error === 'edit_unsupported') {
         this.blocked.set(error.status === 503 ? 'unavailable' : 'unsupported');
       }
-      if (Array.isArray(body?.violations)) this.violations.set(body.violations);
+      if (Array.isArray(body?.violations)) {
+        const violations = body.violations as EditViolation[];
+        this.violations.set(violations);
+        const form = this.editForm();
+        if (form) {
+          form.setServerViolations(violations);
+          this.openAdvancedOnErrors(form);
+        }
+      }
       this.error.set(this.applyUncertain() ? this.locale.t('edit.applyUncertain')
         : this.jobId() && error instanceof HttpErrorResponse && error.status === 404
           ? this.locale.t('edit.jobMissing') : this.locale.errorText(error));
