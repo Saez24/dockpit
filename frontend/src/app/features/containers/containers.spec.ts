@@ -2,6 +2,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatDialog } from '@angular/material/dialog';
+import { of } from 'rxjs';
 import de from '../../../i18n/de.json';
 import { ContainerInfo } from '../../core/api/api.service';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
@@ -54,6 +56,7 @@ describe('Containers', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     fixture.destroy(); // stoppt das Refresh-Intervall
     ctrl.verify();
   });
@@ -266,5 +269,35 @@ describe('Containers', () => {
   it('Vorschau entspricht dem Docker-Engine-Aufruf von dockpitd', () => {
     expect(containerActionPreview(running, 'stop')).toEqual(['POST /containers/abc123/stop']);
     expect(containerActionPreview(running, 'restart')).toEqual(['POST /containers/abc123/restart']);
+  });
+
+  describe('Bearbeiten-Dialog', () => {
+    /** Öffnet den Dialog bei gegebener Viewport-Abfrage und liefert die Dialog-Konfiguration. */
+    async function openEdit(narrow: boolean) {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow, media: q }));
+      const open = vi.spyOn(TestBed.inject(MatDialog), 'open')
+        .mockReturnValue({ afterClosed: () => of(undefined), close: vi.fn() } as never);
+      await (fixture.componentInstance as unknown as { edit(c: ContainerInfo): Promise<void> }).edit(running);
+      expect(open).toHaveBeenCalledTimes(1);
+      return open.mock.calls[0][1]!;
+    }
+
+    it('Desktop: feste Höhe, damit nur der Inhalt scrollt', async () => {
+      const cfg = await openEdit(false);
+      expect(cfg).toMatchObject({
+        width: 'min(960px, calc(100vw - 32px))',
+        height: 'min(880px, calc(100dvh - 48px))',
+        maxHeight: 'calc(100dvh - 48px)',
+        panelClass: ['app-dialog', 'edit-dialog'],
+      });
+    });
+
+    it('unter 600 px: Vollbild', async () => {
+      const cfg = await openEdit(true);
+      expect(cfg).toMatchObject({
+        width: '100dvw', height: '100dvh', maxWidth: '100dvw', maxHeight: '100dvh',
+        panelClass: ['app-dialog', 'edit-dialog', 'edit-dialog--full'],
+      });
+    });
   });
 });

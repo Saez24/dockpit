@@ -168,6 +168,21 @@ describe('ContainerEdit', () => {
     expect(element.textContent).not.toContain('Vorgang job');
   });
 
+  it('Host ist die Flex-Hülle: Kopf, ein Scroller und Fuß als direkte Kinder', () => {
+    expect(element.classList).toContain('edit-shell');
+    expect(element.querySelector(':scope > .edit-title')).not.toBeNull();
+    expect(element.querySelector(':scope > mat-dialog-content.edit-body')).not.toBeNull();
+    expect(element.querySelector(':scope > mat-dialog-actions')).not.toBeNull();
+    expect(element.children).toHaveLength(3);
+  });
+
+  it('JSON-Feld ohne feste Zeilenzahl (Höhe folgt dem Inhalt)', async () => {
+    jsonSwitch().click();
+    await render();
+    expect(jsonArea()).not.toBeNull();
+    expect(jsonArea().hasAttribute('rows')).toBe(false);
+  });
+
   it('unverändertes Formular sendet den Spec der Inspektion unverändert', () => {
     expect(element.querySelector('textarea')).toBeNull();
     const preview = previewRequest();

@@ -350,7 +350,12 @@ export class Containers {
         // Spec container-edit-form §3: breiter Dialog, unter 600 px Vollbild.
         ...(globalThis.matchMedia?.('(max-width: 599.98px)').matches
           ? { width: '100dvw', height: '100dvh', maxWidth: '100dvw', maxHeight: '100dvh', panelClass: ['app-dialog', 'edit-dialog', 'edit-dialog--full'] }
-          : { width: 'min(960px, calc(100vw - 32px))', maxWidth: '100vw', panelClass: ['app-dialog', 'edit-dialog'] }),
+          : {
+              width: 'min(960px, calc(100vw - 32px))', maxWidth: '100vw',
+              // Feste Höhe: genau ein Scroller (.edit-body) statt Surface und Inhalt (Spec §3).
+              height: 'min(880px, calc(100dvh - 48px))', maxHeight: 'calc(100dvh - 48px)',
+              panelClass: ['app-dialog', 'edit-dialog'],
+            }),
       });
       const unregister = this.destroyRef.onDestroy(() => ref.close());
       const result = await firstValueFrom(ref.afterClosed());

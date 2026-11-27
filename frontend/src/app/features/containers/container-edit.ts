@@ -85,6 +85,8 @@ class EditLiveRegion {
     { provide: EditLiveRegion, useFactory: () => new EditLiveRegion() },
     { provide: ROW_LIST_ANNOUNCER, useFactory: () => inject(EditLiveRegion).announce },
   ],
+  // Flex-Spalte für Kopf / Inhalt / Fuß; nur `.edit-body` scrollt (container-edit.scss).
+  host: { class: 'edit-shell' },
   styleUrl: './container-edit.scss',
   // Formular-Stile gelten für die Abschnittskomponenten (alle unter `.edit-body`).
   encapsulation: ViewEncapsulation.None,
@@ -92,14 +94,13 @@ class EditLiveRegion {
     <div class="edit-title">
       <h2 mat-dialog-title>{{ locale.format('edit.title', { name: data.name }) }}</h2>
       @if (editForm() && inspection()?.editable && !preview() && !jobId()) {
-        <div class="json-toggle">
-          <button matButton type="button" data-action="json" [attr.aria-pressed]="jsonMode()" aria-describedby="edit-json-help"
-            [disabled]="pending()" (click)="toggleJson()">
-            <span aria-hidden="true">{{ jsonMode() ? '●\u00a0' : '○\u00a0' }}</span>{{ locale.t('edit.json.enable') }}
-          </button>
-          <p class="hint" id="edit-json-help">{{ locale.t('edit.help.json.enable') }}</p>
-          @if (jsonError()) { <p class="err" id="edit-json-err" role="alert">{{ jsonError() }}</p> }
-        </div>
+        <!-- Schalter in der Titelzeile, Hinweis darunter über die volle Breite (kompakter Kopf). -->
+        <button matButton type="button" class="json-toggle" data-action="json" [attr.aria-pressed]="jsonMode()"
+          aria-describedby="edit-json-help" [disabled]="pending()" (click)="toggleJson()">
+          <span aria-hidden="true">{{ jsonMode() ? '●\u00a0' : '○\u00a0' }}</span>{{ locale.t('edit.json.enable') }}
+        </button>
+        <p class="hint edit-title-note" id="edit-json-help">{{ locale.t('edit.help.json.enable') }}</p>
+        @if (jsonError()) { <p class="err edit-title-note" id="edit-json-err" role="alert">{{ jsonError() }}</p> }
       }
     </div>
     <mat-dialog-content class="edit-body" [attr.aria-busy]="pending()">
@@ -184,7 +185,7 @@ class EditLiveRegion {
             @if (jsonMode()) {
               <label class="json-label" for="edit-json">{{ locale.t('edit.json.label') }}</label>
               <p class="hint" id="edit-json-hint">{{ locale.t('edit.help.json') }}</p>
-              <textarea #json id="edit-json" class="json" rows="20" autocomplete="off" spellcheck="false"
+              <textarea #json id="edit-json" class="json" autocomplete="off" spellcheck="false"
                 [attr.aria-invalid]="!!jsonError()" [attr.aria-describedby]="jsonError() ? 'edit-json-hint edit-json-err' : 'edit-json-hint'"
                 [value]="jsonText()" [disabled]="pending()" [readOnly]="form.readOnly" (input)="changeJson(json.value)"></textarea>
             } @else {

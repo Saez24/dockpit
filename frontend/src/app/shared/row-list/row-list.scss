@@ -16,7 +16,7 @@
 }
 .head {
   // Linke Marke (3px) + Zeilenpolster, rechte Aktionen bleiben frei.
-  padding: 0 calc(var(--space-4, 16px) + 3px);
+  padding: 0 calc(var(--space-3, 12px) + 3px);
   margin-bottom: var(--space-1, 4px);
   color: var(--muted);
   font-size: 0.85rem;
@@ -34,7 +34,7 @@
   border: 1px solid var(--border);
   border-left: 3px solid transparent;
   border-radius: var(--r-md, 12px);
-  padding: var(--space-3, 12px) var(--space-4, 16px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
   overflow-wrap: anywhere;
 }
 .row.is-new,
@@ -85,9 +85,9 @@
 .actions button {
   min-width: 44px;
 }
-// Kompakt: 44px-Button mittig zum 56px-Outline-Feld, auch mit Fehlertext darunter.
+// Kompakt: Feld (Dichte −3) und Button sind beide 44 px hoch, also bündig ohne Versatz.
 :host(.rl-compact) .actions {
-  margin-top: 6px;
+  margin-top: 0;
 }
 .hint,
 .err,

@@ -25,7 +25,7 @@ import { EditSectionHead } from '../edit-section-head';
         [changes]="ctx().changes().ports" [readOnly]="ro" (reset)="ctx().reset('ports')" />
       @for (hint of hints(); track $index) { <p class="hint notice" role="note">{{ hint }}</p> }
       <span id="el-ports" tabindex="-1"></span>
-      <app-row-list labelledBy="es-ports" columnTemplate="minmax(6rem, 9rem) minmax(6rem, 8rem) minmax(8rem, 1fr) minmax(6rem, 9rem)"
+      <app-row-list labelledBy="es-ports" columnTemplate="8rem 7rem minmax(0, 1fr) 8rem"
         [columns]="columns()" [items]="f.ports" [original]="ctx().initial.ports" [equals]="sameRow" [keyOf]="keyOfPort"
         [newRow]="newPortRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel" [max]="max" [readOnly]="ro"
         [rowError]="rowError()" [addLabel]="locale.t('edit.form.ports.add')" [emptyText]="locale.t('edit.form.ports.empty')">

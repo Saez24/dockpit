@@ -1,21 +1,76 @@
 // Bearbeiten-Dialog (Spec docs/specs/container-edit-form.md §3–§9).
-// ViewEncapsulation.None: alle Regeln sind unter .edit-title / .edit-body gebunden.
+// ViewEncapsulation.None: alle Regeln sind unter .edit-dialog / .edit-shell / .edit-title / .edit-body
+// gebunden und erreichen so auch das Overlay (Surface, Felder der Abschnittskomponenten).
+@use '@angular/material' as mat;
 
-.edit-title {
+// ── Scroll-Modell: genau ein Scroller (.edit-body) ──────────────────────────────
+// Material begrenzt mat-dialog-content auf 65vh und lässt die Surface selbst scrollen; der Host
+// <ng-component> ist kein Flex-Container. Ergebnis war doppeltes Scrollen. Hier: Surface fest,
+// Host als Flex-Spalte, Kopf und Fuß fix, nur der Inhalt scrollt (overscroll bleibt drin).
+.edit-dialog {
+  // Feldhöhe 56 → 44 px (je Stufe −4 px), nur im Bearbeiten-Dialog. Schrift bleibt 16 px.
+  @include mat.form-field-density(-3);
+
+  .mat-mdc-dialog-surface {
+    overflow: hidden;
+  }
+}
+
+.edit-shell {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding-inline-end: var(--space-5);
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
 
-  .json-toggle {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    padding-top: var(--space-4);
-    max-inline-size: 18rem;
-    text-align: end;
+  > .edit-title,
+  > .mat-mdc-dialog-actions {
+    flex: none;
+  }
+  > .mat-mdc-dialog-content.edit-body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    max-block-size: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    // Fokus nie direkt am Rand des Scrollers (2.4.11); Kopf und Fuß liegen außerhalb.
+    scroll-padding-block: var(--space-4);
+    // Containing Block für absolut positionierte Kinder (z. B. .visually-hidden-Liveregion):
+    // sonst ragen sie aus dem Scroller und machen die (verborgene) Surface scrollbar.
+    position: relative;
+  }
+  > .mat-mdc-dialog-actions {
+    border-block-start: 1px solid var(--border);
+  }
+}
+
+// ── Kopf: Titel und JSON-Schalter in einer Zeile, Hinweis darunter (≤ ~96 px) ──
+.edit-title {
+  // Raster: Titel (bricht in sich um) | Schalter; Hinweis darunter über die volle Breite.
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  padding: var(--space-4) var(--space-5) var(--space-3);
+
+  // Material-Titel ohne eigenes Polster und ohne 40px-Baseline-Strebe; Zeile trägt der Kopf.
+  > .mat-mdc-dialog-title {
+    margin: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+
+    &::before {
+      display: none;
+    }
+  }
+  > .edit-title-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: small;
+  }
+  > .hint {
+    color: var(--muted);
   }
   // JSON-Schalter: Zustand nicht nur über Farbe, Glyphe ●/○ im Button plus Fläche (Spec §8, Abnahme b).
   button[aria-pressed='true'] {
@@ -25,11 +80,18 @@
 }
 
 .edit-body {
-  // Fokus nie unter dem fixierten Dialogfuß (2.4.11).
-  scroll-padding-block-end: 72px;
-
-  label {
+  // Eigene Beschriftungen als Block. Ausgenommen ist der Wrapper von mat-checkbox
+  // (<label class="mdc-form-field">, inline-flex): sonst rutscht der Text unter das Kästchen.
+  label:not(.mdc-form-field) {
     display: block;
+  }
+  // Checkbox: Kästchen an der ersten Textzeile ausgerichtet, auch wenn der Text umbricht
+  // (Kästchenfläche 40 px, Zeilenhöhe 20 px → 10 px Versatz).
+  .mat-mdc-checkbox .mdc-form-field {
+    align-items: flex-start;
+  }
+  .mat-mdc-checkbox .mdc-label {
+    padding-block-start: 10px;
   }
   pre {
     white-space: pre-wrap;
@@ -89,7 +151,7 @@
   }
 
   section {
-    margin-top: var(--space-6);
+    margin-top: var(--space-5);
     padding-top: var(--space-4);
     border-top: 1px solid var(--border);
   }
@@ -135,7 +197,7 @@
     display: grid;
     grid-template-columns: 12rem minmax(0, 1fr);
     column-gap: var(--space-5);
-    margin-bottom: var(--space-4);
+    margin-bottom: var(--space-3);
     padding-inline-start: var(--space-2);
     border-inline-start: 3px solid transparent;
 
@@ -145,7 +207,8 @@
     > label,
     > .label {
       font-weight: 500;
-      padding-top: var(--space-3);
+      // Mittig zur ersten Zeile des 44px-Felds (Schrift 16 px, Zeilenhöhe ~24 px).
+      padding-top: 10px;
     }
   }
   .field {
@@ -172,6 +235,13 @@
     gap: var(--space-3);
     grid-column: 1 / -1;
   }
+  // Mounts: Art/Modus 8rem, Quelle/Ziel je minmax(10rem, 1fr). Erst ab 880px Listenbreite, weil die
+  // Zeilenaktionen (Bearbeiten, Entfernen) daneben stehen; darunter greift das Auto-Raster bzw. die Karte.
+  @container (min-width: 880px) {
+    .row-fields.stack.mount-cols {
+      grid-template-columns: 8rem minmax(10rem, 1fr) minmax(10rem, 1fr) 8rem;
+    }
+  }
   .cell {
     min-width: 0;
   }
@@ -195,23 +265,37 @@
       min-width: 0;
     }
   }
+  // Feld und Button sind beide 44 px hoch: kein Versatz mehr nötig.
   .reveal {
-    margin-top: 6px;
+    margin-top: 0;
   }
 
   .json-label {
     font-weight: 500;
   }
+  // JSON-Feld wächst mit dem Inhalt; gescrollt wird nur .edit-body (kein zweiter Scroller).
   textarea.json {
     display: block;
     inline-size: 100%;
-    min-block-size: 20lh;
+    min-block-size: 12lh;
     margin-top: var(--space-2);
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--field-outline);
     border-radius: var(--r-sm);
     background: var(--bg);
     color: var(--text);
+    field-sizing: content;
+    overflow: hidden;
+    resize: none;
+  }
+  // Ohne field-sizing (ältere Browser): feste Höhe mit eigenem, abgeschlossenem Scroller.
+  @supports not (field-sizing: content) {
+    textarea.json {
+      block-size: min(60dvh, 40lh);
+      overflow: auto;
+      overscroll-behavior: contain;
+      resize: vertical;
+    }
   }
 
   .apply-options {
@@ -252,7 +336,31 @@
   }
 }
 
-// Vollbild unter 600px Viewport (Klasse beim Öffnen, containers.ts).
-.edit-dialog--full .mat-mdc-dialog-surface {
-  border-radius: 0;
+// Vollbild unter 600px Viewport (Klasse beim Öffnen, containers.ts): gleiches Scroll-Modell.
+.edit-dialog--full {
+  .mat-mdc-dialog-surface {
+    border-radius: 0;
+  }
+  .edit-shell {
+    > .edit-title {
+      padding: var(--space-4);
+    }
+    > .mat-mdc-dialog-actions {
+      flex-wrap: wrap;
+      gap: var(--space-2);
+      padding-block-end: max(var(--space-3), env(safe-area-inset-bottom));
+
+      .mat-mdc-button-base {
+        min-block-size: 44px;
+        margin: 0;
+      }
+    }
+  }
+}
+
+// Hoher Kontrast: Trennlinie über den Aktionen bleibt als Systemfarbe sichtbar.
+@media (forced-colors: active) {
+  .edit-shell > .mat-mdc-dialog-actions {
+    border-block-start-color: CanvasText;
+  }
 }

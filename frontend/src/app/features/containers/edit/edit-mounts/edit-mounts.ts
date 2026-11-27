@@ -33,7 +33,8 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
         <ng-template [appRowSummary]="f.mounts" let-v="value">{{ summary(v) }}</ng-template>
         <ng-template [appRowEditor]="f.mounts" let-row let-v="value" let-label="label" let-describedBy="describedBy">
           @let id = v.rowId;
-          <div class="row-fields stack">
+          <!-- Feste Spalten (Art, Quelle, Ziel, Modus) für Volume/Bind; tmpfs bleibt im Auto-Raster. -->
+          <div class="row-fields stack" [class.mount-cols]="v.type !== 'tmpfs'">
             <div class="cell">
               <label class="cell-label" [id]="id + '-type-label'">{{ locale.t('edit.form.mount.type.label') }}</label>
               <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
