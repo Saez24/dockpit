@@ -2,16 +2,24 @@
 Description=Dockpit privilegierter Helper (PAM und Docker-Proxy)
 After=systemd-udevd.service
 Before=dockpitd.service
+# /home kann auf einem eigenen Dateisystem liegen.
+RequiresMountsFor=/home
 
 [Service]
-ExecStart=/usr/bin/dockpit-helper
+EnvironmentFile=-/etc/default/dockpit
+ExecStart=/usr/bin/dockpit-helper $DOCKPIT_HELPER_ARGS
 RuntimeDirectory=dockpit
 RuntimeDirectoryMode=0750
+StateDirectory=dockpit-helper
+StateDirectoryMode=0700
 Restart=on-failure
 NoNewPrivileges=yes
 UMask=0077
 PrivateTmp=yes
-ProtectHome=yes
+# Nur /home für die Metadatenprüfung von Bind-Quellen lesbar machen.
+# /root und /run/user bleiben durch leere tmpfs verdeckt.
+ProtectHome=tmpfs
+BindReadOnlyPaths=-/home
 ProtectSystem=strict
 # Lokale Konten, Shadow, PAM und deren Lockdateien liegen unter /etc.
 ReadWritePaths=/etc

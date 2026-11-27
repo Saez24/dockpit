@@ -9,7 +9,7 @@ if [ "$1" = "purge" ]; then
         deb-systemd-helper purge dockpitd.service dockpit-helper.service >/dev/null || true
         deb-systemd-helper unmask dockpitd.service dockpit-helper.service >/dev/null || true
     fi
-    rm -rf /var/lib/dockpit /var/log/dockpit
+    rm -rf /var/lib/dockpit /var/lib/dockpit-helper /var/log/dockpit
     if command -v deluser >/dev/null; then
         deluser --system dockpit >/dev/null 2>&1 || true
     fi

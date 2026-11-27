@@ -4,3 +4,6 @@
 # Sichere Cookies bleiben mit -cookie-secure=true auch hinter dem Proxy aktiv.
 # -trusted-proxies nur für die tatsächlichen Proxy-Adressen/CIDRs setzen (siehe docs/INSTALL.md).
 DOCKPIT_ARGS="-listen 0.0.0.0:8443 -tls-auto-dir /var/lib/dockpit/tls -web /usr/share/dockpit/web -audit-log /var/log/dockpit/audit.log"
+
+# Port aus -listen hier ebenfalls reservieren. Nach Änderungen: systemctl restart dockpit-helper
+DOCKPIT_HELPER_ARGS="-reserved-ports 22/tcp,8443/tcp"

@@ -1,0 +1,12 @@
+{
+  "bindRoots": [
+    "/srv",
+    "/mnt",
+    "/media"
+  ],
+  "allowHostNetwork": false,
+  "allowCapAdd": [],
+  "allowDevices": [],
+  "allowLabelPrefixes": [],
+  "backupRetentionDays": 7
+}

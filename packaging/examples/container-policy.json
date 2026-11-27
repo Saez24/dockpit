@@ -1,0 +1,16 @@
+{
+  "bindRoots": [
+    "/srv",
+    "/mnt",
+    "/media"
+  ],
+  "allowHostNetwork": true,
+  "allowCapAdd": [
+    "NET_ADMIN"
+  ],
+  "allowDevices": [
+    "/dev/dri"
+  ],
+  "allowLabelPrefixes": [],
+  "backupRetentionDays": 7
+}
