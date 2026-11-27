@@ -22,7 +22,7 @@ Reihenfolge der nächsten Blöcke: **Backend-Härtung → Frontend → Packaging
 ## 0.2.2 – Echtzeit-Systemmonitor ✅ (Backend)
 - ✅ CPU gesamt + je Thread (+ Frequenz, Topologie), RAM/Swap, Netzwerk (physisch vs. virtuell), Energie (RAPL via Helper, hwmon, Batterie) als SSE-Stream
 - ✅ Geteilter Sampler nur bei Zuschauern, 0 Allokationen pro Tick, API-Beschreibung in `docs/API.md`
-- ⏳ Offen: Frontend für den Stream (→ Frontend), danach `/api/system/info` + `/metrics` entfernen
+- ✅ Frontend auf den Stream umgestellt und die alten Endpunkte `/api/system/info` und `/api/system/metrics` entfernt.
 - ⏳ Später: Container-Auslastung über cgroup-Dateien statt Docker-Stats-API, Plattenlast (IOPS/Durchsatz), Temperaturen
 
 ## 0.2.3 – Härtung (Review-Runde) ✅
@@ -41,8 +41,9 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
 ## Frontend – Dashboard & Design ⏳ Performance-Ziele offen (Schritte 1–10 fertig)
+- Debian-VM-Abnahme durch den Nutzer bestätigt. Dort beobachtete Browser-CPU: 0–1 %. Weitere Performance-Messungen und der Test auf physischer Hardware folgen später.
 - Design wie DataForge (Apple-Style, Angular Material M3 mit eigenen Tokens, DM Sans/DM Mono + Material-Icons lokal gebündelt)
-- Dashboard auf SSE-Stream + `static` + `disks` + `docker/summary`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
+- Dashboard auf SSE-Stream + `static` + `drives` + `docker/containers`; Fehler über Codes; CSP-konform (Nonce, kein Inline)
 - Nur Deutsch, Runtime-i18n umgesetzt (`src/i18n/de.json`, `LocaleService`, siehe `FRONTEND.md` §7). Blueprint: `docs/FRONTEND.md`
 - Umsetzung nach Kilians 10-Schritte-Plan auf `feature/frontend-dashboard`:
   - ✅ Schritt 1 – Strict Mode (`7202c68`): `strict` + `strictTemplates` + `typeCheckHostBindings` (0 Fehler); erste Spec `core/auth/auth.interceptor.spec.ts` (26 Tests, Vitest, zoneless TestBed). Security-Fix: CSRF-Token und 401/403-Logik nur für relative `/api/`-URLs (`isOwnApi`); `style=""`-Attribute entfernt.
@@ -90,7 +91,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Kein Retry-Button bei `unavailable` (nur Rückkehr in den Tab)
     - `en.json` fehlt (Key-Parität, siehe Schritt 4)
     - ✅ Desktop-Tabwechsel in Chromium unter Xvfb geprüft: Ausblenden schließt den Stream, Rückkehr öffnet genau einen.
-    - Backend-PR: `/api/system/metrics` und `/info` entfernen (Frontend nutzt sie nicht mehr; `FRONTEND.md` §8 Punkt 7)
+    - ✅ Backend: `/api/system/metrics` und `/api/system/info` entfernt.
   - ✅ Schritt 7 – Pipes/Sparkline/Bar (`a29c04b`): Details `FRONTEND.md` §4/§7.
     - `shared/format/{units.ts,unit-pipes.ts}`: pure standalone Pipes `bytes`, `kib`, `bytesPerSec`, `pct` (nicht `percent` – Angulars `percent` rechnet ×100), `watt`, `uptime`. Faktor 1024, `Intl.NumberFormat` mit `LOCALE_ID`, Einheiten nur aus `de.json` über `{value}`; `null`/NaN/±Inf/negativ → `common.noValue` „–“; Rundung „1024,0 KiB“ springt in die nächste Einheit; höchstens PiB.
     - `shared/sparkline`: SVG-`path`, `computed` liest `MonitorService.historyVersion()`; `role="img"` + `aria-label` `common.historyAria`; NaN = Lücke. Noch nicht im Dashboard verwendet.
@@ -141,45 +142,54 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 
 ## Packaging/Helper-Härtung ⏳ (nach dem Frontend; Lars, Review Elena)
 - Setup-Code nicht mehr ins Journal/apt-Log – nur `/run/dockpit/setup-code` (0600) + Hinweis auf `dockpit-helper setup-info`
-- systemd-Hardening beider Units, auf Debian-12/13-VM testen (`systemd-analyze security`); Units nach `/usr/lib/systemd/system`
+- Beide Units sind gehärtet. Für Upgrades auf Debian 12/13 bleiben die Paketpfade unter `/lib/systemd/system` erhalten. Laufzeittest auf Debian steht aus.
 - Helper: PAM-Semaphore, eigenes Rate-Limit und eigenes Audit; RAPL-Werte cachen/runden (PLATYPUS)
 - Maintainer-Skripte: `deb-systemd-helper`, `adduser --system`, `$SUDO_USER` nur bei Erstinstallation; `/usr/bin/passwd` mit `--`; lintian sauber
 - Unit-Flags `-cookie-secure` / `-trusted-proxies` in `/etc/default/dockpit` prüfen
+- Review am 27.11.2026: Elena hat die Korrekturen an Setup, PAM-Helper und Rate-Limit statisch nachgeprüft und den vorgesehenen Betrieb im vertrauenswürdigen Netz statisch freigegeben. Bei Lesefehlern der Gruppendatei bleibt das Setup geschlossen. Der Helper begrenzt HTTP-Anfragen, weist zusätzliche JSON-Daten zurück und verlangt für seinen Socket ein root-eigenes Verzeichnis direkt unter `/run`. Rate-Limit-Tickets ändern nur die von ihnen reservierten Einträge.
+- Lokal geprüft: `gofmt`, `go vet`, Go-Tests einschließlich Race-Detector, `govulncheck` ohne Funde, Angular-Produktionsbuild, 289/289 Angular-Tests, npm-Produktionsaudit ohne Funde, Zizmor ohne gemeldeten Befund ab mittlerer Schwere und ShellCheck für die Paketskripte.
+- Chromium-Smoke-Test mit aktuellem Produktionsbuild und Helper-/Docker-Testdoppeln bestanden. Geprüft wurden Anmeldung, Verwaltungszugriff, Abmeldung, CSP, Dashboard-Requests und SSE sowie Layout bei Desktop- und Mobilbreite. Die frühere Debian-VM-Abnahme mit beobachteten 0–1 % Browser-CPU gilt für den damaligen Stand.
+- Lokales amd64-Testpaket `0.2.3+review.1` auf Ubuntu 24.04 gebaut. Architektur, Version, Unit-Pfade, Paketdateien und glibc-Symbolanforderung des Helpers bis `GLIBC_2.34` geprüft. `systemd-analyze security --offline=yes` unter systemd 255 ergab 4,5 für `dockpit-helper` und 1,3 für `dockpitd`.
+- Lintian auf dem Testpaket ohne Fehler. Zwei Warnungen wegen fehlender Manpages bleiben. Das Paket enthält Lizenzhinweis und Changelog. Der Helper ist als PIE gebaut. Der statische Go-Webdienst hat einen gezielten Lintian-Override.
+- Vor dem Release auf Debian 12/13 prüfen: Neuinstallation und Upgrade vom bisherigen Paket, Start beider Dienste, Setup-Code und Kontoanlage, echte PAM-Anmeldung, Verwaltungszugriff und Dashboard. Paketentfernung und Purge stehen ebenfalls aus. In der Review-Sitzung war keine Debian-VM erreichbar.
 - SMART-Helper (`GET /v1/drives/smart`, Spec in `API.md`), offene Punkte aus Elenas Review:
   - K1 Helper-Unit härten: `CapabilityBoundingSet=` mit `CAP_SYS_RAWIO` (SATA) + `CAP_SYS_ADMIN` (NVMe), `DevicePolicy=closed` + `DeviceAllow=block-sd r`, `block-blkext r`, `char-nvme r`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`; `systemd-analyze security` festhalten; VM-Test mit SATA und NVMe
   - K2 `smartmontools` von `Depends` nach `Recommends` (zieht sonst den `smartd`-Daemon mit), Hinweis in `INSTALL.md`
-  - K3 Helper-Fehler in `sysmon/drives.go:43` serverseitig gedrosselt loggen
-  - K4 Scan-Budget: Teilergebnisse übernehmen statt alten Stand; erst filtern, dann auf 64 kürzen (`smart.go:77/88`)
-  - K5 Hängende Geräte (D-State) überspringen statt den Scan zu blockieren
-  - K6 `DriveDevices` im Helper ohne hwmon-Temperaturen
+  - K3–K6 umgesetzt und lokal mit dem Go-Gate geprüft. Helper-Fehler werden gedrosselt protokolliert. SMART filtert vor dem Gerätelimit, übernimmt Teilergebnisse innerhalb des Scan-Budgets und überspringt bereits hängende Geräte. Die Helper-Geräteerkennung liest keine hwmon-Temperaturen.
   - Standard: `linux-standards` §4 um `CAP_SYS_ADMIN` für NVMe ergänzen (`/devteam:standards-refresh linux`)
-  - Test: Blockgerät-Prüfung in `drivesmart` als `isBlockDevice(fs.FileInfo)` herauslösen und mit Datei/Symlink testen (M3 (b) nur teilweise abgedeckt, Gregor)
+  - Die Blockgerät-Prüfung in `drivesmart` ist als `isBlockDevice` isoliert. Die Tests prüfen die Ablehnung regulärer Dateien und Symlinks. Echte SATA-/NVMe-Geräte bleiben Teil der Hardwareprüfung.
   - Regel-Konflikt: `.claude/rules/linux.md` verlangt Erhöhung + Audit für *jede* Helper-Operation, `linux-standards` §1 nur für ändernde → Regeldatei auf „jede ändernde Operation“ präzisieren (User-Entscheidung)
 
 ## 0.3 – Benutzer & Gruppen
 - Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)
 - **Erhöhungs-Token vom Helper** (Verteidigung in der Tiefe, Design Lars):
-  - `/v1/elevate` stellt Token aus (32 B, Helper speichert nur sha256; 15 min gleitend / 60 min absolut; max. 4 je Benutzer, 64 gesamt)
+  - ✅ `/v1/elevate` stellt für Docker-Lifecycle-Aktionen zufällige Token aus (Helper speichert SHA-256; 15 min gleitend / 60 min absolut; max. 4 je Benutzer, 64 gesamt)
   - `dockpitd` hält das Token nur serverseitig, jede ändernde Op schickt es mit; der Helper nimmt den Benutzer aus dem Token, nicht aus der Anfrage
   - Destruktive Ops zweistufig: `preview` → `confirmNonce` (2 min, einmalig) → `execute`; eigenes Helper-Audit
-  - `/v1/elevate/drop` bei Logout und Abgabe
+  - ✅ `/v1/elevate/drop` bei Logout und Abgabe
 
 ## 0.4 – SMB-Freigaben
 - Freigaben als Include-Datei unter `/etc/samba/conf.d/`, Samba-Benutzer (`smbpasswd`), `testparm`-Validierung vor Reload
 
 ## Vor 0.5 – Docker-Proxy
-- `dockpitd` nicht mehr direkt am Docker-Socket: Proxy mit Endpunkt-Allowlist (nur benötigte Methoden/Pfade), damit ein kompromittierter Web-Dienst nicht root wird
+- ✅ Docker-Proxy im Helper für Liste, Statistik, Start, Stopp und Neustart. `dockpitd` verwendet standardmäßig den Helper-Socket. Die Paket-Unit entfernt die Docker-Zusatzgruppe und sperrt den Standardsocket. Lifecycle-Aktionen brauchen eine vom Helper nach PAM ausgestellte Verwaltungsfreigabe und werden im Webdienst und Helper auditiert. Go-Prüfungen mit Race-Detector bestanden. Debian-Paketupgrade und Prüfung mit echtem Docker-Daemon stehen aus.
+- Voraussetzung für neue Docker-Schreiboperationen: Direkten Socketzugriff des Webdienstes entfernen und die Schreiboperationen separat autorisieren, validieren und auditieren. Für Container-Erstellung und Compose muss die privilegierte Seite auch die Konfiguration prüfen, insbesondere Host-Mounts, Geräte und privilegierte Container. Eine Allowlist für Methoden und Pfade begrenzt diese Optionen im Request-Body nicht.
 
 ## 0.5 – Docker vertiefen
-- Logs live, Compose-Stacks, Netzwerke, Volumes, Images
-- Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung, Update per Klick
+- ✅ Container-Übersicht mit Compose-Zuordnung, Netzwerk/IP/MAC, Image unter dem Namen, Version und CPU-Balken. CPU-Balken im Dashboard und in der Container-Übersicht wechseln bei 40 % auf Orange und bei 80 % auf Rot. Festplatten wechseln bei 60 % und 85 %. Das RAM-Diagramm zeigt freien Speicher grün und belegten Speicher orange, ab 80 % rot.
+- ✅ Starten, Stoppen und Neustarten sind über das Menü am Initialen-Button erreichbar.
+- Offen: Einzelcontainer anlegen, bearbeiten und entfernen. Ein eigenes Container-Icon soll im Bearbeitungsdialog auswählbar werden. Beim Ersetzen eines Containers müssen Einstellungen, Daten und Wiederherstellung berücksichtigt werden.
+- Offen: Compose-Stacks anlegen, importieren, bearbeiten, bereitstellen und entfernen.
+- Reihenfolge nach Umsetzung der privilegierten Schreiboperationen und ihrer Konfigurationsprüfung: Zuerst Einzelcontainer aus der tatsächlichen Docker-Konfiguration bearbeiten und Compose-Container in den Editor ihres Stack-Dienstes führen. Vor einem Ersatz die geplanten Änderungen, Unterbrechung sowie Auswirkungen auf persistente Daten und die beschreibbare Container-Schicht anzeigen, per Namenseingabe bestätigen und eine Wiederherstellung bei Startfehler vorsehen. Danach Einzelcontainer mit demselben Formular anlegen und den Compose-YAML-Editor um Dateiimport, Validierung, Vorschau, Speichern und Bereitstellen ergänzen. Der Menüpunkt „Bearbeiten“ ist derzeit deaktiviert.
+- Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
+- Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
 
 ## 0.6 – System
 - apt update/upgrade mit Live-Ausgabe, Reboot-Hinweis; Ordner-Rechte und ACLs
 
 ## Releases & Plattformen ⏳ (Niko CI/Releases, Lars Paketierung)
-- Eine Versionsquelle: Version aus dem Git-Tag (`vX.Y.Z`) statt fest `0.2.2` in `packaging/build-deb.sh`; INSTALL/README nutzen `<version>` (Docs angeglichen 2026-11-26, Skript noch offen – Packaging-Commit)
-- GitHub Releases: CI baut bei Tag die Pakete, hängt sie mit SHA256-Prüfsummen an das Release an; CI-Gate (Go + Angular) auch für PRs (derzeit 0 Checks)
+- Paketversion aus dem Git-Tag (`vX.Y.Z`), mit Entwicklungsversion für lokale Builds und optionalem `VERSION`-Override.
+- GitHub-Workflow für Go und Angular auf PRs und `main`. Tags auf `main` erzeugen nach den Gates ein Debian-amd64-Paket und `SHA256SUMS` für GitHub Releases. Erster Lauf auf GitHub steht aus.
 - arm64: `dockpitd` per `GOARCH=arm64` (ohne cgo), Helper mit cgo/PAM → Cross-Compiler oder nativer arm64-Runner; RAPL/hwmon/DMI auf ARM tolerant
 - RPM (Fedora/RHEL-Familie): PAM-Stack, Gruppe `wheel` statt `sudo`, SELinux-Kontexte, `useradd`-Unterschiede
 - Arch Linux: PKGBUILD (AUR), systemd-Units wiederverwenden

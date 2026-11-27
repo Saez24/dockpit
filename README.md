@@ -58,12 +58,13 @@ Kurzfassung, Details und Reihenfolge in [`docs/ROADMAP.md`](docs/ROADMAP.md):
         ▼
  dockpitd  ── unprivilegiert, Go-Standardbibliothek, CGO_ENABLED=0
         │      API, Sessions, Audit-Log, TLS, liefert die SPA aus
-        ├──────────────►  Docker Engine API (/var/run/docker.sock)
-        │
         │  Unix-Socket /run/dockpit/helper.sock (0660 + SO_PEERCRED)
         ▼
  dockpit-helper  ── root, Go + cgo (PAM)
                     fester Operationskatalog, nie eine Shell
+        │
+        ▼
+ Docker Engine API (/run/docker.sock)
 ```
 
 - **`dockpitd`** liest `/proc`, `/sys` und Docker, hält die Sessions und liefert die Web-Oberfläche aus.
@@ -86,9 +87,7 @@ Kurzfassung, Details und Reihenfolge in [`docs/ROADMAP.md`](docs/ROADMAP.md):
 - **Transport:** TLS (selbstsigniert automatisch oder eigenes Zertifikat); unverschlüsseltes HTTP nur auf `127.0.0.1`.
 - **Oberfläche:** Content-Security-Policy ohne Inline-Skripte (Nonce je Antwort), keine CDNs, keine externen Ressourcen.
 
-**Bekanntes, bewusst akzeptiertes Risiko:** `dockpitd` ist Mitglied der Gruppe `docker`. Zugriff auf den
-Docker-Socket ist faktisch root-gleich – wer den Web-Dienst übernimmt, kann über Docker den Host übernehmen.
-Die Gegenmaßnahme (Docker-Proxy mit Allowlist) ist vor 0.5 geplant. Bis dahin Dockpit nicht ins Internet stellen.
+Der Docker-Proxy im Helper erlaubt Containerliste, Statistik, Start, Stopp und Neustart. Der Web-Dienst verwendet den Helper-Socket. Details zum Upgrade stehen in [INSTALL.md](docs/INSTALL.md).
 
 **Sicherheitslücken bitte vertraulich melden** – nicht als öffentliches Issue, sondern über
 GitHub: Reiter „Security“ → „Report a vulnerability“ (Security Advisories).

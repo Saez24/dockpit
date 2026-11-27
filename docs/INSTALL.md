@@ -12,14 +12,14 @@ Dienste (`dockpit-helper`, `dockpitd`) ein und startet sie. Am Ende steht die Ad
 **`https://<server-ip>:8443`** (selbstsigniertes Zertifikat: Browser-Warnung einmalig bestätigen)
 
 ### Ersteinrichtung (auf einem frischen Debian ohne weiteren Benutzer)
-Beim ersten Aufruf erscheint die Einrichtungsseite, solange noch kein Administrator existiert. Du brauchst den
-**Einrichtungscode** aus der Ausgabe der Installation. Er lässt sich jederzeit erneut anzeigen:
+Beim ersten Aufruf erscheint die Einrichtungsseite, solange noch kein Administrator existiert.
+Den **Einrichtungscode** liest du auf dem Dockpit-Server mit:
 ```bash
 sudo dockpit-helper setup-info     # Code + SHA-256-Fingerabdruck des Zertifikats (mit der Browser-Anzeige vergleichen)
 ```
 Dort legst du Benutzername und Passwort (mind. 12 Zeichen) fest. Der Helper erstellt einen echten Linux-Benutzer ohne Shell
 (`nologin`, nur für Dockpit) in `dockpit-admin` – optional zusätzlich in `sudo` für den Verwaltungszugriff. Danach ist die Seite
-gesperrt. Der Code ist 60 Minuten gültig und wird nach 5 Fehlversuchen erneuert (steht dann im Journal und per `setup-info`).
+gesperrt. Der Code liegt in `/run/dockpit/setup-code` mit Modus `0600`. Er ist 60 Minuten gültig und wird nach 5 Fehlversuchen erneuert. `setup-info` zeigt den aktuellen Code.
 Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 
 ### Anmeldung und „Verwaltungszugriff“
@@ -65,12 +65,13 @@ Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.4; ältere Go-V
 make deb          # erzeugt dist/dockpit_<version>_amd64.deb
 ```
 
+Auf einem sauberen Checkout mit Tag `vX.Y.Z` trägt das Paket die Version `X.Y.Z`. Ohne Tag entsteht eine lokale Entwicklungsversion. Für ein Testupgrade von einer bereits installierten höheren Version kannst du mit `VERSION=<Debian-Version> make deb` eine passende Version setzen.
+
+Die GitHub-Pipeline prüft Go und Angular. Ein Release-Tag auf `main` stößt nach den Prüfungen den Debian-amd64-Build und die Veröffentlichung des Pakets mit `SHA256SUMS` an.
+
 ## Sicherheit in Kürze
 - Der Web-Dienst läuft als `dockpit`, nur der Helper als root; der Helper akzeptiert ausschließlich diesen Unix-Benutzer (Dateirechte + SO_PEERCRED).
-- **Bekanntes, bewusst akzeptiertes Risiko:** Der Benutzer `dockpit` ist Mitglied der Gruppe `docker`. Zugriff auf den
-  Docker-Socket entspricht faktisch root-Rechten – wer `dockpitd` übernimmt, kann über Docker den Host übernehmen. Gegenmaßnahme
-  geplant vor 0.5: ein Docker-Proxy mit Endpunkt-Allowlist (siehe `docs/ROADMAP.md`). Bis dahin: Dockpit nicht ins Internet
-  stellen, nur aus dem vertrauenswürdigen Netz erreichbar machen.
+- Der Docker-Proxy läuft im Helper. Die Paket-Unit von `dockpitd` sperrt den Docker-Standardsocket und benötigt keine Mitgliedschaft in der Gruppe `docker`. Entferne bei einem Upgrade manuell eingerichtete Docker-Gruppenrechte und ACLs für `dockpit` sowie alte `-docker-socket`-Optionen in `/etc/default/dockpit`. Für einen abweichenden Engine-Socket setze `-docker-socket` am Helper und entziehe dem Webdienst auch für diesen Pfad den direkten Zugriff.
 - Hinter einem Reverse-Proxy wird `X-Forwarded-For` nur von Adressen aus `-trusted-proxies` ausgewertet (siehe Optionen oben).
 - Sessions liegen im Arbeitsspeicher: Ein Dienstneustart meldet alle ab.
 
