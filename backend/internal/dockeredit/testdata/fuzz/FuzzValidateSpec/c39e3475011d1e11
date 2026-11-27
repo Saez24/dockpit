@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"name\":\"ab\",0image\":\"nginx\",\"network\":{\"mode\":\"bridge\"},\"restartPolicy\":{\"name\":\"no\"},\"logging\":{\"driver\":\"local\"}}")

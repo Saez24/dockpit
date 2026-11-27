@@ -1,0 +1,277 @@
+package api
+
+import (
+	"errors"
+	"mime"
+	"net/http"
+	"regexp"
+	"slices"
+
+	"github.com/Saez24/dockpit/internal/auth"
+	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/helperapi"
+	"github.com/Saez24/dockpit/internal/httpjson"
+)
+
+var editJobID = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+
+// registerEditRoutes applies the elevation gate to every edit operation.
+func (s *Server) registerEditRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /api/docker/containers/{id}/edit", s.editRoute("inspect", s.editInspect))
+	mux.Handle("POST /api/docker/containers/{id}/edit/preview", s.editRoute("preview", s.editPreview))
+	mux.Handle("POST /api/docker/containers/{id}/edit/apply", s.editRoute("apply_start", s.editApply))
+	mux.Handle("GET /api/docker/edit-jobs/{jobId}", s.editRoute("status", s.editStatus))
+}
+
+type editHandler func(http.ResponseWriter, *http.Request, *dockeredit.AuditEvent) error
+
+// editRoute correlates the web audit event with the request and maps helper errors.
+func (s *Server) editRoute(op string, handle editHandler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ev := dockeredit.AuditEvent{Operation: op, User: auth.UserFrom(r.Context()), Outcome: "denied"}
+		s.auth.RequireElevated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ev.Outcome = "success"
+			if s.edit == nil {
+				ev.Outcome = "invalid"
+				s.editFailure(w, r, &ev, &helperapi.EditFailure{Status: 404, Code: "edit_unsupported"})
+				return
+			}
+			if err := handle(w, r, &ev); err != nil {
+				s.editFailure(w, r, &ev, err)
+			}
+		})).ServeHTTP(w, r)
+		if op != "status" || ev.Outcome == "denied" {
+			s.audit.Edit(r, ev)
+		}
+	})
+}
+
+// editTarget resolves a user-facing reference from the container list.
+func (s *Server) editTarget(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) bool {
+	ref := r.PathValue("id")
+	if !containerIDRe.MatchString(ref) {
+		ev.Outcome = "invalid"
+		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
+		return false
+	}
+	id, err := s.docker.ResolveID(r.Context(), ref)
+	if err != nil {
+		ev.Outcome = "invalid"
+		s.dockerError(w, r, err)
+		return false
+	}
+	ev.ContainerID = id
+	return true
+}
+
+// setEditAudit binds the helper's operation details to the authenticated web actor.
+func setEditAudit(ev, details *dockeredit.AuditEvent) {
+	if details == nil {
+		return
+	}
+	ev.Outcome, ev.JobID, ev.NewID = details.Outcome, details.JobID, details.NewID
+	if details.Name != "" {
+		ev.Name = details.Name
+	}
+	ev.ImageOld, ev.ImageNew = details.ImageOld, details.ImageNew
+	ev.ImageIDOld, ev.ImageIDNew = details.ImageIDOld, details.ImageIDNew
+	ev.Paths, ev.Values, ev.Codes = details.Paths, details.Values, details.Codes
+}
+
+func (s *Server) editInspect(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !s.editTarget(w, r, ev) {
+		return nil
+	}
+	var out dockeredit.InspectResult
+	meta, err := s.edit.InspectEdit(r.Context(), ev.ContainerID, auth.ElevationTokenFrom(r.Context()), &out)
+	setEditAudit(ev, meta)
+	if err == nil {
+		ev.Name = out.Name
+		if meta == nil {
+			for _, v := range out.Violations {
+				ev.Codes = append(ev.Codes, v.Code)
+			}
+		}
+		httpjson.Write(w, http.StatusOK, out)
+	}
+	return err
+}
+
+func (s *Server) editPreview(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxPreviewBody+1))
+	if err != nil {
+		invalidEditBody(w, ev)
+		return nil
+	}
+	if !s.editTarget(w, r, ev) {
+		return nil
+	}
+	var out dockeredit.PreviewResult
+	meta, err := s.edit.PreviewEdit(r.Context(), ev.ContainerID, auth.ElevationTokenFrom(r.Context()), req, &out)
+	setEditAudit(ev, meta)
+	if err == nil {
+		if meta == nil {
+			ev.Name = out.ConfirmName
+			ev.Values = make(map[string][2]string)
+			for _, change := range out.Changes {
+				ev.Paths = append(ev.Paths, change.Path)
+				if !dockeredit.Sensitive(change.Path) && dockeredit.AuditValue(change) {
+					ev.Values[change.Path] = [2]string{change.Old, change.New}
+				}
+			}
+		}
+		httpjson.Write(w, http.StatusOK, out)
+	}
+	return err
+}
+
+func (s *Server) editApply(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		invalidEditBody(w, ev)
+		return nil
+	}
+	if !s.editTarget(w, r, ev) {
+		return nil
+	}
+	// The helper consumes the bound nonce before comparing the name.
+	var out helperapi.EditJob
+	meta, err := s.edit.ApplyEdit(r.Context(), ev.ContainerID, auth.ElevationTokenFrom(r.Context()), req, &out)
+	setEditAudit(ev, meta)
+	if err == nil {
+		if !editJobID.MatchString(out.JobID) {
+			return errors.New("invalid helper edit job ID")
+		}
+		ev.JobID = out.JobID
+		httpjson.Write(w, http.StatusAccepted, out)
+	}
+	return err
+}
+
+func (s *Server) editStatus(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	id := r.PathValue("jobId")
+	if !editJobID.MatchString(id) {
+		ev.Outcome = "invalid"
+		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
+		return nil
+	}
+	ev.JobID = id
+	var out dockeredit.JobStatus
+	if err := s.edit.EditStatus(r.Context(), id, auth.ElevationTokenFrom(r.Context()), &out); err != nil {
+		return err
+	}
+	if out.JobID != id {
+		return errors.New("helper status returned another job ID")
+	}
+	httpjson.Write(w, http.StatusOK, out)
+	return nil
+}
+
+func editMediaType(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) bool {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && mt == "application/json" {
+		return true
+	}
+	ev.Outcome = "invalid"
+	httpjson.Error(w, http.StatusUnsupportedMediaType, httpjson.CodeUnsupportedMedia)
+	return false
+}
+
+type editViolation struct {
+	Code string `json:"code"`
+	Path string `json:"path"`
+}
+
+type editErrorBody struct {
+	httpjson.Body
+	Violations *[]editViolation `json:"violations,omitempty"`
+}
+
+func invalidEditBody(w http.ResponseWriter, ev *dockeredit.AuditEvent) {
+	ev.Outcome = "invalid"
+	violations := []editViolation{}
+	httpjson.Write(w, http.StatusBadRequest, editErrorBody{
+		Body:       httpjson.Body{Error: httpjson.CodeInvalidInput, Message: "Ungültige JSON-Anfrage oder Größenlimit überschritten."},
+		Violations: &violations,
+	})
+}
+
+// editFailure exposes a fixed public vocabulary and keeps helper payloads out of logs.
+func (s *Server) editFailure(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent, err error) {
+	var failure *helperapi.EditFailure
+	ev.Outcome = "invalid"
+	if errors.Is(err, helperapi.ErrEditUnavailable) {
+		s.log.WarnContext(r.Context(), "edit helper unavailable", "err", err)
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
+		return
+	}
+	if !errors.As(err, &failure) {
+		s.log.ErrorContext(r.Context(), "edit helper response failed", "err", err)
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
+		return
+	}
+	status, code, message := publicEditError(ev.Operation, failure)
+	switch code {
+	case "elevation_required":
+		s.auth.RejectElevation(r.Context())
+		ev.Outcome = "denied"
+	case "compose_managed":
+		ev.Outcome = "policy_violation"
+	case "denied", "busy", "conflict", "policy_violation":
+		ev.Outcome = code
+	case "rate_limited", "too_many_confirmations":
+		ev.Outcome = "busy"
+		w.Header().Set("Retry-After", "2")
+	}
+	if status == http.StatusBadGateway {
+		s.log.WarnContext(r.Context(), "unexpected edit helper status", "status", failure.Status)
+	}
+	body := editErrorBody{Body: httpjson.Body{Error: httpjson.Code(code), Message: message}}
+	if code == "policy_violation" || code == "invalid_input" || code == "port_in_use" || code == "compose_managed" {
+		violations := make([]editViolation, 0, len(failure.Violations))
+		for _, v := range failure.Violations {
+			violations = append(violations, editViolation{v.Code, v.Path})
+			if !slices.Contains(ev.Codes, v.Code) {
+				ev.Codes = append(ev.Codes, v.Code)
+			}
+		}
+		body.Violations = &violations
+	}
+	httpjson.Write(w, status, body)
+}
+
+func publicEditError(op string, e *helperapi.EditFailure) (int, string, string) {
+	switch {
+	case e.Code == "not_found" && e.Status == http.StatusNotFound:
+		if op == "status" {
+			return e.Status, e.Code, "Vorgang wurde vom Helper abgeschlossen; Ergebnis im Audit-Log"
+		}
+		return e.Status, e.Code, ""
+	case e.Code == "edit_unsupported" && e.Status == http.StatusNotFound:
+		return http.StatusServiceUnavailable, e.Code, "Container-Bearbeitung ist im Helper nicht verfügbar."
+	case e.Code == "elevation_required" && e.Status == http.StatusForbidden:
+		return e.Status, e.Code, ""
+	case e.Code == "denied" && e.Status == http.StatusForbidden:
+		return e.Status, e.Code, "Die Bestätigung ist ungültig oder abgelaufen."
+	case e.Code == "invalid_input" && (e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity):
+		return e.Status, e.Code, "Die Eingaben für die Container-Bearbeitung sind ungültig."
+	case e.Code == "policy_violation" && e.Status == http.StatusUnprocessableEntity:
+		for _, v := range e.Violations {
+			if v.Code == dockeredit.CodeComposeManaged {
+				return e.Status, "compose_managed", "Dieser Container wird von Docker Compose verwaltet."
+			}
+		}
+		return e.Status, e.Code, "Die Bearbeitung verstößt gegen die Container-Richtlinie."
+	case e.Status == http.StatusConflict && (e.Code == "conflict" || e.Code == "busy" || e.Code == "port_in_use"),
+		e.Status == http.StatusTooManyRequests && (e.Code == "rate_limited" || e.Code == "too_many_confirmations"),
+		e.Status == http.StatusUnprocessableEntity && (e.Code == "edit_unsupported" || e.Code == "image_missing"):
+		return e.Status, e.Code, ""
+	default:
+		return http.StatusBadGateway, string(httpjson.CodeDockerError), ""
+	}
+}

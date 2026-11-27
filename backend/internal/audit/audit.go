@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 )
 
@@ -49,4 +50,13 @@ func (a *Logger) Event(r *http.Request, user, event, detail string) {
 // non-confidential values (container-edit spec M3).
 func (a *Logger) Attrs(user, event string, attrs ...any) {
 	a.l.Info("", append([]any{"audit", event, "user", user}, attrs...)...)
+}
+
+// Edit records whitelisted fields of an edit event with request correlation.
+func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
+	a.Attrs(ev.User, "docker_edit_"+ev.Operation, "request_id", reqinfo.ID(r.Context()),
+		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
+		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
+		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
+		"paths", ev.Paths, "values", ev.Values, "codes", ev.Codes)
 }

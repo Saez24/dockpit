@@ -95,12 +95,12 @@ func TestEditApplyRoutes(t *testing.T) {
 	}
 	sp := *ins.Spec
 	sp.Env = []dockeredit.EnvVar{{Name: "TZ", Value: "UTC"}}
-	pb, _ := json.Marshal(dockeredit.PreviewRequest{Revision: ins.Revision, Spec: &sp, WaitSeconds: 30})
-	code, body := do("POST", base+"/preview", token, string(pb))
 	var pv dockeredit.PreviewResult
-	if err := json.Unmarshal(body, &pv); err != nil || code != 200 {
-		t.Fatalf("preview: %d %s", code, body)
+	meta, err := helper.PreviewEdit(t.Context(), jfID, token, &dockeredit.PreviewRequest{Revision: ins.Revision, Spec: &sp, WaitSeconds: 30}, &pv)
+	if err != nil || meta == nil || meta.Name != "jellyfin" || meta.ImageIDOld != ins.ImageID || pv.ConfirmNonce == "" {
+		t.Fatalf("typed preview response or audit metadata invalid: %v", err)
 	}
+	pb, _ := json.Marshal(dockeredit.PreviewRequest{Revision: ins.Revision, Spec: &sp, WaitSeconds: 30})
 	applyBody := `{"confirmNonce":"` + pv.ConfirmNonce + `","confirmName":"jellyfin"}`
 
 	// F-2b: without a valid grant the nonce is not even looked at...
@@ -130,7 +130,7 @@ func TestEditApplyRoutes(t *testing.T) {
 	}
 
 	// A fresh preview, then apply with the right grant.
-	code, body = do("POST", base+"/preview", token, string(pb))
+	code, body := do("POST", base+"/preview", token, string(pb))
 	if err := json.Unmarshal(body, &pv); err != nil || code != 200 {
 		t.Fatalf("preview: %d %s", code, body)
 	}

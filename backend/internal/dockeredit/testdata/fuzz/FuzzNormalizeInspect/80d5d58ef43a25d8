@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"Config\":{},\"HostConfig\":{\"MaskedPaths\":null},\"NetworkSettings\":{\"Networks\":{\"x\xfe:{\"NetworkID\":1}}}}")

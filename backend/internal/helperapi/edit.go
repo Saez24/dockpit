@@ -58,7 +58,7 @@ func (s *Server) handleEditInspect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		ev.Outcome = "invalid"
 		s.editAudit(ev)
-		s.editError(w, err)
+		s.editError(w, r, err, &ev)
 		return
 	}
 	ev.Name = res.Name
@@ -66,7 +66,7 @@ func (s *Server) handleEditInspect(w http.ResponseWriter, r *http.Request) {
 		ev.Codes = append(ev.Codes, v.Code)
 	}
 	s.editAudit(ev)
-	writeEdit(w, http.StatusOK, res)
+	writeEditResult(w, r, http.StatusOK, res, &ev)
 }
 
 // handleEditPreview serves POST /v1/docker/containers/{id}/edit/preview.
@@ -95,10 +95,10 @@ func (s *Server) handleEditPreview(w http.ResponseWriter, r *http.Request) {
 		s.editAudit(*ev)
 	}
 	if err != nil {
-		s.editError(w, err)
+		s.editError(w, r, err, ev)
 		return
 	}
-	writeEdit(w, http.StatusOK, res)
+	writeEditResult(w, r, http.StatusOK, res, ev)
 }
 
 // handleEditApply serves POST /v1/docker/containers/{id}/edit/apply. The
@@ -129,10 +129,10 @@ func (s *Server) handleEditApply(w http.ResponseWriter, r *http.Request) {
 		s.editAudit(*ev)
 	}
 	if err != nil {
-		s.editError(w, err)
+		s.editError(w, r, err, ev)
 		return
 	}
-	writeEdit(w, http.StatusAccepted, map[string]string{"jobId": jobID})
+	writeEditResult(w, r, http.StatusAccepted, EditJob{JobID: jobID}, ev)
 }
 
 // handleEditStatus serves GET /v1/docker/edit-jobs/{jobId}; only the user
@@ -144,7 +144,7 @@ func (s *Server) handleEditStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := s.Edit.Status(user, r.PathValue("jobId"))
 	if err != nil {
-		s.editError(w, err)
+		s.editError(w, r, err, nil)
 		return
 	}
 	writeEdit(w, http.StatusOK, st)
@@ -152,7 +152,7 @@ func (s *Server) handleEditStatus(w http.ResponseWriter, r *http.Request) {
 
 // editError maps a classified edit error to status and fixed code. Details
 // go to the helper log only.
-func (s *Server) editError(w http.ResponseWriter, err error) {
+func (s *Server) editError(w http.ResponseWriter, r *http.Request, err error, ev *dockeredit.AuditEvent) {
 	var e *dockeredit.Error
 	if !errors.As(err, &e) {
 		log.Printf("edit: %v", err)
@@ -177,17 +177,42 @@ func (s *Server) editError(w http.ResponseWriter, err error) {
 	case dockeredit.ErrCodeNoChanges:
 		body = editErrorBody{Error: dockeredit.ErrCodeInvalid, Violations: []dockeredit.Violation{{Code: dockeredit.ErrCodeNoChanges}}}
 	}
-	writeEdit(w, status, body)
+	writeEditResult(w, r, status, body, ev)
+}
+
+// writeEditResult sends optional structured audit metadata on the internal socket.
+func writeEditResult(w http.ResponseWriter, r *http.Request, status int, v any, ev *dockeredit.AuditEvent) {
+	if ev == nil || r.Header.Get(editAuditHeader) != "1" {
+		writeEdit(w, status, v)
+		return
+	}
+	b, err := json.Marshal(v)
+	if err != nil || len(b) > maxEditResponse {
+		writeEdit(w, http.StatusInternalServerError, editErrorBody{Error: "internal"})
+		return
+	}
+	envelope, err := json.Marshal(editEnvelope{Result: b, Audit: ev})
+	if err != nil || len(envelope) > 2*maxEditResponse {
+		// The helper already audited the operation. Keep its original result.
+		writeEditJSON(w, status, b)
+		return
+	}
+	writeEditJSON(w, status, envelope)
 }
 
 // writeEdit writes JSON with Cache-Control: no-store; responses above 1 MiB
 // are refused.
 func writeEdit(w http.ResponseWriter, status int, v any) {
+
 	b, err := json.Marshal(v)
 	if err != nil || len(b) > maxEditResponse {
 		log.Printf("edit response not sent: %d bytes, %v", len(b), err)
 		status, b = http.StatusInternalServerError, []byte(`{"error":"internal"}`)
 	}
+	writeEditJSON(w, status, b)
+}
+
+func writeEditJSON(w http.ResponseWriter, status int, b []byte) {
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")

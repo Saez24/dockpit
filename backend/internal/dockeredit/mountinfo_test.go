@@ -56,6 +56,26 @@ func TestParseMountinfoLine(t *testing.T) {
 	}
 }
 
+func TestParseMountinfoNetworkNamespace(t *testing.T) {
+	const line = "638 28 0:4 net:[4026532670] /run/docker/netns/f0f28443be96 rw shared:428 - nsfs nsfs rw"
+	entry, err := ParseMountinfoLine(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := FormatMountinfoLine(entry); got != line {
+		t.Errorf("namespace mount round trip = %q, want %q", got, line)
+	}
+	for _, invalid := range []string{
+		strings.Replace(line, " - nsfs ", " - ext4 ", 1),
+		strings.Replace(line, "net:[4026532670]", "net:[../root]", 1),
+		strings.Replace(line, "/run/docker/netns/", "run/docker/netns/", 1),
+	} {
+		if _, err := ParseMountinfoLine(invalid); !errors.Is(err, ErrMountinfo) {
+			t.Errorf("ParseMountinfoLine(%q) = %v, want ErrMountinfo", invalid, err)
+		}
+	}
+}
+
 func TestParseMountinfoLimits(t *testing.T) {
 	line := "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n"
 	if _, err := ParseMountinfo(strings.NewReader(strings.Repeat(line, maxMountinfoLines))); err != nil {

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"Id\":\"aaaaaaaaaaaaaaaa\",\"Config\":{\"Labels\":{\"com.docker.compose.project\":\"p\"}},\"HostConfig\":{\"Binds\":[\"a:b:c:d\"],\"Tmpfs\":{\"/t\":\"size=1g\"}},AAAunts\":[{\"Type\":\"volume\",\"Name\":\"x\"}]}")

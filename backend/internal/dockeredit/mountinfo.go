@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -21,11 +22,13 @@ const (
 // ErrMountinfo reports an unparsable or oversized mountinfo (fail closed).
 var ErrMountinfo = errors.New("invalid mountinfo")
 
+var netnsRoot = regexp.MustCompile(`^net:\[[0-9]+\]$`)
+
 // MountEntry is one line of /proc/<pid>/mountinfo with decoded escapes.
 type MountEntry struct {
 	ID, ParentID int
 	Major, Minor uint32
-	Root         string // path of the mount's root within its file system
+	Root         string // absolute file system path or an opaque nsfs network namespace name
 	MountPoint   string
 	Options      string
 	Optional     []string
@@ -124,9 +127,6 @@ func ParseMountinfoLine(line string) (MountEntry, error) {
 			return MountEntry{}, err
 		}
 	}
-	if !path.IsAbs(e.Root) || !path.IsAbs(e.MountPoint) {
-		return MountEntry{}, fmt.Errorf("%w: relative path", ErrMountinfo)
-	}
 	for _, o := range f[6:sep] {
 		s, err := unescapeMountinfo(o)
 		if err != nil {
@@ -138,6 +138,12 @@ func ParseMountinfoLine(line string) (MountEntry, error) {
 		if *dst, err = unescapeMountinfo(f[sep+1+i]); err != nil {
 			return MountEntry{}, err
 		}
+	}
+	// Network namespace mounts report a kernel namespace name in the root
+	// field. Keep it intact for mount table comparisons and nsfs policy checks.
+	if !path.IsAbs(e.MountPoint) ||
+		(!path.IsAbs(e.Root) && (e.FSType != "nsfs" || !netnsRoot.MatchString(e.Root))) {
+		return MountEntry{}, fmt.Errorf("%w: relative path", ErrMountinfo)
 	}
 	return e, nil
 }

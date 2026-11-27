@@ -13,6 +13,7 @@ import (
 	"github.com/Saez24/dockpit/internal/audit"
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/docker"
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/helperapi"
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/reqinfo"
@@ -34,6 +35,7 @@ type Deps struct {
 	Auth    *auth.Manager
 	Audit   *audit.Logger
 	Helper  SetupHelper
+	Edit    *helperapi.Client
 	Hub     *sysmon.Hub
 	Disks   *sysmon.DiskReader
 	Sysmon  sysmon.Config   // paths for /api/system/static
@@ -48,6 +50,7 @@ type Server struct {
 	auth    *auth.Manager
 	audit   *audit.Logger
 	helper  SetupHelper
+	edit    *helperapi.Client
 	hub     *sysmon.Hub
 	disks   *sysmon.DiskReader
 	sysCfg  sysmon.Config
@@ -62,7 +65,7 @@ type Server struct {
 
 // New returns a Server.
 func New(d Deps) *Server {
-	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, hub: d.Hub,
+	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, edit: d.Edit, hub: d.Hub,
 		disks: d.Disks, sysCfg: d.Sysmon, log: d.Logger, proxies: d.Proxies, web: d.Web,
 		shutdownCh: make(chan struct{})}
 	s.static = sync.OnceValue(func() sysmon.Static { return sysmon.ReadStatic(s.sysCfg) })
@@ -93,6 +96,8 @@ func (s *Server) Handler() http.Handler {
 	for _, a := range []docker.Action{docker.Start, docker.Stop, docker.Restart} {
 		protected.Handle("POST /api/docker/containers/{id}/"+string(a), s.auth.RequireElevated(s.containerAction(a)))
 	}
+
+	s.registerEditRoutes(protected)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -211,6 +216,11 @@ func (s *Server) containerAction(a docker.Action) http.Handler {
 		id = full
 		if err := s.docker.Do(r.Context(), id, a, auth.ElevationTokenFrom(r.Context())); err != nil {
 			s.audit.Event(r, user, event+"_failed", id)
+			if errors.Is(err, docker.ErrEditInProgress) {
+				s.audit.Edit(r, dockeredit.AuditEvent{Operation: "locked", Outcome: "locked", User: user, ContainerID: id})
+				httpjson.Error(w, http.StatusConflict, "edit_in_progress")
+				return
+			}
 			if errors.Is(err, docker.ErrElevationRequired) {
 				s.auth.RejectElevation(r.Context())
 			}

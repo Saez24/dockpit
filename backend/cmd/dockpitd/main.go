@@ -109,6 +109,7 @@ func run() error {
 	sysCfg := sysmon.Config{Helper: helper}
 	hub := sysmon.NewHub(sysCfg, *interval, *maxStreams, *maxStreamsSession)
 	deps.Docker, deps.Auth, deps.Helper, deps.Hub = docker.New(*sock), mgr, helper, hub
+	deps.Edit = helper
 	deps.Disks, deps.Sysmon = sysmon.NewDiskReader(sysCfg, nil, 2*time.Second), sysCfg
 	srv := api.New(deps)
 

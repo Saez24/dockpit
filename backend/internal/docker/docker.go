@@ -25,6 +25,8 @@ var (
 	ErrDocker = errors.New("docker: error response")
 	// ErrElevationRequired indicates that the helper rejected the grant.
 	ErrElevationRequired = errors.New("docker: elevation required")
+	// ErrEditInProgress indicates that the helper locked the container for editing.
+	ErrEditInProgress = errors.New("docker: edit in progress")
 )
 
 // maxResponse bounds every response body read from Docker.
@@ -134,6 +136,10 @@ func (c *Client) do(ctx context.Context, method, path, elevationToken string) (*
 		case http.StatusForbidden:
 			if method == http.MethodPost {
 				kind = ErrElevationRequired
+			}
+		case http.StatusConflict:
+			if method == http.MethodPost && strings.TrimSpace(string(b)) == "edit in progress" {
+				return nil, ErrEditInProgress
 			}
 		case http.StatusServiceUnavailable:
 			kind = ErrUnavailable
