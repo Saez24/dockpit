@@ -94,15 +94,17 @@ export function hasLineBreak(value: string): boolean {
 
 /**
  * Gesperrtes Label (aus dem Inhalt, nicht aus Zeilen-Ids, damit es JSON → Formular übersteht):
- * reservierter Präfix, Schlüssel steht im Original, und es ist die erste Zeile mit diesem
- * Schlüssel (ein später eingetipptes Duplikat bleibt bearbeit- und entfernbar).
+ * reservierter Präfix, Schlüssel und Wert entsprechen dem Original, und es ist die erste Zeile
+ * mit diesem Schlüssel (ein später eingetipptes Duplikat oder eine im JSON geänderte Zeile
+ * bleibt bearbeit- und entfernbar; Validator und Server blockieren die Änderung weiterhin).
  */
 export function isLabelLocked(
-  row: Pick<LabelRow, 'rowId' | 'key'>,
+  row: Pick<LabelRow, 'rowId' | 'key' | 'value'>,
   rows: readonly Pick<LabelRow, 'rowId' | 'key'>[],
   originalLabels: Readonly<Record<string, string>> | null,
 ): boolean {
   if (originalLabels === null || !isReservedLabelKey(row.key) || !Object.hasOwn(originalLabels, row.key)) return false;
+  if (originalLabels[row.key] !== row.value) return false;
   return rows.find((r) => r.key === row.key)?.rowId === row.rowId;
 }
 
@@ -336,7 +338,7 @@ export class EditFormContext {
       validate(p.labels, at('list:labels'));
       applyEach(p.labels, (row) => {
         readonly(row, ({ valueOf }) =>
-          isLabelLocked({ rowId: valueOf(row.rowId), key: valueOf(row.key) }, valueOf(p.labels), originalLabels));
+          isLabelLocked({ rowId: valueOf(row.rowId), key: valueOf(row.key), value: valueOf(row.value) }, valueOf(p.labels), originalLabels));
         validate(row, (ctx) => rowAt('')(ctx, row.rowId));
         validate(row.key, (ctx) => rowAt('key')(ctx, row.rowId));
         validate(row.value, (ctx) => rowAt('value')(ctx, row.rowId));

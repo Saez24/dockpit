@@ -219,11 +219,13 @@ describe('edit-form helpers', () => {
 
   it('isLabelLocked: nur Original-Schlüssel mit reserviertem Präfix, erste Zeile', () => {
     const orig = { 'com.docker.a': '1', plain: 'x' };
-    const rows = [{ rowId: 'r1', key: 'com.docker.a' }, { rowId: 'r2', key: 'plain' }, { rowId: 'r3', key: 'com.docker.a' }];
+    const rows = [{ rowId: 'r1', key: 'com.docker.a', value: '1' }, { rowId: 'r2', key: 'plain', value: 'x' }, { rowId: 'r3', key: 'com.docker.a', value: '1' }];
     expect(isLabelLocked(rows[0], rows, orig)).toBe(true);
     expect(isLabelLocked(rows[1], rows, orig)).toBe(false);
     expect(isLabelLocked(rows[2], rows, orig)).toBe(false);
-    expect(isLabelLocked({ rowId: 'n', key: 'com.docker.b' }, rows, orig)).toBe(false);
+    expect(isLabelLocked({ rowId: 'n', key: 'com.docker.b', value: '' }, rows, orig)).toBe(false);
+    // Wert weicht vom Original ab (z. B. im JSON geändert) → nicht gesperrt, Validator/Server blockieren
+    expect(isLabelLocked({ ...rows[0], value: '2' }, rows, orig)).toBe(false);
     expect(isLabelLocked(rows[0], rows, null)).toBe(false);
   });
 
