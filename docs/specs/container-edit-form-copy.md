@@ -564,3 +564,71 @@ Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwör
 ### Klärung zu G (Teamlead, aus dem Code)
 - `state_*` entsteht nur für `paused`, `restarting`, `removing`, `dead` (`normalize.go:96–98`); Abschnitt D ist damit vollständig, der generische Fallback bleibt für künftige Zustände.
 - `CodeNetworkUnsupported = "network_unsupported"` (`network.go:12`) und `CodeNameInUse = "name_in_use"` (`service.go:54`) existieren.
+
+## H. Netzwerk-Adressen: `ip_outside_subnet` und `ip_conflict` (Jelena, 2026-11-27)
+
+Quelle: `backend/internal/dockeredit/network.go`, Funktion `CheckNetworkAttachment`. Pfad: `network.networks[<Name>].ipv4Address` bzw. `.ipv6Address`.
+
+- `ip_outside_subnet`: Die statische Adresse liegt in keinem Subnetz des Netzwerks.
+- `ip_conflict`: Nur bei `macvlan` und `ipvlan`. Die Adresse ist Gateway, Hilfsadresse oder Host-Adresse. Der Server nennt den Grund nicht.
+
+Der Client prüft Format schon (`edit.validation.ipv4`, `edit.validation.ipv6`). Die Server-Codes greifen für Bereich und Reservierung. Beide Codes nutzen dieselben Keys für IPv4 und IPv6.
+
+| Code | Pfad (Regex) | Key | Hinweis |
+|---|---|---|---|
+| `ip_outside_subnet` | `^network\.networks\[.*\]\.ipv[46]Address$` | `edit.validation.network.ipOutsideSubnet` | Subnetz unbekannt für den Client, daher Server-Code. |
+| `ip_conflict` | `^network\.networks\[.*\]\.ipv[46]Address$` | `edit.validation.network.ipConflict` | Zeigt der Server nur bei macvlan/ipvlan. Die Meldung nennt keine Adressen. |
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.validation.network.ipOutsideSubnet | Die Adresse liegt nicht im Subnetz des Netzwerks. Wähle eine Adresse aus dem Subnetz oder lass das Feld leer. | Leer lassen = Docker vergibt die Adresse (`edit.help.network.ipv4`). |
+| edit.validation.network.ipConflict | Diese Adresse gehört dem Server oder ist vom Netzwerk reserviert. Wähle eine andere Adresse. | Deckt Gateway, Hilfsadresse und Host-Adresse ab. Der Text nennt den Grund nicht. |
+
+Satzlängen: 8/11 bzw. 11/4 Wörter. Keine Gedankenstriche, aktive Sprache.
+
+## I. Prüfung der Entwürfe von Kilian (Teamlead-Auftrag, Punkt 1)
+
+| key | Entwurf | Ergebnis | Hinweis |
+|---|---|---|---|
+| edit.form.changes.one | {n} Änderung | Freigegeben | Singular bei n = 1. |
+| edit.form.changes.other | {n} Änderungen | Freigegeben | Deutsch: 0 nutzt ebenfalls „other“. |
+| edit.form.section.reset | Zurücksetzen | Freigegeben | Ein Wort, Button-tauglich. |
+| edit.form.section.resetAria | {section} zurücksetzen | Freigegeben | Aria-Text mit Aktion und Ziel, passt zu `edit.row.*`. |
+| edit.form.errors.title.one | {n} Fehler verhindert die Vorschau. | Freigegeben | Aktiv, kein Füllwort. |
+| edit.form.errors.title.other | {n} Fehler verhindern die Vorschau. | Freigegeben | Plural korrekt. |
+| edit.form.env.multiline | Der Wert hat mehrere Zeilen. Bearbeite ihn im JSON-Expertenmodus. | Freigegeben | Nutzt „JSON-Expertenmodus“ wie `edit.json.enable`. |
+
+Keine Korrekturen bei diesen sieben Keys.
+
+## J. Konsistenz-Prüfung der bestehenden `edit.*`-Texte in `de.json` (Teamlead-Auftrag, Punkt 3)
+
+Geprüft: Terme (Variable, Mount, Netzwerk, Wert aus dem Image), Gedankenstriche, Satzlänge (max. 15 Wörter), aktive Sprache, Füllwörter.
+
+**Korrektur:**
+
+| key | Alt | Neu | Grund |
+|---|---|---|---|
+| edit.help.json.enable | Bearbeitet alle Felder als JSON. Änderungen gelten wie im Formular. | Bearbeitet die Konfiguration als JSON. Änderungen gelten wie im Formular. | „alle“ ist das Füllwort aus Regel 3 („all“). |
+
+**Ohne Befund:** keine Gedankenstriche, keine Sätze über 15 Wörter, Terme konsistent. Zustandspassiv (z. B. `edit.validation.mount.bind.denied`, `edit.validation.network.name`) ist akzeptiert. Kein Vorgangspassiv gefunden.
+
+**Hinweis (kein Korrekturbedarf im Text):** `edit.validation.port.hostNetwork` steht im Validierungs-Namespace. Laut Entscheidung 1 ist es nur ein Hinweis, kein Blocker. Der Text passt dazu.
+
+## K. Neue Keys für Kilian (Zusammenfassung)
+
+Neu aufzunehmen in `src/i18n/de.json` (zusätzlich zu A bis E):
+
+- `edit.validation.network.ipOutsideSubnet`
+- `edit.validation.network.ipConflict`
+
+Zuordnung in `CODE_KEYS`: `ip_outside_subnet` und `ip_conflict` auf die Pfad-Regel aus Abschnitt H. Die Schlüssel bleiben so.
+
+### Fortsetzung
+
+```
+[Jelena] Ergänzung fertig: docs/specs/container-edit-form-copy.md (Abschnitte H bis K)
+Kilian: edit.validation.network.ipOutsideSubnet und edit.validation.network.ipConflict in de.json übernehmen.
+Kilian: Korrektur aus J an edit.help.json.enable anwenden. Die Entwürfe aus I sind freigegeben.
+Offen: state_* und Konstanten-Bestätigung (Gregor, siehe G).
+Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwörter, de.json unverändert bis Kilian übernimmt.
+```
