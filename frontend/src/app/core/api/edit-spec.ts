@@ -110,7 +110,8 @@ export interface EditViolation { code: string; path?: string; project?: string }
 
 /** normalize.go */
 export interface AnonymousVolume { name: string; target: string }
-export interface EditAdjustment { path: string; old: string; new: string }
+/** `sensitive` wie bei `EditChange`: Maskierung nur aus diesem Feld ableiten. */
+export interface EditAdjustment { path: string; old: string; new: string; sensitive: boolean }
 
 /** diff.go */
 export interface EditChange { path: string; old: string; new: string; sensitive: boolean }

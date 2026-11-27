@@ -8,6 +8,7 @@ import {
   hasErrors,
   issueTarget,
   parseAddr,
+  removedLabelMessage,
   validateEditModel,
   validateEditSpec,
   violationMessage,
@@ -464,6 +465,49 @@ describe('issueTarget (server and client paths → section/row/field)', () => {
   it('unmappable paths go to the overview only', () => {
     expect(issueTarget({ path: 'HostConfig.Privileged' })).toEqual({ section: null });
     expect(issueTarget({})).toEqual({ section: null });
+  });
+});
+
+describe('issueTarget/removedLabelMessage: Befund zu fehlender Label-Zeile', () => {
+  const model = toFormModel(validSpec());
+
+  it.each(['label_reserved', 'label_privileged'])('%s ohne passende Zeile → Liste labels mit removed', (code) => {
+    const target = issueTarget({ code, path: 'labels.traefik.enable' }, model);
+    expect(target).toEqual({ section: 'labels', list: 'labels', removed: 'traefik.enable' });
+  });
+
+  it('Schlüssel mit Punkten und Schrägstrich bleiben vollständig erhalten', () => {
+    expect(issueTarget({ code: 'label_reserved', path: 'labels.com.docker.compose.project' }, model).removed)
+      .toBe('com.docker.compose.project');
+  });
+
+  it('Zuordnung exakt (Docker-Label-Schlüssel sind case-sensitiv): andere Schreibweise = fehlende Zeile', () => {
+    expect(issueTarget({ code: 'label_reserved', path: 'labels.COM.DOCKER.compose.x' }, model).removed).toBe('COM.DOCKER.compose.x');
+  });
+
+  it('vorhandene Zeile → weiterhin Zeilenziel am Schlüsselfeld', () => {
+    const t = issueTarget({ code: 'label_reserved', path: 'labels.com.docker.compose.x' }, model);
+    expect(t.removed).toBeUndefined();
+    expect(t).toEqual(expect.objectContaining({ list: 'labels', rowKey: 'com.docker.compose.x', rowIds: [model.labels[1].rowId], field: 'key' }));
+  });
+
+  it('andere Codes ohne Zeile und Befunde ohne Modell bleiben beim alten Ziel', () => {
+    expect(issueTarget({ code: 'invalid_value', path: 'labels.gone' }, model).removed).toBeUndefined();
+    expect(issueTarget({ code: 'label_privileged', path: 'labels.traefik.enable' }).removed).toBeUndefined();
+    expect(issueTarget({ code: 'label_privileged', path: 'env.traefik.enable' }, model).removed).toBeUndefined();
+    // Client-Issue mit rowId gewinnt immer.
+    expect(issueTarget({ code: 'label_reserved', path: 'labels.gone', rowId: 'r' }, model).removed).toBeUndefined();
+  });
+
+  it('removedLabelMessage: eigener Schlüssel mit {key}, sonst null', () => {
+    const target = { section: 'labels' as const, list: 'labels', removed: 'traefik.enable' };
+    expect(removedLabelMessage({ code: 'label_privileged' }, target))
+      .toEqual({ key: 'edit.validation.label.privilegedRemoved', params: { key: 'traefik.enable' } });
+    expect(removedLabelMessage({ code: 'label_reserved' }, target))
+      .toEqual({ key: 'edit.validation.label.reservedRemoved', params: { key: 'traefik.enable' } });
+    expect(removedLabelMessage({ code: 'invalid_value' }, target)).toBeNull();
+    expect(removedLabelMessage({ code: 'toString' }, target)).toBeNull();
+    expect(removedLabelMessage({ code: 'label_privileged' }, { section: 'labels', list: 'labels' })).toBeNull();
   });
 });
 

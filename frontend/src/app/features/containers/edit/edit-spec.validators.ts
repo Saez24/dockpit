@@ -838,6 +838,11 @@ export interface IssueTarget {
   rowIds?: string[];
   /** Modellfeld: relativ zur Zeile bei Listen, sonst Modellpfad (z. B. `resources.memory`). */
   field?: string;
+  /**
+   * Server-Befund zu einem Bestandslabel, dessen Zeile im Modell fehlt (entfernt
+   * oder umbenannt). Ziel ist dann die Labels-Liste; der Schlüssel steht in `removed`.
+   */
+  removed?: string;
 }
 
 type FieldTarget = { section: EditSection; group?: AdvancedGroup; field?: string; list?: string };
@@ -897,6 +902,21 @@ const FIELD_TARGETS: Readonly<Record<string, FieldTarget>> = {
 };
 
 const BRACKET = /^(ports|mounts|devices|capAdd|capDrop|extraHosts|ulimits|command|entrypoint|network\.networks)\[(.*)\](?:\.(source|type|permissions|aliases|ipv4Address|ipv6Address|macAddress))?$/s;
+
+/** Server-Befunde zu entfernten Bestandslabels: eigener Text mit Schlüssel und Aufforderung zum Wiederherstellen. */
+const REMOVED_LABEL_KEYS: Readonly<Record<string, string>> = {
+  label_reserved: 'edit.validation.label.reservedRemoved',
+  label_privileged: 'edit.validation.label.privilegedRemoved',
+};
+
+/** Text für einen Befund an einem entfernten Bestandslabel (`IssueTarget.removed`), sonst `null`. */
+export function removedLabelMessage(
+  v: EditViolation,
+  target: IssueTarget,
+): { key: string; params: Record<string, string> } | null {
+  if (target.removed === undefined || !Object.hasOwn(REMOVED_LABEL_KEYS, v.code)) return null;
+  return { key: REMOVED_LABEL_KEYS[v.code], params: { key: target.removed } };
+}
 
 /** Codes, die bei Schlüssel-Zeilen das Schlüsselfeld statt des Werts betreffen. */
 const KEY_CODES = new Set(['duplicate', 'label_reserved', 'label_privileged']);
@@ -962,11 +982,16 @@ export function issueTarget(
     if (path.startsWith(`${root}.`)) {
       const rowKey = path.slice(root.length + 1);
       const keyField = root === 'env' ? 'name' : 'key';
+      const rowIds = rowsMatching(model, root, rowKey);
+      // Entferntes Bestandslabel: keine Zeile mehr, Fehler an der Liste (Abschnitt + Übersicht).
+      if (root === 'labels' && !issue.rowId && rowIds?.length === 0 && Object.hasOwn(REMOVED_LABEL_KEYS, issue.code ?? '')) {
+        return { section: 'labels', list: 'labels', removed: rowKey };
+      }
       return withIssue({
         section: root,
         list: root,
         rowKey,
-        rowIds: rowsMatching(model, root, rowKey),
+        rowIds,
         field: KEY_CODES.has(issue.code ?? '') ? keyField : 'value',
       });
     }

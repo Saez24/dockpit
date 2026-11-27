@@ -37,6 +37,7 @@ import {
   type IssueTarget,
   issueTarget,
   validateEditModel,
+  removedLabelMessage,
   violationMessage,
 } from './edit-spec.validators';
 
@@ -85,6 +86,21 @@ const RESERVED_LABEL_PREFIXES = ['com.docker.', 'io.dockpit.'];
 export function isReservedLabelKey(key: string): boolean {
   const k = key.toLowerCase();
   return RESERVED_LABEL_PREFIXES.some((p) => k.startsWith(p));
+}
+
+/**
+ * Privilegierte Label-Präfixe; Spiegel von `PrivilegedLabelPrefixes` in
+ * `backend/internal/dockeredit/spec.go` (Policy-Prüfung in `policy.go`, `allowLabelPrefixes`).
+ * Die Host-Freigabe kennt der Client nicht: daher nur Hinweis, keine Sperre.
+ */
+const PRIVILEGED_LABEL_PREFIXES = [
+  'traefik.', 'caddy', 'ofelia.', 'com.centurylinklabs.watchtower.', 'diun.', 'docker-volume-backup.',
+];
+
+/** Privilegierter Label-Präfix; ohne Groß-/Kleinschreibung wie der Server. */
+export function isPrivilegedLabelKey(key: string): boolean {
+  const k = key.toLowerCase();
+  return PRIVILEGED_LABEL_PREFIXES.some((p) => k.startsWith(p));
 }
 
 /** Variablenwert mit Zeilenumbruch: im Passwortfeld nicht darstellbar, nur über JSON. */
@@ -295,6 +311,7 @@ export class EditFormContext {
 
   constructor(spec: EditSpec, options: EditFormOptions) {
     this.original = deepFreeze(structuredClone(spec));
+    this.hasPrivilegedLabels = Object.keys(this.original.labels ?? {}).some(isPrivilegedLabelKey);
     this.initial = toFormModel(this.original);
     this.base = signal(this.original);
     this.model = signal(structuredClone(this.initial));
@@ -435,8 +452,8 @@ export class EditFormContext {
   setServerViolations(violations: readonly EditViolation[]): void {
     const model = untracked(() => this.model());
     this.server.set(violations.map((v) => {
-      const msg = violationMessage(v);
       const target = issueTarget(v, model);
+      const msg = removedLabelMessage(v, target) ?? violationMessage(v);
       const issue: FormIssue = {
         source: 'server', severity: 'error', code: v.code, path: v.path ?? '',
         messageKey: msg.key, ...(msg.params ? { params: msg.params } : {}), target,
@@ -483,6 +500,9 @@ export class EditFormContext {
       }
     });
   }
+
+  /** Das Original trägt mindestens ein Label mit privilegiertem Präfix (Hinweis in „Labels“). */
+  readonly hasPrivilegedLabels: boolean;
 
   /** Reserviertes Label des Originals: nur lesend, kein Entfernen (liest das aktuelle Modell). */
   labelLocked(row: LabelRow): boolean {

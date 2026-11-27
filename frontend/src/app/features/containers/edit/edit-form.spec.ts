@@ -1,7 +1,9 @@
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { EditSpec } from '../../../core/api/edit-spec';
-import { countRowChanges, EditFormContext, focusId, hasLineBreak, isLabelLocked, isReservedLabelKey, stripRowIds } from './edit-form';
+import {
+  countRowChanges, EditFormContext, focusId, hasLineBreak, isLabelLocked, isPrivilegedLabelKey, isReservedLabelKey, stripRowIds,
+} from './edit-form';
 import { fullSpec } from './edit-spec.fixtures';
 import { newEnvRow, newLabelRow } from './edit-spec.mapper';
 
@@ -200,6 +202,88 @@ describe('EditFormContext', () => {
     expect(ctx.labelLocked(ctx.model().labels[n - 1])).toBe(false);
   });
 
+  describe('Server-Befund zu entferntem bzw. umbenanntem Bestandslabel', () => {
+    /** validSpec plus privilegiertes Bestandslabel. */
+    function withTraefik(): EditSpec {
+      const s = validSpec();
+      s.labels = { ...s.labels, 'traefik.enable': 'false' };
+      return s;
+    }
+
+    it.each([
+      ['label_privileged', 'edit.validation.label.privilegedRemoved'],
+      ['label_reserved', 'edit.validation.label.reservedRemoved'],
+    ])('entfernt + %s → Abschnittsfehler an der Liste mit Schlüssel', (code, key) => {
+      const ctx = create(withTraefik());
+      ctx.model.update((m) => ({ ...m, labels: m.labels.filter((l) => l.key !== 'traefik.enable') }));
+      ctx.setServerViolations([{ code, path: 'labels.traefik.enable' }]);
+      const [issue] = ctx.errors();
+      expect(issue).toMatchObject({ source: 'server', code, messageKey: key, params: { key: 'traefik.enable' } });
+      expect(issue.target).toEqual({ section: 'labels', list: 'labels', removed: 'traefik.enable' });
+      expect(focusId(issue.target)).toBe('el-labels');
+      expect(ctx.form.labels().errors().map((e) => e.message)).toEqual([key]);
+      // Keine Zeile trägt den Fehler.
+      for (const row of ctx.form.labels) expect(row.key().errors()).toEqual([]);
+
+      ctx.reset('labels');
+      expect(ctx.errors()).toEqual([]);
+      expect(ctx.form.labels().errors()).toEqual([]);
+    });
+
+    it('verschwindet bei jeder Label-Änderung, auch an einer anderen Zeile', () => {
+      const ctx = create(withTraefik());
+      ctx.model.update((m) => ({ ...m, labels: m.labels.filter((l) => l.key !== 'traefik.enable') }));
+      ctx.setServerViolations([{ code: 'label_privileged', path: 'labels.traefik.enable' }]);
+      expect(ctx.errors().length).toBe(1);
+      ctx.model.update((m) => ({ ...m, labels: [...m.labels, { ...newLabelRow(), key: 'x.y', value: '1' }] }));
+      expect(ctx.errors()).toEqual([]);
+    });
+
+    it('umbenannt: alter Schlüssel → Abschnittsfehler, neuer Schlüssel → Zeilenfehler am Schlüsselfeld', () => {
+      const ctx = create(withTraefik());
+      ctx.model.update((m) => ({
+        ...m, labels: m.labels.map((l) => (l.key === 'traefik.enable' ? { ...l, key: 'traefik.enabled' } : l)),
+      }));
+      ctx.setServerViolations([
+        { code: 'label_privileged', path: 'labels.traefik.enable' },
+        { code: 'label_privileged', path: 'labels.traefik.enabled' },
+      ]);
+      const [removed, renamed] = ctx.errors();
+      expect(removed.target).toEqual({ section: 'labels', list: 'labels', removed: 'traefik.enable' });
+      expect(removed.messageKey).toBe('edit.validation.label.privilegedRemoved');
+      const idx = ctx.model().labels.findIndex((l) => l.key === 'traefik.enabled');
+      expect(renamed.target).toMatchObject({ section: 'labels', rowKey: 'traefik.enabled', rowIds: [ctx.model().labels[idx].rowId], field: 'key' });
+      expect(renamed.messageKey).toBe('edit.validation.label.privileged');
+      expect(ctx.form.labels[idx].key().errors().map((e) => e.message)).toEqual(['edit.validation.label.privileged']);
+
+      ctx.reset('labels');
+      expect(ctx.errors()).toEqual([]);
+    });
+
+    it('vorhandene Zeile (geänderter Wert) → weiterhin Zeilenfehler, kein Abschnittsfehler', () => {
+      const ctx = create(withTraefik());
+      ctx.model.update((m) => ({ ...m, labels: m.labels.map((l) => (l.key === 'traefik.enable' ? { ...l, value: 'true' } : l)) }));
+      ctx.setServerViolations([{ code: 'label_privileged', path: 'labels.traefik.enable' }]);
+      const [issue] = ctx.errors();
+      expect(issue.target.removed).toBeUndefined();
+      expect(issue.messageKey).toBe('edit.validation.label.privileged');
+      const idx = ctx.model().labels.findIndex((l) => l.key === 'traefik.enable');
+      expect(ctx.form.labels[idx].key().errors().map((e) => e.message)).toEqual(['edit.validation.label.privileged']);
+      expect(ctx.form.labels().errors()).toEqual([]);
+    });
+  });
+
+  it('hasPrivilegedLabels folgt dem Original, nicht dem Modell', () => {
+    expect(create().hasPrivilegedLabels).toBe(false);
+    const s = validSpec();
+    s.labels = { ...s.labels, 'DIUN.enable': 'true' };
+    const ctx = create(s);
+    expect(ctx.hasPrivilegedLabels).toBe(true);
+    ctx.model.update((m) => ({ ...m, labels: [] }));
+    expect(ctx.hasPrivilegedLabels).toBe(true);
+    expect(create({ ...validSpec(), labels: null }).hasPrivilegedLabels).toBe(false);
+  });
+
   it('toggleReveal schaltet je Zeile um', () => {
     const ctx = create();
     const id = ctx.model().env[0].rowId;
@@ -215,6 +299,27 @@ describe('edit-form helpers', () => {
     expect(isReservedLabelKey('COM.DOCKER.compose.project')).toBe(true);
     expect(isReservedLabelKey('Io.Dockpit.x')).toBe(true);
     expect(isReservedLabelKey('com.dockerx')).toBe(false);
+  });
+
+  it.each([
+    'traefik.enable', 'caddy', 'caddy_0', 'caddy.reverse_proxy', 'caddyx', 'ofelia.job-exec.x',
+    'com.centurylinklabs.watchtower.enable', 'diun.enable', 'docker-volume-backup.stop-during-backup',
+  ])('isPrivilegedLabelKey(%s) → true (Präfixe wie PrivilegedLabelPrefixes in spec.go)', (key) => {
+    expect(isPrivilegedLabelKey(key)).toBe(true);
+  });
+
+  it.each(['TRAEFIK.enable', 'Caddy', 'CADDY', 'Ofelia.job-exec.x', 'COM.CentURYLinkLabs.Watchtower.enable', 'Diun.x', 'Docker-Volume-Backup.x'])(
+    'isPrivilegedLabelKey(%s) → true ohne Groß-/Kleinschreibung', (key) => {
+      expect(isPrivilegedLabelKey(key)).toBe(true);
+    },
+  );
+
+  it.each([
+    'traefik', 'traefikx', 'traefikx.enable', 'ofelia', 'ofeliax.job', 'diun', 'diun_x',
+    'com.centurylinklabs.watchtower', 'com.centurylinklabs.watchtowerx', 'docker-volume-backup', 'docker-volume-backupx',
+    'x.traefik.enable', ' traefik.enable', 'cadd', 'app.caddy', 'my-caddy', '',
+  ])('isPrivilegedLabelKey(%j) → false', (key) => {
+    expect(isPrivilegedLabelKey(key)).toBe(false);
   });
 
   it('isLabelLocked: nur Original-Schlüssel mit reserviertem Präfix, erste Zeile', () => {

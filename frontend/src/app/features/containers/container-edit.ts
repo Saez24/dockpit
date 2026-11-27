@@ -154,7 +154,7 @@ class EditLiveRegion {
           <ul>
             @for (change of changes(); track $index) {
               <li>
-                @if (change.sensitive) {
+                @if (change.sensitive !== false) {
                   <details #sensitive (toggle)="0">
                     <summary><code>{{ change.path }}</code> · {{ locale.t('edit.reveal') }}</summary>
                     @if (sensitive.open) { <code>{{ change.old }} → {{ change.new }}</code> }
@@ -271,9 +271,8 @@ export class ContainerEdit implements OnInit {
   protected readonly preview = signal<EditPreview | null>(null);
   protected readonly changes = computed(() => {
     const plan = this.preview();
-    return plan ? [...plan.changes, ...(plan.adjustments ?? []).map((change) => ({
-      ...change, sensitive: /^(env|labels|command|entrypoint|healthcheck\.test)(\.|\[|$)/.test(change.path),
-    }))] : [];
+    // Maskierung nur über das Server-Feld `sensitive` (API.md „Maskierung“), kein eigenes Pfadmuster.
+    return plan ? [...plan.changes, ...(plan.adjustments ?? [])] : [];
   });
   /** Entwurf: Formularmodell samt Original (Schritt 6a). */
   protected readonly editForm = signal<EditFormContext | null>(null);

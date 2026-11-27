@@ -15,6 +15,10 @@ import { fullSpec, GiB } from './edit/edit-spec.fixtures';
 
 const SECRET = 'inspect-secret';
 
+/** i18n-Text mit {platzhaltern}: robust gegen Textänderungen in de.json. */
+const fmt = (key: string, params: Record<string, string>) =>
+  Object.entries(params).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, v), (de as Record<string, string>)[key]);
+
 /** Gültiger Spec der Inspektion: fullSpec ohne den nicht erlaubten npipe-Mount, plus geheime Variable. */
 function inspectedSpec(): EditSpec {
   const s = fullSpec();
@@ -267,6 +271,48 @@ describe('ContainerEdit', () => {
     expect(value.type).toBe('password');
   });
 
+  it('Vorschau maskiert Anpassungen nur über das Server-Feld sensitive (keine Pfad-Regex)', async () => {
+    const preview = previewRequest();
+    preview.flush({
+      ...PLAN(),
+      changes: [],
+      adjustments: [
+        { path: 'env.PLAIN', old: 'adj-env-old', new: 'adj-env-new', sensitive: false },
+        { path: 'labels.x', old: 'adj-label-old', new: 'adj-label-new', sensitive: false },
+        { path: 'hostname', old: 'adj-secret-old', new: 'adj-secret-new', sensitive: true },
+      ],
+    });
+    await render();
+    // sensitive:false an env./labels.-Pfaden: offen sichtbar.
+    expect(element.textContent).toContain('env.PLAIN · adj-env-old → adj-env-new');
+    expect(element.textContent).toContain('labels.x · adj-label-old → adj-label-new');
+    // sensitive:true an einem harmlosen Pfad: maskiert, bis aufgeklappt.
+    expect(element.innerHTML).not.toContain('adj-secret-old');
+    expect(element.innerHTML).not.toContain('adj-secret-new');
+    const details = Array.from(element.querySelectorAll('details'))
+      .find((d) => d.querySelector('summary')!.textContent!.includes('hostname'))!;
+    expect(details.querySelector('summary')!.textContent).toContain(de['edit.reveal']);
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    expect(details.textContent).toContain('adj-secret-old → adj-secret-new');
+  });
+
+  it('Vorschau maskiert Anpassungen ohne Feld sensitive (fail-closed, Elena S-1)', async () => {
+    const preview = previewRequest();
+    preview.flush({
+      ...PLAN(),
+      changes: [],
+      adjustments: [{ path: 'hostname', old: 'adj-missing-old', new: 'adj-missing-new' }],
+    });
+    await render();
+    expect(element.innerHTML).not.toContain('adj-missing-old');
+    expect(element.innerHTML).not.toContain('adj-missing-new');
+    const details = Array.from(element.querySelectorAll('details'))
+      .find((d) => d.querySelector('summary')!.textContent!.includes('hostname'));
+    expect(details).toBeTruthy();
+  });
+
   it('Variablenwerte: Browser und Passwortmanager speichern und füllen nichts (Elena M-1)', () => {
     const values = Array.from(element.querySelectorAll<HTMLInputElement>('input.env-value'));
     expect(values.length).toBeGreaterThan(0);
@@ -318,6 +364,59 @@ describe('ContainerEdit', () => {
     const row = key.closest('li')!;
     expect(row.querySelector('[data-action="remove"]')).toBeNull();
     expect(row.textContent).toContain(de['edit.help.label.reserved']);
+  });
+
+  it('reservierte Bestandslabels bleiben gesperrt, auch nach einer Server-Antwort; Hinweis „privilegiert“ fehlt ohne solches Label', async () => {
+    expect(element.textContent).not.toContain(de['edit.help.label.privileged']);
+    previewRequest().flush(
+      { error: 'policy_violation', violations: [{ code: 'privileged' }] },
+      { status: 422, statusText: 'Unprocessable Entity' },
+    );
+    await render();
+    const key = byLabel(`${de['edit.form.label.key.label']} · ${fmt('edit.form.item.label', { key: 'com.docker.compose.x' })}`);
+    expect(key.readOnly).toBe(true);
+    expect(byLabel(`${de['edit.form.label.value.label']} · ${fmt('edit.form.item.label', { key: 'com.docker.compose.x' })}`).readOnly).toBe(true);
+    expect(key.closest('li')!.querySelector('[data-action="remove"]')).toBeNull();
+  });
+
+  it('entferntes Label + Server-Befund: Abschnittsfehler mit Schlüssel, Übersicht springt zu el-labels, Zurücksetzen räumt auf', async () => {
+    const itemLabel = fmt('edit.form.item.label', { key: 'app.name' });
+    const removed = fmt('edit.validation.label.privilegedRemoved', { key: 'app.name' });
+    byLabel(`${de['edit.form.label.key.label']} · ${itemLabel}`).closest('li')!
+      .querySelector<HTMLButtonElement>('[data-action="remove"]')!.click();
+    await render();
+    const req = previewRequest();
+    expect(body(req).spec.labels).not.toHaveProperty('app.name');
+    // Server-Antwort gemockt: der Befund betrifft das entfernte Bestandslabel.
+    req.flush(
+      { error: 'policy_violation', violations: [{ code: 'label_privileged', path: 'labels.app.name' }] },
+      { status: 422, statusText: 'Unprocessable Entity' },
+    );
+    await render();
+
+    expect(element.querySelector('#el-labels-err')!.textContent).toContain(removed);
+    const link = Array.from(element.querySelectorAll<HTMLButtonElement>('.error-summary button'))
+      .find((b) => b.textContent!.includes(removed))!;
+    expect(link).toBeDefined();
+    expect(link.textContent).toContain(de['edit.form.section.labels']);
+    // Erst landet der Fokus auf der Übersicht (afterNextRender), dann folgt der Klick auf den Link.
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(document.activeElement?.id).toBe('edit-summary');
+    });
+    link.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(document.activeElement?.id).toBe('el-labels');
+    });
+
+    const reset = element.querySelector<HTMLButtonElement>(
+      `button.reset[aria-label="${fmt('edit.form.section.resetAria', { section: de['edit.form.section.labels'] })}"]`,
+    )!;
+    reset.click();
+    await render();
+    expect(element.querySelector('#el-labels-err')).toBeNull();
+    expect(element.querySelector('.error-summary')?.textContent ?? '').not.toContain(removed);
   });
 
   it('JSON → Formular: reserviertes Label bleibt gesperrt, mehrzeilige Variable nur lesend (Elena L-1)', async () => {

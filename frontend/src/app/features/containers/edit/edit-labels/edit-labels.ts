@@ -14,6 +14,9 @@ import { EditSectionHead } from '../edit-section-head';
  * Labels (Spec §4.6). Reservierte Labels des Originals (`com.docker.`/`io.dockpit.`)
  * sind gesperrt: nur lesend, ohne Entfernen. Die Sperre folgt dem Inhalt (Schlüssel),
  * nicht der Zeilen-Id, und bleibt deshalb auch nach JSON → Formular bestehen.
+ * Privilegierte Präfixe (`traefik.` …) sind nicht gesperrt, weil die Host-Freigabe
+ * (`allowLabelPrefixes`) dem Client unbekannt ist; trägt das Original solche Labels,
+ * erscheint ein Hinweis. Entfernt der Nutzer eines, meldet der Server den Befund an der Liste.
  */
 @Component({
   selector: 'app-edit-labels',
@@ -54,6 +57,9 @@ import { EditSectionHead } from '../edit-section-head';
         </ng-template>
       </app-row-list>
       <p class="hint">{{ locale.t('edit.help.label.reserved') }}</p>
+      @if (ctx().hasPrivilegedLabels) {
+        <p class="hint">{{ locale.t('edit.help.label.privileged') }}</p>
+      }
       <app-edit-field-errors [field]="f.labels" errorId="el-labels-err" [submitted]="sub" />
     </section>
   `,
