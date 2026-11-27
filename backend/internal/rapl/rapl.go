@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 type Counter struct {
@@ -18,6 +20,34 @@ type Counter struct {
 	MaxUJ    uint64 `json:"maxUJ"`    // Überlaufgrenze
 	Nested   bool   `json:"nested"`   // Unterzone (core/uncore/dram): nicht zur Gesamtsumme addieren
 	Denied   bool   `json:"denied"`   // Zähler vorhanden, aber nicht lesbar (Rechte)
+}
+
+// ReduceResolution bounds the temporal and energy resolution exposed by the
+// privileged interface while leaving the cumulative counter and wrap bound intact.
+func ReduceResolution(read func() []Counter) func() []Counter {
+	return reduceResolution(read, time.Now)
+}
+
+func reduceResolution(read func() []Counter, now func() time.Time) func() []Counter {
+	const refresh = 250 * time.Millisecond
+	const quantumUJ = 100_000
+	var mu sync.Mutex
+	var next time.Time
+	var counters []Counter
+	return func() []Counter {
+		mu.Lock()
+		defer mu.Unlock()
+		current := now()
+		if next.IsZero() || !current.Before(next) {
+			counters = read()
+			for i := range counters {
+				counters[i].EnergyUJ -= counters[i].EnergyUJ % quantumUJ
+			}
+			next = now().Add(refresh)
+		}
+		// Each refresh allocates a new snapshot; encoders only read it.
+		return counters
+	}
 }
 
 // Read liest alle Zonen unter <sys>/class/powercap. Fehlt das Verzeichnis, ist das Ergebnis leer.

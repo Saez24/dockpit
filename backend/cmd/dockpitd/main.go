@@ -35,7 +35,7 @@ func main() {
 
 func run() error {
 	addr := flag.String("listen", "127.0.0.1:8080", "address of the HTTP(S) API")
-	sock := flag.String("docker-socket", "/var/run/docker.sock", "path of the Docker socket")
+	sock := flag.String("docker-socket", "", "override Docker proxy socket (defaults to the helper socket)")
 	helperSock := flag.String("helper-socket", "/run/dockpit/helper.sock", "socket of dockpit-helper")
 	webDir := flag.String("web", "", "directory of the built Angular frontend (optional)")
 	certFile := flag.String("tls-cert", "", "TLS certificate (PEM)")
@@ -101,6 +101,9 @@ func run() error {
 		deps.Web = root.FS()
 	}
 
+	if *sock == "" {
+		*sock = *helperSock
+	}
 	helper := helperapi.NewClient(*helperSock)
 	mgr := auth.New(helper, al, auth.Config{SecureCookie: *cookieSecure, Logger: log})
 	sysCfg := sysmon.Config{Helper: helper}

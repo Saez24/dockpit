@@ -17,7 +17,6 @@ import (
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/sysmon"
-	"github.com/Saez24/dockpit/internal/system"
 )
 
 // containerIDRe accepts Docker container IDs and names.
@@ -87,11 +86,6 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/system/stream", s.systemStream)
 	protected.HandleFunc("GET /api/system/disks", s.systemDisks)
 	protected.HandleFunc("GET /api/system/drives", s.systemDrives)
-	// Deprecated: replaced by static/stream/disks, removed after the frontend PR.
-	protected.HandleFunc("GET /api/system/info", func(w http.ResponseWriter, _ *http.Request) {
-		httpjson.Write(w, http.StatusOK, system.GetInfo())
-	})
-	protected.HandleFunc("GET /api/system/metrics", s.systemMetrics)
 
 	protected.HandleFunc("GET /api/docker/summary", s.dockerSummary)
 	protected.HandleFunc("GET /api/docker/containers", s.dockerContainers)
@@ -146,36 +140,13 @@ func (s *Server) systemDrives(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, drives)
 }
 
-// systemMetrics is the deprecated polling endpoint. Disks come from the
-// timeout-protected DiskReader so a hanging network mount cannot block it.
-func (s *Server) systemMetrics(w http.ResponseWriter, r *http.Request) {
-	type legacyDisk struct {
-		Mount     string `json:"mount"`
-		Device    string `json:"device"`
-		FSType    string `json:"fsType"`
-		TotalByte uint64 `json:"totalBytes"`
-		FreeByte  uint64 `json:"freeBytes"`
-	}
-	disks := []legacyDisk{}
-	if list, err := s.disks.Disks(r.Context()); err == nil {
-		for _, d := range list {
-			if d.State == sysmon.DiskOK {
-				disks = append(disks, legacyDisk{d.Mount, d.Device, d.FSType, d.TotalBytes, d.AvailBytes})
-			}
-		}
-	} else {
-		s.log.WarnContext(r.Context(), "list disks", "err", err)
-	}
-	httpjson.Write(w, http.StatusOK, map[string]any{
-		"cpu": system.GetCPU(), "memory": system.GetMemory(), "disks": disks, "net": system.GetNet(),
-	})
-}
-
 // ---- Docker ----
 
 // dockerError maps Docker client errors to API errors; details go to the log only.
 func (s *Server) dockerError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, docker.ErrElevationRequired):
+		httpjson.Error(w, http.StatusForbidden, httpjson.CodeElevationRequired)
 	case errors.Is(err, docker.ErrNotFound):
 		httpjson.Error(w, http.StatusNotFound, httpjson.CodeNotFound)
 	case errors.Is(err, docker.ErrUnavailable):
@@ -230,8 +201,11 @@ func (s *Server) containerAction(a docker.Action) http.Handler {
 			return
 		}
 		user := auth.UserFrom(r.Context())
-		if err := s.docker.Do(r.Context(), id, a); err != nil {
+		if err := s.docker.Do(r.Context(), id, a, auth.ElevationTokenFrom(r.Context())); err != nil {
 			s.audit.Event(r, user, event+"_failed", id)
+			if errors.Is(err, docker.ErrElevationRequired) {
+				s.auth.RejectElevation(r.Context())
+			}
 			s.dockerError(w, r, err)
 			return
 		}

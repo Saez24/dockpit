@@ -1,6 +1,6 @@
 // Package setup implementiert die Ersteinrichtung: Solange sich noch niemand am Cockpit
-// anmelden darf, kann über einen einmaligen Einrichtungscode (nur für root sichtbar:
-// Journal, /run/dockpit/setup-code, Installationsausgabe) ein erster Administrator angelegt werden.
+// anmelden darf, kann über einen einmaligen Einrichtungscode in /run/dockpit/setup-code
+// ein erster Administrator angelegt werden. Nur root kann diese Datei lesen.
 package setup
 
 import (
@@ -74,10 +74,10 @@ func (m *Manager) Needed() bool {
 			}
 		}
 	}
-	return true
+	return sc.Err() == nil
 }
 
-// EnsureCode erzeugt (falls nötig) einen Code, schreibt ihn in die Code-Datei und ins Journal.
+// EnsureCode erzeugt (falls nötig) einen Code und schreibt ihn in die root-only Datei.
 func (m *Manager) EnsureCode() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -91,12 +91,36 @@ func (m *Manager) EnsureCode() {
 }
 
 func (m *Manager) rotateLocked() {
-	m.code, m.issued, m.bad = newCode(), m.Now(), 0
+	code := newCode()
 	if m.CodeFile != "" {
-		_ = os.MkdirAll(filepath.Dir(m.CodeFile), 0o750)
-		_ = os.WriteFile(m.CodeFile, []byte(m.code+"\n"), 0o600)
+		if err := writeCode(m.CodeFile, code); err != nil {
+			m.dropCodeLocked()
+			log.Printf("Ersteinrichtung: Code-Datei konnte nicht geschrieben werden: %v", err)
+			return
+		}
 	}
-	log.Printf("Ersteinrichtung: Einrichtungscode %s (gültig %d Min.)", m.code, int(codeTTL.Minutes()))
+	m.code, m.issued, m.bad = code, m.Now(), 0
+	log.Print("Ersteinrichtung: Code mit sudo dockpit-helper setup-info anzeigen.")
+}
+
+func writeCode(path, code string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(dir, ".setup-code-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.WriteString(code + "\n")
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func (m *Manager) dropCodeLocked() {
@@ -114,7 +138,7 @@ func (m *Manager) Create(code, name, pass string, sudo bool) error {
 		return helperapi.ErrAlreadySetup
 	}
 	if m.code == "" || m.Now().Sub(m.issued) > codeTTL {
-		m.rotateLocked() // abgelaufen: neuen Code ins Journal, dieser Versuch scheitert
+		m.rotateLocked() // abgelaufen: Datei erneuern, dieser Versuch scheitert
 		return helperapi.ErrBadCode
 	}
 	if subtle.ConstantTimeCompare([]byte(normalize(code)), []byte(normalize(m.code))) != 1 {
@@ -135,7 +159,7 @@ func (m *Manager) Create(code, name, pass string, sudo bool) error {
 		_ = m.Run("", "groupadd", "--force", "--system", "sudo")
 		groups += ",sudo"
 	}
-	if err := m.Run("", "useradd", "--no-create-home", "--shell", "/usr/sbin/nologin",
+	if err := m.Run("", "useradd", "--no-create-home", "--no-log-init", "--shell", "/usr/sbin/nologin",
 		"--comment", "Dockpit-Administrator", "--groups", groups, name); err != nil {
 		return fmt.Errorf("useradd: %w", err)
 	}
@@ -231,6 +255,6 @@ func (m *Manager) AddAdmin(name string, sudo bool) error {
 		_ = m.Run("", "groupadd", "--force", "--system", "sudo")
 		groups += ",sudo"
 	}
-	return m.Run("", "useradd", "--no-create-home", "--shell", "/usr/sbin/nologin",
+	return m.Run("", "useradd", "--no-create-home", "--no-log-init", "--shell", "/usr/sbin/nologin",
 		"--comment", "Dockpit-Administrator", "--groups", groups, name)
 }

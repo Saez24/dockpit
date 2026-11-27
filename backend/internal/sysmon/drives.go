@@ -3,11 +3,13 @@ package sysmon
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Saez24/dockpit/internal/drivesmart"
 )
@@ -26,7 +28,7 @@ type Drive struct {
 // Drives lists disks presented to Linux and attributes mounted filesystem usage where the device mapping is direct.
 func (d *DiskReader) Drives(ctx context.Context, cfg Config) ([]Drive, error) {
 	cfg = cfg.withDefaults()
-	drives, deviceOwners, err := readDrives(ctx, cfg.Sys)
+	drives, deviceOwners, err := readDrives(ctx, cfg.Sys, true)
 	if err != nil || len(drives) == 0 {
 		return drives, err
 	}
@@ -40,7 +42,10 @@ func (d *DiskReader) Drives(ctx context.Context, cfg Config) ([]Drive, error) {
 		DriveSMART(context.Context) (map[string]drivesmart.Reading, error)
 	}); ok {
 		// Missing tool, older helper or unsupported hardware leave SMART unknown.
-		readings, _ := helper.DriveSMART(ctx)
+		readings, err := helper.DriveSMART(ctx)
+		if err != nil && ctx.Err() == nil {
+			d.warnSMART(ctx, err)
+		}
 		for i := range drives {
 			drive := &drives[i]
 			reading := readings[drive.Device]
@@ -58,9 +63,21 @@ func (d *DiskReader) Drives(ctx context.Context, cfg Config) ([]Drive, error) {
 	return drives, nil
 }
 
+func (d *DiskReader) warnSMART(ctx context.Context, err error) {
+	now := time.Now()
+	d.mu.Lock()
+	if now.Before(d.nextSMARTWarning) {
+		d.mu.Unlock()
+		return
+	}
+	d.nextSMARTWarning = now.Add(time.Minute)
+	d.mu.Unlock()
+	slog.WarnContext(ctx, "SMART helper request failed", "err", err)
+}
+
 // DriveDevices discovers whole block device paths for the local SMART reader.
 func DriveDevices(ctx context.Context) []string {
-	drives, _, _ := readDrives(ctx, "/sys")
+	drives, _, _ := readDrives(ctx, "/sys", false)
 	devices := make([]string, 0, len(drives))
 	for _, drive := range drives {
 		devices = append(devices, drive.Device)
@@ -69,7 +86,7 @@ func DriveDevices(ctx context.Context) []string {
 }
 
 // readDrives indexes whole disks and their partitions by Linux major:minor number.
-func readDrives(ctx context.Context, sys string) ([]Drive, map[string]int, error) {
+func readDrives(ctx context.Context, sys string, details bool) ([]Drive, map[string]int, error) {
 	class := filepath.Join(sys, "class/block")
 	entries, err := os.ReadDir(class)
 	drives := make([]Drive, 0)
@@ -103,10 +120,12 @@ func readDrives(ctx context.Context, sys string) ([]Drive, map[string]int, error
 			continue
 		}
 		index := len(drives)
-		drives = append(drives, Drive{
-			Device: "/dev/" + entry.Name(), Model: readFirstLine(filepath.Join(path, "device/model")),
-			CapacityBytes: sectors * 512, SMART: "unknown", TemperatureC: driveTemperature(ctx, path),
-		})
+		drive := Drive{Device: "/dev/" + entry.Name(), CapacityBytes: sectors * 512, SMART: "unknown"}
+		if details {
+			drive.Model = readFirstLine(filepath.Join(path, "device/model"))
+			drive.TemperatureC = driveTemperature(ctx, path)
+		}
+		drives = append(drives, drive)
 		whole[resolved] = index
 		if dev != "" {
 			deviceOwners[dev] = index

@@ -61,6 +61,12 @@ func TestProbeRejectsInvalidAndMissing(t *testing.T) {
 	if err := os.Symlink(file, link); err != nil {
 		t.Fatal(err)
 	}
+	for _, path := range []string{file, link} {
+		info, err := os.Lstat(path)
+		if err != nil || isBlockDevice(info) {
+			t.Fatalf("expected a non-block device at %q: %v", path, err)
+		}
+	}
 	for _, device := range []string{
 		file,                 // regular file: rejected by whitelist before Lstat
 		link,                 // symlink: rejected by whitelist before Lstat

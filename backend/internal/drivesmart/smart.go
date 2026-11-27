@@ -15,7 +15,11 @@ import (
 	"time"
 )
 
-const smartctl = "/usr/sbin/smartctl"
+const (
+	smartctl   = "/usr/sbin/smartctl"
+	maxProbes  = 4
+	maxDevices = 64
+)
 
 var devicePath = regexp.MustCompile(`^/dev/(sd[a-z]{1,4}|nvme[0-9]{1,6}n[0-9]{1,6})$`)
 
@@ -28,15 +32,18 @@ type Reading struct {
 // Reader caches a single scan across all clients. The device enumerator belongs to the root helper.
 type Reader struct {
 	devices func(context.Context) []string
+	probe   func(context.Context, string) (Reading, bool)
 	mu      sync.Mutex
 	busy    bool
+	pending map[string]bool
+	slots   chan struct{}
 	until   time.Time
 	saved   map[string]Reading
 }
 
 // New returns a rate-limited reader for devices enumerated by the helper.
 func New(devices func(context.Context) []string) *Reader {
-	return &Reader{devices: devices}
+	return &Reader{devices: devices, probe: probe, pending: make(map[string]bool), slots: make(chan struct{}, maxProbes)}
 }
 
 // Read returns immutable readings indexed by the device names discovered on the server.
@@ -55,9 +62,7 @@ func (r *Reader) Read(ctx context.Context) map[string]Reading {
 	scanCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	done := make(chan map[string]Reading, 1)
-	// Hold the single scan slot until the worker exits, even if a kernel call
-	// ignores process cancellation past the handler's deadline.
-	go r.refresh(scanCtx, done, saved)
+	go r.refresh(ctx, scanCtx, done, saved)
 	select {
 	case readings := <-done:
 		return readings
@@ -66,15 +71,15 @@ func (r *Reader) Read(ctx context.Context) map[string]Reading {
 	}
 }
 
-func (r *Reader) refresh(ctx context.Context, done chan<- map[string]Reading, saved map[string]Reading) {
+func (r *Reader) refresh(caller, ctx context.Context, done chan<- map[string]Reading, saved map[string]Reading) {
 	readings := make(map[string]Reading)
 	if _, err := os.Stat(smartctl); err == nil {
-		scan(ctx, r.devices(ctx), readings)
+		r.scan(ctx, r.devices(ctx), readings)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.busy = false
-	if ctx.Err() != nil {
+	if caller.Err() != nil {
 		done <- saved
 		return
 	}
@@ -83,23 +88,21 @@ func (r *Reader) refresh(ctx context.Context, done chan<- map[string]Reading, sa
 }
 
 // scan limits concurrent processes and the number of drives probed in one refresh.
-func scan(ctx context.Context, devices []string, readings map[string]Reading) {
-	jobs := make(chan string, min(len(devices), 64))
-	for _, device := range devices[:cap(jobs)] {
-		if devicePath.MatchString(device) {
-			jobs <- device
-		}
+func (r *Reader) scan(ctx context.Context, devices []string, readings map[string]Reading) {
+	jobs := make(chan string, min(len(devices), maxDevices))
+	for _, device := range eligibleDevices(devices) {
+		jobs <- device
 	}
 	close(jobs)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	for range min(len(jobs), 4) {
+	for range min(len(jobs), maxProbes) {
 		wg.Go(func() {
 			for device := range jobs {
 				if ctx.Err() != nil {
 					return
 				}
-				reading, ok := probe(ctx, device)
+				reading, ok := r.readDevice(ctx, device)
 				if ok {
 					mu.Lock()
 					readings[device] = reading
@@ -111,17 +114,74 @@ func scan(ctx context.Context, devices []string, readings map[string]Reading) {
 	wg.Wait()
 }
 
+func eligibleDevices(devices []string) []string {
+	out := make([]string, 0, min(len(devices), maxDevices))
+	for _, device := range devices {
+		if devicePath.MatchString(device) {
+			out = append(out, device)
+			if len(out) == maxDevices {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (r *Reader) readDevice(ctx context.Context, device string) (Reading, bool) {
+	r.mu.Lock()
+	pending := r.pending[device]
+	r.mu.Unlock()
+	if pending {
+		return Reading{}, false
+	}
+	select {
+	case r.slots <- struct{}{}:
+	case <-ctx.Done():
+		return Reading{}, false
+	}
+	r.mu.Lock()
+	if r.pending[device] {
+		r.mu.Unlock()
+		<-r.slots
+		return Reading{}, false
+	}
+	r.pending[device] = true
+	r.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
+	type result struct {
+		reading Reading
+		ok      bool
+	}
+	done := make(chan result, 1)
+	go func() {
+		reading, ok := r.probe(ctx, device)
+		r.mu.Lock()
+		// Keep the slot until the process has really exited. A D-state
+		// process must never cause an unbounded number of extra probes.
+		delete(r.pending, device)
+		r.mu.Unlock()
+		<-r.slots
+		done <- result{reading, ok}
+	}()
+	select {
+	case result := <-done:
+		return result.reading, result.ok
+	case <-ctx.Done():
+		return Reading{}, false
+	}
+}
+
 // probe invokes the fixed read-only smartctl operation for a supported block device.
 func probe(ctx context.Context, device string) (Reading, bool) {
 	if !devicePath.MatchString(device) {
 		return Reading{}, false
 	}
 	info, err := os.Lstat(device)
-	if err != nil || info.Mode()&(os.ModeDevice|os.ModeCharDevice) != os.ModeDevice {
+	if err != nil || !isBlockDevice(info) {
 		return Reading{}, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
-	defer cancel()
 	args := []string{"-j", "-H", "-A"}
 	if strings.HasPrefix(device, "/dev/sd") {
 		args = append(args, "-n", "standby")
@@ -139,6 +199,10 @@ func probe(ctx context.Context, device string) (Reading, bool) {
 		return Reading{}, false
 	}
 	return parseReading(output.buffer.Bytes())
+}
+
+func isBlockDevice(info os.FileInfo) bool {
+	return info.Mode()&(os.ModeDevice|os.ModeCharDevice) == os.ModeDevice
 }
 
 func parseReading(data []byte) (Reading, bool) {

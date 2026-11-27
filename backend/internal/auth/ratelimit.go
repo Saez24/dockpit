@@ -32,20 +32,23 @@ type limiter struct {
 }
 
 type limitEntry struct {
-	user  bool
-	count int
-	first time.Time
-	last  time.Time
-	next  time.Time // user keys: earliest time of the next attempt
+	user         bool
+	count        int
+	first        time.Time
+	last         time.Time
+	next         time.Time // user keys: earliest time of the next attempt
+	nextRevision uint64
 }
 
 // Ticket is a reserved attempt. Exactly one of Succeeded, Failed or Aborted must be called.
 type Ticket struct {
-	l        *limiter
-	now      func() time.Time
-	ipKey    string
-	userKey  string
-	prevNext time.Time
+	l                  *limiter
+	now                func() time.Time
+	ipKey              string
+	userKey            string
+	prevNext           time.Time
+	ipEntry, userEntry *limitEntry
+	nextRevision       uint64
 }
 
 func newLimiter(maxFail int, window, backoffMax time.Duration, maxIPs, maxUsers int) *limiter {
@@ -109,15 +112,19 @@ func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket,
 
 	tk := &Ticket{l: l, now: now, ipKey: ipKey, userKey: userKey}
 	ip := l.entry(ipKey, false, t)
+	tk.ipEntry = ip
 	ip.count++
 	ip.last = t
 	if userKey != "" {
 		u := l.entry(userKey, true, t)
+		tk.userEntry = u
 		tk.prevNext = u.next
 		u.count++
 		u.last = t
 		if u.count >= l.maxFail {
 			u.next = t.Add(l.backoff(u.count)) // serialises parallel attempts beyond the free budget
+			u.nextRevision++
+			tk.nextRevision = u.nextRevision
 		}
 	}
 	return tk, 0
@@ -211,12 +218,14 @@ func (l *limiter) len() int {
 	return len(l.m)
 }
 
-// Succeeded clears both keys.
+// Succeeded clears the entries this attempt reserved.
 func (t *Ticket) Succeeded() {
 	t.l.mu.Lock()
 	defer t.l.mu.Unlock()
-	t.l.deleteLocked(t.ipKey)
-	if t.userKey != "" {
+	if t.l.m[t.ipKey] == t.ipEntry {
+		t.l.deleteLocked(t.ipKey)
+	}
+	if t.userEntry != nil && t.l.m[t.userKey] == t.userEntry {
 		t.l.deleteLocked(t.userKey)
 	}
 }
@@ -226,10 +235,11 @@ func (t *Ticket) Failed() {
 	now := t.now()
 	t.l.mu.Lock()
 	defer t.l.mu.Unlock()
-	if u := t.l.m[t.userKey]; t.userKey != "" && u != nil {
+	if u := t.l.m[t.userKey]; u != nil && u == t.userEntry {
 		u.last = now
 		if u.count >= t.l.maxFail {
 			u.next = now.Add(t.l.backoff(u.count))
+			u.nextRevision++
 		}
 	}
 }
@@ -238,13 +248,16 @@ func (t *Ticket) Failed() {
 func (t *Ticket) Aborted() {
 	t.l.mu.Lock()
 	defer t.l.mu.Unlock()
-	if e := t.l.m[t.ipKey]; e != nil {
+	if e := t.l.m[t.ipKey]; e != nil && e == t.ipEntry {
 		if e.count--; e.count <= 0 {
 			t.l.deleteLocked(t.ipKey)
 		}
 	}
-	if u := t.l.m[t.userKey]; t.userKey != "" && u != nil {
-		u.next = t.prevNext
+	if u := t.l.m[t.userKey]; u != nil && u == t.userEntry {
+		if t.nextRevision != 0 && u.nextRevision == t.nextRevision {
+			u.next = t.prevNext
+			u.nextRevision++
+		}
 		if u.count--; u.count <= 0 {
 			t.l.deleteLocked(t.userKey)
 		}
