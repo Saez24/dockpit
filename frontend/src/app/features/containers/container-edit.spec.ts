@@ -1,6 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import de from '../../../i18n/de.json';
@@ -8,6 +8,7 @@ import type { EditSpec } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
+import { EDIT_JOB_POLL_MS } from '../../core/api/container-edit.service';
 import { ContainerEdit } from './container-edit';
 import type { EditFormContext } from './edit/edit-form';
 import { fullSpec, GiB } from './edit/edit-spec.fixtures';
@@ -113,6 +114,7 @@ describe('ContainerEdit', () => {
     close.mockClear();
     TestBed.configureTestingModule({
       providers: [
+        provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: AuthService, useValue: { user, elevated } },
@@ -133,6 +135,7 @@ describe('ContainerEdit', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     fixture.destroy();
     http.verify();
   });
@@ -530,5 +533,216 @@ describe('ContainerEdit', () => {
     fixture.detectChanges();
     expect(close).toHaveBeenCalled();
     expect(element.querySelector('#ef-name')).toBeNull();
+  });
+  describe('Ablauf nach der Vorschau und Sonderfälle', () => {
+    const jobUrl = '/api/docker/edit-jobs/job';
+
+    /** Neuer Dialog mit eigener Antwort auf die Inspektion. */
+    async function recreate(respond: (req: TestRequest) => void) {
+      fixture.destroy();
+      close.mockClear();
+      fixture = TestBed.createComponent(ContainerEdit);
+      element = fixture.nativeElement;
+      fixture.detectChanges();
+      respond(http.expectOne('/api/docker/containers/short-id/edit'));
+      await render();
+    }
+
+    /** Vorschau anfordern und den Namen eintippen. */
+    async function toConfirm(plan = PLAN()) {
+      previewRequest().flush(plan);
+      await render();
+      input(element.querySelector<HTMLInputElement>('input[data-confirm-name]')!, 'web');
+    }
+
+    function closeButton() {
+      return button(de['common.close']);
+    }
+
+    it.each([
+      ['502', (req: TestRequest) => req.flush({ error: 'internal' }, { status: 502, statusText: 'Bad Gateway' })],
+      ['Netzwerkfehler', (req: TestRequest) => req.error(new ProgressEvent('error'))],
+    ])('Apply mit %s: Ergebnis unsicher, keine neue Vorschau, Schließen meldet refresh', async (_, fail) => {
+      await toConfirm();
+      button(de['edit.apply']).click();
+      fail(http.expectOne({ method: 'POST', url: url + '/apply' }));
+      await render();
+      expect(element.querySelector('[role="alert"]')!.textContent).toContain(de['edit.applyUncertain']);
+      expect(button(de['edit.preview'])).toBeUndefined();
+      expect(button(de['edit.apply'])).toBeUndefined();
+      closeButton().click();
+      expect(close).toHaveBeenCalledWith('refresh');
+    });
+
+    it('Apply mit 4xx: nicht unsicher, neue Vorschau möglich, Schließen ohne refresh', async () => {
+      await toConfirm();
+      button(de['edit.apply']).click();
+      http.expectOne({ method: 'POST', url: url + '/apply' })
+        .flush({ error: 'conflict' }, { status: 409, statusText: 'Conflict' });
+      await render();
+      expect(element.textContent).not.toContain(de['edit.applyUncertain']);
+      expect(button(de['edit.preview']).disabled).toBe(false);
+      closeButton().click();
+      expect(close).toHaveBeenCalledWith(undefined);
+    });
+
+    it('abgelaufene Vorschau: kein Apply-Request, Hinweis, neue Vorschau möglich', async () => {
+      await toConfirm({ ...PLAN(), expiresAt: new Date(Date.now() - 1000).toISOString() });
+      button(de['edit.apply']).click();
+      await render();
+      http.expectNone({ method: 'POST', url: url + '/apply' });
+      expect(element.textContent).toContain(de['edit.expired']);
+      expect(button(de['edit.preview'])).toBeDefined();
+    });
+
+    it('Job läuft: fragt alle 2 s ab, bis ein Ergebnis kommt, dann nicht mehr', async () => {
+      await toConfirm();
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      button(de['edit.apply']).click();
+      http.expectOne({ method: 'POST', url: url + '/apply' }).flush({ jobId: 'job' });
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        http.expectOne(jobUrl).flush({ outcome: null, message: '' });
+      });
+      await render();
+      expect(element.querySelector('[role="status"]')!.textContent).toContain(de['edit.running']);
+      expect(closeButton().disabled).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(EDIT_JOB_POLL_MS - 1);
+      http.expectNone(jobUrl);
+      await vi.advanceTimersByTimeAsync(1);
+      http.expectOne(jobUrl).flush({ outcome: 'applied', message: '' });
+      await render();
+      expect(element.textContent).toContain(de['edit.applied']);
+      await vi.advanceTimersByTimeAsync(EDIT_JOB_POLL_MS * 3);
+      http.expectNone(jobUrl);
+      closeButton().click();
+      expect(close).toHaveBeenCalledWith('refresh');
+    });
+
+    it('Job-Status 404: Hinweis und „Status erneut abrufen“', async () => {
+      await toConfirm();
+      button(de['edit.apply']).click();
+      http.expectOne({ method: 'POST', url: url + '/apply' }).flush({ jobId: 'job' });
+      await vi.waitFor(() => http.expectOne(jobUrl).flush({ error: 'not_found' }, { status: 404, statusText: 'Not Found' }));
+      await render();
+      expect(element.textContent).toContain(de['edit.jobMissing']);
+      button(de['edit.retryStatus']).click();
+      await vi.waitFor(() => http.expectOne(jobUrl).flush({ outcome: 'rollback_failed', message: '' }));
+      await render();
+      expect(element.textContent).toContain(de['edit.rollback_failed']);
+      expect(button(de['edit.retryStatus'])).toBeUndefined();
+    });
+
+    it('Benutzerwechsel im Formular verwirft den Entwurf und schließt', () => {
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      user.set('other');
+      fixture.detectChanges();
+      expect(close).toHaveBeenCalled();
+      expect(element.querySelector('#ef-name')).toBeNull();
+      expect(element.querySelector('[data-action="json"]')).toBeNull();
+      expect(button(de['edit.preview'])).toBeUndefined();
+      expect(element.innerHTML).not.toContain('nginx:2');
+    });
+
+    it('Benutzerwechsel während der Vorschau: späte Antwort wird verworfen', async () => {
+      const req = previewRequest();
+      user.set('other');
+      fixture.detectChanges();
+      req.flush(PLAN());
+      await render();
+      expect(close).toHaveBeenCalled();
+      expect(element.querySelector('input[data-confirm-name]')).toBeNull();
+      expect(element.textContent).not.toContain(de['confirm.previewTitle']);
+    });
+
+    it('Benutzerwechsel während der Inspektion: Antwort erzeugt kein Formular', async () => {
+      await recreate((req) => {
+        user.set('other');
+        fixture.detectChanges();
+        req.flush({ id: 'full-id', revision: 'rev', editable: true, violations: [], spec: inspectedSpec() });
+      });
+      expect(close).toHaveBeenCalled();
+      expect(element.querySelector('#ef-name')).toBeNull();
+      expect(element.innerHTML).not.toContain(SECRET);
+    });
+
+    it('„Zurück“ behält die Änderungen und fokussiert „Vorschau“', async () => {
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      previewRequest().flush(PLAN());
+      await render();
+      button(de['edit.back']).click();
+      await render();
+      expect(element.querySelector('input[data-confirm-name]')).toBeNull();
+      expect(element.querySelector<HTMLInputElement>('#ef-image')!.value).toBe('nginx:2');
+      expect(document.activeElement).toBe(button(de['edit.preview']));
+    });
+
+    it('Prüfdauer außerhalb 10–120 blockiert; Optionen landen im Body; während der Anfrage gesperrt', async () => {
+      const wait = element.querySelector<HTMLInputElement>('#edit-wait')!;
+      input(wait, '9');
+      button(de['edit.preview']).click();
+      await render();
+      http.expectNone({ method: 'POST', url: url + '/preview' });
+      expect(element.textContent).toContain(de['edit.invalid']);
+
+      input(wait, '120');
+      element.querySelector<HTMLInputElement>('.apply-options mat-checkbox input')!.click();
+      fixture.detectChanges();
+      const req = previewRequest();
+      fixture.detectChanges();
+      expect(element.querySelector<HTMLInputElement>('#ef-image')!.disabled).toBe(true);
+      expect(button(de['edit.preview']).disabled).toBe(true);
+      expect(body(req)).toMatchObject({ keepBackup: true, waitSeconds: 120 });
+      req.flush(PLAN());
+      await render();
+    });
+
+    it('JSON: Server-Verletzungen erscheinen nur als Text in der Übersicht', async () => {
+      jsonSwitch().click();
+      await render();
+      previewRequest().flush(
+        { error: 'policy_violation', violations: [{ code: 'invalid_value', path: 'env.TZ' }] },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+      await render();
+      const summary = element.querySelector('.error-summary')!;
+      expect(summary.textContent).toContain(de['edit.validation.text.invalid']);
+      expect(summary.querySelector('button')).toBeNull();
+      expect(jsonArea()).not.toBeNull();
+    });
+
+    it('JSON: Parse-Fehler bei der Vorschau → Meldung, Fokus im Textfeld, kein Request', async () => {
+      jsonSwitch().click();
+      await render();
+      input(jsonArea(), '{');
+      button(de['edit.preview']).click();
+      await render();
+      http.expectNone({ method: 'POST', url: url + '/preview' });
+      expect(element.querySelector('#edit-json-err')!.textContent).toContain(de['edit.validation.json.invalid']);
+      expect(document.activeElement).toBe(jsonArea());
+    });
+
+    it('nicht bearbeitbar: Formular schreibgeschützt, Verletzungen in der Übersicht, keine Vorschau', async () => {
+      await recreate((req) => req.flush({
+        id: 'full-id', revision: 'rev', editable: false, violations: [{ code: 'privileged' }], spec: inspectedSpec(),
+      }));
+      expect(element.querySelector('.error-summary')!.textContent).toContain(de['edit.validation.privileged']);
+      expect(element.querySelector<HTMLInputElement>('#ef-name')!.readOnly).toBe(true);
+      expect(element.querySelector('[data-action="json"]')).toBeNull();
+      expect(element.querySelector('[data-action="preview"]')).toBeNull();
+      expect(element.querySelector('#edit-wait')).toBeNull();
+    });
+
+    it.each([
+      [501, 'unsupported'],
+      [503, 'unavailable'],
+    ] as const)('Inspektion mit edit_unsupported (%i): kein Formular, Schließen meldet %s', async (status, result) => {
+      await recreate((req) => req.flush({ error: 'edit_unsupported' }, { status, statusText: 'x' }));
+      expect(element.querySelector('#ef-name')).toBeNull();
+      expect(element.querySelector('[role="alert"]')).not.toBeNull();
+      closeButton().click();
+      expect(close).toHaveBeenCalledWith(result);
+    });
   });
 });
