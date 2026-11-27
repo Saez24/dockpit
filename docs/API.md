@@ -89,7 +89,7 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/containers/{id}/stop` | Verwaltungszugriff | Container stoppen |
 | `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
 
-`{id}`: Container-ID oder -Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Andere Aktionen gibt es nicht (`404`).
+`{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
 ---
 
@@ -271,13 +271,17 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `POST /v1/elevate/drop` | Bearer-Token | Widerruft den Nachweis (`204`) | – |
 | `GET /containers/json?all=true` | keine | Docker-Containerliste | – |
 | `GET /containers/{id}/stats?stream=false&one-shot=false` | Container-ID oder -Name | Ein Docker-Statistik-Snapshot | – |
-| `POST /containers/{id}/start\|stop\|restart` | Container-ID oder -Name, Bearer-Token | Docker-Lifecycle-Aktion | PAM-Verwaltungsfreigabe / Helper-Audit im Journal |
+| `POST /containers/{id}/start\|stop\|restart` | volle Container-ID (`^[a-f0-9]{64}$`), Bearer-Token | Docker-Lifecycle-Aktion | PAM-Verwaltungsfreigabe / Helper-Audit im Journal |
+| `GET /v1/docker/containers/{id}/edit` | volle Container-ID, Bearer-Token | Bearbeiten: liest den Container als `EditSpec` mit Revision und Policy-Befund (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `helper_docker_edit_inspect` |
+| `POST /v1/docker/containers/{id}/edit/preview` | volle Container-ID, `EditSpec`, Bearer-Token | Bearbeiten: prüft den Spec, liefert Änderungen, Auswirkungen, Aufrufliste und eine einmalige Nonce (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `helper_docker_edit_preview` |
 | `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |
 | `POST /v1/setup/create` | `code`, `username`, `password`, `sudo` | `groupadd --force --system dockpit-admin [sudo]`, `useradd --no-create-home --no-log-init --shell /usr/sbin/nologin --groups …`, `chpasswd` (Passwort über stdin). Rollback: `userdel` bei `chpasswd`-Fehler | Einrichtungscode / Helper-Audit im Journal |
 
 PAM-Anfragen für Authentifizierung und Verwaltungszugriff teilen sich ein Limit von vier gleichzeitigen Prüfungen und acht Starts pro Sekunde mit einem Burst von 16. Bei Überlast antwortet der Helper mit `429` und `Retry-After: 1`. Das Helper-Audit protokolliert feste Operations- und Ergebniswerte. Bei Docker-Aktionen mit gültiger Freigabe enthält es den vom Helper ermittelten Benutzernamen und die Container-ID auch bei einem Aktionsfehler. Passwörter, Einrichtungscodes und Freigabe-Token gelangen nicht ins Audit.
+
+Lifecycle-Aktionen und Bearbeiten nimmt der Helper nur mit der vollen 64-stelligen Container-ID an. `dockpitd` löst Namen und eindeutige ID-Präfixe ab 12 Zeichen vorher selbst über die Containerliste auf. Unbekannte oder mehrdeutige Angaben ergeben `404 not_found`. Ablauf, Grenzen und Policy der Bearbeitung beschreibt `docs/specs/container-edit.md`.
 
 `dockpitd` speichert das Token ausschließlich in der serverseitigen Sitzung. Der Helper speichert nur den Hash des Tokens mit einer gleitenden Laufzeit von 15 Minuten und einem absoluten Ablauf nach 60 Minuten. Bei einer automatisch verdrängten Sitzung oder einem fehlgeschlagenen Widerruf kann die Freigabe bis zu ihrem Ablauf einen Platz im Helper-Kontingent belegen. Der Proxy begrenzt Docker-Antworten auf 16 MiB und nimmt bis zu acht gleichzeitige Anfragen an. Bei fehlendem Docker-Daemon oder ausgelastetem Proxy meldet der Helper `503`.
 
