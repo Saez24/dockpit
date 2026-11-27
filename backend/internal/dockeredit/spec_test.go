@@ -232,9 +232,54 @@ func TestValidateLabelsUnchangedExisting(t *testing.T) {
 	if vs := Validate(s, ValidateContext{OldLabels: old}); !hasCode(vs, CodeLabelPrivileged) {
 		t.Errorf("changed privileged label: Validate() = %v, want %s", vs, CodeLabelPrivileged)
 	}
-	delete(s.Labels, "traefik.enable") // removing is allowed
-	if vs := Validate(s, ValidateContext{OldLabels: old}); len(vs) != 0 {
-		t.Errorf("removed label: Validate() = %v, want none", vs)
+	delete(s.Labels, "traefik.enable") // removing is a change as well (L-2)
+	if vs := Validate(s, ValidateContext{OldLabels: old}); !hasCode(vs, CodeLabelPrivileged) {
+		t.Errorf("removed privileged label: Validate() = %v, want %s", vs, CodeLabelPrivileged)
+	}
+}
+
+func TestValidateLabelsRemoved(t *testing.T) {
+	traefik := &Policy{AllowLabelPrefixes: []string{"traefik."}}
+	tests := []struct {
+		name     string
+		old, new map[string]string
+		pol      *Policy
+		want     []Violation
+	}{
+		{"reserved docker removed", map[string]string{"com.docker.foo": "a"}, map[string]string{}, nil,
+			[]Violation{{Code: CodeLabelReserved, Path: "labels.com.docker.foo"}}},
+		{"reserved dockpit removed", map[string]string{"io.dockpit.x": "a"}, nil, nil,
+			[]Violation{{Code: CodeLabelReserved, Path: "labels.io.dockpit.x"}}},
+		{"reserved mixed case removed", map[string]string{"Com.Docker.Foo": "a"}, map[string]string{}, nil,
+			[]Violation{{Code: CodeLabelReserved, Path: "labels.Com.Docker.Foo"}}},
+		{"reserved renamed by case", map[string]string{"com.docker.foo": "a"}, map[string]string{"COM.DOCKER.FOO": "a"}, nil,
+			[]Violation{{Code: CodeLabelReserved, Path: "labels.COM.DOCKER.FOO"}, {Code: CodeLabelReserved, Path: "labels.com.docker.foo"}}},
+		{"reserved kept", map[string]string{"com.docker.foo": "a"}, map[string]string{"com.docker.foo": "a"}, nil, nil},
+		{"privileged removed", map[string]string{"traefik.enable": "true"}, map[string]string{}, nil,
+			[]Violation{{Code: CodeLabelPrivileged, Path: "labels.traefik.enable"}}},
+		{"privileged removed released", map[string]string{"traefik.enable": "true"}, map[string]string{}, traefik, nil},
+		{"normal removed", map[string]string{"foo": "a"}, map[string]string{}, nil, nil},
+		{"several removed sorted", map[string]string{"io.dockpit.b": "1", "com.docker.a": "1", "caddy": "x"}, nil, nil,
+			[]Violation{{Code: CodeLabelPrivileged, Path: "labels.caddy"}, {Code: CodeLabelReserved, Path: "labels.com.docker.a"}, {Code: CodeLabelReserved, Path: "labels.io.dockpit.b"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := validSpec()
+			s.Labels = tc.new
+			got := Validate(s, ValidateContext{Policy: tc.pol, OldLabels: tc.old, NumCPU: 4})
+			slices.SortFunc(got, func(a, b Violation) int { return strings.Compare(a.Path, b.Path) })
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("Validate(old=%v, new=%v) = %v, want %v", tc.old, tc.new, got, tc.want)
+			}
+		})
+	}
+	// Removal order must not depend on map iteration.
+	old := map[string]string{"io.dockpit.b": "1", "com.docker.a": "1", "caddy": "x"}
+	first := Validate(validSpec(), ValidateContext{OldLabels: old})
+	for range 20 {
+		if got := Validate(validSpec(), ValidateContext{OldLabels: old}); !slices.Equal(got, first) {
+			t.Fatalf("Validate() order not deterministic: %v vs %v", got, first)
+		}
 	}
 }
 

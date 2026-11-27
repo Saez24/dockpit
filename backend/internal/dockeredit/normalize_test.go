@@ -2,6 +2,7 @@ package dockeredit
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -371,4 +372,58 @@ func FuzzNormalizeInspect(f *testing.F) {
 			t.Fatalf("editable spec does not build: %v", err)
 		}
 	})
+}
+
+func TestNormalizeProtectedLabelsStayEditable(t *testing.T) {
+	in, err := ParseInspect(mutateInspect(t, func(m map[string]any) {
+		labels := m["Config"].(map[string]any)["Labels"].(map[string]any)
+		labels["com.docker.x"] = "img" // inherited from the image unchanged
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := jellyfinImage(t)
+	img.Labels = maps.Clone(img.Labels)
+	img.Labels["com.docker.x"] = "img"
+	n := Normalize(in, img, nil, 4)
+	if !n.Editable() {
+		t.Fatalf("image label + job label: violations = %v, want editable", n.Violations)
+	}
+	if _, ok := n.Spec.Labels["com.docker.x"]; ok {
+		t.Errorf("image label in spec: %v", n.Spec.Labels)
+	}
+	if _, ok := n.Spec.Labels[JobLabel]; ok {
+		t.Errorf("job label in spec: %v", n.Spec.Labels)
+	}
+	// A client spec without those labels does not count as removing them.
+	s := *n.Spec
+	s.Labels = map[string]string{"app": "media"}
+	if vs := Validate(&s, ValidateContext{OldLabels: n.Spec.Labels, NumCPU: 4}); len(vs) != 0 {
+		t.Errorf("Validate(spec without inherited labels) = %v, want none", vs)
+	}
+}
+
+func TestAdjustmentSensitive(t *testing.T) {
+	pol := &Policy{AllowDevices: []string{"/dev/dri"}, BackupRetentionDays: 7}
+	n := normalizeBytes(t, mutateInspect(t, func(m map[string]any) {
+		m["HostConfig"].(map[string]any)["Devices"] = []map[string]string{
+			{"PathOnHost": "/dev/dri/renderD128", "PathInContainer": "/dev/dri/renderD128", "CgroupPermissions": "rwm"},
+		}
+	}), pol)
+	if len(n.Adjustments) != 1 || n.Adjustments[0].Sensitive {
+		t.Errorf("Normalize rwm device: Adjustments = %+v, want one non-sensitive", n.Adjustments)
+	}
+
+	got := markSensitive([]Adjustment{{Path: "env.X", Old: "a", New: "b"}, {Path: "devices[/dev/dri]"}})
+	if !got[0].Sensitive || got[1].Sensitive {
+		t.Errorf("markSensitive() = %+v, want env.X sensitive, devices not", got)
+	}
+
+	b, err := json.Marshal(Adjustment{Path: "env.X", Sensitive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"path":"env.X","old":"","new":"","sensitive":true}`; string(b) != want {
+		t.Errorf("json.Marshal(Adjustment) = %s, want %s", b, want)
+	}
 }

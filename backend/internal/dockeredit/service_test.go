@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -351,6 +352,16 @@ func TestServicePreviewRejections(t *testing.T) {
 			e.volumes["evil"] = []byte(`{"Name":"evil","Driver":"local","Options":{"type":"none","o":"bind","device":"/etc"}}`)
 			r.Spec.Mounts = append(r.Spec.Mounts, Mount{Type: "volume", Source: "evil", Target: "/x"})
 		}, ErrCodePolicy},
+		{"reserved label removed", func(_ *Service, e *fakeEngine, r *PreviewRequest) {
+			// The container carries a reserved label the image does not; the
+			// spec built before omits it, i.e. removes it (L-2).
+			var m map[string]any
+			json.Unmarshal(e.containers[jfID], &m)
+			m["Config"].(map[string]any)["Labels"].(map[string]any)["com.docker.foo"] = "a"
+			e.containers[jfID], _ = json.Marshal(m)
+			in, _ := ParseInspect(e.containers[jfID])
+			r.Revision = in.Revision
+		}, ErrCodeInvalid},
 		{"existing container not editable", func(_ *Service, e *fakeEngine, r *PreviewRequest) {
 			var m map[string]any
 			json.Unmarshal(e.containers[jfID], &m)
@@ -540,5 +551,48 @@ func TestAPISupported(t *testing.T) {
 		if got := apiSupported(tc.v); got != tc.want {
 			t.Errorf("apiSupported(%+v) = %v, want %v", tc.v, got, tc.want)
 		}
+	}
+}
+
+func TestServicePreviewRemovedReservedLabelViolation(t *testing.T) {
+	s, e := newTestService(t)
+	var m map[string]any
+	json.Unmarshal(e.containers[jfID], &m)
+	m["Config"].(map[string]any)["Labels"].(map[string]any)["com.docker.foo"] = "a"
+	e.containers[jfID], _ = json.Marshal(m)
+	req := previewReq(t, s, func(sp *EditSpec) { delete(sp.Labels, "com.docker.foo") })
+	_, _, err := s.Preview(t.Context(), "anna", testGrant, jfID, req)
+	var ee *Error
+	if !errors.As(err, &ee) || ee.Code != ErrCodeInvalid {
+		t.Fatalf("Preview(removed reserved label) err = %v, want %s", err, ErrCodeInvalid)
+	}
+	want := []Violation{{Code: CodeLabelReserved, Path: "labels.com.docker.foo"}}
+	if !slices.Equal(ee.Violations, want) {
+		t.Errorf("violations = %v, want %v", ee.Violations, want)
+	}
+}
+
+func TestDiffRemovedLabel(t *testing.T) {
+	a := validSpec()
+	a.Labels["com.docker.foo"] = "x"
+	b := validSpec()
+	got := Diff(a, b)
+	want := []Change{{Path: "labels.com.docker.foo", Old: "x", New: "", Sensitive: true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("Diff(removed label) = %v, want %v", got, want)
+	}
+}
+
+func TestServicePreviewDeviceAdjustment(t *testing.T) {
+	s, _ := newTestService(t)
+	s.Policy.AllowDevices = []string{"/dev/dri"}
+	req := previewReq(t, s, func(sp *EditSpec) { sp.Devices = []Device{{Path: "/dev/dri", Permissions: "rw"}} })
+	res, _, err := s.Preview(t.Context(), "anna", testGrant, jfID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Adjustment{{Path: "devices[/dev/dri]", Old: "/dev/dri", New: "/dev/dri/renderD128", Sensitive: false}}
+	if !slices.Equal(res.Adjustments, want) {
+		t.Errorf("Adjustments = %+v, want %+v", res.Adjustments, want)
 	}
 }

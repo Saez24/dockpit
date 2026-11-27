@@ -157,7 +157,7 @@ func (s *Service) Inspect(ctx context.Context, user, id string) (*InspectResult,
 	return &InspectResult{
 		ID: cur.in.ID, Name: n.Spec.Name, Revision: cur.in.Revision, State: cur.in.State.Status,
 		Editable: len(vs) == 0, Violations: vs, ImageID: cur.in.ImageID, Spec: n.Spec,
-		Adjustments: append(slices.Clone(n.Adjustments), cur.devAdjust...),
+		Adjustments: markSensitive(append(slices.Clone(n.Adjustments), cur.devAdjust...)),
 		Impact:      InspectImpact{AnonymousVolumes: orEmptyAnon(n.AnonymousVolumes)},
 	}, nil
 }
@@ -520,7 +520,7 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	}
 	return &PreviewResult{
 		ConfirmNonce: nonce, ExpiresAt: exp, ConfirmName: old.Name, Changes: changes,
-		Adjustments: append(append([]Adjustment{}, cur.norm.Adjustments...), chk.devAdj...),
+		Adjustments: markSensitive(append(append([]Adjustment{}, cur.norm.Adjustments...), chk.devAdj...)),
 		Impact:      impact, Warnings: warnings(spec, env), Calls: calls(id, backup, cur.in, spec, running, req),
 		CreateBody: masked,
 	}, ev, nil

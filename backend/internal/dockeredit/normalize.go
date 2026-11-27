@@ -42,10 +42,22 @@ type Normalized struct {
 
 // Adjustment is a value that differs between the existing container and the
 // spec Dockpit would recreate it with, without the user asking for it.
+// Sensitive follows [Sensitive] like [Change.Sensitive]: clients mask the
+// values. It is set centrally by markSensitive, never by the producer.
 type Adjustment struct {
-	Path string `json:"path"`
-	Old  string `json:"old"`
-	New  string `json:"new"`
+	Path      string `json:"path"`
+	Old       string `json:"old"`
+	New       string `json:"new"`
+	Sensitive bool   `json:"sensitive"`
+}
+
+// markSensitive sets Sensitive on every adjustment from its path and returns
+// a for chaining. It modifies a in place.
+func markSensitive(a []Adjustment) []Adjustment {
+	for i := range a {
+		a[i].Sensitive = Sensitive(a[i].Path)
+	}
+	return a
 }
 
 // Editable reports whether no violation was found.
@@ -79,6 +91,7 @@ func Normalize(in *Inspect, img *ImageConfig, pol *Policy, numCPU int) *Normaliz
 		return cmp.Or(cmp.Compare(a.Code, b.Code), cmp.Compare(a.Path, b.Path))
 	})
 	n.out.Violations = slices.Compact(n.out.Violations)
+	n.out.Adjustments = markSensitive(n.out.Adjustments)
 	return n.out
 }
 

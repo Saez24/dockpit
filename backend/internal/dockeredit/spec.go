@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -338,7 +340,8 @@ type ValidateContext struct {
 	// without any release (no host network, caps, devices or label prefixes).
 	Policy *Policy
 	// OldLabels are the labels of the normalised existing container. Keys
-	// with reserved or privileged prefixes may stay if unchanged (M1).
+	// with reserved or privileged prefixes may stay if unchanged; adding,
+	// changing or removing them is a violation (M1).
 	OldLabels map[string]string
 	// NumCPU bounds nanoCpus; 0 disables the upper bound check.
 	NumCPU int
@@ -493,11 +496,19 @@ func (v *validator) env(env []EnvVar) {
 	}
 }
 
-// reservedLabelPrefixes may never be added or changed through Dockpit (M1).
+// reservedLabelPrefixes may never be added, changed or removed through
+// Dockpit (M1). The comparison is case-insensitive, see [reservedLabelKey].
 var reservedLabelPrefixes = []string{"com.docker.", "io.dockpit."}
 
+// reservedLabelKey reports whether key starts with a reserved prefix,
+// ignoring case.
+func reservedLabelKey(key string) bool {
+	lk := strings.ToLower(key)
+	return slices.ContainsFunc(reservedLabelPrefixes, func(rp string) bool { return strings.HasPrefix(lk, rp) })
+}
+
 // PrivilegedLabelPrefixes steer other, often privileged containers (M1). An
-// added or changed key needs the prefix in allowLabelPrefixes.
+// added, changed or removed key needs the prefix in allowLabelPrefixes.
 var PrivilegedLabelPrefixes = []string{
 	"traefik.", "caddy", "ofelia.", "com.centurylinklabs.watchtower.", "diun.", "docker-volume-backup.",
 }
@@ -521,7 +532,8 @@ func (v *validator) labels(labels, old map[string]string, pol *Policy) {
 		v.add(CodeTooMany, "labels")
 		return
 	}
-	for k, val := range labels {
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		val := labels[k]
 		p := "labels." + k
 		if !reLabelKey.MatchString(k) {
 			v.add(CodeInvalidValue, "labels")
@@ -537,14 +549,28 @@ func (v *validator) labels(labels, old map[string]string, pol *Policy) {
 		if unchanged {
 			continue
 		}
-		for _, rp := range reservedLabelPrefixes {
-			if strings.HasPrefix(strings.ToLower(k), rp) {
-				v.add(CodeLabelReserved, p)
-			}
+		v.protectedLabel(k, pol)
+	}
+	// Removing a protected label changes the container as much as adding
+	// it (e.g. dropping traefik.enable=false exposes a router). Sorted so
+	// the violations are deterministic.
+	for _, k := range slices.Sorted(maps.Keys(old)) {
+		if _, kept := labels[k]; kept { // exact key: Docker label keys are case-sensitive
+			continue
 		}
-		if prefix, ok := PrivilegedLabelKey(k); ok && !pol.allowsLabelPrefix(prefix) {
-			v.add(CodeLabelPrivileged, p)
-		}
+		v.protectedLabel(k, pol)
+	}
+}
+
+// protectedLabel records a violation if the added, changed or removed label
+// key k has a reserved prefix or a privileged prefix pol does not release.
+func (v *validator) protectedLabel(k string, pol *Policy) {
+	p := "labels." + k
+	if reservedLabelKey(k) {
+		v.add(CodeLabelReserved, p)
+	}
+	if prefix, ok := PrivilegedLabelKey(k); ok && !pol.allowsLabelPrefix(prefix) {
+		v.add(CodeLabelPrivileged, p)
 	}
 }
 
