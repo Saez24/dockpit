@@ -1,9 +1,11 @@
 import { DatePipe, JsonPipe } from '@angular/common';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, effect, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
-import { firstValueFrom, exhaustMap, takeWhile, timer } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
+import { ContainerEditService } from '../../core/api/container-edit.service';
+import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditViolation } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
 
@@ -14,39 +16,11 @@ export interface ContainerEditData {
   name: string;
 }
 
-interface Violation { code: string; path?: string }
-interface Inspection {
-  id: string;
-  revision: string;
-  editable: boolean;
-  spec: { image: string } | null;
-  violations: Violation[];
-}
-interface Change { path: string; old: string; new: string; sensitive?: boolean }
-interface Preview {
-  confirmName: string;
-  confirmNonce: string;
-  expiresAt: string;
-  changes: Change[];
-  adjustments: Change[] | null;
-  impact: {
-    downtime: boolean;
-    willStart: boolean;
-    writableLayerLost: boolean;
-    anonymousVolumesKept: { name: string; target: string }[];
-    anonymousVolumesDetached: { name: string; target: string }[];
-    namedVolumesCreated: string[];
-    backupName: string;
-  };
-  warnings: string[];
-  calls: string[];
-  createBody: unknown;
-}
-const OUTCOME_LABELS = {
+const OUTCOME_LABELS: Readonly<Record<EditOutcome, string>> = {
   applied: 'edit.applied',
   rolled_back: 'edit.rolled_back',
   rollback_failed: 'edit.rollback_failed',
-} as const;
+};
 
 const WARNING_LABELS: Readonly<Partial<Record<string, string>>> = {
   host_network: 'edit.host_network',
@@ -54,11 +28,6 @@ const WARNING_LABELS: Readonly<Partial<Record<string, string>>> = {
   writable_bind_setuid: 'edit.writable_bind_setuid',
   entrypoint_drops_image_cmd: 'edit.entrypoint_drops_image_cmd',
 };
-
-interface JobStatus {
-  outcome: keyof typeof OUTCOME_LABELS | null;
-  message: string;
-}
 
 @Component({
   imports: [MatDialogModule, DatePipe, JsonPipe],
@@ -194,13 +163,13 @@ export class ContainerEdit implements OnInit {
   protected readonly locale = inject(LocaleService);
   protected readonly outcomeLabels = OUTCOME_LABELS;
   protected readonly warningLabels = WARNING_LABELS;
-  private readonly http = inject(HttpClient);
+  private readonly api = inject(ContainerEditService);
   private readonly auth = inject(AuthService);
   private readonly user = this.auth.user();
   private readonly destroyRef = inject(DestroyRef);
 
-  protected readonly inspection = signal<Inspection | null>(null);
-  protected readonly preview = signal<Preview | null>(null);
+  protected readonly inspection = signal<EditInspection | null>(null);
+  protected readonly preview = signal<EditPreview | null>(null);
   protected readonly changes = computed(() => {
     const plan = this.preview();
     return plan ? [...plan.changes, ...(plan.adjustments ?? []).map((change) => ({
@@ -214,9 +183,9 @@ export class ContainerEdit implements OnInit {
   protected readonly keepBackup = signal(false);
   protected readonly waitSeconds = signal(30);
   protected readonly jobId = signal('');
-  protected readonly status = signal<JobStatus | null>(null);
+  protected readonly status = signal<EditJobStatus | null>(null);
   protected readonly error = signal('');
-  protected readonly violations = signal<Violation[]>([]);
+  protected readonly violations = signal<EditViolation[]>([]);
   protected readonly pending = signal(false);
   protected readonly blocked = signal<'unavailable' | 'unsupported' | undefined>(undefined);
   protected readonly applyUncertain = signal(false);
@@ -239,7 +208,7 @@ export class ContainerEdit implements OnInit {
   async ngOnInit() {
     this.ref.disableClose = true;
     await this.run(async () => {
-      const result = await firstValueFrom(this.http.get<Inspection>(this.editPath(this.data.id)).pipe(takeUntilDestroyed(this.destroyRef)));
+      const result = await firstValueFrom(this.api.inspect(this.data.id).pipe(takeUntilDestroyed(this.destroyRef)));
       if (this.destroyRef.destroyed || this.auth.user() !== this.user || !this.auth.elevated()) return;
       this.inspection.set(result);
       this.draft.set(result.spec ? JSON.stringify(result.spec, null, 2) : '');
@@ -279,20 +248,16 @@ export class ContainerEdit implements OnInit {
       return;
     }
     await this.run(async () => {
-      const options = JSON.stringify({
+      const plan = await firstValueFrom(this.api.preview(inspected.id, {
         revision: inspected.revision, keepBackup: this.keepBackup(), waitSeconds,
-      });
-      const body = `${options.slice(0, -1)},"spec":${rawSpec}}`;
-      const plan = await firstValueFrom(this.http.post<Preview>(`${this.editPath(inspected.id)}/preview`, body, {
-        headers: { 'Content-Type': 'application/json' },
-      }).pipe(takeUntilDestroyed(this.destroyRef)));
+      }, rawSpec).pipe(takeUntilDestroyed(this.destroyRef)));
       if (!this.inspection() || this.destroyRef.destroyed) return;
       this.typed.set('');
       this.preview.set(plan);
     });
   }
 
-  protected async apply(plan: Preview) {
+  protected async apply(plan: EditPreview) {
     const inspected = this.inspection();
     if (!inspected || this.pending() || this.preview() !== plan || this.typed() !== plan.confirmName) return;
     this.preview.set(null);
@@ -302,9 +267,8 @@ export class ContainerEdit implements OnInit {
       return;
     }
     await this.run(async () => {
-      const path = `${this.editPath(inspected.id)}/apply`;
       try {
-        const job = await firstValueFrom(this.http.post<{ jobId: string }>(path, {
+        const job = await firstValueFrom(this.api.apply(inspected.id, {
           confirmNonce: plan.confirmNonce, confirmName: plan.confirmName,
         }).pipe(takeUntilDestroyed(this.destroyRef)));
         if (this.auth.user() !== this.user) return;
@@ -324,19 +288,13 @@ export class ContainerEdit implements OnInit {
     const id = this.jobId();
     if (!id || this.pending()) return;
     await this.run(async () => {
-      const path = `/api/docker/edit-jobs/${encodeURIComponent(id)}`;
       await new Promise<void>((resolve, reject) => {
-        timer(0, 2000).pipe(
-          exhaustMap(() => this.http.get<JobStatus>(path)),
-          takeWhile((job) => !job.outcome, true),
-          takeUntilDestroyed(this.destroyRef),
-        ).subscribe({ next: (job) => { if (this.auth.user() === this.user) this.status.set(job); }, error: reject, complete: resolve });
+        this.api.watchJob(id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+          next: (job) => { if (this.auth.user() === this.user) this.status.set(job); },
+          error: reject, complete: resolve,
+        });
       });
     });
-  }
-
-  private editPath(id: string): string {
-    return `/api/docker/containers/${encodeURIComponent(id)}/edit`;
   }
 
   private clearDraft() {
