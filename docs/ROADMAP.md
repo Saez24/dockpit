@@ -178,7 +178,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 
 ## 0.5 – Docker vertiefen
 - ✅ Container-Übersicht mit Compose-Zuordnung, Netzwerk/IP/MAC, Image unter dem Namen, Version und CPU-Balken. CPU-Balken im Dashboard und in der Container-Übersicht wechseln bei 40 % auf Orange und bei 80 % auf Rot. Festplatten wechseln bei 60 % und 85 %. Das RAM-Diagramm zeigt freien Speicher grün und belegten Speicher orange, ab 80 % rot.
-  - ⏳ Versionsspalte der Container-Übersicht verbreitert (`0b4913c`, Branch `feature/containers-version-column`, gepusht, PR offen).
+  - ✅ Versionsspalte der Container-Übersicht verbreitert (`0b4913c`, in `main` gemergt).
 - ✅ Starten, Stoppen und Neustarten sind über das Menü am Initialen-Button erreichbar.
 - Offen: Einzelcontainer anlegen, bearbeiten und entfernen. Ein eigenes Container-Icon soll im Bearbeitungsdialog auswählbar werden. Beim Ersetzen eines Containers müssen Einstellungen, Daten und Wiederherstellung berücksichtigt werden.
 - Offen: Compose-Stacks anlegen, importieren, bearbeiten, bereitstellen und entfernen.
@@ -200,7 +200,16 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ⏳ Offen aus P1:
     - ✅ L-2 (Backend, Branch `feature/edit-label-removal-sensitive-adjustments`, Commit `7930e73`): Auch das **Entfernen** reservierter (`com.docker.`, `io.dockpit.`) → `label_reserved` und nicht freigegebener privilegierter Labels (`traefik.`, `caddy`, `ofelia.`, `com.centurylinklabs.watchtower.`, `diun.`, `docker-volume-backup.`) → `label_privileged` ist gesperrt, Pfad `labels.<key>`. Entscheidung Benutzer 2026-11-27: Variante Lars (Entfernen einer Auth-Middleware oder von `watchtower.enable=false` erhöht die Angriffsfläche). Dokumentiert in `API.md` und Spec §4.
     - ✅ Elena I-1 (Backend, Branch `feature/edit-label-removal-sensitive-adjustments`, Commit `7930e73`): `adjustments[]` in `inspect` und `preview` tragen `sensitive` nach derselben Regel wie `changes[].sensitive`.
-    - Frontend-Folge-PR (Kilian): eigene Maskierungs-Regex entfernen und über `adjustment.sensitive` maskieren; Sperre bzw. Hinweis beim Entfernen privilegierter Labels ohne Freigabe in `allowLabelPrefixes`. Jelena: Texte zum Entfernen reservierter/privilegierter Labels angleichen.
+    - ⏳ Frontend-Folge zu L-2/I-1 (Kilian, Branch `feature/edit-form-sensitive-adjustments`, umgesetzt, PR offen; Details `FRONTEND.md` §11):
+      - I-1: Eigene Maskierungs-Regex entfernt. `adjustments[]` der Vorschau werden nur noch über das Server-Feld `sensitive` maskiert (`EditAdjustment.sensitive`).
+      - L-2: Reservierte Labels (`com.docker.`, `io.dockpit.`) bleiben gesperrt. Privilegierte Präfixe werden nicht gesperrt, weil das Frontend `allowLabelPrefixes` nicht kennt. Stattdessen erscheint der Hinweis `edit.help.label.privileged`, nur wenn das Original ein solches Label hat.
+      - Server-Befunde `label_reserved`/`label_privileged` zu entfernten oder umbenannten Zeilen erscheinen als Abschnittsfehler der Labels mit Schlüsselname (`edit.validation.label.reservedRemoved`/`privilegedRemoved`). Die Fehlerübersicht springt zu `el-labels`. Der Fehler verschwindet bei jeder Label-Änderung, auch beim Zurücksetzen. Der JSON-Modus zeigt weiter den allgemeinen Text ohne Schlüssel.
+      - Jelena: Texte zu reservierten und privilegierten Labels angeglichen. 60 neue Tests, `ng test` 549/549. Elena: Freigabe; S-1 umgesetzt (Maskierung fail-closed: fehlendes `sensitive` maskiert).
+    - Härtung (Frontend, heute nicht erreichbar): Label-Befunde anderer Codes ohne zugehörige Zeile ebenfalls an die Label-Liste hängen, statt sie zu verlieren.
+    - JSON-Modus: Server-Befunde zu Labels ohne Schlüsselnamen (nur allgemeiner Text) → Schlüssel aus dem Pfad `labels.<key>` anzeigen.
+    - Elena S-2 (Backend, Lars/Gregor): Adjustment-Pfade (ohne Werte) im Audit-Eintrag von Vorschau/Apply festhalten.
+    - Elena H-1: Präfixliste privilegierter Labels in `edit-form.ts` mit `PrivilegedLabelPrefixes` (`backend/internal/dockeredit/spec.go`) synchron halten.
+    - Elena H-2: sehr lange Label-Schlüssel im Abschnittsfehler umbrechen (`overflow-wrap: anywhere`).
     - Elena-Hinweis zu L-2 (MEDIUM-LOW, Lars/Max entscheiden): Image-Wechsel umgeht die Label-Sperre indirekt. Container-Labels gleich dem alten Image-Label fallen aus der Spec (`normalize.go`); ein neues lokales Image ohne sie entfernt sie, eines mit `traefik.*` o. ä. fügt sie ungeprüft hinzu. Vorschlag: `checkSpec` vergleicht bei Image-Wechsel die geschützten Labels von altem und neuem Image → `label_reserved`/`label_privileged`, alternativ Warnung in der Vorschau.
     - Dependabot-Konfiguration fehlt: `.github/dependabot.yml` für `github-actions` und `npm` anlegen (Nutzer: später über `/devteam:deps-update`).
     - Browserprüfung Finn (Playwright): Fokusring unter `forced-colors`, 44-px-Ziele, Vollbild auf Mobilbreite
