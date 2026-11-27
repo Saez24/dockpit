@@ -75,6 +75,32 @@ describe('Containers', () => {
     await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.docker_error']); });
   };
 
+  it('zeigt schnelle Messwerte trotz eines offenen Stats-Abrufs und eines neuen Listenstands', async () => {
+    const list = (fixture.componentInstance as unknown as { list: { reload(): boolean } }).list;
+    const another = { ...running, id: 'another', names: ['another'] };
+    list.reload();
+    await settle();
+    ctrl.expectOne('/api/docker/containers').flush([running, another]);
+    await settle();
+    const slow = ctrl.expectOne('/api/docker/containers/another/stats');
+    ctrl.expectOne('/api/docker/containers/abc123/stats').flush({
+      cpuPercent: 12, memUsageBytes: 1048576, memLimitBytes: 0,
+    });
+    await settle();
+    expect(el.querySelector('.metric .cpu')?.textContent).toContain('12');
+    expect(el.querySelector('.metric .ram')?.textContent).toContain('MiB');
+
+    list.reload();
+    await settle();
+    ctrl.expectOne('/api/docker/containers').flush([running, another]);
+    await settle();
+    ctrl.expectNone((request) => request.url.endsWith('/stats'));
+    expect(slow.cancelled).toBe(false);
+    slow.flush({ cpuPercent: 7, memUsageBytes: 2048, memLimitBytes: 0 });
+    await settle();
+    expect(el.querySelectorAll('.metric .cpu')).toHaveLength(2);
+  });
+
   it('Stoppen fragt nach und ruft bei Abbruch die API nicht auf', async () => {
     menuAction('Stop', 'web');
     await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce());

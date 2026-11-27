@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { firstValueFrom, map, toArray } from 'rxjs';
 import { ApiService } from './api.service';
 
 describe('ApiService', () => {
@@ -25,14 +26,14 @@ describe('ApiService', () => {
   });
 
   it('containerStatsFor lässt fehlgeschlagene Container aus', async () => {
-    const all = api.containerStatsFor(['a', 'b']);
+    const all = firstValueFrom(api.containerStatsFor(['a', 'b']).pipe(toArray(), map(Object.fromEntries)));
     ctrl.expectOne('/api/docker/containers/a/stats').flush({ cpuPercent: 1, memUsageBytes: 2, memLimitBytes: 3 });
     ctrl.expectOne('/api/docker/containers/b/stats').flush({ error: 'not_found' }, { status: 404, statusText: 'Not Found' });
     await expect(all).resolves.toEqual({ a: { cpuPercent: 1, memUsageBytes: 2, memLimitBytes: 3 } });
   });
 
   it('begrenzt parallele Statistik-Abfragen und lädt danach weitere Container', async () => {
-    const all = api.containerStatsFor(['a', 'b', 'c', 'd', 'e']);
+    const all = firstValueFrom(api.containerStatsFor(['a', 'b', 'c', 'd', 'e']).pipe(toArray(), map(Object.fromEntries)));
     const url = (id: string) => `/api/docker/containers/${id}/stats`;
     const stats = { cpuPercent: 1, memUsageBytes: 2, memLimitBytes: 3 };
     ctrl.expectNone(url('e'));

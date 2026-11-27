@@ -1,10 +1,14 @@
-import { Component, computed, inject, linkedSignal, resource, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, Injector, linkedSignal, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
+import { MatDialog } from '@angular/material/dialog';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { exhaustMap, firstValueFrom } from 'rxjs';
 import { MatMenuModule } from '@angular/material/menu';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { containersResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
+import type { ContainerEditData, ContainerEditResult } from './container-edit';
 import { Bar } from '../../shared/bar/bar';
 import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
 
@@ -26,7 +30,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
     .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
     .page-head h2 { margin: 0; }
-    .filter { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .create-action { display: grid; justify-items: end; gap: .25rem; }
     table { inline-size: 100%; min-inline-size: 82rem; table-layout: fixed; margin: 0; }
     .col-version { width: 11rem; }
     .col-stack { width: 10rem; }
@@ -77,10 +81,12 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
   template: `
     <header class="page-head">
       <h2>{{ locale.t('containers.title') }}</h2>
-      <label class="filter">
-        {{ locale.t('containers.search') }}
-        <input type="search" [value]="search()" (input)="search.set($event.target.value)" />
-      </label>
+      <div class="create-action">
+        <button type="button" disabled aria-describedby="container-create-hint">
+          {{ locale.t('containers.create') }}
+        </button>
+        <small id="container-create-hint" class="muted">{{ locale.t('containers.createUnavailable') }}</small>
+      </div>
     </header>
     <!-- Region bleibt immer im DOM, damit Screenreader neue Meldungen zuverlässig ansagen. -->
     <div role="alert" class="alerts">
@@ -111,7 +117,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
           <th>{{ locale.t('containers.colMetrics') }}</th>
         </tr></thead>
         <tbody>
-          @for (c of filteredRows(); track c.id) {
+          @for (c of rows(); track c.id) {
             @let running = c.state === 'running';
             @let s = running ? stats()[c.id] : undefined;
             @let name = containerName(c);
@@ -190,12 +196,13 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                         {{ locale.t('containers.actionStart') }}
                       </button>
                     }
-                    <button type="button" mat-menu-item disabled>
+                    <button type="button" mat-menu-item [disabled]="busy() || !!c.composeProject || editBlocked(c)"
+                      (click)="edit(c)">
                       <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                         <path d="m3 21 4-.9L20 7l-3-3L4 17zM14.5 6.5l3 3" />
                       </svg>
-                      {{ locale.t('containers.editPlanned') }}
+                      {{ locale.t(c.composeProject ? 'containers.editCompose' : editBlocked(c) ? 'containers.editUnavailable' : 'containers.edit') }}
                     </button>
                   </ng-template>
                 </mat-menu>
@@ -239,8 +246,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
               </td>
             </tr>
           } @empty {
-            @if (loaded() || rows().length) {
-              <tr><td colspan="7" class="muted">{{ locale.t(rows().length ? 'containers.noMatches' : 'containers.empty') }}</td></tr>
+            @if (loaded()) {
+              <tr><td colspan="7" class="muted">{{ locale.t('containers.empty') }}</td></tr>
             }
           }
         </tbody>
@@ -249,6 +256,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 })
 export class Containers {
   private readonly api = inject(ApiService);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly confirm = inject(ConfirmService);
   protected readonly locale = inject(LocaleService);
 
@@ -258,29 +267,12 @@ export class Containers {
     source: () => (this.list.hasValue() ? this.list.value() : undefined),
     computation: (value, prev) => value ?? prev?.value ?? [],
   });
-  protected readonly search = signal('');
-  protected readonly filteredRows = computed(() => {
-    const term = this.search().trim().toLowerCase();
-    return this.rows().filter((c) => [
-      c.id, c.image, c.composeProject, ...(c.names ?? []),
-      ...(c.networks ?? []).flatMap(({ name, ip, mac }) => [name, ip, mac]),
-    ].some((value) => value?.toLowerCase().includes(term)));
-  });
   protected readonly loaded = computed(() => this.list.hasValue());
   protected readonly initialLoading = computed(() =>
     this.list.isLoading() && !this.loaded() && !this.loadError(),
   );
 
-  /** Neue Liste (neues Array) → Stats der laufenden Container neu laden. */
-  private readonly statsRes = resource({
-    params: () => (this.list.hasValue() ? this.list.value().filter((c) => c.state === 'running').map((c) => c.id) : undefined),
-    loader: ({ params }) => this.api.containerStatsFor(params),
-  });
-  /** Während des Nachladens die alten Stats zeigen (kein Flackern auf „–“). */
-  protected readonly stats = linkedSignal<Record<string, ContainerStats> | undefined, Record<string, ContainerStats>>({
-    source: () => (this.statsRes.hasValue() ? this.statsRes.value() : undefined),
-    computation: (value, prev) => value ?? prev?.value ?? {},
-  });
+  protected readonly stats = signal<Record<string, ContainerStats>>({});
 
   /**
    * Fehler beim (periodischen) Laden der Liste: spiegelt den aktuellen Zustand und
@@ -302,9 +294,27 @@ export class Containers {
    */
   protected readonly actionError = signal('');
   protected readonly busy = signal(false);
+  private readonly editUnavailable = signal(false);
+  private readonly unsupportedContainers = signal<ReadonlySet<string>>(new Set());
+
+  protected editBlocked(c: ContainerInfo): boolean {
+    return this.editUnavailable() || this.unsupportedContainers().has(c.id);
+  }
 
   constructor() {
     reloadEvery(CONTAINERS_REFRESH_MS, this.list);
+    toObservable(this.rows).pipe(
+      // A list refresh must not supersede a batch that is still sampling Docker.
+      exhaustMap((rows) => {
+        const ids = rows.filter((c) => c.state === 'running').map((c) => c.id);
+        const running = new Set(ids);
+        this.stats.update((current) => Object.fromEntries(
+          Object.entries(current).filter(([id]) => running.has(id)),
+        ));
+        return this.api.containerStatsFor(ids);
+      }),
+      takeUntilDestroyed(),
+    ).subscribe(([id, sample]) => this.stats.update((current) => ({ ...current, [id]: sample })));
   }
 
   protected containerName(c: ContainerInfo): string {
@@ -327,6 +337,32 @@ export class Containers {
 
   protected ports(c: ContainerInfo): string {
     return c.ports?.filter((p) => p.publicPort).map((p) => `${p.publicPort}→${p.privatePort}`).join(', ') ?? '';
+  }
+
+  protected async edit(c: ContainerInfo) {
+    if (this.busy() || c.composeProject || this.editBlocked(c)) return;
+    this.busy.set(true);
+    try {
+      const { ContainerEdit } = await import('./container-edit');
+      if (this.destroyRef.destroyed) return;
+      const ref = this.injector.get(MatDialog).open<InstanceType<typeof ContainerEdit>,
+        ContainerEditData, ContainerEditResult>(ContainerEdit, {
+        data: { id: c.id, name: this.containerName(c) },
+        width: 'min(760px, 92vw)',
+        panelClass: 'app-dialog',
+      });
+      const unregister = this.destroyRef.onDestroy(() => ref.close());
+      const result = await firstValueFrom(ref.afterClosed());
+      if (this.destroyRef.destroyed) return;
+      unregister();
+      if (result === 'unavailable') this.editUnavailable.set(true);
+      if (result === 'unsupported') this.unsupportedContainers.update((ids) => new Set([...ids, c.id]));
+      if (result === 'refresh') this.list.reload();
+    } catch (error) {
+      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected async act(c: ContainerInfo, a: ContainerAction) {

@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { catchError, EMPTY, firstValueFrom, from, map, mergeMap, toArray } from 'rxjs';
+import { catchError, EMPTY, firstValueFrom, from, map, mergeMap } from 'rxjs';
 
 export interface ContainerInfo {
   id: string; names: string[] | null; image: string; state: string; status: string;
@@ -22,15 +22,13 @@ export class ApiService {
   containerAction = async (id: string, action: ContainerAction): Promise<void> => {
     await firstValueFrom(this.http.post<void>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, null));
   };
-  /** Stats mehrerer Container; einzelne Fehler (z. B. gerade gestoppt) werden ausgelassen. */
-  async containerStatsFor(ids: readonly string[]): Promise<Record<string, ContainerStats>> {
-    const entries = await firstValueFrom(from(ids).pipe(
+  /** Liefert jede erfolgreiche Messung, sobald sie verfügbar ist. */
+  containerStatsFor(ids: readonly string[]) {
+    return from(ids).pipe(
       mergeMap((id) => this.containerStats(id).pipe(
         map((stats) => [id, stats] as const),
         catchError(() => EMPTY),
       ), 4),
-      toArray(),
-    ));
-    return Object.fromEntries(entries);
+    );
   }
 }
