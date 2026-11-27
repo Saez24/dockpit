@@ -123,6 +123,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
     - ✅ `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` (Schritt 5)
     - Shell später ggf. als Layout-Route statt fest in `app.ts`
+    - Design-Briefing (Hinweis Isabel, 2026-11-28): `styles.scss` nutzt noch `system-ui` und `--r-sm`/`--r-md` statt DM Sans und `--r-lg` 22px → angleichen (Isabel/Kilian)
   - ⏳ Eigener Schritt, später (User): `.github/dependabot.yml` (npm + GitHub Actions) fehlt – über `/devteam:deps-update`, eigener Commit/PR
 
 ## Frontend – Dashboard-Anpassung nach VM-Test
@@ -229,10 +230,18 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Elena H-2: sehr lange Label-Schlüssel im Abschnittsfehler umbrechen (`overflow-wrap: anywhere`).
     - Elena-Hinweis zu L-2 (MEDIUM-LOW, Lars/Max entscheiden): Image-Wechsel umgeht die Label-Sperre indirekt. Container-Labels gleich dem alten Image-Label fallen aus der Spec (`normalize.go`); ein neues lokales Image ohne sie entfernt sie, eines mit `traefik.*` o. ä. fügt sie ungeprüft hinzu. Vorschlag: `checkSpec` vergleicht bei Image-Wechsel die geschützten Labels von altem und neuem Image → `label_reserved`/`label_privileged`, alternativ Warnung in der Vorschau.
     - Dependabot-Konfiguration fehlt: `.github/dependabot.yml` für `github-actions` und `npm` anlegen (Nutzer: später über `/devteam:deps-update`).
-    - Browserprüfung Finn (Playwright): Fokusring unter `forced-colors`, 44-px-Ziele, Vollbild auf Mobilbreite
+    - ⏳ Browserprüfung Finn (Playwright): teilweise erledigt. 44-px-Ziele und Vollbild auf Mobilbreite sind seit `083f6bf` in Headless-Chromium gemessen. Offen sind der Fokusring unter `forced-colors` und die zugeklappten Checkboxen (Mounts „Nur lesen“, Erweitert). Playwright-MCP braucht Chrome im Container, das dort fehlt.
     - Isabels optionaler Feinschliff (Spec „Abnahme“); Jelena optional: `edit.form.limits.shm.*` → `edit.form.runtime.shm.*`
     - `en.json` fehlt (projektweite i18n-Frage); Coverage-Provider `@vitest/coverage-v8` nicht installiert
     - ✅ Spec-Abweichung korrigiert: `noCopy`, `oomScoreAdj`, `ipcMode` sind im Go-Struct nicht vorhanden und in `docs/specs/container-edit.md` als nicht unterstützt markiert
+  - ✅ Layout des Edit-Dialogs nach Nutzerfeedback zur VM-Abnahme (Frontend, Branch `feature/edit-dialog-layout`, Commit `083f6bf`, Spezifikation Isabel, Umsetzung Kilian; Details `FRONTEND.md` §11). Die Edit-Funktion war in Ordnung, bemängelt wurden doppeltes Scrollen und zu große Felder.
+    - Genau ein Scroller (`.edit-body`), Kopf und Aktionsleiste fixiert, Desktop-Höhe `min(880px, 100dvh − 48px)`, Vollbild unter 600 px unverändert. JSON-Textarea wächst mit dem Inhalt.
+    - Felder 44 px hoch über `form-field-density(-3)` nur im Dialog, Schrift 16 px. Spaltenraster für Ports, Labels und Mounts, Kartenansicht unter 600 px. Titel und JSON-Schalter in einer Zeile, Checkbox-Label ausgerichtet.
+    - Budget `anyComponentStyle`: Warngrenze 4 → 6 kB, Fehlergrenze bleibt 8 kB (`container-edit.scss` 5,6 kB, nur im lazy Dialog-Chunk).
+    - Gate: `ng build` ohne Warnung, `ng test` 553/553. Headless-Chromium gegen ein Mock-Backend (1280×800, 390×844): Surface `scrollTop` 0 nach 40 Wheel-Schritten, Felder 44 px.
+  - ⏳ Offen aus dem Dialog-Layout:
+    - Kopf auf Mobilgeräten 119 px statt höchstens 96 px, weil der Hinweis zum JSON-Modus dreizeilig umbricht → kürzere Copy (Jelena).
+    - Zugeklappte Checkboxen (Mounts „Nur lesen“, Erweitert) und `forced-colors` im Browser prüfen (siehe Browserprüfung Finn oben).
   - Geplant: P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
