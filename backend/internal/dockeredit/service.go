@@ -31,6 +31,9 @@ type HostProbe interface {
 	Addrs() ([]netip.Addr, error)
 	NumCPU() int
 	Devices() (DirLister, DeviceStatFunc)
+	// ContainerMounts returns /proc/<pid>/mountinfo of a container process
+	// for the bind check after start (spec §6.2 step 6).
+	ContainerMounts(ctx context.Context, pid int) (*MountTable, error)
 }
 
 // Error codes of the edit operations (spec §7). They map to HTTP statuses
@@ -46,6 +49,8 @@ const (
 	ErrCodePortInUse     = "port_in_use"
 	ErrCodeRateLimited   = "rate_limited"
 	ErrCodeTooManyNonces = "too_many_confirmations"
+	ErrCodeDenied        = "denied"
+	ErrCodeBusy          = "busy"
 	CodeNameInUse        = "name_in_use"
 )
 
@@ -69,8 +74,9 @@ func editErr(code string, err error, vs ...Violation) *Error {
 	return &Error{Code: code, Err: err, Violations: vs}
 }
 
-// Service implements the edit operations inspect and preview (spec §3).
-// It is safe for concurrent use.
+// Service implements the edit operations inspect, preview, apply and status
+// (spec §3). It is safe for concurrent use. apply stays off until [Service.Start]
+// opened the state directory.
 type Service struct {
 	Engine   Engine
 	Host     HostProbe
@@ -79,9 +85,16 @@ type Service struct {
 	Reserved PortSet  // -reserved-ports, see ParseReservedPorts
 	Log      *slog.Logger
 	Now      func() time.Time // nil = time.Now
+	// StateDir holds the journal and the backup list (spec §6.3, 6.4),
+	// in production /var/lib/dockpit-helper.
+	StateDir string
+	// Audit receives the asynchronous audit events (apply_end, recover,
+	// backup_cleanup). Synchronous events are returned to the caller.
+	Audit func(AuditEvent)
 
 	Nonces NonceStore
 	gate   previewGate
+	jobs   jobManager
 }
 
 func (s *Service) now() time.Time {
@@ -201,6 +214,12 @@ func (s *Service) load(ctx context.Context, user, id string) (*current, error) {
 	nv, _ := s.checkNetworks(ctx, n.Spec, n.NetworkIDs)
 	n.Violations = append(n.Violations, nv...)
 	n.Violations = append(n.Violations, CheckPorts(n.Spec.Ports, Occupancy{Reserved: s.Reserved})...)
+	if s.Locked(id) {
+		n.Violations = append(n.Violations, violation(CodeEditInProgress, ""))
+	}
+	if s.stateBroken() {
+		n.Violations = append(n.Violations, violation(CodeEditUnsupported, "state"))
+	}
 	return cur, nil
 }
 
@@ -376,14 +395,24 @@ type AuditEvent struct {
 	Outcome     string
 	User        string
 	ContainerID string
-	Name        string
-	ImageOld    string
-	ImageNew    string
-	ImageIDOld  string
-	ImageIDNew  string
-	Paths       []string
-	Values      map[string][2]string
-	Codes       []string
+	NewID       string
+	JobID       string
+	BackupName  string
+	// TriggerUser is the admin of the original job (recover, backup_cleanup).
+	TriggerUser string
+	// Step is the failed step of a job; Note a fixed hint such as
+	// backup_not_removed.
+	Step       string
+	Note       string
+	DurationMS int64
+	Name       string
+	ImageOld   string
+	ImageNew   string
+	ImageIDOld string
+	ImageIDNew string
+	Paths      []string
+	Values     map[string][2]string
+	Codes      []string
 }
 
 // Preview validates a new spec against the existing container, computes
@@ -431,74 +460,14 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	}
 
 	spec := req.Spec
-	vs := Validate(spec, ValidateContext{Policy: s.Policy, OldLabels: old.Labels, NumCPU: s.Host.NumCPU()})
-	if len(vs) > 0 {
-		return fail(editErr(ErrCodeInvalid, nil, vs...))
-	}
-	changes := Diff(old, spec)
-	if len(changes) == 0 {
-		return fail(editErr(ErrCodeNoChanges, nil))
-	}
-	for _, c := range changes {
-		ev.Paths = append(ev.Paths, c.Path)
-	}
-
-	all, err := s.Engine.ContainerList(ctx)
-	if err != nil {
-		return fail(engineErr(err))
-	}
-	if spec.Name != old.Name {
-		for _, c := range all {
-			if c.ID != id && slices.Contains(c.Names, "/"+spec.Name) {
-				return fail(editErr(ErrCodeInvalid, nil, violation(CodeNameInUse, "name")))
-			}
-		}
-	}
-
-	imgRaw, err := s.Engine.ImageInspect(ctx, spec.Image)
-	if errors.Is(err, ErrNotFound) {
-		return fail(editErr(ErrCodeImageMissing, err))
-	}
-	if err != nil {
-		return fail(engineErr(err))
-	}
-	newImg, err := ParseImage(imgRaw)
-	if err != nil || !reImageID.MatchString(newImg.ID) {
-		return fail(editErr(ErrCodeUnsupported, fmt.Errorf("image id: %w", err)))
-	}
-	ev.ImageNew, ev.ImageIDNew = spec.Image, newImg.ID
-
-	// Host checks on the new spec with fresh mountinfo.
-	env, err := s.bindEnv(ctx, user, cur.env.DockerRootDir)
-	if err != nil {
-		var e *Error
-		errors.As(err, &e)
+	chk, e := s.checkSpec(ctx, user, id, cur, spec)
+	ev.Paths, ev.ImageNew, ev.ImageIDNew = chk.paths(), chk.imageRef, chk.imageID
+	if e != nil {
 		return fail(e)
 	}
-	var vols []PlannedVolume
-	mv, binds := CheckMounts(env, spec, s.volumeLookup(ctx, &vols))
-	list, stat := s.Host.Devices()
-	devs, devAdj, err := ExpandDevices(spec.Devices, list, stat)
-	if err != nil {
-		mv = append(mv, violation(CodeDeviceType, "devices"))
-	}
-	nv, netIDs := s.checkNetworks(ctx, spec, nil)
-	mv = append(mv, nv...)
-	if len(mv) > 0 {
-		return fail(editErr(ErrCodePolicy, nil, mv...))
-	}
-	occ, err := s.occupancy(id, all)
-	if err != nil {
-		return fail(editErr(ErrCodeUnsupported, err))
-	}
-	if pv := CheckPorts(spec.Ports, occ); len(pv) > 0 {
-		return fail(editErr(ErrCodePortInUse, nil, pv...))
-	}
-
-	built := *spec
-	built.Devices = devs
+	changes, env, vols := chk.changes, chk.env, chk.vols
 	jobID := randomToken(16)
-	body, err := Build(&built, jobID, netIDs)
+	body, err := Build(chk.built, jobID, chk.netIDs)
 	if err != nil {
 		return fail(editErr(ErrCodeInvalid, err))
 	}
@@ -531,9 +500,12 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	plan := &Plan{
 		User: user, GrantHash: grantHash, ContainerID: id, Name: old.Name, Revision: cur.in.Revision,
 		KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds, JobID: jobID, BackupName: backup,
-		Spec: &built, ImageID: newImg.ID, NetworkIDs: netIDs, Volumes: vols, Binds: binds, CreateBody: bodyRaw,
+		Request: spec, Spec: chk.built, ImageID: chk.imageID, NetworkIDs: chk.netIDs, Volumes: vols, Binds: chk.binds,
+		CreateBody: bodyRaw,
 	}
-	plan.PlanHash = planDigest(plan)
+	if plan.PlanHash, err = planDigest(plan); err != nil {
+		return fail(editErr(ErrCodeUnsupported, err))
+	}
 	nonce, exp, err := s.Nonces.Issue(plan, s.now())
 	if err != nil {
 		return fail(editErr(ErrCodeTooManyNonces, err))
@@ -548,10 +520,109 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	}
 	return &PreviewResult{
 		ConfirmNonce: nonce, ExpiresAt: exp, ConfirmName: old.Name, Changes: changes,
-		Adjustments: append(append([]Adjustment{}, cur.norm.Adjustments...), devAdj...),
+		Adjustments: append(append([]Adjustment{}, cur.norm.Adjustments...), chk.devAdj...),
 		Impact:      impact, Warnings: warnings(spec, env), Calls: calls(id, backup, cur.in, spec, running, req),
 		CreateBody: masked,
 	}, ev, nil
+}
+
+// checked is the result of the full spec check shared by preview and
+// apply (spec §6.1: apply repeats every check and never trusts preview).
+type checked struct {
+	changes  []Change
+	imageRef string
+	imageID  string
+	env      *BindEnv
+	vols     []PlannedVolume
+	binds    map[string]Identity
+	devAdj   []Adjustment
+	netIDs   map[string]string
+	built    *EditSpec // spec with expanded devices
+}
+
+func (c *checked) paths() []string {
+	var out []string
+	for _, ch := range c.changes {
+		out = append(out, ch.Path)
+	}
+	return out
+}
+
+// checkSpec validates spec against the loaded container cur and the host:
+// field validation, diff, name collision, local image, binds with fresh
+// mountinfo, volumes, devices, networks by ID and port occupancy. The
+// returned checked is filled as far as the checks got, also on error.
+func (s *Service) checkSpec(ctx context.Context, user, id string, cur *current, spec *EditSpec) (*checked, *Error) {
+	chk := &checked{}
+	old := cur.norm.Spec
+	if vs := Validate(spec, ValidateContext{Policy: s.Policy, OldLabels: old.Labels, NumCPU: s.Host.NumCPU()}); len(vs) > 0 {
+		return chk, editErr(ErrCodeInvalid, nil, vs...)
+	}
+	chk.changes = Diff(old, spec)
+	if len(chk.changes) == 0 {
+		return chk, editErr(ErrCodeNoChanges, nil)
+	}
+	all, err := s.Engine.ContainerList(ctx)
+	if err != nil {
+		return chk, engineErr(err)
+	}
+	if spec.Name != old.Name {
+		for _, c := range all {
+			if c.ID != id && slices.Contains(c.Names, "/"+spec.Name) {
+				return chk, editErr(ErrCodeInvalid, nil, violation(CodeNameInUse, "name"))
+			}
+		}
+	}
+
+	chk.imageRef = spec.Image
+	imgRaw, err := s.Engine.ImageInspect(ctx, spec.Image)
+	if errors.Is(err, ErrNotFound) {
+		return chk, editErr(ErrCodeImageMissing, err)
+	}
+	if err != nil {
+		return chk, engineErr(err)
+	}
+	newImg, err := ParseImage(imgRaw)
+	if err != nil || !reImageID.MatchString(newImg.ID) {
+		return chk, editErr(ErrCodeUnsupported, fmt.Errorf("image id: %w", err))
+	}
+	chk.imageID = newImg.ID
+
+	// Host checks on the new spec with fresh mountinfo.
+	env, err := s.bindEnv(ctx, user, cur.env.DockerRootDir)
+	if err != nil {
+		var e *Error
+		if !errors.As(err, &e) {
+			e = editErr(ErrCodeUnsupported, err)
+		}
+		return chk, e
+	}
+	chk.env = env
+	mv, binds := CheckMounts(env, spec, s.volumeLookup(ctx, &chk.vols))
+	chk.binds = binds
+	list, stat := s.Host.Devices()
+	devs, devAdj, err := ExpandDevices(spec.Devices, list, stat)
+	if err != nil {
+		mv = append(mv, violation(CodeDeviceType, "devices"))
+	}
+	chk.devAdj = devAdj
+	nv, netIDs := s.checkNetworks(ctx, spec, nil)
+	chk.netIDs = netIDs
+	mv = append(mv, nv...)
+	if len(mv) > 0 {
+		return chk, editErr(ErrCodePolicy, nil, mv...)
+	}
+	occ, err := s.occupancy(id, all)
+	if err != nil {
+		return chk, editErr(ErrCodeUnsupported, err)
+	}
+	if pv := CheckPorts(spec.Ports, occ); len(pv) > 0 {
+		return chk, editErr(ErrCodePortInUse, nil, pv...)
+	}
+	built := *spec
+	built.Devices = devs
+	chk.built = &built
+	return chk, nil
 }
 
 // occupancy collects the port sets for CheckPorts (M2).
@@ -700,15 +771,16 @@ func hashJSON(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// planDigest hashes the canonical plan (without the hash itself).
-func planDigest(p *Plan) [sha256.Size]byte {
+// planDigest hashes the canonical plan (without the hash itself). A
+// marshal error is returned, never an all-zero digest (H-1).
+func planDigest(p *Plan) ([sha256.Size]byte, error) {
 	c := *p
 	c.PlanHash = [sha256.Size]byte{}
 	c.GrantHash = [sha256.Size]byte{}
 	c.NetworkIDs = maps.Clone(p.NetworkIDs)
 	b, err := json.Marshal(c)
 	if err != nil {
-		return [sha256.Size]byte{}
+		return [sha256.Size]byte{}, fmt.Errorf("hash plan: %w", err)
 	}
-	return sha256.Sum256(b)
+	return sha256.Sum256(b), nil
 }

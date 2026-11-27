@@ -132,6 +132,15 @@ func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// A container in an edit job or open journal entry is locked by its
+	// full ID (M5, F-2b).
+	if s.Edit != nil && s.Edit.Locked(id) {
+		if s.DockerAudit != nil {
+			s.DockerAudit(action, "locked", user, id)
+		}
+		http.Error(w, "edit in progress", http.StatusConflict)
+		return
+	}
 	out := &dockerAuditWriter{ResponseWriter: w}
 	s.DockerProxy.ServeHTTP(out, r)
 	outcome := "failed"

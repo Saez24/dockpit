@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
@@ -52,6 +53,7 @@ func main() {
 	allowRoot := flag.Bool("allow-root-login", false, "Anmeldung als root zulassen (nicht empfohlen)")
 	reservedPorts := flag.String("reserved-ports", "", "immer belegte Host-Ports, z. B. 22/tcp,8443/tcp (Pflicht für Container bearbeiten)")
 	policyPath := flag.String("container-policy", dockeredit.PolicyPath, "Host-Policy für Container bearbeiten")
+	stateDir := flag.String("state-dir", "/var/lib/dockpit-helper", "Zustandsverzeichnis des Helpers (Journal, Sicherungsliste), 0700")
 	flag.Parse()
 
 	if os.Geteuid() != 0 {
@@ -91,10 +93,20 @@ func main() {
 			journalAudit.Attrs(ev.User, "helper_docker_edit_"+ev.Operation,
 				"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
 				"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
-				"paths", ev.Paths, "values", ev.Values, "codes", ev.Codes)
+				"paths", ev.Paths, "values", ev.Values, "codes", ev.Codes,
+				"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
+				"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)
 		},
 	}
-	srv.Edit = editService(*dockerSocket, *policyPath, *reservedPorts, slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	editLog := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if edit := editService(*dockerSocket, *policyPath, *reservedPorts, editLog); edit != nil {
+		edit.StateDir, edit.Audit = *stateDir, srv.EditAudit
+		// The helper has no graceful shutdown; the loop lives as long as the process.
+		if err := edit.Start(context.Background()); err != nil {
+			editLog.Error("container edit disabled: state directory unusable", "error", err)
+		}
+		srv.Edit = edit
+	}
 
 	if err := prepareSocket(*sock, gid); err != nil {
 		log.Fatal(err)

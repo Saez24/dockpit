@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -18,7 +20,10 @@ var (
 	jfImg = "sha256:" + strings.Repeat("b", 64)
 )
 
+// fakeEngine models Docker for the edit flow. Reads come from fixtures;
+// the write side (executor_test.go) mutates the stored inspect documents.
 type fakeEngine struct {
+	mu         sync.Mutex
 	version    VersionInfo
 	info       EngineInfo
 	containers map[string][]byte
@@ -26,40 +31,75 @@ type fakeEngine struct {
 	networks   map[string][]byte
 	volumes    map[string][]byte
 	list       []ContainerSummary
+
+	calls     []string       // mutating calls in order, e.g. "remove <id> force=true"
+	failN     map[string]int // op -> remaining failures (op: update stop rename create start remove inspect-new)
+	startExit bool           // a started new container exits with code 1
+	down      bool           // docker unreachable
+	created   int
 }
 
-func (e *fakeEngine) Version(context.Context) (VersionInfo, error) { return e.version, nil }
-func (e *fakeEngine) Info(context.Context) (EngineInfo, error)     { return e.info, nil }
+func (e *fakeEngine) Version(context.Context) (VersionInfo, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.down {
+		return VersionInfo{}, ErrEngine
+	}
+	return e.version, nil
+}
+func (e *fakeEngine) Info(context.Context) (EngineInfo, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.info, nil
+}
 func (e *fakeEngine) ContainerInspect(_ context.Context, id string, _ bool) ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.down {
+		return nil, ErrEngine
+	}
 	if b, ok := e.containers[id]; ok {
 		return b, nil
 	}
 	return nil, ErrNotFound
 }
 func (e *fakeEngine) ImageInspect(_ context.Context, ref string) ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if b, ok := e.images[ref]; ok {
 		return b, nil
 	}
 	return nil, ErrNotFound
 }
 func (e *fakeEngine) NetworkInspect(_ context.Context, name string) ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if b, ok := e.networks[name]; ok {
 		return b, nil
 	}
 	return nil, ErrNotFound
 }
 func (e *fakeEngine) VolumeInspect(_ context.Context, name string) ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if b, ok := e.volumes[name]; ok {
 		return b, nil
 	}
 	return nil, ErrNotFound
 }
-func (e *fakeEngine) ContainerList(context.Context) ([]ContainerSummary, error) { return e.list, nil }
+func (e *fakeEngine) ContainerList(context.Context) ([]ContainerSummary, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.list, nil
+}
 
 type fakeHost struct {
-	table *MountTable
-	ports PortSet
-	addrs []netip.Addr
+	mu        sync.Mutex
+	table     *MountTable
+	ports     PortSet
+	addrs     []netip.Addr
+	walkFail  map[string]string // bind source -> violation code
+	container *MountTable       // container mountinfo; nil = matching the plan
 }
 
 func (h *fakeHost) Mounts(context.Context) (*MountTable, *MountTable, error) {
@@ -68,7 +108,22 @@ func (h *fakeHost) Mounts(context.Context) (*MountTable, *MountTable, error) {
 func (h *fakeHost) Accounts() (Accounts, LoginDefs, error) {
 	return PasswdFile{"anna": {Name: "anna", UID: 1000, Home: "/home/anna"}}, DefaultLoginDefs, nil
 }
-func (h *fakeHost) Walker() PathWalker           { return &fakeWalker{self: h.table} }
+func (h *fakeHost) Walker() PathWalker {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return &fakeWalker{self: h.table, fail: maps.Clone(h.walkFail)}
+}
+func (h *fakeHost) ContainerMounts(context.Context, int) (*MountTable, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.container != nil {
+		return h.container, nil
+	}
+	return NewMountTable([]MountEntry{
+		{ID: 1, ParentID: 0, Major: 0, Minor: 50, Root: "/", MountPoint: "/", FSType: "overlay"},
+		{ID: 2, ParentID: 1, Major: 8, Minor: 17, Root: "/media", MountPoint: "/media", FSType: "ext4"},
+	}), nil
+}
 func (h *fakeHost) Ports() (PortSet, error)      { return h.ports, nil }
 func (h *fakeHost) Addrs() ([]netip.Addr, error) { return h.addrs, nil }
 func (h *fakeHost) NumCPU() int                  { return 4 }

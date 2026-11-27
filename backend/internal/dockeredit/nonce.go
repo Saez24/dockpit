@@ -37,12 +37,15 @@ type Plan struct {
 	WaitSeconds int
 	JobID       string
 	BackupName  string
-	Spec        *EditSpec
-	ImageID     string
-	NetworkIDs  map[string]string
-	Volumes     []PlannedVolume
-	Binds       map[string]Identity
-	CreateBody  []byte
+	// Request is the validated spec as sent; apply re-runs every check on
+	// it (§6.1). Spec is the same spec with expanded devices.
+	Request    *EditSpec
+	Spec       *EditSpec
+	ImageID    string
+	NetworkIDs map[string]string
+	Volumes    []PlannedVolume
+	Binds      map[string]Identity
+	CreateBody []byte
 }
 
 // PlannedVolume records a named volume as seen in the preview (M4).

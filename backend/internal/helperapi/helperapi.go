@@ -307,6 +307,8 @@ func (s *Server) Handler() http.Handler {
 	if s.Edit != nil {
 		mux.HandleFunc("GET /v1/docker/containers/{id}/edit", s.handleEditInspect)
 		mux.HandleFunc("POST /v1/docker/containers/{id}/edit/preview", s.handleEditPreview)
+		mux.HandleFunc("POST /v1/docker/containers/{id}/edit/apply", s.handleEditApply)
+		mux.HandleFunc("GET /v1/docker/edit-jobs/{jobId}", s.handleEditStatus)
 	}
 	return s.peerCheck(mux)
 }

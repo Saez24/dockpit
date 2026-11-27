@@ -38,6 +38,7 @@ const (
 	CodeSwarmManaged     = "swarm_managed"
 	CodePortInUse        = "port_in_use"
 	CodeEditUnsupported  = "edit_unsupported"
+	CodeEditInProgress   = "edit_in_progress"
 
 	CodeBindSourceMissing    = "bind_source_missing"
 	CodeBindSourceType       = "bind_source_type"

@@ -52,6 +52,19 @@ func (h *LinuxHost) Mounts(ctx context.Context) (host, self *MountTable, err err
 	return NewMountTable(dockerd), NewMountTable(own), nil
 }
 
+// ContainerMounts implements HostProbe. The file is 0444 and needs no
+// CAP_SYS_PTRACE; the caller guards against PID reuse.
+func (h *LinuxHost) ContainerMounts(_ context.Context, pid int) (*MountTable, error) {
+	if pid <= 1 {
+		return nil, fmt.Errorf("%w: invalid container pid", ErrEditUnsupported)
+	}
+	es, err := readMountinfo("/proc/" + strconv.Itoa(pid) + "/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	return NewMountTable(es), nil
+}
+
 func readMountinfo(path string) ([]MountEntry, error) {
 	f, err := os.Open(path)
 	if err != nil {

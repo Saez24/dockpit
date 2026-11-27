@@ -19,7 +19,38 @@ var (
 	jfImg = "sha256:" + strings.Repeat("b", 64)
 )
 
-type editEngine struct{ container, image []byte }
+// editEngine serves the jellyfin fixture. Every mutating call waits for
+// gate (if set) and then fails, so a job rolls back without touching the
+// fixture.
+type editEngine struct {
+	container, image []byte
+	gate             chan struct{}
+}
+
+func (e *editEngine) write(ctx context.Context) error {
+	if e.gate != nil {
+		select {
+		case <-e.gate:
+		case <-ctx.Done():
+		}
+	}
+	return dockeredit.ErrEngine
+}
+func (e *editEngine) ContainersByJob(context.Context, string) ([]dockeredit.ContainerSummary, error) {
+	return nil, nil
+}
+func (e *editEngine) ContainerSetRestart(ctx context.Context, _ string, _ dockeredit.DockerRestartPolicy) error {
+	return e.write(ctx)
+}
+func (e *editEngine) ContainerStop(ctx context.Context, _ string, _ int) error { return e.write(ctx) }
+func (e *editEngine) ContainerRename(ctx context.Context, _, _ string) error   { return e.write(ctx) }
+func (e *editEngine) ContainerCreate(ctx context.Context, _ string, _ []byte) (string, error) {
+	return "", e.write(ctx)
+}
+func (e *editEngine) ContainerStart(ctx context.Context, _ string) error { return e.write(ctx) }
+func (e *editEngine) ContainerRemove(ctx context.Context, _ string, _ bool) error {
+	return e.write(ctx)
+}
 
 func (e *editEngine) Version(context.Context) (dockeredit.VersionInfo, error) {
 	return dockeredit.VersionInfo{APIVersion: "1.57", MinAPIVersion: "1.40"}, nil
@@ -66,6 +97,9 @@ func (h *editHost) walk(p string, _ dockeredit.TrustRule) (dockeredit.WalkResult
 func (h *editHost) Ports() (dockeredit.PortSet, error) { return dockeredit.PortSet{}, nil }
 func (h *editHost) Addrs() ([]netip.Addr, error)       { return nil, nil }
 func (h *editHost) NumCPU() int                        { return 4 }
+func (h *editHost) ContainerMounts(context.Context, int) (*dockeredit.MountTable, error) {
+	return h.table, nil
+}
 func (h *editHost) Devices() (dockeredit.DirLister, dockeredit.DeviceStatFunc) {
 	return dockeredit.ListDir, dockeredit.LstatDevice
 }

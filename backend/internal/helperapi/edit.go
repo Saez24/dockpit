@@ -101,6 +101,55 @@ func (s *Server) handleEditPreview(w http.ResponseWriter, r *http.Request) {
 	writeEdit(w, http.StatusOK, res)
 }
 
+// handleEditApply serves POST /v1/docker/containers/{id}/edit/apply. The
+// elevation grant is checked (elevations.use) before the nonce is touched;
+// the nonce is then bound to the hash of this very token (F-2b).
+func (s *Server) handleEditApply(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !dockerFullID.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	user, grant, ok := s.elevated(w, r, "apply_start")
+	if !ok {
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type", http.StatusUnsupportedMediaType)
+		return
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		s.editAudit(dockeredit.AuditEvent{Operation: "apply_start", Outcome: "invalid", User: user, ContainerID: id})
+		writeEdit(w, http.StatusBadRequest, editErrorBody{Error: dockeredit.ErrCodeInvalid})
+		return
+	}
+	jobID, ev, err := s.Edit.Apply(r.Context(), user, grant, id, req)
+	if ev != nil {
+		s.editAudit(*ev)
+	}
+	if err != nil {
+		s.editError(w, err)
+		return
+	}
+	writeEdit(w, http.StatusAccepted, map[string]string{"jobId": jobID})
+}
+
+// handleEditStatus serves GET /v1/docker/edit-jobs/{jobId}; only the user
+// who started the job sees it.
+func (s *Server) handleEditStatus(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.elevated(w, r, "status")
+	if !ok {
+		return
+	}
+	st, err := s.Edit.Status(user, r.PathValue("jobId"))
+	if err != nil {
+		s.editError(w, err)
+		return
+	}
+	writeEdit(w, http.StatusOK, st)
+}
+
 // editError maps a classified edit error to status and fixed code. Details
 // go to the helper log only.
 func (s *Server) editError(w http.ResponseWriter, err error) {
@@ -118,8 +167,10 @@ func (s *Server) editError(w http.ResponseWriter, err error) {
 	switch e.Code {
 	case dockeredit.ErrCodeNotFound:
 		status = http.StatusNotFound
-	case dockeredit.ErrCodeConflict, dockeredit.ErrCodePortInUse:
+	case dockeredit.ErrCodeConflict, dockeredit.ErrCodePortInUse, dockeredit.ErrCodeBusy:
 		status = http.StatusConflict
+	case dockeredit.ErrCodeDenied:
+		status = http.StatusForbidden
 	case dockeredit.ErrCodeRateLimited, dockeredit.ErrCodeTooManyNonces:
 		w.Header().Set("Retry-After", "2")
 		status = http.StatusTooManyRequests

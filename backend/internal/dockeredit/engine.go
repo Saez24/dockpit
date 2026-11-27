@@ -46,8 +46,9 @@ type ContainerSummary struct {
 	} `json:"Ports"`
 }
 
-// Engine is the read side of the Docker Engine API used by the edit flow
-// (spec §2). Production uses [HTTPEngine]; tests use a fake.
+// Engine is the closed set of Docker Engine API calls of the edit flow
+// (spec §2). Production uses [HTTPEngine]; tests use a fake. Containers are
+// always addressed by their full 64-hex ID; there is no call with v=true.
 type Engine interface {
 	Version(ctx context.Context) (VersionInfo, error)
 	Info(ctx context.Context) (EngineInfo, error)
@@ -56,32 +57,66 @@ type Engine interface {
 	NetworkInspect(ctx context.Context, name string) ([]byte, error)
 	VolumeInspect(ctx context.Context, name string) ([]byte, error)
 	ContainerList(ctx context.Context) ([]ContainerSummary, error)
+
+	// ContainersByJob lists all containers carrying io.dockpit.edit.job=jobID
+	// (recovery and rollback only).
+	ContainersByJob(ctx context.Context, jobID string) ([]ContainerSummary, error)
+	// ContainerSetRestart sends POST /containers/{id}/update with only the
+	// restart policy.
+	ContainerSetRestart(ctx context.Context, id string, p DockerRestartPolicy) error
+	// ContainerStop stops with a timeout of t seconds (0-300); an already
+	// stopped container is no error.
+	ContainerStop(ctx context.Context, id string, t int) error
+	ContainerRename(ctx context.Context, id, name string) error
+	// ContainerCreate creates a container from a built create body and
+	// returns its ID.
+	ContainerCreate(ctx context.Context, name string, body []byte) (string, error)
+	// ContainerStart starts; an already running container is no error.
+	ContainerStart(ctx context.Context, id string) error
+	// ContainerRemove deletes with v=false; force only for the new container
+	// in a rollback.
+	ContainerRemove(ctx context.Context, id string, force bool) error
 }
 
-// HTTPEngine talks to the Docker socket with its own client and the fixed
-// /v1.44 prefix. Only GET requests exist in this step.
+// HTTPEngine talks to the Docker socket with its own clients and the fixed
+// /v1.44 prefix.
 type HTTPEngine struct {
 	client *http.Client
+	// write serves the mutating calls. It has no client-wide timeout because
+	// stop may legitimately take up to 300 s; every call carries its own
+	// context deadline instead (spec §6.2).
+	write *http.Client
 }
 
 // NewHTTPEngine returns an engine for the Docker Unix socket.
 func NewHTTPEngine(socket string) *HTTPEngine {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	return &HTTPEngine{client: &http.Client{
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "unix", socket)
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", socket)
+	}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &HTTPEngine{
+		client: &http.Client{
+			Timeout:       15 * time.Second,
+			CheckRedirect: noRedirect,
+			Transport: &http.Transport{
+				DialContext:            dial,
+				ResponseHeaderTimeout:  12 * time.Second,
+				MaxResponseHeaderBytes: 16 << 10,
+				IdleConnTimeout:        60 * time.Second,
+				MaxIdleConns:           2,
 			},
-			ResponseHeaderTimeout:  12 * time.Second,
-			MaxResponseHeaderBytes: 16 << 10,
-			IdleConnTimeout:        60 * time.Second,
-			MaxIdleConns:           2,
 		},
-	}}
+		write: &http.Client{
+			CheckRedirect: noRedirect,
+			Transport: &http.Transport{
+				DialContext:            dial,
+				MaxResponseHeaderBytes: 16 << 10,
+				IdleConnTimeout:        60 * time.Second,
+				MaxIdleConns:           1,
+			},
+		},
+	}
 }
 
 // get fetches APIPrefix+path (path already escaped) with a size limit.
