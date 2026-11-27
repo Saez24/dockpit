@@ -1,4 +1,4 @@
-// Package docker talks to the Docker Engine API directly over the Unix socket.
+// Package docker talks to the Docker API through the helper Unix socket.
 // Deliberately without the SDK so the binary stays small and dependency-free.
 package docker
 
@@ -23,6 +23,8 @@ var (
 	ErrUnavailable = errors.New("docker: unavailable")
 	// ErrDocker: Docker answered with another error status.
 	ErrDocker = errors.New("docker: error response")
+	// ErrElevationRequired indicates that the helper rejected the grant.
+	ErrElevationRequired = errors.New("docker: elevation required")
 )
 
 // maxResponse bounds every response body read from Docker.
@@ -46,7 +48,8 @@ type Client struct {
 // New returns a client for the Docker socket at path socket.
 func New(socket string) *Client {
 	return &Client{http: &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
@@ -60,15 +63,16 @@ func New(socket string) *Client {
 
 // Container is the API view of a container.
 type Container struct {
-	ID       string             `json:"id"`
-	Names    []string           `json:"names"`
-	Image    string             `json:"image"`
-	State    string             `json:"state"`
-	Status   string             `json:"status"`
-	Created  int64              `json:"created"`
-	Ports    []Port             `json:"ports"`
-	Networks []ContainerNetwork `json:"networks,omitempty"`
-	Mounts   []ContainerMount   `json:"mounts,omitempty"`
+	ID             string             `json:"id"`
+	Names          []string           `json:"names"`
+	Image          string             `json:"image"`
+	ComposeProject string             `json:"composeProject,omitempty"`
+	State          string             `json:"state"`
+	Status         string             `json:"status"`
+	Created        int64              `json:"created"`
+	Ports          []Port             `json:"ports"`
+	Networks       []ContainerNetwork `json:"networks,omitempty"`
+	Mounts         []ContainerMount   `json:"mounts,omitempty"`
 }
 
 // ContainerNetwork describes a network attachment exposed by the Docker list.
@@ -108,10 +112,13 @@ type Summary struct {
 	Total     int `json:"total"`
 }
 
-func (c *Client) do(ctx context.Context, method, path string) (*http.Response, error) {
+func (c *Client) do(ctx context.Context, method, path, elevationToken string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("docker: build request %s %s: %w", method, path, err)
+	}
+	if elevationToken != "" {
+		req.Header.Set("Authorization", "Bearer "+elevationToken)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -121,8 +128,15 @@ func (c *Client) do(ctx context.Context, method, path string) (*http.Response, e
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024)) // best effort, only for the server log
 		kind := ErrDocker
-		if resp.StatusCode == http.StatusNotFound {
+		switch resp.StatusCode {
+		case http.StatusNotFound:
 			kind = ErrNotFound
+		case http.StatusForbidden:
+			if method == http.MethodPost {
+				kind = ErrElevationRequired
+			}
+		case http.StatusServiceUnavailable:
+			kind = ErrUnavailable
 		}
 		return nil, fmt.Errorf("%w: %s %s: %s: %s", kind, method, path, resp.Status, strings.TrimSpace(string(b)))
 	}
@@ -130,7 +144,7 @@ func (c *Client) do(ctx context.Context, method, path string) (*http.Response, e
 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
-	resp, err := c.do(ctx, http.MethodGet, path)
+	resp, err := c.do(ctx, http.MethodGet, path, "")
 	if err != nil {
 		return err
 	}
@@ -142,12 +156,15 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 }
 
 type rawContainer struct {
-	ID              string   `json:"Id"`
-	Names           []string `json:"Names"`
-	Image           string   `json:"Image"`
-	State           string   `json:"State"`
-	Status          string   `json:"Status"`
-	Created         int64    `json:"Created"`
+	ID      string   `json:"Id"`
+	Names   []string `json:"Names"`
+	Image   string   `json:"Image"`
+	State   string   `json:"State"`
+	Status  string   `json:"Status"`
+	Created int64    `json:"Created"`
+	Labels  struct {
+		ComposeProject string `json:"com.docker.compose.project"`
+	} `json:"Labels"`
 	NetworkSettings struct {
 		Networks map[string]struct {
 			IPAddress   string `json:"IPAddress"`
@@ -195,7 +212,9 @@ func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 	}
 	out := make([]Container, 0, len(raw))
 	for _, r := range raw {
-		ct := Container{ID: r.ID, Image: r.Image, State: r.State, Status: r.Status, Created: r.Created}
+		ct := Container{ID: r.ID, Image: r.Image, State: r.State, Status: r.Status, Created: r.Created,
+			ComposeProject: r.Labels.ComposeProject,
+		}
 		for _, n := range r.Names {
 			ct.Names = append(ct.Names, strings.TrimPrefix(n, "/"))
 		}
@@ -297,13 +316,13 @@ func (c *Client) ContainerStats(ctx context.Context, id string) (Stats, error) {
 }
 
 // Do runs a lifecycle action. id must have been validated by the caller.
-func (c *Client) Do(ctx context.Context, id string, a Action) error {
+func (c *Client) Do(ctx context.Context, id string, a Action, elevationToken string) error {
 	switch a {
 	case Start, Stop, Restart:
 	default:
 		return fmt.Errorf("docker: unknown action %q", a)
 	}
-	resp, err := c.do(ctx, http.MethodPost, "/containers/"+id+"/"+string(a))
+	resp, err := c.do(ctx, http.MethodPost, "/containers/"+id+"/"+string(a), elevationToken)
 	if err != nil {
 		return err
 	}

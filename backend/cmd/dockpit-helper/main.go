@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -19,8 +20,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/audit"
+	"github.com/Saez24/dockpit/internal/dockerproxy"
 	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/helperapi"
 	"github.com/Saez24/dockpit/internal/pam"
@@ -38,7 +42,8 @@ func main() {
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli(os.Args[1], os.Args[2:]))
 	}
-	sock := flag.String("socket", "/run/dockpit/helper.sock", "Unix-Socket")
+	sock := flag.String("socket", "/run/dockpit/helper.sock", "Unix-Socket in einem eigenen Verzeichnis direkt unter /run")
+	dockerSocket := flag.String("docker-socket", "/run/docker.sock", "Unix-Socket des Docker-Daemons")
 	clientUser := flag.String("client-user", "dockpit", "Unix-Benutzer, der den Helper ansprechen darf")
 	pamService := flag.String("pam-service", "dockpit", "PAM-Dienstname (/etc/pam.d/<name>)")
 	groups := flag.String("allowed-groups", "dockpit-admin,sudo,wheel", "Gruppen, deren Mitglieder sich anmelden dürfen")
@@ -58,6 +63,7 @@ func main() {
 	allowed := strings.Split(*groups, ",")
 	elevate := strings.Split(*elevGroups, ",")
 	su := setup.New(allowed, codeFile)
+	journalAudit := audit.New(os.Stderr)
 
 	srv := &helperapi.Server{
 		ClientUID: uint32(uid),
@@ -68,17 +74,21 @@ func main() {
 			g, ok := authorize(name, allowed, *allowRoot)
 			return ok && slices.ContainsFunc(g, func(x string) bool { return slices.Contains(elevate, x) })
 		},
-		Setup: su,
-		Power: func() []rapl.Counter { return rapl.Read("/sys") },
-		SMART: drivesmart.New(sysmon.DriveDevices).Read,
+		Setup:       su,
+		DockerProxy: dockerproxy.New(*dockerSocket, slog.New(slog.NewJSONHandler(os.Stderr, nil))),
+		Power:       rapl.ReduceResolution(func() []rapl.Counter { return rapl.Read("/sys") }),
+		SMART:       drivesmart.New(sysmon.DriveDevices).Read,
+		Audit: func(operation, outcome, user string) {
+			journalAudit.Event(nil, user, "helper_"+operation, outcome)
+		},
+		DockerAudit: func(action, outcome, user, container string) {
+			journalAudit.Event(nil, user, "helper_docker_"+action, outcome+" "+container)
+		},
 	}
 
-	dir := filepath.Dir(*sock)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := prepareSocket(*sock, gid); err != nil {
 		log.Fatal(err)
 	}
-	_ = os.Chown(dir, 0, gid)
-	_ = os.Remove(*sock)
 	old := umaskSet(0o117)
 	ln, err := net.Listen("unix", *sock)
 	umaskSet(old)
@@ -98,8 +108,49 @@ func main() {
 			su.EnsureCode()
 		}
 	}()
-	hs := &http.Server{Handler: srv.Handler(), ConnContext: helperapi.ConnContext, ReadHeaderTimeout: 5 * time.Second}
+	hs := &http.Server{
+		Handler: srv.Handler(), ConnContext: helperapi.ConnContext,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      35 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
 	log.Fatal(hs.Serve(ln))
+}
+
+func prepareSocket(socket string, gid int) error {
+	dir := filepath.Dir(socket)
+	if filepath.Clean(socket) != socket || filepath.Dir(dir) != "/run" {
+		return fmt.Errorf("Socket braucht ein eigenes Verzeichnis direkt unter /run: %q", socket)
+	}
+	if err := os.Mkdir(dir, 0o750); err != nil && !os.IsExist(err) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("Socket-Verzeichnis muss root gehören und darf für andere nicht schreibbar sein: %q", dir)
+	}
+	if err := os.Chown(dir, 0, gid); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o750); err != nil {
+		return err
+	}
+	info, err = os.Lstat(socket)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("Socket-Pfad ist durch eine andere Datei belegt: %q", socket)
+	}
+	return os.Remove(socket)
 }
 
 func authorize(name string, allowed []string, allowRoot bool) ([]string, bool) {
@@ -167,7 +218,7 @@ func cli(cmd string, args []string) int {
 			fmt.Fprintln(os.Stderr, "Fehler:", err)
 			return 1
 		}
-		pw := exec.Command("passwd", fs.Arg(0))
+		pw := exec.Command("/usr/bin/passwd", "--", fs.Arg(0))
 		pw.Stdin, pw.Stdout, pw.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := pw.Run(); err != nil {
 			fmt.Fprintln(os.Stderr, "Passwort konnte nicht gesetzt werden; Benutzer bleibt ohne Passwort gesperrt:", err)

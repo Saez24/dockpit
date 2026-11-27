@@ -4,7 +4,7 @@ Stand: 0.2.3 · Ergänzt `docs/API.md` (dort stehen Frame-Format, Endpunkte und 
 
 ## 1. Ausgangslage und Ziel
 
-Bis Schritt 5 pollte das Dashboard `GET /api/system/metrics` und `GET /api/system/info` (beide **veraltet**); seit `280a997` fragt das Frontend sie nicht mehr ab. **Ziel:** Dashboard komplett auf `GET /api/system/stream` (SSE) + `GET /api/system/static` + `GET /api/system/disks` + `GET /api/docker/summary` umstellen, danach die alten Endpunkte im Backend entfernen.
+Das Dashboard nutzt `GET /api/system/stream` (SSE), `GET /api/system/static`, `GET /api/system/drives` und `GET /api/docker/containers`. Die früheren Polling-Endpunkte `GET /api/system/metrics` und `GET /api/system/info` sind entfernt.
 
 Leitlinie: Die Oberfläche soll genauso sparsam sein wie das Backend. Kein Polling im Sekundentakt, keine unnötigen Neuzeichnungen, nichts läuft im Hintergrund, wenn niemand hinsieht.
 
@@ -44,7 +44,7 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
   - `reset()`: schließt alles, verwirft Frame, Verlauf, `staticInfo` und Abos. Läuft per `effect` bei Logout/Benutzerwechsel; ein Zustand `expired`/`revoked` bleibt für den Login-Hinweis erhalten.
 - **Lebenszyklus:** Stream nur offen, solange es Abos gibt (Dashboard). Die Seite ruft `stop()` ihres Abos in `DestroyRef.onDestroy`. Bei `document.visibilityState === 'hidden'` wird der Stream geschlossen, State `idle` (**kein** eigener Pausen-Zustand); beim Zurückkehren neu geöffnet (der Server liefert sofort den letzten bekannten Frame).
 - **Kein RxJS-Zwang:** `EventSource` direkt + Signals genügt. Kein `interval`, kein `HttpClient` für den Stream (der Auth-Interceptor greift bei `EventSource` nicht – Cookie genügt für GET, kein `withCredentials`). Den Grund eines abgelehnten Aufbaus klärt `AuthService.probe()` (`GET /api/auth/me`).
-- **Disks, Docker-Summary, Container-Liste:** `httpResource` aus `core/api/resources.ts` (`disksResource`, `dockerSummaryResource`, `containersResource`); `reloadEvery(ms, …)` lädt nur bei sichtbarem Tab neu (nach Rückkehr sofort, wenn das Intervall verstrichen ist; keine gestapelten Anfragen). Dashboard: disks + summary alle **30 s**. Container-Seite: Liste alle 5 s, Stats per `resource()`.
+- **Disks, Docker-Summary, Container-Liste:** `httpResource` aus `core/api/resources.ts` (`disksResource`, `dockerSummaryResource`, `containersResource`); `reloadEvery(ms, …)` lädt nur bei sichtbarem Tab neu (nach Rückkehr sofort, wenn das Intervall verstrichen ist; keine gestapelten Anfragen). Dashboard: disks + summary alle **30 s**. Container-Seite: Liste alle 5 s, Stats per `resource()` mit bis zu vier gleichzeitigen Abfragen je Aktualisierung.
 - **Container-Seite, Fehler:** dauerhafte `role="alert"`-Region (wird vom Refresh nicht geleert). Ein Aktionsfehler bleibt bis zur nächsten erfolgreichen Aktion oder bis „Meldung schließen“ (`containers.dismissError`), ein Ladefehler bis zum nächsten erfolgreichen Refresh.
 - **Container-Seite, Status:** Bis zur ersten Antwort zeigt eine `role="status"`-Region „Lädt …“. Eine erfolgreich geladene leere Liste zeigt „Keine Container gefunden.“ Laufende Aktualisierungen nutzen die vorhandene Liste und die zuletzt geladenen Stats.
 
@@ -176,7 +176,7 @@ Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte d
 4. Kleine Bausteine: `Sparkline` (SVG-path), `Bar`, Pipes (`bytesPerSec`, `bytes`, `kib`, `watt`, `uptime`).
 5. Kacheln CPU, RAM, Netzwerk, Laufwerke, Energie, Container als eigenständige Komponenten; Dashboard-Seite setzt sie zusammen.
 6. Altes Polling im Dashboard entfernen.
-7. Backend-Aufräumen (eigener Backend-PR): `/api/system/metrics` und `/api/system/info` samt Code entfernen, `docs/API.md` Abschnitt „Veraltet“ streichen.
+7. Alte Polling-Endpunkte `/api/system/metrics` und `/api/system/info` im Backend entfernt.
 8. Tests: `MonitorService` mit Fake-`EventSource` (Frames, `session` expired/revoked, Fehler → reconnecting, `too_many_streams` → unavailable, Referenzzählung, Ringpuffer-Überlauf + `historyVersion`); Komponententest Thread-Gruppierung mit `topology` (SMT 2 Threads/Kern, offline-Thread, ohne Frequenz); Fehlercode-Mapping inkl. 429.
 9. Im Produktionsbuild wurden genau ein Stream, Reconnect nach TCP-Abbruch, Sitzungswiderruf im zweiten Browser-Tab und eine Konsole ohne CSP-Verletzung geprüft. In Chromium unter Xvfb schloss der echte Wechsel in einen anderen Tab den Stream. Die Rückkehr öffnete genau einen neuen Stream.
 

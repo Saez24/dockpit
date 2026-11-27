@@ -59,8 +59,9 @@ type DiskReader struct {
 	stat    StatFunc
 	timeout time.Duration
 
-	mu      sync.Mutex
-	pending map[string]bool
+	mu               sync.Mutex
+	pending          map[string]bool
+	nextSMARTWarning time.Time
 }
 
 // NewDiskReader returns a DiskReader. stat == nil uses statfs(2); timeout <= 0 selects 2 s.

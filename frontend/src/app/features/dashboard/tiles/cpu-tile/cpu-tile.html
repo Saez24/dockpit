@@ -4,7 +4,7 @@
 <dl class="cpu-total">
   <div><dt>{{ locale.t('tiles.cpu.total') }}</dt><dd class="big">{{ c.total | pct }}</dd></div>
 </dl>
-<app-bar class="total-bar" [value]="c.total" [label]="locale.t('tiles.cpu.total')" [warnAt]="70" [badAt]="90" />
+<app-bar class="total-bar" [value]="c.total" [label]="locale.t('tiles.cpu.total')" [warnAt]="40" [badAt]="80" />
 <details class="breakdown-details">
   <summary>
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -15,17 +15,17 @@
   <dl class="breakdown">
     <div>
       <dt>{{ locale.t('tiles.cpu.user') }}</dt>
-      <dd>{{ c.user | pct: 1 }} <app-bar [value]="c.user" [label]="locale.t('tiles.cpu.user')" /></dd>
+      <dd>{{ c.user | pct: 1 }} <app-bar [value]="c.user" [label]="locale.t('tiles.cpu.user')" [warnAt]="40" [badAt]="80" /></dd>
     </div>
     <div>
       <dt>{{ locale.t('tiles.cpu.system') }}</dt>
-      <dd>{{ c.system | pct: 1 }} <app-bar [value]="c.system" [label]="locale.t('tiles.cpu.system')" /></dd>
+      <dd>{{ c.system | pct: 1 }} <app-bar [value]="c.system" [label]="locale.t('tiles.cpu.system')" [warnAt]="40" [badAt]="80" /></dd>
     </div>
     <div>
       <dt>{{ locale.t('tiles.cpu.iowait') }}</dt>
       <dd>
         {{ c.iowait | pct: 1 }}
-        <app-bar [value]="c.iowait" [label]="locale.t('tiles.cpu.iowait')" aria-describedby="cpu-iowait-help" />
+        <app-bar [value]="c.iowait" [label]="locale.t('tiles.cpu.iowait')" [warnAt]="40" [badAt]="80" aria-describedby="cpu-iowait-help" />
         <p id="cpu-iowait-help" class="muted">{{ locale.t('tiles.cpu.iowaitHelp') }}</p>
       </dd>
     </div>
@@ -33,7 +33,7 @@
       <dt>{{ locale.t('tiles.cpu.steal') }}</dt>
       <dd>
         {{ c.steal | pct: 1 }}
-        <app-bar [value]="c.steal" [label]="locale.t('tiles.cpu.steal')" aria-describedby="cpu-steal-help" />
+        <app-bar [value]="c.steal" [label]="locale.t('tiles.cpu.steal')" [warnAt]="40" [badAt]="80" aria-describedby="cpu-steal-help" />
         <p id="cpu-steal-help" class="muted">{{ locale.t('tiles.cpu.stealHelp') }}</p>
       </dd>
     </div>
@@ -89,10 +89,10 @@
                   <span class="val" aria-hidden="true">{{ locale.t('tiles.cpu.offline') }}</span>
                 }
               } @else if (compact()) {
-                <app-bar class="mini" [value]="v" [label]="locale.format('tiles.cpu.threadLabel', { cpu: cpuId })" [warnAt]="70" [badAt]="90"
+                <app-bar class="mini" [value]="v" [label]="locale.format('tiles.cpu.threadLabel', { cpu: cpuId })" [warnAt]="40" [badAt]="80"
                   [attr.title]="locale.format('tiles.cpu.threadAria', { cpu: cpuId, percent: rounded(v) })" />
               } @else {
-                <app-bar [value]="v" [label]="locale.format('tiles.cpu.threadLabel', { cpu: cpuId })" [warnAt]="70" [badAt]="90" />
+                <app-bar [value]="v" [label]="locale.format('tiles.cpu.threadLabel', { cpu: cpuId })" [warnAt]="40" [badAt]="80" />
                 <span class="val" aria-hidden="true">{{ v | pct }}</span>
                 @if (hasFreq()) {
                   @let mhz = freq(cpuId);

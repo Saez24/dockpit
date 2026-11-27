@@ -39,21 +39,25 @@ func ValidUsername(name string) bool { return usernameRe.MatchString(name) }
 // Backend checks credentials (in production: the root helper via PAM).
 type Backend interface {
 	Authenticate(ctx context.Context, user, pass string) (*helperapi.AuthResponse, error)
-	// Elevate re-checks the password and whether the user may get Verwaltungszugriff.
-	Elevate(ctx context.Context, user, pass string) error
+	// Elevate re-checks the password and returns the helper's Verwaltungszugriff token.
+	Elevate(ctx context.Context, user, pass string) (string, error)
+	// DropElevation revokes a helper-issued token.
+	DropElevation(ctx context.Context, token string) error
 }
 
 type session struct {
-	id            string   // non-secret identifier (per-session limits, logs)
-	hash          [32]byte // map key: SHA-256 of the cookie token
-	user          string
-	csrf          string
-	created       time.Time
-	last          time.Time
-	canElevate    bool      // may request Verwaltungszugriff (UI hint)
-	elevatedAt    time.Time // start of the current elevation
-	elevatedUntil time.Time // zero = restricted access
-	done          chan struct{}
+	id                string   // non-secret identifier (per-session limits, logs)
+	hash              [32]byte // map key: SHA-256 of the cookie token
+	user              string
+	csrf              string
+	created           time.Time
+	last              time.Time
+	canElevate        bool      // may request Verwaltungszugriff (UI hint)
+	elevatedAt        time.Time // start of the current elevation
+	elevatedUntil     time.Time // zero = restricted access
+	elevationToken    string
+	elevationRevision uint64 // guards against revocation during the PAM check
+	done              chan struct{}
 }
 
 // Config configures a Manager. Zero values select the documented defaults.
@@ -88,6 +92,13 @@ type Manager struct {
 }
 
 type ctxKey struct{}
+type elevationKey struct{}
+
+// ElevationTokenFrom returns the server-side helper token set by RequireElevated.
+func ElevationTokenFrom(ctx context.Context) string {
+	token, _ := ctx.Value(elevationKey{}).(string)
+	return token
+}
 
 // New returns a Manager. Call Run to start the janitor.
 func New(b Backend, a *audit.Logger, cfg Config) *Manager {
@@ -260,6 +271,11 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tk.Aborted()
+		if errors.Is(err, helperapi.ErrRateLimited) {
+			m.audit.Event(r, req.Username, "login_blocked", "helper rate limit")
+			httpjson.RateLimited(w, time.Second)
+			return
+		}
 		m.log.ErrorContext(r.Context(), "login: auth backend", "err", err)
 		m.audit.Event(r, req.Username, "login_error", "helper_unavailable")
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
@@ -281,8 +297,10 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request) {
 func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
 	if s, ok := sessionFrom(r.Context()); ok {
 		m.mu.Lock()
+		token := s.clearElevationLocked()
 		m.revokeLocked(s)
 		m.mu.Unlock()
+		m.dropHelperElevation(r.Context(), token)
 	}
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
 		Secure: m.cfg.SecureCookie, SameSite: http.SameSiteStrictMode})
@@ -307,6 +325,9 @@ func (m *Manager) Elevate(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusUnauthorized, httpjson.CodeUnauthorized)
 		return
 	}
+	m.mu.Lock()
+	revision := s.elevationRevision
+	m.mu.Unlock()
 	var req struct {
 		Password string `json:"password"`
 	}
@@ -324,7 +345,11 @@ func (m *Manager) Elevate(w http.ResponseWriter, r *http.Request) {
 		httpjson.RateLimited(w, wait)
 		return
 	}
-	if err := m.backend.Elevate(r.Context(), s.user, req.Password); err != nil {
+	token, err := m.backend.Elevate(r.Context(), s.user, req.Password)
+	if err == nil && token == "" {
+		err = errors.New("helper returned no elevation token")
+	}
+	if err != nil {
 		if errors.Is(err, helperapi.ErrInvalidCredentials) {
 			tk.Failed()
 			m.audit.Event(r, s.user, "elevate_failed", "")
@@ -332,6 +357,11 @@ func (m *Manager) Elevate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tk.Aborted()
+		if errors.Is(err, helperapi.ErrRateLimited) {
+			m.audit.Event(r, s.user, "elevate_blocked", "helper rate limit")
+			httpjson.RateLimited(w, time.Second)
+			return
+		}
 		m.log.ErrorContext(r.Context(), "elevate: auth backend", "err", err)
 		m.audit.Event(r, s.user, "elevate_error", "helper_unavailable")
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
@@ -340,10 +370,20 @@ func (m *Manager) Elevate(w http.ResponseWriter, r *http.Request) {
 	tk.Succeeded()
 	m.mu.Lock()
 	now := m.cfg.Now()
+	if m.byHash[s.hash] != s || m.expired(s, now) || s.elevationRevision != revision {
+		m.mu.Unlock()
+		m.dropHelperElevation(r.Context(), token)
+		httpjson.Error(w, http.StatusConflict, httpjson.CodeElevationRequired)
+		return
+	}
+	priorToken := s.elevationToken
+	s.elevationRevision++
+	s.elevationToken = token
 	s.canElevate = true
 	s.elevatedAt = now
 	s.elevatedUntil = now.Add(min(m.cfg.ElevationTTL, m.cfg.ElevationMax))
 	m.mu.Unlock()
+	m.dropHelperElevation(r.Context(), priorToken)
 	m.audit.Event(r, s.user, "elevate_ok", "")
 	httpjson.Write(w, http.StatusOK, m.view(s))
 }
@@ -356,10 +396,47 @@ func (m *Manager) DropElevation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	s.elevatedUntil = time.Time{}
+	token := s.clearElevationLocked()
 	m.mu.Unlock()
+	m.dropHelperElevation(r.Context(), token)
 	m.audit.Event(r, s.user, "elevate_dropped", "")
 	httpjson.Write(w, http.StatusOK, m.view(s))
+}
+
+// RejectElevation clears the local grant if the helper rejected the current token.
+func (m *Manager) RejectElevation(ctx context.Context) {
+	s, ok := sessionFrom(ctx)
+	token := ElevationTokenFrom(ctx)
+	if !ok || token == "" {
+		return
+	}
+	m.mu.Lock()
+	if s.elevationToken == token {
+		s.clearElevationLocked()
+	}
+	m.mu.Unlock()
+}
+
+// clearElevationLocked clears the web grant before removal of the helper grant.
+func (s *session) clearElevationLocked() string {
+	token := s.elevationToken
+	s.elevationRevision++
+	s.elevationToken = ""
+	s.elevatedUntil = time.Time{}
+	return token
+}
+
+// dropHelperElevation attempts revocation even if the browser disconnects.
+// If the helper cannot be reached, its expiry still limits the grant.
+func (m *Manager) dropHelperElevation(ctx context.Context, token string) {
+	if token == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := m.backend.DropElevation(ctx, token); err != nil {
+		m.log.WarnContext(ctx, "could not revoke helper elevation", "err", err)
+	}
 }
 
 // RequireElevated additionally requires Verwaltungszugriff. Every use extends it
@@ -374,7 +451,8 @@ func (m *Manager) RequireElevated(next http.Handler) http.Handler {
 		}
 		m.mu.Lock()
 		now := m.cfg.Now()
-		elevated := now.Before(s.elevatedUntil)
+		token := s.elevationToken
+		elevated := m.byHash[s.hash] == s && !m.expired(s, now) && token != "" && now.Before(s.elevatedUntil)
 		if elevated {
 			s.elevatedUntil = minTime(now.Add(m.cfg.ElevationTTL), s.elevatedAt.Add(m.cfg.ElevationMax))
 		}
@@ -383,7 +461,7 @@ func (m *Manager) RequireElevated(next http.Handler) http.Handler {
 			httpjson.Error(w, http.StatusForbidden, httpjson.CodeElevationRequired)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), elevationKey{}, token)))
 	})
 }
 

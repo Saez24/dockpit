@@ -58,8 +58,8 @@ describe('authInterceptor', () => {
     });
 
     it('setzt kein Token bei GET', () => {
-      http.get('/api/system/info').subscribe();
-      const req = ctrl.expectOne('/api/system/info');
+      http.get('/api/system/static').subscribe();
+      const req = ctrl.expectOne('/api/system/static');
       expect(req.request.headers.has('X-CSRF-Token')).toBe(false);
       req.flush({});
     });

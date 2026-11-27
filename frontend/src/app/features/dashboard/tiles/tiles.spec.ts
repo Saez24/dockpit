@@ -70,6 +70,10 @@ describe('Kacheln', () => {
     expect(r.el.querySelector('circle.cache')?.getAttribute('stroke-dashoffset')).toBe('-25');
     expect(r.el.querySelector('circle.cache')?.getAttribute('stroke-dasharray')).toBe('12.5 100');
     expect(r.text()).not.toContain(de['tiles.mem.swap']);
+    expect(r.el.querySelector('.ram')?.classList.contains('critical')).toBe(false);
+    r.fixture.componentRef.setInput('mem', mem({ usedKB: 16 * GiB * .8 }));
+    r.fixture.detectChanges();
+    expect(r.el.querySelector('.ram')?.classList.contains('critical')).toBe(true);
     r.fixture.componentRef.setInput('mem', mem({ swapTotalKB: 2 * GiB, swapUsedKB: GiB / 2 }));
     r.fixture.detectChanges();
     const swap = r.el.querySelector('.swap')!;

@@ -1,0 +1,2 @@
+# The web service uses Go's standard library and deliberately builds without cgo.
+dockpit: statically-linked-binary [usr/bin/dockpitd]

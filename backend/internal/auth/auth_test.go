@@ -20,6 +20,9 @@ type fakeBackend struct{}
 var errDown = errors.New("helper down")
 
 func (fakeBackend) Authenticate(_ context.Context, u, p string) (*helperapi.AuthResponse, error) {
+	if p == "helper-busy" {
+		return nil, helperapi.ErrRateLimited
+	}
 	if u == "down" {
 		return nil, errDown
 	}
@@ -29,12 +32,17 @@ func (fakeBackend) Authenticate(_ context.Context, u, p string) (*helperapi.Auth
 	return nil, helperapi.ErrInvalidCredentials
 }
 
-func (fakeBackend) Elevate(_ context.Context, u, p string) error {
-	if u == "alex" && p == "geheim" {
-		return nil
+func (fakeBackend) Elevate(_ context.Context, u, p string) (string, error) {
+	if p == "helper-busy" {
+		return "", helperapi.ErrRateLimited
 	}
-	return helperapi.ErrInvalidCredentials
+	if u == "alex" && p == "geheim" {
+		return "helper-token", nil
+	}
+	return "", helperapi.ErrInvalidCredentials
 }
+
+func (fakeBackend) DropElevation(context.Context, string) error { return nil }
 
 type env struct {
 	m      *Manager
@@ -57,7 +65,12 @@ func setupCfg(t *testing.T, cfg Config) *env {
 	prot := http.NewServeMux()
 	prot.HandleFunc("GET /me", e.m.Me)
 	prot.HandleFunc("POST /act", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-	prot.Handle("POST /admin", e.m.RequireElevated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
+	prot.Handle("POST /admin", e.m.RequireElevated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ElevationTokenFrom(r.Context()) != "helper-token" {
+			t.Error("missing helper token on elevated request")
+		}
+		w.WriteHeader(204)
+	})))
 	prot.HandleFunc("GET /valid", func(w http.ResponseWriter, r *http.Request) {
 		if !e.m.SessionValid(r.Context()) {
 			w.WriteHeader(410)
@@ -200,6 +213,24 @@ func TestLogoutInvalidates(t *testing.T) {
 	}
 }
 
+func TestHelperRateLimit(t *testing.T) {
+	e := setup(t)
+	assertLimited := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" ||
+			!strings.Contains(w.Body.String(), "rate_limited") {
+			t.Fatalf("helper busy: status %d, Retry-After %q, body %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+		}
+	}
+	assertLimited(e.do("POST", "/login", `{"username":"alex","password":"helper-busy"}`, nil, nil))
+	cookie, csrf := e.login(t)
+	headers := map[string]string{"X-CSRF-Token": csrf}
+	assertLimited(e.do("POST", "/elevate", `{"password":"helper-busy"}`, headers, cookie))
+	if w := e.do("POST", "/elevate", `{"password":"geheim"}`, headers, cookie); w.Code != http.StatusOK {
+		t.Fatalf("elevation after helper overload: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestElevation(t *testing.T) {
 	e := setup(t)
 	c, tok := e.login(t)
@@ -243,6 +274,90 @@ func TestElevation(t *testing.T) {
 	}
 	if w := e.do("POST", "/admin", "", h, c); w.Code != 403 {
 		t.Fatalf("nach drop erwartet 403, war %d", w.Code)
+	}
+}
+
+func TestRejectElevationClearsOnlyCurrentToken(t *testing.T) {
+	e := setup(t)
+	cookie, csrf := e.login(t)
+	headers := map[string]string{"X-CSRF-Token": csrf}
+	if w := e.do(http.MethodPost, "/elevate", `{"password":"geheim"}`, headers, cookie); w.Code != http.StatusOK {
+		t.Fatalf("elevation returned %d", w.Code)
+	}
+	s := onlySession(t, e.m)
+	ctx := context.WithValue(t.Context(), ctxKey{}, s)
+	e.m.RejectElevation(context.WithValue(ctx, elevationKey{}, "superseded"))
+	if w := e.do(http.MethodPost, "/admin", "", headers, cookie); w.Code != http.StatusNoContent {
+		t.Errorf("superseded token rejection returned %d, want 204", w.Code)
+	}
+	e.m.RejectElevation(context.WithValue(ctx, elevationKey{}, "helper-token"))
+	if w := e.do(http.MethodPost, "/admin", "", headers, cookie); w.Code != http.StatusForbidden {
+		t.Errorf("current token rejection returned %d, want 403", w.Code)
+	}
+}
+
+type blockingElevationBackend struct {
+	fakeBackend
+	started chan struct{}
+	release chan struct{}
+	dropped chan string
+}
+
+func (b *blockingElevationBackend) Elevate(ctx context.Context, user, pass string) (string, error) {
+	close(b.started)
+	select {
+	case <-b.release:
+		return b.fakeBackend.Elevate(ctx, user, pass)
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (b *blockingElevationBackend) DropElevation(ctx context.Context, token string) error {
+	select {
+	case b.dropped <- token:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestPendingElevationRevokedOnDropOrLogout(t *testing.T) {
+	for path, want := range map[string]int{"/drop": http.StatusOK, "/logout": http.StatusNoContent} {
+		t.Run(path, func(t *testing.T) {
+			e := setup(t)
+			cookie, csrf := e.login(t)
+			headers := map[string]string{"X-CSRF-Token": csrf}
+			backend := &blockingElevationBackend{
+				started: make(chan struct{}),
+				release: make(chan struct{}),
+				dropped: make(chan string, 1),
+			}
+			e.m.backend = backend
+			done := make(chan int, 1)
+			go func() {
+				done <- e.do(http.MethodPost, "/elevate", `{"password":"geheim"}`, headers, cookie).Code
+			}()
+			<-backend.started
+			w := e.do(http.MethodPost, path, "", headers, cookie)
+			close(backend.release)
+			status := <-done
+
+			if w.Code != want {
+				t.Errorf("%s returned %d, want %d", path, w.Code, want)
+			}
+			if status != http.StatusConflict {
+				t.Errorf("pending elevation returned %d, want %d", status, http.StatusConflict)
+			}
+			select {
+			case token := <-backend.dropped:
+				if token != "helper-token" {
+					t.Error("wrong grant revoked")
+				}
+			default:
+				t.Error("helper grant was not revoked")
+			}
+		})
 	}
 }
 

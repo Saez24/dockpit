@@ -10,15 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/docker"
 	"github.com/Saez24/dockpit/internal/rapl"
 )
 
 func start(t *testing.T, uid uint32) *Client {
-	sock := filepath.Join(t.TempDir(), "h.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := &Server{
 		ClientUID: uid,
 		Auth: func(u, p string) error {
@@ -34,10 +30,20 @@ func start(t *testing.T, uid uint32) *Client {
 			return []rapl.Counter{{ID: "intel-rapl:0", Name: "package-0", EnergyUJ: 42, MaxUJ: 100}}
 		},
 	}
+	return NewClient(startServer(t, s))
+}
+
+func startServer(t *testing.T, s *Server) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "h.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hs := &http.Server{Handler: s.Handler(), ConnContext: ConnContext, ReadHeaderTimeout: time.Second}
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
-	return NewClient(sock)
+	return sock
 }
 
 func TestHelper(t *testing.T) {
@@ -62,6 +68,89 @@ func TestPeerCredRejected(t *testing.T) {
 	}
 }
 
+func TestDockerProxyRequiresMatchingPeer(t *testing.T) {
+	uid := uint32(os.Getuid())
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/containers/json?all=true" {
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.RequestURI())
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"Id":"sample"}]`))
+	})
+	allowed := docker.New(startServer(t, &Server{ClientUID: uid, DockerProxy: proxy}))
+	containers, err := allowed.Containers(t.Context())
+	if err != nil || len(containers) != 1 || containers[0].ID != "sample" {
+		t.Fatalf("containers = %v, error = %v", containers, err)
+	}
+
+	denied := docker.New(startServer(t, &Server{
+		ClientUID: uid + 1,
+		DockerProxy: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Error("foreign peer reached Docker proxy")
+		}),
+	}))
+	if _, err := denied.Containers(t.Context()); !errors.Is(err, docker.ErrDocker) {
+		t.Fatalf("foreign peer error = %v", err)
+	}
+}
+
+func TestDockerMutationRequiresPAMGrant(t *testing.T) {
+	type event struct{ operation, outcome, user, container string }
+	audit := make(chan event, 8)
+	s := &Server{
+		ClientUID: uint32(os.Getuid()),
+		Auth: func(user, password string) error {
+			if user != "admin" || password != "pw" {
+				return ErrInvalidCredentials
+			}
+			return nil
+		},
+		Authorize:        func(user string) ([]string, bool) { return nil, user == "admin" },
+		ElevateAuthorize: func(user string) bool { return user == "admin" },
+		DockerProxy: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/containers/example/stop" {
+				t.Errorf("unexpected request: %s", r.URL.Path)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}),
+		Audit: func(operation, outcome, user string) { audit <- event{operation, outcome, user, ""} },
+		DockerAudit: func(action, outcome, user, container string) {
+			audit <- event{"docker_" + action, outcome, user, container}
+		},
+	}
+	socket := startServer(t, s)
+	helper, engine := NewClient(socket), docker.New(socket)
+	ctx := t.Context()
+	if err := engine.Do(ctx, "example", docker.Stop, ""); !errors.Is(err, docker.ErrElevationRequired) {
+		t.Fatalf("missing grant: %v", err)
+	}
+	token, err := helper.Elevate(ctx, "admin", "pw")
+	if err != nil || token == "" {
+		t.Fatalf("issue grant: %v", err)
+	}
+	if err := engine.Do(ctx, "example", docker.Stop, token); err != nil {
+		t.Fatalf("valid grant: %v", err)
+	}
+	if err := helper.DropElevation(ctx, token); err != nil {
+		t.Fatalf("revoke grant: %v", err)
+	}
+	if err := engine.Do(ctx, "example", docker.Stop, token); !errors.Is(err, docker.ErrElevationRequired) {
+		t.Fatalf("revoked grant: %v", err)
+	}
+	for _, want := range []event{{"docker", "denied", "", ""}, {"elevate", "success", "admin", ""},
+		{"docker_stop", "success", "admin", "example"}, {"docker", "denied", "", ""}} {
+		select {
+		case got := <-audit:
+			if got != want {
+				t.Fatalf("audit = %v, want %v", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing audit record %v", want)
+		}
+	}
+}
+
 type fakeSetup struct{ created []string }
 
 func (f *fakeSetup) Needed() bool { return true }
@@ -81,13 +170,13 @@ func (f *fakeSetup) Create(code, u, p string, sudo bool) error {
 func TestElevate(t *testing.T) {
 	c := start(t, uint32(os.Getuid()))
 	ctx := context.Background()
-	if err := c.Elevate(ctx, "sudoer", "pw"); err != nil {
+	if _, err := c.Elevate(ctx, "sudoer", "pw"); err != nil {
 		t.Fatalf("sudoer: %v", err)
 	}
-	if err := c.Elevate(ctx, "alex", "pw"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := c.Elevate(ctx, "alex", "pw"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("Benutzer ohne sudo darf nicht erhöhen: %v", err)
 	}
-	if err := c.Elevate(ctx, "sudoer", "falsch"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := c.Elevate(ctx, "sudoer", "falsch"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("falsches Passwort: %v", err)
 	}
 	if r, err := c.Authenticate(ctx, "sudoer", "pw"); err != nil || !r.CanElevate {

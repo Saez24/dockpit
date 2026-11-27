@@ -53,6 +53,10 @@ func TestNeeded(t *testing.T) {
 	if m.Needed() {
 		t.Fatal("mit sudo-Mitglied nicht nötig")
 	}
+	m, _, _ = newMgr(t, "users:x:100:"+strings.Repeat("bob,", 20_000)+"\nsudo:x:27:alex\n")
+	if m.Needed() {
+		t.Fatal("bei Lesefehler darf das Setup nicht angeboten werden")
+	}
 }
 
 func TestCreateFlow(t *testing.T) {
@@ -149,6 +153,24 @@ func TestCodeRotatesAfterBadAttemptsAndExpiry(t *testing.T) {
 	}
 	if ReadCode(m.CodeFile) == second {
 		t.Fatal("nach Ablauf muss ein neuer Code erzeugt werden")
+	}
+}
+
+func TestCodeFileReplacementKeepsRootOnlyMode(t *testing.T) {
+	m, _, _ := newMgr(t, emptyGroups)
+	if err := os.WriteFile(m.CodeFile, []byte("old code"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.EnsureCode()
+	info, err := os.Stat(m.CodeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("setup code mode = %04o, want 0600", got)
+	}
+	if got := ReadCode(m.CodeFile); len(got) != 19 {
+		t.Fatal("setup code was not replaced")
 	}
 }
 

@@ -81,8 +81,7 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/system/static` | Session | Host- und Hardware-Infos |
 | `GET /api/system/stream` | Session | Echtzeit-Messwerte (SSE) |
 | `GET /api/system/disks` | Session | Dateisysteme mit Belegung |
-| `GET /api/system/info` | Session | **veraltet** |
-| `GET /api/system/metrics` | Session | **veraltet** |
+| `GET /api/system/drives` | Session | Laufwerke mit Belegung, Temperatur und SMART |
 | `GET /api/docker/summary` | Session | Container-Zähler |
 | `GET /api/docker/containers` | Session | Container-Liste |
 | `GET /api/docker/containers/{id}/stats` | Session | Ressourcen-Snapshot eines Containers |
@@ -237,9 +236,6 @@ Zeichenketten im Frame (Schnittstellen- und Sensornamen) sind gültiges UTF-8; S
 - **Limits:** höchstens 32 Streams gesamt und **4 je Session** (`503 too_many_streams` darüber). Ein Stream je Tab genügt – Tabs im Hintergrund besser schließen oder `every` erhöhen.
 - Frame-Größe ≈ 0,7 KB (2 Threads) bis ≈ 1,5 KB (16 Threads) → < 2 KB/s je Client.
 
-### Veraltet: `GET /api/system/info`, `GET /api/system/metrics`
-> **Deprecated** – werden nach dem Frontend-PR entfernt. Ersatz: `info` → `static` (hostname, osPrettyName, kernel) + `uptime` im Stream; `metrics` → `stream` + `disks`. Neue Oberflächen dürfen sie nicht mehr verwenden. `metrics.disks` stammt inzwischen ebenfalls aus der zeitbegrenzten Disk-Abfrage (nur Mounts mit `state: ok`).
-
 ## Docker
 
 ### `GET /api/docker/summary` – Kurzübersicht
@@ -254,7 +250,7 @@ Aus der Container-Liste berechnet (ohne Stats-API, billig). `stopped` = weder `r
     "created": 1795600000, "ports": [ { "ip": "0.0.0.0", "privatePort": 80, "publicPort": 8080, "type": "tcp" } ] } ]
 ```
 
-Optionale Felder: `networks` enthält Netzwerkname, IP und MAC, soweit Docker sie meldet. `mounts` enthält `source` (Volume-Name oder Host-Pfad eines Bind-Mounts) und `destination` im Container.
+Optionale Felder: `composeProject` enthält den Namen aus dem Docker-Label `com.docker.compose.project`. `networks` enthält Netzwerkname, IP und MAC, soweit Docker sie meldet. `mounts` enthält `source` (Volume-Name oder Host-Pfad eines Bind-Mounts) und `destination` im Container.
 
 ### `GET /api/docker/containers/{id}/stats`
 `200 {"cpuPercent": 3.2, "memUsageBytes": 52428800, "memLimitBytes": 8589934592}` · `404 not_found` · `400 bad_request` (ID).
@@ -270,21 +266,29 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 
 | Operation | Parameter | Wirkung | Erhöhung / Audit |
 |---|---|---|---|
-| `POST /v1/auth` | `username`, `password` | PAM-Prüfung, dann Gruppenfreigabe; Fehler einheitlich `401` nach 500 ms | – / nur PAM-eigenes Log |
-| `POST /v1/elevate` | `username`, `password` | wie `auth` + Mitglied einer Erhöhungsgruppe | – / nur PAM-eigenes Log |
-| `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap` (seit CVE-2020-8694 nur für root lesbar) | nur lesend: keine / kein Audit |
+| `POST /v1/auth` | `username`, `password` | PAM-Prüfung, dann Gruppenfreigabe; abgelehnte Anmeldedaten ergeben `401` nach 500 ms | – / Helper-Audit im Journal |
+| `POST /v1/elevate` | `username`, `password` | wie `auth` + Mitglied einer Erhöhungsgruppe, gibt `{"token":"…"}` zurück | – / Helper-Audit im Journal |
+| `POST /v1/elevate/drop` | Bearer-Token | Widerruft den Nachweis (`204`) | – |
+| `GET /containers/json?all=true` | keine | Docker-Containerliste | – |
+| `GET /containers/{id}/stats?stream=false&one-shot=false` | Container-ID oder -Name | Ein Docker-Statistik-Snapshot | – |
+| `POST /containers/{id}/start\|stop\|restart` | Container-ID oder -Name, Bearer-Token | Docker-Lifecycle-Aktion | PAM-Verwaltungsfreigabe / Helper-Audit im Journal |
+| `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |
-| `POST /v1/setup/create` | `code`, `username`, `password`, `sudo` | `groupadd --force --system dockpit-admin [sudo]`, `useradd --no-create-home --shell /usr/sbin/nologin --groups …`, `chpasswd` (Passwort über stdin). Rollback: `userdel` bei `chpasswd`-Fehler | Einrichtungscode / Journal-Zeile (kein Helper-Audit) |
+| `POST /v1/setup/create` | `code`, `username`, `password`, `sudo` | `groupadd --force --system dockpit-admin [sudo]`, `useradd --no-create-home --no-log-init --shell /usr/sbin/nologin --groups …`, `chpasswd` (Passwort über stdin). Rollback: `userdel` bei `chpasswd`-Fehler | Einrichtungscode / Helper-Audit im Journal |
+
+PAM-Anfragen für Authentifizierung und Verwaltungszugriff teilen sich ein Limit von vier gleichzeitigen Prüfungen und acht Starts pro Sekunde mit einem Burst von 16. Bei Überlast antwortet der Helper mit `429` und `Retry-After: 1`. Das Helper-Audit protokolliert feste Operations- und Ergebniswerte. Bei Docker-Aktionen mit gültiger Freigabe enthält es den vom Helper ermittelten Benutzernamen und die Container-ID auch bei einem Aktionsfehler. Passwörter, Einrichtungscodes und Freigabe-Token gelangen nicht ins Audit.
+
+`dockpitd` speichert das Token ausschließlich in der serverseitigen Sitzung. Der Helper speichert nur den Hash des Tokens mit einer gleitenden Laufzeit von 15 Minuten und einem absoluten Ablauf nach 60 Minuten. Bei einer automatisch verdrängten Sitzung oder einem fehlgeschlagenen Widerruf kann die Freigabe bis zu ihrem Ablauf einen Platz im Helper-Kontingent belegen. Der Proxy begrenzt Docker-Antworten auf 16 MiB und nimmt bis zu acht gleichzeitige Anfragen an. Bei fehlendem Docker-Daemon oder ausgelastetem Proxy meldet der Helper `503`.
 
 ### `GET /v1/drives/smart` – SMART-Kurzstatus
 
 - **Parameter:** keine. Der Aufrufer bestimmt weder Geräte noch Optionen. Der Helper ermittelt die Geräte selbst aus `/sys/class/block`: nur ganze Datenträger, deren Pfad unter `/sys/devices` nicht in `virtual/` liegt. Damit fallen loop, dm, md und zram weg (`sysmon.DriveDevices`).
 - **Validierung je Gerät:** Whitelist `^/dev/(sd[a-z]{1,4}|nvme[0-9]{1,6}n[0-9]{1,6})$`. `os.Lstat` muss ein Blockgerät ergeben, Symlinks und Zeichengeräte werden abgelehnt. Andere Geräte (`vd*`, `xvd*`, `mmcblk*`, `nvmeXcYnZ`) bleiben `unknown`.
 - **Befehl:** `/usr/sbin/smartctl -j -H -A [-n standby] -- /dev/<dev>`. `-n standby` gilt nur für `/dev/sd*` und weckt keine schlafenden Platten. Aufruf über `exec.CommandContext`, ohne Shell, Env nur `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `LANG=C`. stderr wird verworfen. Exit-Bits 0/1 (Aufruf-/Öffnungsfehler) verwerfen die Messung; die übrigen Bits sind Gesundheitsmeldungen, das JSON wird trotzdem ausgewertet.
-- **Grenzen:** Ergebnis 60 s gecacht (gemeinsam für alle Clients, ab Scan-Beginn); immer nur ein Scan gleichzeitig. Während eines Scans kommt der letzte Stand zurück. Scan ≤ 4 s (danach letzter Stand), je Gerät ≤ 1,2 s + 250 ms `WaitDelay`, 4 parallel, ≤ 64 Geräte, stdout ≤ 128 KiB (sonst verworfen). Der Client wartet ≤ 5 s und liest die Antwort mit ≤ 64 KiB.
+- **Grenzen:** Ergebnis 60 s gecacht (gemeinsam für alle Clients, ab Scan-Beginn). Während eines Scans kommt der letzte Stand zurück. Nach Ablauf des 4-s-Budgets übernimmt der Cache erfolgreiche Teilergebnisse, solange der Aufrufer den Scan nicht abgebrochen hat. Der Helper wartet je Gerät höchstens 1,2 s. Ein hängender Prozess behält bis zum tatsächlichen Ende einen der vier parallelen Plätze und dasselbe Gerät wird übersprungen. Höchstens 64 zulässige Geräte pro Scan, stdout ≤ 128 KiB. Der Client wartet ≤ 5 s und liest die Antwort mit ≤ 64 KiB.
 - **Über die Rechtegrenze:** nur `{"/dev/<dev>": {"passed": bool, "temperatureC": number}}`, beide Felder optional. Temperatur nur im Bereich −40…150 °C. Keine Seriennummer, keine WWN, kein Modell, keine Rohattribute.
-- **Rechte (Kernel-Quelle):** `CAP_SYS_RAWIO` für SATA, denn ATA-Passthrough (`ATA_12`/`ATA_16`) über `SG_IO` steht nicht in der Liste von `scsi_cmd_allowed()` (`drivers/scsi/scsi_ioctl.c`). `CAP_SYS_ADMIN` für NVMe: `NVME_IOCTL_ADMIN_CMD` läuft auch auf `/dev/nvmeXnY` über den Controller-Pfad, und `nvme_admin_cmd_allowed()` (`drivers/nvme/host/ioctl.c`) lässt Get Log Page nur mit `CAP_SYS_ADMIN` zu. Lesender Zugriff auf `/dev` (`root:disk 0660`) ist nötig, also kein `PrivateDevices=yes`, sondern `DevicePolicy=closed` + `DeviceAllow=block-sd r`, `block-blkext r`, `char-nvme r` (offen: K1).
+- **Rechte (Kernel-Quelle):** `CAP_SYS_RAWIO` für SATA, denn ATA-Passthrough (`ATA_12`/`ATA_16`) über `SG_IO` steht nicht in der Liste von `scsi_cmd_allowed()` (`drivers/scsi/scsi_ioctl.c`). `CAP_SYS_ADMIN` für NVMe: `NVME_IOCTL_ADMIN_CMD` läuft auch auf `/dev/nvmeXnY` über den Controller-Pfad, und `nvme_admin_cmd_allowed()` (`drivers/nvme/host/ioctl.c`) lässt Get Log Page nur mit `CAP_SYS_ADMIN` zu. Der Helper nutzt `DevicePolicy=closed` + `DeviceAllow=block-sd r`, `block-blkext r`, `char-nvme r`. Der Filter `~@mount` sperrt Mount-Systemaufrufe.
 - **Ohne smartctl, im Container oder in der VM:** Fehlt `/usr/sbin/smartctl`, kommt eine leere Map zurück. Ohne passende Geräte ebenfalls. `dockpitd` zeigt dann `smart: "unknown"`, und die Temperatur kommt weiter aus hwmon, falls vorhanden.
 - **Rollback:** entfällt (nur lesend). **Audit:** keins, nur Änderungen werden auditiert.
 

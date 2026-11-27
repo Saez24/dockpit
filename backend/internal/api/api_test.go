@@ -37,12 +37,14 @@ func (fakeBackend) Authenticate(_ context.Context, u, p string) (*helperapi.Auth
 	return nil, helperapi.ErrInvalidCredentials
 }
 
-func (fakeBackend) Elevate(_ context.Context, u, p string) error {
+func (fakeBackend) Elevate(_ context.Context, u, p string) (string, error) {
 	if u == "alex" && p == "geheim" {
-		return nil
+		return "test-grant", nil
 	}
-	return helperapi.ErrInvalidCredentials
+	return "", helperapi.ErrInvalidCredentials
 }
+
+func (fakeBackend) DropElevation(context.Context, string) error { return nil }
 
 type fakeSetup struct{ err error }
 
@@ -308,6 +310,8 @@ func TestErrorFormatAndRouting(t *testing.T) {
 		{"unauthenticated api", "GET", "/api/docker/containers", nil, 401, "unauthorized"},
 		{"unauthenticated unknown", "GET", "/api/nope", nil, 401, "unauthorized"},
 		{"unknown route", "GET", "/api/nope", s, 404, "not_found"},
+		{"removed system info", "GET", "/api/system/info", s, 404, "not_found"},
+		{"removed system metrics", "GET", "/api/system/metrics", s, 404, "not_found"},
 		{"wrong method", "GET", "/api/auth/logout", s, 405, "method_not_allowed"},
 		{"unknown docker action", "POST", "/api/docker/containers/a/kill", s, 404, "not_found"},
 		{"bad container id", "GET", "/api/docker/containers/a$b/stats", s, 400, "bad_request"},

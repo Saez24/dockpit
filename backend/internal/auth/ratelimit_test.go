@@ -7,6 +7,21 @@ import (
 	"time"
 )
 
+func TestAbortedAttemptKeepsReplacementEntries(t *testing.T) {
+	l := newLimiter(2, time.Minute, 30*time.Second, 10, 10)
+	now := time.Now
+	old, _ := l.reserve(now, "ip", "user")
+	success, _ := l.reserve(now, "ip", "user")
+	success.Succeeded()
+	current, _ := l.reserve(now, "ip", "user")
+	old.Aborted()
+	if l.m["ip"] != current.ipEntry || l.m["user"] != current.userEntry ||
+		current.ipEntry.count != 1 || current.userEntry.count != 1 {
+		t.Fatal("aborting an old attempt changed the replacement entries")
+	}
+	current.Failed()
+}
+
 // failUser records maxFail failed attempts for userKey from distinct IPs, so the
 // user entry is in backoff afterwards.
 func failUser(t *testing.T, l *limiter, now func() time.Time, userKey string) {

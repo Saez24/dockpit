@@ -31,6 +31,20 @@ describe('ApiService', () => {
     await expect(all).resolves.toEqual({ a: { cpuPercent: 1, memUsageBytes: 2, memLimitBytes: 3 } });
   });
 
+  it('begrenzt parallele Statistik-Abfragen und lädt danach weitere Container', async () => {
+    const all = api.containerStatsFor(['a', 'b', 'c', 'd', 'e']);
+    const url = (id: string) => `/api/docker/containers/${id}/stats`;
+    const stats = { cpuPercent: 1, memUsageBytes: 2, memLimitBytes: 3 };
+    ctrl.expectNone(url('e'));
+
+    const first = ['a', 'b', 'c', 'd'].map((id) => ctrl.expectOne(url(id)));
+    first[0].flush(stats);
+    ctrl.expectOne(url('e')).flush(stats);
+    first.slice(1).forEach((request) => request.flush(stats));
+
+    await expect(all).resolves.toEqual({ a: stats, b: stats, c: stats, d: stats, e: stats });
+  });
+
   it('kodiert die Container-ID in Stats-URLs', () => {
     api.containerStats('a/b').subscribe();
     ctrl.expectOne('/api/docker/containers/a%2Fb/stats').flush({});

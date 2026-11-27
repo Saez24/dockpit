@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/drivesmart"
+	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/rapl"
 )
 
 var ErrInvalidCredentials = errors.New("ungültige Anmeldedaten")
+var ErrRateLimited = errors.New("PAM-Limit des Helpers erreicht")
 
 type AuthRequest struct {
 	Username string `json:"username"`
@@ -90,29 +92,55 @@ func (c *Client) Authenticate(ctx context.Context, user, pass string) (*AuthResp
 		return &out, nil
 	case http.StatusUnauthorized:
 		return nil, ErrInvalidCredentials
+	case http.StatusTooManyRequests:
+		return nil, ErrRateLimited
 	default:
 		return nil, fmt.Errorf("helper: %s", resp.Status)
 	}
 }
 
 // Elevate prüft das Passwort erneut und ob der Benutzer Verwaltungszugriff haben darf.
-func (c *Client) Elevate(ctx context.Context, user, pass string) error {
+func (c *Client) Elevate(ctx context.Context, user, pass string) (string, error) {
 	body, _ := json.Marshal(AuthRequest{Username: user, Password: pass})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://helper/v1/elevate", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("helper nicht erreichbar: %w", err)
+		return "", fmt.Errorf("helper nicht erreichbar: %w", err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return nil
+		var out struct{ Token string }
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out); err != nil || out.Token == "" {
+			return "", errors.New("helper: ungültige verwaltungsfreigabe")
+		}
+		return out.Token, nil
 	case http.StatusUnauthorized:
-		return ErrInvalidCredentials
+		return "", ErrInvalidCredentials
+	case http.StatusTooManyRequests:
+		return "", ErrRateLimited
 	default:
-		return fmt.Errorf("helper: %s", resp.Status)
+		return "", fmt.Errorf("helper: %s", resp.Status)
 	}
+}
+
+// DropElevation revokes a helper grant.
+func (c *Client) DropElevation(ctx context.Context, token string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://helper/v1/elevate/drop", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("revoke helper grant: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("revoke helper grant: %s", resp.Status)
+	}
+	return nil
 }
 
 // PowerCounters liest die RAPL-Energiezähler als root (Zugriff darauf ist für normale Benutzer gesperrt).
@@ -209,10 +237,18 @@ type Server struct {
 	Power func() []rapl.Counter
 	// SMART provides health readings for locally discovered disks.
 	SMART func(context.Context) map[string]drivesmart.Reading
+	// DockerProxy exposes the fixed Docker operation catalog (optional).
+	DockerProxy http.Handler
+	// DockerAudit receives the authenticated actor, validated container and outcome.
+	DockerAudit func(action, outcome, user, container string)
 	// ClientUID: nur dieser Unix-Benutzer darf den Helper ansprechen.
 	ClientUID uint32
 	// FailDelay bremst fehlgeschlagene Versuche (Brute-Force).
 	FailDelay time.Duration
+	// Audit receives a fixed operation/outcome and an authenticated username (when available).
+	Audit      func(operation, outcome, user string)
+	pamGate    pamGate
+	elevations elevationGrants
 }
 
 type ctxKey struct{}
@@ -241,6 +277,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/auth", s.handleAuth)
 	mux.HandleFunc("POST /v1/elevate", s.handleElevate)
+	mux.HandleFunc("POST /v1/elevate/drop", s.handleDropElevation)
 	if s.Power != nil {
 		mux.HandleFunc("GET /v1/power", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -257,6 +294,10 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/setup/status", s.handleSetupStatus)
 		mux.HandleFunc("POST /v1/setup/create", s.handleSetupCreate)
 	}
+	if s.DockerProxy != nil {
+		mux.HandleFunc("GET /containers/", s.handleDocker)
+		mux.HandleFunc("POST /containers/{id}/{action}", s.handleDocker)
+	}
 	return s.peerCheck(mux)
 }
 
@@ -272,48 +313,67 @@ func (s *Server) peerCheck(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
+	const op = "auth"
 	var req AuthRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || req.Username == "" || req.Password == "" ||
+	if err := httpjson.Decode(w, r, &req, 4096); err != nil || req.Username == "" || req.Password == "" ||
 		strings.ContainsRune(req.Username, 0) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	if !s.beginPAM(w, op) {
+		return
+	}
+	defer s.pamGate.release()
 	// Falsches Passwort und fehlende Berechtigung sind von außen nicht unterscheidbar.
 	if err := s.Auth(req.Username, req.Password); err != nil {
+		s.audit(op, "denied", "")
 		s.fail(w)
 		return
 	}
 	groups, ok := s.Authorize(req.Username)
 	if !ok {
+		s.audit(op, "denied", "")
 		s.fail(w)
 		return
 	}
+	s.audit(op, "success", req.Username)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(AuthResponse{OK: true, User: req.Username, Groups: groups,
 		CanElevate: s.ElevateAuthorize != nil && s.ElevateAuthorize(req.Username)})
 }
 
 func (s *Server) handleElevate(w http.ResponseWriter, r *http.Request) {
+	const op = "elevate"
 	var req AuthRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || req.Username == "" || req.Password == "" ||
+	if err := httpjson.Decode(w, r, &req, 4096); err != nil || req.Username == "" || req.Password == "" ||
 		strings.ContainsRune(req.Username, 0) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	if !s.beginPAM(w, op) {
+		return
+	}
+	defer s.pamGate.release()
 	if err := s.Auth(req.Username, req.Password); err != nil {
+		s.audit(op, "denied", "")
 		s.fail(w)
 		return
 	}
 	if _, ok := s.Authorize(req.Username); !ok || s.ElevateAuthorize == nil || !s.ElevateAuthorize(req.Username) {
+		s.audit(op, "denied", "")
 		s.fail(w)
 		return
 	}
+	token, ok := s.elevations.issue(req.Username, time.Now())
+	if !ok {
+		s.audit(op, "limited", req.Username)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many grants", http.StatusTooManyRequests)
+		return
+	}
+	s.audit(op, "success", req.Username)
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(AuthResponse{OK: true, User: req.Username, CanElevate: true})
+	_ = json.NewEncoder(w).Encode(map[string]string{"token": token})
 }
 
 func (s *Server) handleSetupStatus(w http.ResponseWriter, _ *http.Request) {
@@ -323,9 +383,7 @@ func (s *Server) handleSetupStatus(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleSetupCreate(w http.ResponseWriter, r *http.Request) {
 	var req SetupRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := httpjson.Decode(w, r, &req, 4096); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -333,9 +391,11 @@ func (s *Server) handleSetupCreate(w http.ResponseWriter, r *http.Request) {
 	var inv InvalidInput
 	switch {
 	case err == nil:
+		s.audit("setup", "success", req.Username)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	case errors.Is(err, ErrBadCode):
+		s.audit("setup", "denied", "")
 		time.Sleep(s.FailDelay)
 		http.Error(w, "forbidden", http.StatusForbidden)
 	case errors.Is(err, ErrAlreadySetup):
@@ -343,9 +403,29 @@ func (s *Server) handleSetupCreate(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &inv):
 		http.Error(w, string(inv), http.StatusUnprocessableEntity)
 	default:
-		log.Printf("setup: %v", err)
+		s.audit("setup", "error", "")
+		log.Print("Setup command failed.")
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
+}
+
+func (s *Server) audit(operation, outcome, user string) {
+	if s.Audit != nil {
+		s.Audit(operation, outcome, user)
+	}
+}
+
+func (s *Server) beginPAM(w http.ResponseWriter, operation string) bool {
+	allowed, report := s.pamGate.acquire(time.Now())
+	if allowed {
+		return true
+	}
+	if report {
+		s.audit(operation, "rate_limited", "")
+	}
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, "rate limited", http.StatusTooManyRequests)
+	return false
 }
 
 func (s *Server) fail(w http.ResponseWriter) {

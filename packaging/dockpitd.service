@@ -7,20 +7,41 @@ Wants=network-online.target
 [Service]
 User=dockpit
 Group=dockpit
-# Zugriff auf den Docker-Socket. ACHTUNG: Mitglieder der Gruppe "docker" sind faktisch root-gleich.
-SupplementaryGroups=docker
+# Docker-Operationen laufen über den Helper.
+InaccessiblePaths=-/run/docker.sock
 EnvironmentFile=-/etc/default/dockpit
 ExecStart=/usr/bin/dockpitd $DOCKPIT_ARGS
 StateDirectory=dockpit
+StateDirectoryMode=0750
 LogsDirectory=dockpit
+LogsDirectoryMode=0750
 Restart=on-failure
 NoNewPrivileges=yes
+UMask=0077
 PrivateTmp=yes
+PrivateDevices=yes
 ProtectHome=yes
 ProtectSystem=strict
 ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# Host-Metriken aus /proc/stat und /proc/meminfo brauchen die globale procfs-Ansicht.
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target

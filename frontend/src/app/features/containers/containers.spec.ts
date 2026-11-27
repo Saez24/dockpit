@@ -17,7 +17,18 @@ describe('Containers', () => {
 
   const running: ContainerInfo = { id: 'abc123', names: ['web'], image: 'nginx:1.27', state: 'running', status: 'Up 2 hours', ports: [] };
   const stopped: ContainerInfo = { ...running, id: 'def456', names: ['db'], state: 'exited', status: 'Exited (0)' };
-  const button = (label: string) => el.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const menuTrigger = (name: string) => el.querySelector<HTMLButtonElement>(
+    `button[aria-label="${de['containers.menuLabel'].replace('{name}', name)}"]`,
+  )!;
+  const menuAction = (action: 'Start' | 'Stop' | 'Restart', name: string) => {
+    menuTrigger(name).click();
+    fixture.detectChanges();
+    const label = de[`containers.aria${action}`].replace('{name}', name);
+    const item = document.querySelector<HTMLButtonElement>(`[role="menuitem"][aria-label="${label}"]`)!;
+    expect(item.querySelector('svg')).not.toBeNull();
+    item.click();
+    fixture.detectChanges();
+  };
 
   beforeEach(async () => {
     ask = vi.fn(async () => false);
@@ -58,14 +69,14 @@ describe('Containers', () => {
   }
   const alertRegion = () => el.querySelector('[role="alert"]')!;
   const failingAction = async () => {
-    button(de['containers.ariaStart'].replace('{name}', 'db')).click();
+    menuAction('Start', 'db');
     await vi.waitFor(() => ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' })
       .flush({ error: 'docker_error' }, { status: 502, statusText: 'Bad Gateway' }));
     await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.docker_error']); });
   };
 
   it('Stoppen fragt nach und ruft bei Abbruch die API nicht auf', async () => {
-    button(de['containers.ariaStop'].replace('{name}', 'web')).click();
+    menuAction('Stop', 'web');
     await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce());
     await fixture.whenStable();
     expect(ask.mock.calls[0][0]).toEqual({
@@ -77,20 +88,20 @@ describe('Containers', () => {
       submitLabel: de['confirm.stopSubmit'],
     });
     ctrl.expectNone((r) => r.method === 'POST');
-    expect(button(de['containers.ariaStop'].replace('{name}', 'web')).disabled).toBe(false);
+    expect(menuTrigger('web').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('zeigt einen Fehler, wenn der Bestätigungsdialog nicht geladen werden kann', async () => {
     ask.mockRejectedValueOnce(new Error('chunk load failed'));
-    button(de['containers.ariaStop'].replace('{name}', 'web')).click();
+    menuAction('Stop', 'web');
     await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.unknown']); });
     ctrl.expectNone((r) => r.method === 'POST');
-    expect(button(de['containers.ariaStop'].replace('{name}', 'web')).disabled).toBe(false);
+    expect(menuTrigger('web').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('Neu starten nach Bestätigung ruft die API auf', async () => {
     ask.mockResolvedValueOnce(true);
-    button(de['containers.ariaRestart'].replace('{name}', 'web')).click();
+    menuAction('Restart', 'web');
     await vi.waitFor(() => ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/abc123/restart' }).flush(null));
     expect(ask.mock.calls[0][0].submitLabel).toBe(de['confirm.restartSubmit']);
     await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([running, stopped]); });
@@ -98,7 +109,7 @@ describe('Containers', () => {
   });
 
   it('Starten braucht keine Bestätigung', async () => {
-    button(de['containers.ariaStart'].replace('{name}', 'db')).click();
+    menuAction('Start', 'db');
     ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' }).flush(null);
     expect(ask).not.toHaveBeenCalled();
     await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([]); });
@@ -109,16 +120,30 @@ describe('Containers', () => {
     fixture = TestBed.createComponent(Containers);
     el = fixture.nativeElement;
     await settle();
-    ctrl.expectOne('/api/docker/containers').flush([{ ...running, names: null, ports: null }]);
+    ctrl.expectOne('/api/docker/containers').flush([{
+      ...running, names: null, ports: null, composeProject: 'proxy', status: 'Up 2 hours (healthy)',
+      networks: [{ name: 'proxy-net', ip: '172.20.0.2', mac: '02:42:ac:14:00:02' }],
+    }]);
     await settle();
     ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
     await settle();
 
     const cells = el.querySelectorAll('tbody td');
-    expect(cells[0].textContent).toBe(running.id);
+    expect(cells[0].textContent).toContain(running.id);
+    expect(cells[0].querySelector('.image')?.textContent).toBe(running.image);
+    expect(cells[1].textContent).toContain('1.27');
+    expect(cells[1].textContent).toContain(de['containers.updateUnknown']);
+    expect(cells[2].textContent).toBe('proxy');
+    expect(cells[0].textContent).toContain(de['containers.started']);
+    expect(cells[0].querySelector('[role="img"]')?.getAttribute('title')).toBe(de['containers.healthy']);
+    expect(cells[3].textContent).toBe('proxy-net');
+    expect(cells[4].textContent).toContain('172.20.0.2');
+    expect(cells[4].textContent).toContain('02:42:ac:14:00:02');
     expect(cells[5].textContent).toBe('');
-    expect(button(de['containers.ariaRestart'].replace('{name}', running.id)).disabled).toBe(false);
-    button(de['containers.ariaStop'].replace('{name}', running.id)).click();
+    expect(cells[6].querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('1');
+    expect(cells[6].querySelector('.ram')?.textContent).toContain('B');
+    expect(menuTrigger(running.id).textContent?.trim()).toBe('AB');
+    menuAction('Stop', running.id);
     await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({
       name: running.id,
       title: de['confirm.stopTitle'].replace('{name}', running.id),
@@ -186,7 +211,7 @@ describe('Containers', () => {
 
     it('eine erfolgreiche Folgeaktion leert die Meldung', async () => {
       await failingAction();
-      button(de['containers.ariaStart'].replace('{name}', 'db')).click();
+      menuAction('Start', 'db');
       await vi.waitFor(() => ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' }).flush(null));
       await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).not.toContain(de['errors.docker_error']); });
       await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([running, stopped]); });

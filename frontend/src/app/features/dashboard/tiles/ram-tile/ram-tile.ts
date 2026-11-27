@@ -28,24 +28,26 @@ export function memSplit(m: Frame['mem']): MemSplit {
     .usage { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin: .5rem 0; }
     .ring { width: 6.5rem; height: 6.5rem; flex: 0 0 auto; transform: rotate(-90deg); }
     .ring circle { fill: none; stroke-width: 12; }
-    .ring .used { stroke: var(--accent); }
+    .ram { --ram-used: var(--usage-orange); --ram-free: var(--ok); }
+    .ram.critical { --ram-used: var(--bad); }
+    .ring .used { stroke: var(--ram-used, var(--accent)); }
     .ring .cache { stroke: var(--muted); }
-    .ring .free { stroke: var(--border); }
+    .ring .free { stroke: var(--ram-free, var(--border)); }
     .legend { display: grid; gap: .25rem; flex: 1; margin: 0; font-size: .85rem; font-variant-numeric: tabular-nums; font-size: small; }
     .legend div { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
     .legend dt { color: var(--muted); display: flex; align-items: center; gap: .35rem; }
     .legend dd { margin: 0; }
     .sw { display: inline-block; width: .6rem; height: .6rem; border-radius: 2px; }
-    .sw.used { background: var(--accent); } .sw.cache { background: var(--muted); } .sw.free { background: var(--border); }
+    .sw.used { background: var(--ram-used, var(--accent)); } .sw.cache { background: var(--muted); } .sw.free { background: var(--ram-free, var(--border)); }
     .swap-title { margin: .75rem 0 0; font-size: .85rem; font-weight: 500; color: var(--muted); }`,
   template: `
     @let m = mem();
     @let s = split();
     <h3 class="tile-title">{{ locale.t('tiles.mem.title') }}</h3>
     <p class="big">{{ locale.format('tiles.mem.summary', { used: (s.usedKB | kib), total: (m.totalKB | kib) }) }}</p>
-    <div class="usage">
+    @let used = m.totalKB > 0 ? s.usedKB / m.totalKB * 100 : 0;
+    <div class="usage ram" [class.critical]="used >= 80">
       @if (m.totalKB > 0) {
-        @let used = s.usedKB / m.totalKB * 100;
         @let cache = s.cacheKB / m.totalKB * 100;
         <svg class="ring" viewBox="0 0 80 80" aria-hidden="true" focusable="false">
           <circle class="free" cx="40" cy="40" r="33" />

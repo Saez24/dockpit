@@ -1,9 +1,11 @@
 import { Component, computed, inject, linkedSignal, resource, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
+import { MatMenuModule } from '@angular/material/menu';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { containersResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
+import { Bar } from '../../shared/bar/bar';
 import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
 
 /** Container-Liste und Stats alle 5 s, nur bei sichtbarem Tab. */
@@ -18,28 +20,59 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 }
 
 @Component({
-  imports: [BytesPipe, DatePipe, PctPipe],
+  imports: [Bar, BytesPipe, DatePipe, MatMenuModule, PctPipe],
   styles: `
     .scroll-x { overflow-x: auto; padding: 0; }
     .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
     .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
     .page-head h2 { margin: 0; }
     .filter { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-    table { margin: 0; }
-    th, td { padding: .8rem .9rem; text-align: start; vertical-align: top; }
+    table { inline-size: 100%; min-inline-size: 82rem; table-layout: fixed; margin: 0; }
+    .col-version { width: 11rem; }
+    .col-stack { width: 10rem; }
+    .col-network { width: 11rem; }
+    .col-addresses { width: 17rem; }
+    .col-metrics { width: 13rem; }
+    .col-ports { width: 7rem; }
+    th, td { padding: .55rem .6rem; text-align: start; vertical-align: top; font-size: smaller;}
     thead { background: var(--bg); }
     tbody tr + tr { border-top: 1px solid var(--border); }
     .identity { font-weight: 600; overflow-wrap: anywhere; }
-    .image { max-inline-size: 24rem; overflow-wrap: anywhere; }
-    .status { display: inline-flex; align-items: baseline; gap: .4rem; }
-    .status::before { content: ''; inline-size: .5em; block-size: .5em; flex: none; align-self: center; border-radius: 50%; background: currentColor; }
+    .image { max-inline-size: 24rem; overflow-wrap: anywhere; font-weight: 400; }
+    .network { min-block-size: 2lh; }
+    .network + .network { margin-top: .4rem; }
+    .stack, .network { overflow-wrap: anywhere; }
+    .network-address { font-variant-numeric: tabular-nums; }
+    .status { display: flex; align-items: center; gap: .4rem; margin: .2rem 0; font-weight: 400; }
+    .status-icon { inline-size: .7rem; block-size: .7rem; background: var(--bad); }
+    .status-running { background: var(--ok); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+    .health { inline-size: .8rem; block-size: .9rem; color: var(--ok); }
+    .health svg { display: block; width: 100%; height: 100%; }
+    .cpu { display: flex; align-items: center; gap: .5rem; }
+    .cpu app-bar { flex: 1; min-inline-size: 0; }
+    .ram { margin-top: .25rem; }
     .metric { font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .actions { display: flex; flex-wrap: wrap; gap: .35rem; }
-    details { margin-top: .4rem; font-size: .85rem; font-weight: 400; }
+    .container-heading { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem; align-items: start; }
+    .container-icon {
+      display: grid;
+      place-items: center;
+      inline-size: 44px;
+      block-size: 44px;
+      padding: 0;
+      border-radius: 12px;
+      background: var(--accent-bg);
+      color: var(--accent);
+      font: inherit;
+    }
+    .container-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .menu-icon { inline-size: 1.1rem; block-size: 1.1rem; flex: none; }
+    .mat-mdc-menu-item { border: 0; }
+    .mat-mdc-menu-item .menu-icon { margin-inline-end: .65rem; vertical-align: middle; }
+    details { margin-top: .4rem; font-size: .65rem; font-weight: 400; }
     summary { cursor: pointer; color: var(--muted); }
     dl { margin: .4rem 0 0; }
-    dt { font-weight: 600; }
-    dd { margin: 0 0 .35rem; overflow-wrap: anywhere; }
+    dt { font-weight: 600; font-size: smaller;}
+    dd { margin: 0 0 .35rem; overflow-wrap: anywhere; font-size: smaller;}
   `,
   template: `
     <header class="page-head">
@@ -62,64 +95,148 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     </div>
     <div class="card scroll-x" tabindex="0" role="region" [attr.aria-label]="locale.t('containers.title')">
       <table>
+        <colgroup>
+          <col />
+          <col class="col-version" />
+          <col class="col-stack" />
+          <col class="col-network" />
+          <col class="col-addresses" />
+          <col class="col-ports" />
+          <col class="col-metrics" />
+        </colgroup>
         <thead><tr>
-          <th>{{ locale.t('containers.colName') }}</th><th>{{ locale.t('containers.colImage') }}</th>
-          <th>{{ locale.t('containers.colStatus') }}</th><th>{{ locale.t('containers.colCpu') }}</th>
-          <th>{{ locale.t('containers.colRam') }}</th><th>{{ locale.t('containers.colPorts') }}</th>
-          <th>{{ locale.t('containers.colActions') }}</th>
+          <th>{{ locale.t('containers.colName') }}</th><th>{{ locale.t('containers.colVersion') }}</th>
+          <th>{{ locale.t('containers.colComposeProject') }}</th><th>{{ locale.t('containers.colNetworks') }}</th>
+          <th>{{ locale.t('containers.colAddresses') }}</th><th>{{ locale.t('containers.colPorts') }}</th>
+          <th>{{ locale.t('containers.colMetrics') }}</th>
         </tr></thead>
         <tbody>
           @for (c of filteredRows(); track c.id) {
-            @let s = stats()[c.id];
+            @let running = c.state === 'running';
+            @let s = running ? stats()[c.id] : undefined;
             @let name = containerName(c);
             <tr>
-              <td class="identity">{{ name }}@if (c.created || c.ports?.length || c.networks?.length || c.mounts?.length) {
-                <details>
-                  <summary>{{ locale.t('containers.details') }}</summary>
-                  <dl>
-                    <dt>{{ locale.t('containers.id') }}</dt><dd>{{ c.id }}</dd>
-                    @if (c.created) {
-                      <dt>{{ locale.t('containers.created') }}</dt><dd>{{ c.created * 1000 | date:'dd.MM.yyyy HH:mm' }}</dd>
-                    }
-                    @if (c.ports?.length) {
-                      <dt>{{ locale.t('containers.colPorts') }}</dt>
-                      @for (port of c.ports; track $index) {
-                        <dd>@if (port.publicPort) { {{ port.ip }}{{ port.ip ? ' · ' : '' }}{{ port.publicPort }} → }{{ port.privatePort }}/{{ port.type }}</dd>
+              <td class="identity">
+                <div class="container-heading">
+                  <button type="button" class="container-icon" [matMenuTriggerFor]="actionsMenu"
+                    [attr.aria-label]="locale.format('containers.menuLabel', { name })">
+                    {{ initials(name) }}
+                  </button>
+                  <div>
+                    {{ name }}
+                    <div class="status" [attr.title]="c.status">
+                      <span class="status-icon" [class.status-running]="running" aria-hidden="true"></span>
+                      {{ locale.t(running ? 'containers.started' : 'containers.stopped') }}
+                      @if (running && c.status.includes('(healthy)')) {
+                        <span class="health" role="img" [attr.aria-label]="locale.t('containers.healthy')"
+                          [attr.title]="locale.t('containers.healthy')">
+                          <svg viewBox="0 0 16 18" aria-hidden="true" focusable="false">
+                            <path fill="currentColor" d="M8 0 16 3v5c0 4.5-2.9 8-8 10C2.9 16 0 12.5 0 8V3z" />
+                            <path fill="none" stroke="var(--bg)" stroke-width="1.5" d="m4.5 8.5 2.3 2.3 4.7-4.7" />
+                          </svg>
+                        </span>
                       }
+                    </div>
+                    <div class="muted image">{{ c.image }}</div>
+                    @if (c.created || c.ports?.length || c.mounts?.length) {
+                      <details>
+                        <summary>{{ locale.t('containers.details') }}</summary>
+                        <dl>
+                          <dt>{{ locale.t('containers.id') }}</dt><dd>{{ c.id }}</dd>
+                          @if (c.created) {
+                            <dt>{{ locale.t('containers.created') }}</dt><dd>{{ c.created * 1000 | date:'dd.MM.yyyy HH:mm' }}</dd>
+                          }
+                          @if (c.ports?.length) {
+                            <dt>{{ locale.t('containers.colPorts') }}</dt>
+                            @for (port of c.ports; track $index) {
+                              <dd>@if (port.publicPort) { {{ port.ip }}{{ port.ip ? ' · ' : '' }}{{ port.publicPort }} → }{{ port.privatePort }}/{{ port.type }}</dd>
+                            }
+                          }
+                          @if (c.mounts?.length) {
+                            <dt>{{ locale.t('containers.mounts') }}</dt>
+                            @for (mount of c.mounts; track $index) {
+                              <dd>{{ mount.source }} → {{ mount.destination }}</dd>
+                            }
+                          }
+                        </dl>
+                      </details>
                     }
-                    @if (c.networks?.length) {
-                      <dt>{{ locale.t('containers.networks') }}</dt>
-                      @for (network of c.networks; track network.name) {
-                        <dd>{{ network.name }}@if (network.ip) { · {{ network.ip }} }@if (network.mac) { · {{ network.mac }} }</dd>
-                      }
+                  </div>
+                </div>
+                <mat-menu #actionsMenu="matMenu">
+                  <ng-template matMenuContent>
+                    @if (running) {
+                      <button type="button" mat-menu-item [disabled]="busy()" (click)="act(c, 'stop')"
+                        [attr.aria-label]="locale.format('containers.ariaStop', { name })">
+                        <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                          <rect fill="currentColor" x="5" y="5" width="14" height="14" rx="2" />
+                        </svg>
+                        {{ locale.t('containers.actionStop') }}
+                      </button>
+                      <button type="button" mat-menu-item [disabled]="busy()" (click)="act(c, 'restart')"
+                        [attr.aria-label]="locale.format('containers.ariaRestart', { name })">
+                        <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                          <path d="M20 5v5h-5M20 10a8 8 0 1 0 .2 4" />
+                        </svg>
+                        {{ locale.t('containers.actionRestart') }}
+                      </button>
+                    } @else {
+                      <button type="button" mat-menu-item [disabled]="busy()" (click)="act(c, 'start')"
+                        [attr.aria-label]="locale.format('containers.ariaStart', { name })">
+                        <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                          <path fill="currentColor" d="m8 5 12 7-12 7z" />
+                        </svg>
+                        {{ locale.t('containers.actionStart') }}
+                      </button>
                     }
-                    @if (c.mounts?.length) {
-                      <dt>{{ locale.t('containers.mounts') }}</dt>
-                      @for (mount of c.mounts; track $index) {
-                        <dd>{{ mount.source }} → {{ mount.destination }}</dd>
-                      }
-                    }
-                  </dl>
-                </details>
-              }</td>
-              <td class="muted image">{{ c.image }}</td>
-              <td><span class="status" [class.muted]="c.state !== 'running'">{{ c.status }}</span></td>
-              <td class="metric">{{ s ? (s.cpuPercent | pct: 1) : locale.t('common.noValue') }}</td>
-              <td class="metric">{{ s ? (s.memUsageBytes | bytes) : locale.t('common.noValue') }}
-                @if (s && s.memLimitBytes > 0) { <span class="muted">/ {{ s.memLimitBytes | bytes }}</span> }
+                    <button type="button" mat-menu-item disabled>
+                      <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="m3 21 4-.9L20 7l-3-3L4 17zM14.5 6.5l3 3" />
+                      </svg>
+                      {{ locale.t('containers.editPlanned') }}
+                    </button>
+                  </ng-template>
+                </mat-menu>
+              </td>
+              <td>
+                <div class="image">{{ imageVersion(c.image) }}</div>
+                <div class="muted">{{ locale.t('containers.updateUnknown') }}</div>
+              </td>
+              <td class="stack">{{ c.composeProject || locale.t('common.noValue') }}</td>
+              <td>
+                @for (network of c.networks; track network.name) {
+                  <div class="network">{{ network.name }}</div>
+                } @empty {
+                  <span class="muted">{{ locale.t('common.noValue') }}</span>
+                }
+              </td>
+              <td class="muted network-address">
+                @for (network of c.networks; track network.name) {
+                  <div class="network">
+                    <div>{{ network.ip || locale.t('common.noValue') }}</div>
+                    @if (network.mac) { <div>{{ network.mac }}</div> }
+                  </div>
+                } @empty {
+                  <span>{{ locale.t('common.noValue') }}</span>
+                }
               </td>
               <td class="muted">{{ ports(c) }}</td>
-              <td><div class="actions">
-                @if (c.state === 'running') {
-                  <button [disabled]="busy()" (click)="act(c, 'restart')"
-                    [attr.aria-label]="locale.format('containers.ariaRestart', { name })">{{ locale.t('containers.actionRestart') }}</button>
-                  <button [disabled]="busy()" (click)="act(c, 'stop')"
-                    [attr.aria-label]="locale.format('containers.ariaStop', { name })">{{ locale.t('containers.actionStop') }}</button>
+              <td class="metric">
+                @if (s) {
+                  <div class="cpu">
+                    <span>{{ s.cpuPercent | pct: 1 }}</span>
+                    <app-bar [value]="s.cpuPercent" [label]="locale.format('containers.cpuLabel', { name })"
+                      [warnAt]="40" [badAt]="80" />
+                  </div>
+                  <div class="ram">{{ s.memUsageBytes | bytes }}
+                    @if (s.memLimitBytes > 0) { <span class="muted">/ {{ s.memLimitBytes | bytes }}</span> }
+                  </div>
                 } @else {
-                  <button [disabled]="busy()" (click)="act(c, 'start')"
-                    [attr.aria-label]="locale.format('containers.ariaStart', { name })">{{ locale.t('containers.actionStart') }}</button>
+                  {{ locale.t('common.noValue') }}
                 }
-              </div></td>
+              </td>
             </tr>
           } @empty {
             @if (loaded() || rows().length) {
@@ -144,7 +261,10 @@ export class Containers {
   protected readonly search = signal('');
   protected readonly filteredRows = computed(() => {
     const term = this.search().trim().toLowerCase();
-    return this.rows().filter((c) => [c.id, c.image, ...(c.names ?? [])].some((value) => value.toLowerCase().includes(term)));
+    return this.rows().filter((c) => [
+      c.id, c.image, c.composeProject, ...(c.names ?? []),
+      ...(c.networks ?? []).flatMap(({ name, ip, mac }) => [name, ip, mac]),
+    ].some((value) => value?.toLowerCase().includes(term)));
   });
   protected readonly loaded = computed(() => this.list.hasValue());
   protected readonly initialLoading = computed(() =>
@@ -191,12 +311,27 @@ export class Containers {
     return c.names?.[0] ?? c.id;
   }
 
+  protected initials(name: string): string {
+    const [first = '', second] = name.split(/[-_.\s]+/).filter(Boolean);
+    return (second ? first[0] + second[0] : first.slice(0, 2)).toUpperCase();
+  }
+
+  protected imageVersion(image: string): string {
+    const digestIndex = image.indexOf('@');
+    if (digestIndex !== -1) return image.slice(digestIndex + 1);
+    if (image.startsWith('sha256:')) return image;
+    const tagIndex = image.lastIndexOf(':');
+    if (tagIndex > image.lastIndexOf('/')) return image.slice(tagIndex + 1);
+    return image ? 'latest' : this.locale.t('common.noValue');
+  }
+
   protected ports(c: ContainerInfo): string {
     return c.ports?.filter((p) => p.publicPort).map((p) => `${p.publicPort}→${p.privatePort}`).join(', ') ?? '';
   }
 
   protected async act(c: ContainerInfo, a: ContainerAction) {
-    this.busy.set(true); // kein zweiter Klick, solange Dialog oder Anfrage laufen
+    if (this.busy()) return;
+    this.busy.set(true);
     try {
       if (a !== 'start') {
         const name = this.containerName(c);

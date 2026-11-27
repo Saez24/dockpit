@@ -65,13 +65,15 @@ describe('Bar', () => {
     expect(el().hasAttribute('aria-label')).toBe(false);
   });
 
-  it('Schwellen: warn ab > warnAt, bad ab > badAt', () => {
-    set({ warnAt: 70, badAt: 90, value: 70 });
+  it('Schwellen gelten einschließlich des Grenzwerts', () => {
+    set({ warnAt: 40, badAt: 80, value: 39.9 });
     expect(el().classList).not.toContain('warn');
-    set({ value: 70.1 });
+    set({ value: 40 });
     expect(el().classList).toContain('warn');
     expect(el().classList).not.toContain('bad');
-    set({ value: 95 });
+    set({ value: 79.9 });
+    expect(el().classList).toContain('warn');
+    set({ value: 80 });
     expect(el().classList).toContain('bad');
     expect(el().classList).not.toContain('warn');
   });

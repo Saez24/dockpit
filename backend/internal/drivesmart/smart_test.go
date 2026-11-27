@@ -46,3 +46,40 @@ func TestCanceledScanStillRateLimited(t *testing.T) {
 		t.Fatal("canceled scan did not set refresh interval")
 	}
 }
+
+func TestFilterBeforeLimit(t *testing.T) {
+	devices := make([]string, maxDevices+1)
+	devices[maxDevices] = "/dev/sda"
+	filtered := eligibleDevices(devices)
+	if len(filtered) != 1 || filtered[0] != "/dev/sda" {
+		t.Fatalf("valid disk excluded by earlier ineligible disks: %v", filtered)
+	}
+}
+
+func TestHangingProbeDoesNotBlockOtherDrives(t *testing.T) {
+	reader := New(nil)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	reader.probe = func(_ context.Context, device string) (Reading, bool) {
+		if device == "/dev/sda" {
+			close(started)
+			<-release // A syscall can stay in D-state after cancellation.
+		}
+		return Reading{}, true
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	exited := make(chan struct{})
+	go func() {
+		reader.readDevice(ctx, "/dev/sda")
+		close(exited)
+	}()
+	<-started
+	cancel()
+	<-exited
+	readings := make(map[string]Reading)
+	reader.scan(t.Context(), []string{"/dev/sda", "/dev/sdb"}, readings)
+	if _, ok := readings["/dev/sdb"]; !ok || len(readings) != 1 {
+		t.Fatalf("new scan should skip hanging drive and retain healthy reading: %+v", readings)
+	}
+}
