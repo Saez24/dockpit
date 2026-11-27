@@ -31,8 +31,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
     .page-head h2 { margin: 0; }
     .create-action { display: grid; justify-items: end; gap: .25rem; }
-    table { inline-size: 100%; min-inline-size: 82rem; table-layout: fixed; margin: 0; }
-    .col-version { width: 11rem; }
+    table { inline-size: 100%; min-inline-size: 86rem; table-layout: fixed; margin: 0; }
+    .col-version { width: 15rem; }
     .col-stack { width: 10rem; }
     .col-network { width: 11rem; }
     .col-addresses { width: 17rem; }
