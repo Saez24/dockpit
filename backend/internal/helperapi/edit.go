@@ -65,6 +65,7 @@ func (s *Server) handleEditInspect(w http.ResponseWriter, r *http.Request) {
 	for _, v := range res.Violations {
 		ev.Codes = append(ev.Codes, v.Code)
 	}
+	ev.Bound()
 	s.editAudit(ev)
 	writeEditResult(w, r, http.StatusOK, res, &ev)
 }

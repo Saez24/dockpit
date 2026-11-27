@@ -410,9 +410,13 @@ type AuditEvent struct {
 	ImageNew   string
 	ImageIDOld string
 	ImageIDNew string
-	Paths      []string
-	Values     map[string][2]string
-	Codes      []string
+	// Paths, Values and Codes are bounded by [AuditEvent.Bound];
+	// PathsDropped and CodesDropped count what was left out (A2).
+	Paths        []string
+	Values       map[string][2]string
+	Codes        []string
+	PathsDropped int
+	CodesDropped int
 	// AdjustmentPaths are the paths of the server-side adjustments of
 	// preview and apply_start, bounded by [AdjustmentAuditPaths]. Their
 	// values are never recorded (S-2); AdjustmentsDropped counts the paths
@@ -426,6 +430,7 @@ type AuditEvent struct {
 // single-use nonce bound to user, grant, container, revision and plan (§3.2).
 func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Size]byte, id string, req *PreviewRequest) (*PreviewResult, *AuditEvent, error) {
 	ev := &AuditEvent{Operation: "preview", User: user, ContainerID: id}
+	defer ev.Bound() // every returned event is bounded (A2)
 	fail := func(e *Error) (*PreviewResult, *AuditEvent, error) {
 		ev.Outcome = map[string]string{ErrCodePolicy: "policy_violation", ErrCodeConflict: "conflict", ErrCodeRateLimited: "busy"}[e.Code]
 		if ev.Outcome == "" {

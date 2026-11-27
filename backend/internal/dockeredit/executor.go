@@ -139,6 +139,7 @@ func (s *Service) log() *slog.Logger {
 
 func (s *Service) audit(ev AuditEvent) {
 	if s.Audit != nil {
+		ev.Bound()
 		s.Audit(ev)
 	}
 }
@@ -272,6 +273,7 @@ func (s *Service) maintain(ctx context.Context) time.Duration {
 // the background and its ID is returned.
 func (s *Service) Apply(ctx context.Context, user string, grantHash [sha256.Size]byte, id string, req *ApplyRequest) (string, *AuditEvent, error) {
 	ev := &AuditEvent{Operation: "apply_start", User: user, ContainerID: id}
+	defer ev.Bound() // every returned event is bounded (A2)
 	fail := func(outcome string, e *Error) (string, *AuditEvent, error) {
 		ev.Outcome = outcome
 		for _, v := range e.Violations {

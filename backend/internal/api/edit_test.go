@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -295,5 +296,98 @@ func TestEditAuditAdjustmentPaths(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestEditAuditBoundsHelperLists checks A2: dockpitd bounds Paths, Values
+// and Codes received from the helper again, keeps values only for kept,
+// uncut paths and saturates the helper's counters before adding its own.
+func TestEditAuditBoundsHelperLists(t *testing.T) {
+	paths := make([]string, 0, dockeredit.MaxAuditPaths+2)
+	for i := range dockeredit.MaxAuditPaths + 2 {
+		paths = append(paths, fmt.Sprintf("ports[%d/tcp]", i))
+	}
+	longPath := "mounts[/" + strings.Repeat("a", 2048) + "]"
+	codes := make([]string, 0, dockeredit.MaxAuditCodes+1)
+	for i := range dockeredit.MaxAuditCodes + 1 {
+		codes = append(codes, fmt.Sprintf("code_%d", i))
+	}
+	helperAudit := map[string]any{
+		"Outcome": "invalid",
+		"Paths":   append([]string{longPath, "env.TOKEN"}, paths...),
+		"Values": map[string][2]string{
+			longPath:                          {"LONG_OLD", "LONG_NEW"},
+			"env.TOKEN":                       {"SECRET_OLD", "SECRET_NEW"},
+			paths[0]:                          {"", "8080"},
+			paths[dockeredit.MaxAuditPaths+1]: {"", "DROPPED_VALUE"},
+			"user":                            {"0", "NOT_A_PATH"},
+		},
+		"Codes":        append(append([]string{}, codes...), codes[0], strings.Repeat("x", 500)),
+		"PathsDropped": int64(1) << 40,
+		"CodesDropped": -3,
+	}
+	auditJSON, err := json.Marshal(helperAudit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, fakeSetup{})
+	var logs bytes.Buffer
+	e.srv.log = slog.New(slog.DiscardHandler)
+	e.srv.audit = audit.New(&logs)
+	e.srv.edit = helperapi.NewClient(editTestSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(422)
+		io.WriteString(w, `{"result":{"error":"invalid_input"},"audit":`+string(auditJSON)+`}`)
+	}))
+	e.h = e.srv.Handler()
+	s := e.login(t)
+	if w := e.do("POST", "/api/auth/elevate", `{"password":"geheim"}`, nil, s); w.Code != 200 {
+		t.Fatalf("elevate: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("POST", editPath+"/preview", `{"spec":{}}`, nil, s); w.Code != 422 {
+		t.Fatalf("preview: %d %s", w.Code, w.Body)
+	}
+	var rec struct {
+		Audit        string               `json:"audit"`
+		Paths        []string             `json:"paths"`
+		PathsDropped int                  `json:"paths_dropped"`
+		Values       map[string][2]string `json:"values"`
+		Codes        []string             `json:"codes"`
+		CodesDropped int                  `json:"codes_dropped"`
+	}
+	var found int
+	for line := range strings.Lines(logs.String()) {
+		if !strings.Contains(line, `"docker_edit_preview"`) {
+			continue
+		}
+		found++
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("audit line: %v", err)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("preview audit records = %d, want 1", found)
+	}
+	if len(rec.Paths) != dockeredit.MaxAuditPaths || len(rec.Paths[0]) != 1024 || rec.Paths[1] != "env.TOKEN" {
+		t.Errorf("paths = %d entries (first %d bytes), want %d starting with the cut path", len(rec.Paths), len(rec.Paths[0]), dockeredit.MaxAuditPaths)
+	}
+	// 260 distinct paths, 256 kept: 4 dropped on top of the saturated 1<<20.
+	if rec.PathsDropped != 1<<20+4 {
+		t.Errorf("paths_dropped = %d, want %d", rec.PathsDropped, 1<<20+4)
+	}
+	if want := map[string][2]string{paths[0]: {"", "8080"}}; !reflect.DeepEqual(rec.Values, want) {
+		t.Errorf("values = %v, want %v", rec.Values, want)
+	}
+	if len(rec.Codes) != dockeredit.MaxAuditCodes || rec.Codes[0] != codes[0] {
+		t.Errorf("codes = %d entries, want %d", len(rec.Codes), dockeredit.MaxAuditCodes)
+	}
+	// code_256 and the long code are left out; the negative count clamps to 0.
+	if rec.CodesDropped != 2 {
+		t.Errorf("codes_dropped = %d, want 2", rec.CodesDropped)
+	}
+	for _, v := range []string{"LONG_OLD", "SECRET_OLD", "SECRET_NEW", "DROPPED_VALUE", "NOT_A_PATH"} {
+		if strings.Contains(logs.String(), v) {
+			t.Errorf("value %q in audit log", v)
+		}
 	}
 }

@@ -64,7 +64,9 @@ func (s *Server) editTarget(w http.ResponseWriter, r *http.Request, ev *dockered
 	return true
 }
 
-// setEditAudit binds the helper's operation details to the authenticated web actor.
+// setEditAudit binds the helper's operation details to the authenticated web
+// actor. Lists and counters are copied as received; the audit sink bounds
+// them again and saturates the helper's counters ([dockeredit.AuditEvent.Bound]).
 func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	if details == nil {
 		return
@@ -76,12 +78,8 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.ImageOld, ev.ImageNew = details.ImageOld, details.ImageNew
 	ev.ImageIDOld, ev.ImageIDNew = details.ImageIDOld, details.ImageIDNew
 	ev.Paths, ev.Values, ev.Codes = details.Paths, details.Values, details.Codes
-	// Bound again: the helper is trusted, but the web audit log keeps its
-	// own limits.
-	var dropped int
-	ev.AdjustmentPaths, dropped = dockeredit.AuditPaths(details.AdjustmentPaths)
-	// Saturate the helper's count so the sum cannot overflow.
-	ev.AdjustmentsDropped = min(max(details.AdjustmentsDropped, 0), 1<<20) + dropped
+	ev.PathsDropped, ev.CodesDropped = details.PathsDropped, details.CodesDropped
+	ev.AdjustmentPaths, ev.AdjustmentsDropped = details.AdjustmentPaths, details.AdjustmentsDropped
 }
 
 func (s *Server) editInspect(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
@@ -120,6 +118,7 @@ func (s *Server) editPreview(w http.ResponseWriter, r *http.Request, ev *dockere
 	setEditAudit(ev, meta)
 	if err == nil {
 		if meta == nil {
+			// Raw lists from the result; s.audit.Edit bounds them (A2).
 			ev.Name = out.ConfirmName
 			ev.Values = make(map[string][2]string)
 			for _, change := range out.Changes {

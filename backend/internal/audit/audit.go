@@ -53,11 +53,15 @@ func (a *Logger) Attrs(user, event string, attrs ...any) {
 }
 
 // Edit records whitelisted fields of an edit event with request correlation.
+// The event is bounded first ([dockeredit.AuditEvent.Bound]): the web audit
+// log keeps its own limits, whatever the helper or a handler put in.
 func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
+	ev.Bound() // ev is a copy; Bound never touches the caller's slices or maps
 	a.Attrs(ev.User, "docker_edit_"+ev.Operation, "request_id", reqinfo.ID(r.Context()),
 		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
 		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
-		"paths", ev.Paths, "values", ev.Values, "codes", ev.Codes,
+		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values,
+		"codes", ev.Codes, "codes_dropped", ev.CodesDropped,
 		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped)
 }

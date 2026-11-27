@@ -166,23 +166,7 @@ func AdjustmentAuditPaths(adj []Adjustment) (paths []string, dropped int) {
 // out by the count limit. The audit log encodes paths as JSON strings, so
 // control characters cannot break the line format.
 func AuditPaths(paths []string) (kept []string, dropped int) {
-	seen := make(map[string]struct{}, min(len(paths), MaxAuditAdjustments))
-	for _, p := range paths {
-		p = truncateUTF8(strings.ToValidUTF8(p, "\uFFFD"), maxPathLen)
-		if p == "" {
-			continue
-		}
-		if _, dup := seen[p]; dup {
-			continue
-		}
-		seen[p] = struct{}{}
-		if len(kept) == MaxAuditAdjustments {
-			dropped++
-			continue
-		}
-		kept = append(kept, p)
-	}
-	return kept, dropped
+	return boundStrings(paths, MaxAuditAdjustments, maxPathLen)
 }
 
 // truncateUTF8 cuts the valid UTF-8 string s to at most n bytes without
