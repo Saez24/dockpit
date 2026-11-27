@@ -231,3 +231,46 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 ## Texte (Jelena)
 
 _Platzhalter – Jelena ergänzt Labels, Hilfetexte, Leerzustände, Fehlermeldungen und Ansagen (`edit.form.*`)._
+
+## Abnahme (Isabel)
+
+Stand: Code-Review ohne Browser (Branch `feature/container-edit-form`, Commit 837aa39). Ergebnis: **Abnahme unter Vorbehalt**. Erst wenn die Pflichtkorrekturen erledigt sind, gilt die Abnahme. Geprüft sind Raster und Breakpoints, Zeilenliste, Änderungsmarken, Fehlerübersicht, Fokus und A11y, Tokens und die globale Button-Regel. Folgendes erfüllt die Spec bereits: die Container-Queries 720/600, die Tokens in `:root`, der Kontrast von `--field-outline` (#8b98a8 auf #161c24 ≈ 5,8:1, nachgerechnet), eine Live-Region je Dialog, die Fokusführung nach §10, Kontextlabels an Feldern und Zeilenaktionen, der Fokus auf „Name“ nach dem Laden und `prefers-reduced-motion`.
+
+### Abweichungen – Entscheidung
+
+| | Abweichung | Entscheidung |
+|---|---|---|
+| a | Abschnittskopf „Erweitert“ als `h3 > button[aria-expanded][aria-controls]` statt `mat-expansion-panel` | **Angenommen.** Das ist das Disclosure-Muster der APG, und Material-Expansion bleibt aus dem Chunk. §4.8 und §11 gelten entsprechend. |
+| b | JSON-Schalter als Button mit `aria-pressed` statt `mat-slide-toggle` | **Angenommen mit Auflage:** Der gedrückte Zustand muss sichtbar sein und darf nicht nur über Farbe erkennbar sein (Pflicht 4). |
+| c | `publishAllPorts` unter Ports | **Angenommen.** Das entspricht ohnehin §4.4. Es fehlt nur der sr-Text „geändert“ (Pflicht 9). |
+| d | Shared Memory unter „Laufzeit“ | **Angenommen**, weil `/dev/shm` zur Laufzeit gehört. |
+| d | Zusatzgruppen (`groupAdd`) unter „Limits“ | **Abgelehnt.** Zusatzgruppen sind Identität bzw. Rechte und kein Limit, und der Schlüssel heißt bereits `edit.form.security.groupAdd`. Sie gehören nach „Sicherheit“ (Pflicht 5). |
+| e | Text-Buttons statt Icons | **Angenommen**, wie in §11 als Fallback vorgesehen. Gesperrt und Neu tragen eine Text-Marke statt eines Icons. Icons sind auch später nicht Pflicht. |
+| f | `ViewEncapsulation.None` in der Shell | **Angenommen**, weil alle Regeln unter `.edit-title`/`.edit-body` gebunden sind (`.edit-dialog--full` hängt an der panelClass). Auflage: keine ungebundenen Selektoren nachziehen. |
+| – | Vollbild per `matchMedia` statt `BreakpointObserver` (`containers.ts:352`) | **Angenommen.** Geprüft wird nur einmal beim Öffnen. |
+
+### Pflichtkorrekturen
+
+1. **Abschnittstrenner fehlen** – `container-edit.scss:89-98`: Jede `<section>` ist das einzige Kind ihres `app-edit-*`-Hosts. Dadurch trifft `section:first-of-type` auf alle Abschnitte (auch „Erweitert“), und Trenner bzw. 32px Abstand entfallen. Ersetzen durch `section { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }` und `app-edit-basics > section { margin-top: 0; padding-top: 0; border-top: 0; }`.
+2. **Globaler Fokusring fehlt (§9.6, 2.4.7)** – `styles.scss`: In `styles.scss` gibt es keine `:focus-visible`-Regel. Material-Buttons zeigen nur den Zustands-Layer (≈12 % Deckung), was auf Dunkel kaum sichtbar ist. Nach `.visually-hidden` ergänzen: `:where(button, a, summary, textarea, input, [tabindex]):not(.mat-mdc-input-element):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }`. Im `html`-Block kommt `@include mat.strong-focus-indicators((border-color: var(--accent), border-width: 3px));` dazu (Token-Namen per context7 prüfen). **Spec-Korrektur §9.6:** `outline` statt `box-shadow`, weil `outline` auch in `forced-colors` sichtbar bleibt. `edit-section-head.ts:20` daran angleichen.
+3. **Systemfarbe `outline` = `--border` (1,3:1)** – `styles.scss:159`: M3 verwendet `--mat-sys-outline` für den Rahmen von `matButton="outlined"` („+ … hinzufügen“) und `mat-button-toggle-group`. Ändern auf `outline: var(--field-outline), outline-variant: var(--border)`. Danach ist `outlined-outline-color` in Z. 170 doppelt, darf aber bleiben.
+4. **JSON-Schalter ohne sichtbaren Zustand** – `container-edit.ts:96-99`: Vor den Text kommt `<span aria-hidden="true">{{ jsonMode() ? '●' : '○' }}</span>`. In `container-edit.scss` (`.json-toggle`) kommt `[aria-pressed='true'] { background: var(--accent-bg); color: var(--accent); }` dazu. Das Label bleibt fest, der Zustand kommt nur über `aria-pressed`.
+5. **`groupAdd` verschieben** – `edit-advanced.html:569-590`: Den Block unverändert in die Gruppe „Sicherheit“ verschieben, direkt hinter die Capabilities-Listen (vor Z. 459 `</div>`).
+6. **„Entfernt“ nur für Screenreader sichtbar** – `row-list.html:33`: Den Zustand wie „neu“ als sichtbare `<span class="badge">` ausgeben. `text-decoration` aus `.body` erreicht Eingabewerte nicht. Ergänzen in `row-list.scss:47`: `.row.is-removed .editor :is(input, .mat-mdc-select-value) { color: var(--muted); text-decoration: line-through; }`.
+7. **Zeilenaktionen falsch ausgerichtet** – `row-list.scss:51-55`: Mit `align-items: center` landen die Aktionen bei einer aufgeklappten `expandable`-Zeile in der Zeilenmitte. Laut §5.1 gehören sie oben rechts hin. Ändern auf `.main { align-items: flex-start; }`. In `row-list.ts:122-127` kommt `host: { '[class.rl-compact]': "mode() === 'compact'" }` dazu, in der SCSS `:host(.rl-compact) .actions { margin-top: 6px; }`. Damit sitzt ein 44px-Button mittig zum 56px-Outline-Feld, auch wenn darunter ein Fehlertext steht.
+8. **Protokoll-Select ohne Namen (4.1.2)** – `edit-ports.ts:46-47`: Das Host-Binding von `mat-select` überschreibt `[attr.aria-label]` und `[attr.aria-describedby]`. Ersetzen durch die Inputs `[aria-label]` und `[aria-describedby]`, wie in `edit-advanced.html:444`.
+9. **sr-Text „geändert“ fehlt** an Feldzeilen mit Marke: `edit-basics.ts:60-72` (Neustart), `:74-86` (Wiederholungen), `edit-ports.ts:76-84` (`publishAllPorts`). Jeweils `@if (…) { <span class="visually-hidden">{{ changedText(…) }}</span> }` wie in Z. 44.
+10. **Healthcheck-Argumente ohne Fehlerbezug (§9.3)** – `edit-advanced.html:299-304`: `[attr.aria-invalid]`, `aria-describedby` mit `v.rowId + '-value-err'` und `<app-edit-field-errors>` ergänzen, wie bei Command (Z. 26-33).
+11. **Globale Button-Regel trifft `mat-menu-item`** – `styles.scss:89/97/100`: `.mat-mdc-menu-item` in die Ausnahmeliste aufnehmen und den Selektor in `:where(…)` setzen (Spezifität 0). Dann gewinnt jede Material- oder Komponentenregel. Danach den Workaround `containers.ts:73` löschen.
+12. **44px für alle Buttons (§9.2)** – `styles.scss` (`html`-Block): Ergänzen um `@include mat.button-overrides((text-container-height: 44px, filled-container-height: 44px, outlined-container-height: 44px));` (Token-Namen per context7 prüfen). Betroffen sind der JSON-Schalter und die Dialogaktionen, die bisher 40px hoch sind. Die einzelnen `min-height: 44px` (`.reset`, `.add`, `.summary-link`, `.actions button`) dürfen danach entfallen.
+
+### Optionaler Feinschliff
+
+- `container-edit.scss:146`: Beschriftung mit `padding-top: var(--space-4)`, damit sie auf der Textlinie des 56px-Felds steht (§3).
+- `row-list.scss:44`: Beim Fehler nur `border-block-color`/`border-inline-end-color` auf `--bad` setzen, damit die Änderungsmarke links erhalten bleibt.
+- `row-list.scss:1-37`: Die Fallbacks in `var(--space-*, …)` entfernen, die Tokens stehen jetzt in `:root`. Den Kommentar in Z. 1 anpassen.
+- `container-edit.scss:12-19`: Unter 600px den JSON-Schalter linksbündig setzen (`align-items: flex-start; text-align: start`).
+- `container-edit.scss:199`: `.reveal { margin-top: 6px }` mit derselben Regel wie Pflicht 7 vereinheitlichen.
+- Abschnitts-Hosts (`app-edit-*`): `:host { display: block; }`.
+- Ports zwischen 600 und 719px: Host-IP/Host-Port in eine zweite Zeile umbrechen (§3). Das geht über ein eigenes `--row-cols` im Container-Query.
+- Jelena: Schlüssel `edit.form.limits.shm.*` → `edit.form.runtime.shm.*` (passend zum Ort).
