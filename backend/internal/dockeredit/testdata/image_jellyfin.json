@@ -1,0 +1,14 @@
+{
+  "Id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "RepoTags": ["jellyfin/jellyfin:10.10"],
+  "Config": {
+    "Env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HEALTHCHECK_URL=http://localhost:8096/health"],
+    "Entrypoint": ["/jellyfin/jellyfin"],
+    "Cmd": null,
+    "WorkingDir": "/",
+    "Labels": {"org.opencontainers.image.title": "Jellyfin"},
+    "ExposedPorts": {"8096/tcp": {}, "8920/tcp": {}},
+    "Volumes": {"/cache": {}, "/config": {}},
+    "Healthcheck": {"Test": ["CMD-SHELL", "curl -f $HEALTHCHECK_URL || exit 1"], "Interval": 30000000000, "Timeout": 30000000000, "StartPeriod": 10000000000, "Retries": 3}
+  }
+}
