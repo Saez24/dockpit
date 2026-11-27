@@ -392,7 +392,7 @@ Untergruppen: Start, Ressourcen, Protokolle, Healthcheck, Stoppen, Laufzeit, Sic
 2. **Nil statt leer**: Die Oberfläche muss bei Listen zwischen „Wert aus dem Image“ (nil) und „Eigene Einträge, leer“ (leeres Slice) unterscheiden. Sonst geht die Semantik verloren. Gilt für Befehl, Einstiegspunkt, Healthcheck und Listen wie `capAdd`.
 3. **Retry-Wert 0**: Hinweis „0 bedeutet unbegrenzt“ folgt der Docker-Semantik. Bitte bestätigen.
 4. **Gerätepfad**: Die Regel `deviceShape` ist nicht in `spec.go` sichtbar. Der Text nennt keine Form. Ergänzen, sobald bekannt.
-5. **Violation-Codes**: Client-Keys sollten die Backend-Codes abbilden: `invalid_value`, `too_many`, `too_long`, `duplicate`, `label_reserved`, `label_privileged`, `host_network`, `device_not_allowed`, `cap_forbidden`, `cap_not_allowed`, `mount_type`, `security_opt`. Der Key `edit.host_network` ist schon eine Warnung („Der Container verwendet das Netzwerk des Hosts.“). Daher heißt der Validierungstext `edit.validation.hostNetwork`. Hinweis: `edit.validation.host_network` wäre ebenfalls möglich, ist aber näher an der Warnung.
+5. **Violation-Codes**: Client-Keys sollten die Backend-Codes abbilden: `invalid_value`, `too_many`, `too_long`, `duplicate`, `label_reserved`, `label_privileged`, `network_host_not_allowed`, `device_not_allowed`, `cap_forbidden`, `cap_not_allowed`, `mount_type_forbidden`, `security_opt_forbidden`. (Korrigiert am 2026-11-27 nach `violation.go`. Die Codes `host_network`, `mount_type` und `security_opt` gibt es so nicht. `host_network` ist nur die Server-Warnung.) Der Key `edit.host_network` ist schon eine Warnung („Der Container verwendet das Netzwerk des Hosts.“). Daher heißt der Validierungstext `edit.validation.hostNetwork`. Hinweis: `edit.validation.host_network` wäre ebenfalls möglich, ist aber näher an der Warnung.
 6. **Ersetzte Keys**: `edit.advanced`, `edit.json` und `edit.reveal` verlieren mit dem Formular ihre Funktion. Nicht sofort löschen. Kilian entscheidet, wann sie fallen.
 7. **Eigene Keys je Feld**: Die Keys sind je Feld gewählt. Kilian kann sie kürzen, aber Schlüsselnamen sollten stabil bleiben.
 8. **Sensible Werte**: Env-Werte, Labels, Befehl, Einstiegspunkt und Healthcheck-Test werden in der Vorschau maskiert. Die Hilfetexte nennen das.
@@ -413,3 +413,154 @@ Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwör
 4. **Geräte:** freigebbar sind nur `/dev/dri`, `/dev/dri/renderD<N>`, `/dev/dri/card<N>` und `/dev/net/tun` (`device.go`, `deviceShape`). → Formular bietet diese als Auswahl an; der Hilfetext darf sie nennen.
 5. **Violation-Mapping:** Kilian bestätigt bei der Umsetzung.
 6. **Obsolete Schlüssel** (`edit.advanced`, `edit.json`, `edit.reveal`): im selben Commit entfernen, in dem das Formular sie ersetzt.
+
+## Ergänzung (Jelena, 2026-11-27): Validierungstexte für alle Server-Codes
+
+Quellen: `violation.go`, `bind.go`, `device.go`, `service.go`, `spec.go`. Kilian trägt die Keys in `src/i18n/de.json` ein und ergänzt die Tabellen in `violationMessage` (`edit-spec.validators.ts`). Schlüsselnamen bleiben so.
+
+### A. Server-Code → Key (neue Zuordnungen in `CODE_KEYS`)
+
+| Code | Pfad | Key | Hinweis |
+|---|---|---|---|
+| `network_host_not_allowed` | `network.mode` | `edit.validation.hostNetwork` | Fehlte bisher in dieser Copy-Spec. Ergänzt. |
+| `network_mode_forbidden` | `network.mode` | `edit.validation.network.modeForbidden` | |
+| `name_in_use` | `name` | `edit.validation.name.inUse` | Aus `service.go`, nicht in `violation.go`. |
+| `network_unsupported` | `network.networks[…]` | `edit.validation.network.unsupported` | Konstante `CodeNetworkUnsupported`, Definition außerhalb der gelesenen Dateien. Gregor bestätigt den Namen. |
+| `namespace_forbidden` | | `edit.validation.namespace` | |
+| `privileged` | | `edit.validation.privileged` | |
+| `sysctls_forbidden` | | `edit.validation.sysctls` | |
+| `runtime_forbidden` | | `edit.validation.runtime` | |
+| `device_requests_forbidden` | | `edit.validation.deviceRequests` | |
+| `device_type` | `devices` | `edit.validation.device.type` | Aus `CheckDevices`/`ExpandDevices`. |
+| `masked_paths_modified` | | `edit.validation.maskedPaths` | |
+| `bind_propagation_forbidden` | `mounts[Ziel]` | `edit.validation.mount.propagation` | |
+| `volume_driver_unsupported` | `mounts[Ziel]` | `edit.validation.volume.driver` | |
+| `unsupported_field` | | `edit.validation.unsupportedField` | |
+| `swarm_managed` | | `errors.swarm_managed` | Muster wie `errors.compose_managed`. |
+| `bind_*` (12 Codes) | `mounts[Ziel]` | `edit.validation.mount.bind.<name>` | Siehe Abschnitt C. |
+| `state_*` | | `edit.validation.state.<zustand>` | Siehe Abschnitt D. |
+| `no_changes` (Fehlercode) | | `errors.no_changes` | Antwort von `ErrCodeNoChanges`. |
+
+Bereits vorhanden und ohne Änderung: `port_in_use`, `compose_managed`, `edit_unsupported`, `edit_in_progress`, `label_reserved`, `label_privileged`, `cap_forbidden`, `cap_not_allowed`, `device_not_allowed`, `mount_type_forbidden`, `security_opt_forbidden`.
+
+### B. Pfad-Zuordnung für `invalid_value` und `duplicate` (Tabellen `INVALID_KEYS`, `DUPLICATE_KEYS`)
+
+Heute fallen diese Fälle auf `form.invalid` zurück. Das ist zu allgemein.
+
+| Code | Pfad (Regex) | Key | Hinweis |
+|---|---|---|---|
+| `invalid_value` | `^ulimits$` | `edit.validation.ulimit.name` | Unbekannte Grenze. |
+| `invalid_value` | `^ulimits\[` | `edit.validation.ulimit.value` | Negativ, weich über hart, hart über Höchstwert. |
+| `duplicate` | `^ulimits\[` | `edit.validation.ulimit.duplicate` | Heute `form.invalid`. |
+| `duplicate` | `^groupAdd$` | `edit.validation.groupAdd.duplicate` | Heute `form.invalid`. |
+| `invalid_value` | `^logging$` | `edit.validation.logging.none` | Größe oder Anzahl bei Treiber „none“. |
+| `invalid_value` | `^ports\[` | `edit.validation.port.value` | Host-IP oder Host-Port. Der Pfad lässt das nicht unterscheiden. |
+| `invalid_value` | `^(env\.|labels\.|command\[|entrypoint\[)` | `edit.validation.text.invalid` | Steuerzeichen oder ungültiges UTF-8. |
+| `invalid_value` | `^mounts\[.*\]\.source$` | `edit.validation.mount.source` | Server kennt die Art nicht. Generischer Text. Der Client nutzt `bindSource` oder `volumeName`. |
+| `invalid_value` | `^restartPolicy\.maximumRetryCount$` | `edit.validation.retries.range` | Gilt nur bei „Bei Fehler“. Bei anderen Richtlinien prüft der Client zuerst (Key unten). |
+
+### C. Bind-Mounts (neue Keys, Pfad `mounts[Ziel]`)
+
+Die Meldungen nennen keine Serverpfade und keine Kontodaten. Details stehen nur im Helper-Log (Sicherheitsregel).
+
+| key | Text | Code |
+|---|---|---|
+| edit.validation.mount.bind.missing | Dieser Pfad existiert auf dem Server nicht. | `bind_source_missing` |
+| edit.validation.mount.bind.type | Dieser Pfad ist kein Ordner und keine normale Datei. | `bind_source_type` |
+| edit.validation.mount.bind.symlink | Der Pfad darf keine Verknüpfung sein. Gib den echten Pfad an. | `bind_symlink` |
+| edit.validation.mount.bind.untrustedPath | Der Pfad hat unsichere Besitzrechte. Wähle einen anderen Ordner. | `bind_untrusted_path` |
+| edit.validation.mount.bind.notUnderRoot | Nur freigegebene Ordner lassen sich einbinden. | `bind_not_under_root` |
+| edit.validation.mount.bind.denied | Dieser Ordner ist für Mounts gesperrt. | `bind_denied` |
+| edit.validation.mount.bind.deniedSubmount | Ein Unterordner dieses Pfads ist gesperrt. | `bind_denied_submount` |
+| edit.validation.mount.bind.identityMismatch | Der Pfad hat sich während der Prüfung geändert. Prüfe ihn erneut. | `bind_identity_mismatch` |
+| edit.validation.mount.bind.homeTooBroad | Wähle einen Ordner im Benutzerverzeichnis, nicht das Verzeichnis selbst. | `bind_home_too_broad` |
+| edit.validation.mount.bind.homeOwner | Dieses Verzeichnis lässt sich nicht einbinden. | `bind_home_owner` |
+| edit.validation.mount.bind.homeForeign | Nur dein eigenes Benutzerverzeichnis lässt sich einbinden. | `bind_home_foreign` |
+| edit.validation.mount.bind.homeDotfile | Versteckte Ordner und Dateien (mit Punkt) sind nicht erlaubt. | `bind_home_dotfile` |
+
+Hinweis: Bind-Fehler treten auch am bestehenden Container auf (`Inspect`). Die Texte gelten deshalb ohne Bezug auf die Eingabe.
+
+### D. Zustand (`state_*`, neue Keys)
+
+`StateCode` steht in einer Datei außerhalb der gelesenen Quellen. Gregor listet die Zustände, die einen Code auslösen. Bis dahin gilt die Tabelle mit Fallback.
+
+| key | Text |
+|---|---|
+| edit.validation.state.paused | Pausierte Container lassen sich nicht bearbeiten. Setze den Container zuerst fort. |
+| edit.validation.state.restarting | Der Container startet gerade neu. Warte kurz und prüfe erneut. |
+| edit.validation.state.removing | Der Container wird gerade entfernt. |
+| edit.validation.state.dead | Der Container ist defekt und lässt sich nicht bearbeiten. |
+| edit.validation.state.generic | Im aktuellen Zustand lässt sich der Container nicht bearbeiten. |
+
+`state_<unbekannt>` fällt auf `edit.validation.state.generic` zurück.
+
+### E. Weitere Texte (neue Keys)
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.validation.name.inUse | Dieser Name ist schon vergeben. | |
+| edit.validation.hostNetwork | Der Server erlaubt das Host-Netzwerk nicht. | |
+| edit.validation.network.modeForbidden | Dieser Netzwerkmodus ist auf dem Server nicht erlaubt. | |
+| edit.validation.network.unsupported | Dieses Netzwerk fehlt oder hat sich geändert. | |
+| edit.validation.namespace | Dieser Namensraum ist auf dem Server nicht erlaubt. | |
+| edit.validation.privileged | Privilegierte Container sind auf dem Server nicht erlaubt. | |
+| edit.validation.sysctls | Kernel-Einstellungen (sysctl) sind nicht erlaubt. | |
+| edit.validation.runtime | Diese Laufzeit ist auf dem Server nicht erlaubt. | |
+| edit.validation.deviceRequests | Gerätezugriffe über Docker sind nicht erlaubt. | |
+| edit.validation.device.type | Das Gerät ist auf dem Server nicht verfügbar. | `device_type` |
+| edit.validation.maskedPaths | Die geschützten Pfade des Containers lassen sich nicht ändern. | |
+| edit.validation.mount.propagation | Diese Propagation ist für Mounts nicht erlaubt. | |
+| edit.validation.mount.source | Gib einen gültigen Pfad oder Volume-Namen an. | Generisch, nur Server-Fallback. |
+| edit.validation.volume.driver | Dieses Volume nutzt einen nicht unterstützten Treiber. Erlaubt sind lokale Volumes. | |
+| edit.validation.unsupportedField | Dieses Feld wird nicht unterstützt. | |
+| edit.validation.text.invalid | Der Wert enthält unzulässige Zeichen, etwa Steuerzeichen. | Ersetzt `form.invalid` bei Text. |
+| edit.validation.port.value | Prüfe Host-IP und Host-Port. | |
+| edit.validation.ulimit.name | Wähle nofile oder nproc. | |
+| edit.validation.ulimit.value | Die Grenze liegt zwischen 0 und dem Höchstwert. Weich darf hart nicht überschreiten. | |
+| edit.validation.ulimit.duplicate | Diese Grenze ist schon eingetragen. | |
+| edit.validation.groupAdd.duplicate | Diese Gruppe ist schon eingetragen. | |
+| edit.validation.logging.none | Bei „Keine Protokolle“ entfallen Größe und Anzahl. | |
+| edit.validation.restart.onlyOnFailure | Wiederholungen gibt es nur bei „Bei Fehler“. Setze den Wert auf 0. | Client: `restart()` bei anderen Richtlinien mit Wert ungleich 0. |
+| errors.swarm_managed | Dieser Container gehört zu einem Swarm-Dienst und lässt sich hier nicht ändern. | |
+| errors.no_changes | Es gibt nichts zu ersetzen. Ändere mindestens ein Feld. | |
+
+### F. Prüfung der Entwürfe von Kilian (`src/i18n/de.json`)
+
+| key | Entwurf | Ergebnis | Text für de.json |
+|---|---|---|---|
+| edit.row.remove | Entfernen | Freigegeben | Entfernen |
+| edit.row.restore | Wiederherstellen | Freigegeben | Wiederherstellen |
+| edit.row.restoreItem | {item} wiederherstellen | Freigegeben | {item} wiederherstellen |
+| edit.row.edit | Bearbeiten | Freigegeben | Bearbeiten |
+| edit.row.editItem | {item} bearbeiten | Freigegeben | {item} bearbeiten |
+| edit.row.moveUpItem | {item} nach oben verschieben | Freigegeben | {item} nach oben verschieben |
+| edit.row.moveDownItem | {item} nach unten verschieben | Freigegeben | {item} nach unten verschieben |
+| edit.row.count | {n} von {max} | **Korrektur** | `{n} von {max} Einträgen` (Kontext für Screenreader, passt zu `edit.validation.tooMany`) |
+| edit.row.state.new | neu | **Korrektur** | `Neu` (Badge, wie „Geändert“ in `edit.form.changed.label`) |
+| edit.row.state.changed | geändert | **Korrektur** | `Geändert` |
+| edit.row.state.removed | entfernt | **Korrektur** | `Entfernt` |
+| edit.row.state.locked | gesperrt | **Korrektur** | `Gesperrt`. Nur für Zeilen, die der Server unverändert lässt (z. B. reservierte Labels). Für andere Zeilen streichen. |
+| edit.form.status.restored | {item} wiederhergestellt. | Freigegeben | {item} wiederhergestellt. |
+| edit.form.status.moved | {item} steht jetzt an Position {n}. | Freigegeben | {item} steht jetzt an Position {n}. |
+
+Hinweis: `edit.row.remove` (sichtbar) und `edit.row.listItem.remove` („{value} entfernen“) überschneiden sich. Sichtbares Label nutzt `edit.row.remove`. Das Aria-Label nutzt den spezifischen Key der Zeile.
+
+### G. Offene Punkte nach dieser Ergänzung
+
+1. **`state_*` (Gregor):** Welche Zustände lösen einen Code aus? Abschnitt D ist vorläufig.
+2. **`network_unsupported` und `name_in_use` (Gregor):** Konstanten-Namen bestätigen, da die Definition nicht in den gelesenen Dateien steht.
+3. **Restart bei anderen Richtlinien (Kilian):** Die Server-Meldung nennt nur den Pfad. Der Client prüft den Modus zuerst. Die Fallback-Zuordnung zeigt dann „Zwischen 0 und 100“.
+4. **Doppelte Host-Netzwerk-Hinweise (Kilian):** Der Server-Warnung `host_network` (Vorschau, `edit.host_network`) und dem Client-Hinweis (`edit.validation.port.hostNetwork`) fehlt ein gemeinsamer Text. Beide gelten für denselben Zustand. Entscheidung bei der Umsetzung.
+
+### Fortsetzung
+
+```
+[Jelena] Ergänzung fertig: docs/specs/container-edit-form-copy.md (Abschnitte A bis G)
+Kilian: Keys aus A bis E in de.json übernehmen. Korrekturen aus F anwenden (edit.row.count, edit.row.state.*).
+Offen: state_* Zustandsliste (Gregor), network_unsupported und name_in_use Konstanten (Gregor).
+Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwörter, de.json unverändert bis Kilian übernimmt.
+```
+
+### Klärung zu G (Teamlead, aus dem Code)
+- `state_*` entsteht nur für `paused`, `restarting`, `removing`, `dead` (`normalize.go:96–98`); Abschnitt D ist damit vollständig, der generische Fallback bleibt für künftige Zustände.
+- `CodeNetworkUnsupported = "network_unsupported"` (`network.go:12`) und `CodeNameInUse = "name_in_use"` (`service.go:54`) existieren.
