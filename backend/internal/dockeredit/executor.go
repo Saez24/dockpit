@@ -344,6 +344,7 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 	// §6.1 steps 4 and 5: all checks again, then compare by identity.
 	chk, e := s.checkSpec(ctx, user, id, cur, plan.Request)
 	ev.Paths, ev.ImageNew, ev.ImageIDNew = chk.paths(), chk.imageRef, chk.imageID
+	ev.AdjustmentPaths, ev.AdjustmentsDropped = AdjustmentAuditPaths(append(slices.Clone(cur.norm.Adjustments), chk.devAdj...))
 	if e != nil {
 		return nil, e
 	}

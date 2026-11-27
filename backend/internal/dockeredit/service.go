@@ -413,6 +413,12 @@ type AuditEvent struct {
 	Paths      []string
 	Values     map[string][2]string
 	Codes      []string
+	// AdjustmentPaths are the paths of the server-side adjustments of
+	// preview and apply_start, bounded by [AdjustmentAuditPaths]. Their
+	// values are never recorded (S-2); AdjustmentsDropped counts the paths
+	// beyond [MaxAuditAdjustments].
+	AdjustmentPaths    []string
+	AdjustmentsDropped int
 }
 
 // Preview validates a new spec against the existing container, computes
@@ -462,6 +468,8 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	spec := req.Spec
 	chk, e := s.checkSpec(ctx, user, id, cur, spec)
 	ev.Paths, ev.ImageNew, ev.ImageIDNew = chk.paths(), chk.imageRef, chk.imageID
+	adjustments := markSensitive(append(slices.Clone(cur.norm.Adjustments), chk.devAdj...))
+	ev.AdjustmentPaths, ev.AdjustmentsDropped = AdjustmentAuditPaths(adjustments)
 	if e != nil {
 		return fail(e)
 	}
@@ -520,7 +528,7 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	}
 	return &PreviewResult{
 		ConfirmNonce: nonce, ExpiresAt: exp, ConfirmName: old.Name, Changes: changes,
-		Adjustments: markSensitive(append(append([]Adjustment{}, cur.norm.Adjustments...), chk.devAdj...)),
+		Adjustments: adjustments,
 		Impact:      impact, Warnings: warnings(spec, env), Calls: calls(id, backup, cur.in, spec, running, req),
 		CreateBody: masked,
 	}, ev, nil

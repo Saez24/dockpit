@@ -58,5 +58,6 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
 		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
-		"paths", ev.Paths, "values", ev.Values, "codes", ev.Codes)
+		"paths", ev.Paths, "values", ev.Values, "codes", ev.Codes,
+		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped)
 }

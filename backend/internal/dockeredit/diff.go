@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Change is one field difference between the existing and the new spec
@@ -141,4 +142,57 @@ func AuditValue(c Change) bool {
 		}
 	}
 	return false
+}
+
+// MaxAuditAdjustments bounds the adjustment paths of one audit event; the
+// rest is only counted (AuditEvent.AdjustmentsDropped).
+const MaxAuditAdjustments = 64
+
+// AdjustmentAuditPaths returns the bounded audit form of adj: only the
+// paths, never Old or New, not even for non-sensitive adjustments (S-2).
+// See [AuditPaths] for the bounds.
+func AdjustmentAuditPaths(adj []Adjustment) (paths []string, dropped int) {
+	raw := make([]string, 0, len(adj))
+	for _, a := range adj {
+		raw = append(raw, a.Path)
+	}
+	return AuditPaths(raw)
+}
+
+// AuditPaths bounds paths for the audit log: invalid UTF-8 is replaced,
+// each path is cut to maxPathLen bytes at a rune boundary, empty and
+// duplicate paths are skipped (first occurrence wins) and at most
+// [MaxAuditAdjustments] are kept. dropped counts the distinct paths left
+// out by the count limit. The audit log encodes paths as JSON strings, so
+// control characters cannot break the line format.
+func AuditPaths(paths []string) (kept []string, dropped int) {
+	seen := make(map[string]struct{}, min(len(paths), MaxAuditAdjustments))
+	for _, p := range paths {
+		p = truncateUTF8(strings.ToValidUTF8(p, "\uFFFD"), maxPathLen)
+		if p == "" {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		if len(kept) == MaxAuditAdjustments {
+			dropped++
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return kept, dropped
+}
+
+// truncateUTF8 cuts the valid UTF-8 string s to at most n bytes without
+// splitting a rune.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

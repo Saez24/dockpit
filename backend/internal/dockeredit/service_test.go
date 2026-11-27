@@ -587,12 +587,16 @@ func TestServicePreviewDeviceAdjustment(t *testing.T) {
 	s, _ := newTestService(t)
 	s.Policy.AllowDevices = []string{"/dev/dri"}
 	req := previewReq(t, s, func(sp *EditSpec) { sp.Devices = []Device{{Path: "/dev/dri", Permissions: "rw"}} })
-	res, _, err := s.Preview(t.Context(), "anna", testGrant, jfID, req)
+	res, ev, err := s.Preview(t.Context(), "anna", testGrant, jfID, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Adjustment{{Path: "devices[/dev/dri]", Old: "/dev/dri", New: "/dev/dri/renderD128", Sensitive: false}}
 	if !slices.Equal(res.Adjustments, want) {
 		t.Errorf("Adjustments = %+v, want %+v", res.Adjustments, want)
+	}
+	// S-2: the audit event names the adjustment path, never its values.
+	if !slices.Equal(ev.AdjustmentPaths, []string{"devices[/dev/dri]"}) || ev.AdjustmentsDropped != 0 {
+		t.Errorf("preview audit AdjustmentPaths = %q (dropped %d), want [devices[/dev/dri]]", ev.AdjustmentPaths, ev.AdjustmentsDropped)
 	}
 }

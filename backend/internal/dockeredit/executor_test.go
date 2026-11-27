@@ -3,9 +3,11 @@ package dockeredit
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -622,4 +624,25 @@ func restarted(t *testing.T, s *Service, e *fakeEngine) (*Service, *auditLog) {
 		t.Error("open journal did not lock the old ID at start")
 	}
 	return r, a
+}
+
+// TestApplyRecordsAdjustmentPaths checks S-2: apply_start names the
+// adjustments of the repeated checks by path only.
+func TestApplyRecordsAdjustmentPaths(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _ := newJobService(t, "")
+		s.Policy.AllowDevices = []string{"/dev/dri"}
+		nonce := previewFor(t, s, false, func(sp *EditSpec) { sp.Devices = []Device{{Path: "/dev/dri", Permissions: "rw"}} })
+		_, ev, err := s.Apply(t.Context(), "anna", testGrant, jfID, &ApplyRequest{ConfirmNonce: nonce, ConfirmName: "jellyfin"})
+		if err != nil {
+			t.Fatalf("apply: %v (audit %+v)", err, ev)
+		}
+		s.Wait()
+		if !slices.Equal(ev.AdjustmentPaths, []string{"devices[/dev/dri]"}) || ev.AdjustmentsDropped != 0 {
+			t.Errorf("apply_start AdjustmentPaths = %q (dropped %d), want [devices[/dev/dri]]", ev.AdjustmentPaths, ev.AdjustmentsDropped)
+		}
+		if text := fmt.Sprint(ev.AdjustmentPaths); strings.Contains(text, "renderD128") {
+			t.Errorf("adjustment value in apply_start audit paths: %s", text)
+		}
+	})
 }

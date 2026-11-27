@@ -44,6 +44,9 @@ type Normalized struct {
 // spec Dockpit would recreate it with, without the user asking for it.
 // Sensitive follows [Sensitive] like [Change.Sensitive]: clients mask the
 // values. It is set centrally by markSensitive, never by the producer.
+//
+// Path is written verbatim to the audit log (S-2). It MUST be an identifier
+// only and never contain Old, New or any other user-supplied value.
 type Adjustment struct {
 	Path      string `json:"path"`
 	Old       string `json:"old"`

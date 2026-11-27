@@ -76,6 +76,12 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.ImageOld, ev.ImageNew = details.ImageOld, details.ImageNew
 	ev.ImageIDOld, ev.ImageIDNew = details.ImageIDOld, details.ImageIDNew
 	ev.Paths, ev.Values, ev.Codes = details.Paths, details.Values, details.Codes
+	// Bound again: the helper is trusted, but the web audit log keeps its
+	// own limits.
+	var dropped int
+	ev.AdjustmentPaths, dropped = dockeredit.AuditPaths(details.AdjustmentPaths)
+	// Saturate the helper's count so the sum cannot overflow.
+	ev.AdjustmentsDropped = min(max(details.AdjustmentsDropped, 0), 1<<20) + dropped
 }
 
 func (s *Server) editInspect(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
@@ -122,6 +128,8 @@ func (s *Server) editPreview(w http.ResponseWriter, r *http.Request, ev *dockere
 					ev.Values[change.Path] = [2]string{change.Old, change.New}
 				}
 			}
+			// Paths only: adjustment values are never audited (S-2).
+			ev.AdjustmentPaths, ev.AdjustmentsDropped = dockeredit.AdjustmentAuditPaths(out.Adjustments)
 		}
 		httpjson.Write(w, http.StatusOK, out)
 	}

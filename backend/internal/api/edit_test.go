@@ -3,12 +3,14 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -195,5 +197,103 @@ func TestLifecycleEditLock(t *testing.T) {
 		if w.Code != 409 || errCode(t, w) != "edit_in_progress" {
 			t.Errorf("%s: %d %s", action, w.Code, w.Body)
 		}
+	}
+}
+
+// TestEditAuditAdjustmentPaths checks S-2: preview and apply_start record
+// the adjustment paths, bounded, and never any adjustment value.
+func TestEditAuditAdjustmentPaths(t *testing.T) {
+	adjustments := `"adjustments":[` +
+		`{"path":"devices[/dev/dri/renderD128].permissions","old":"VAL_OLD_PLAIN","new":"VAL_NEW_PLAIN","sensitive":false},` +
+		`{"path":"env.TOKEN","old":"SECRET_OLD","new":"SECRET_NEW","sensitive":true},` +
+		`{"path":"env.TOKEN","old":"SECRET_OLD2","new":"SECRET_NEW2","sensitive":true}]`
+	previewResult := `{"confirmNonce":"` + testNonce + `","confirmName":"web-1","changes":[],` + adjustments + `}`
+	many := make([]string, 0, dockeredit.MaxAuditAdjustments+3)
+	for i := range dockeredit.MaxAuditAdjustments + 3 {
+		many = append(many, fmt.Sprintf("devices[/dev/d%d].permissions", i))
+	}
+	forged := "devices[/dev/x\n{\"audit\":\"forged\"}].permissions"
+	manyJSON, err := json.Marshal(append([]string{forged, forged}, many...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := []string{"devices[/dev/dri/renderD128].permissions", "env.TOKEN"}
+	tests := []struct {
+		name, path, body, response, event string
+		status                            int
+		want                              []string
+		wantDropped                       float64
+	}{
+		{
+			name: "preview from helper audit", path: editPath + "/preview", body: `{"spec":{}}`, status: 200, event: "docker_edit_preview",
+			response: `{"result":` + previewResult + `,"audit":{"Outcome":"success","AdjustmentPaths":["devices[/dev/dri/renderD128].permissions","env.TOKEN"]}}`,
+			want:     both,
+		},
+		{
+			name: "preview without helper audit", path: editPath + "/preview", body: `{"spec":{}}`, status: 200, event: "docker_edit_preview",
+			response: previewResult, want: both,
+		},
+		{
+			name: "apply from helper audit", path: editPath + "/apply", body: `{"confirmNonce":"` + testNonce + `","confirmName":"web-1"}`, status: 202, event: "docker_edit_apply_start",
+			response: `{"result":{"jobId":"` + testJob + `"},"audit":{"Outcome":"success","JobID":"` + testJob + `","AdjustmentPaths":["env.TOKEN"]}}`,
+			want:     []string{"env.TOKEN"},
+		},
+		{
+			name: "helper paths bounded and deduplicated", path: editPath + "/preview", body: `{"spec":{}}`, status: 200, event: "docker_edit_preview",
+			response: `{"result":` + previewResult + `,"audit":{"Outcome":"success","AdjustmentsDropped":2,"AdjustmentPaths":` + string(manyJSON) + `}}`,
+			want:     append([]string{forged}, many[:dockeredit.MaxAuditAdjustments-1]...), wantDropped: 2 + 4,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, fakeSetup{})
+			var logs bytes.Buffer
+			e.srv.log = slog.New(slog.DiscardHandler)
+			e.srv.audit = audit.New(&logs)
+			e.srv.edit = helperapi.NewClient(editTestSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				io.WriteString(w, tt.response)
+			}))
+			e.h = e.srv.Handler()
+			s := e.login(t)
+			if w := e.do("POST", "/api/auth/elevate", `{"password":"geheim"}`, nil, s); w.Code != 200 {
+				t.Fatalf("elevate: %d %s", w.Code, w.Body)
+			}
+			if w := e.do("POST", tt.path, tt.body, nil, s); w.Code != tt.status {
+				t.Fatalf("POST %s: %d %s", tt.path, w.Code, w.Body)
+			}
+			var found int
+			for line := range strings.Lines(logs.String()) {
+				var rec map[string]any
+				if err := json.Unmarshal([]byte(line), &rec); err != nil {
+					t.Fatalf("audit line is not one JSON object: %q", line)
+				}
+				if rec["audit"] == "forged" {
+					t.Fatal("adjustment path injected an audit record")
+				}
+				if rec["audit"] != tt.event {
+					continue
+				}
+				found++
+				var got []string
+				raw, _ := rec["adjustment_paths"].([]any)
+				for _, p := range raw {
+					s, _ := p.(string)
+					got = append(got, s)
+				}
+				if !slices.Equal(got, tt.want) || rec["adjustments_dropped"] != tt.wantDropped {
+					t.Errorf("%s adjustment_paths = %q (dropped %v), want %q (dropped %v)", tt.event, got, rec["adjustments_dropped"], tt.want, tt.wantDropped)
+				}
+			}
+			if found != 1 {
+				t.Fatalf("%s audit records = %d, want 1", tt.event, found)
+			}
+			for _, value := range []string{"VAL_OLD_PLAIN", "VAL_NEW_PLAIN", "SECRET_OLD", "SECRET_NEW"} {
+				if strings.Contains(logs.String(), value) {
+					t.Errorf("adjustment value %q in audit log", value)
+				}
+			}
+		})
 	}
 }
