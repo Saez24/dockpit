@@ -37,7 +37,7 @@ func TestAuditEventBoundPaths(t *testing.T) {
 		{"invalid utf8", []string{"image\xff"}, 0, []string{"image�"}, 0},
 		{"received count added", paths[:MaxAuditPaths+1], 5, paths[:MaxAuditPaths], 6},
 		{"negative received count", nil, -7, nil, 0},
-		{"huge received count saturates", paths[:MaxAuditPaths+2], int(^uint(0) >> 1), paths[:MaxAuditPaths], maxAuditDropped + 2},
+		{"huge received count saturates", paths[:MaxAuditPaths+2], int(^uint(0) >> 1), paths[:MaxAuditPaths], maxAuditDropped},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -69,8 +69,10 @@ func TestAuditEventBoundCodes(t *testing.T) {
 		{"exact limit", codes[:MaxAuditCodes], 0, codes[:MaxAuditCodes], 0},
 		{"limit plus one", codes[:MaxAuditCodes+1], 0, codes[:MaxAuditCodes], 1},
 		{"dedupe", []string{"host_network", "host_network", "compose_managed"}, 0, []string{"host_network", "compose_managed"}, 0},
-		{"long code cut", []string{long}, 0, []string{truncateUTF8(long, maxAuditCodeLen)}, 0},
-		{"received count saturates", codes[:MaxAuditCodes+1], 1 << 40, codes[:MaxAuditCodes], maxAuditDropped + 1},
+		{"long code cut", []string{strings.Repeat("c", 2*maxAuditCodeLen)}, 0, []string{strings.Repeat("c", maxAuditCodeLen)}, 0},
+		{"non-identifier characters replaced", []string{long, "a b\n\"<>&\xff", "Host.net:x-1"}, 0, []string{strings.Repeat("_", maxAuditCodeLen), "a_b______", "Host.net:x-1"}, 0},
+		{"replacement may merge codes", []string{"a b", "a\tb"}, 0, []string{"a_b"}, 0},
+		{"received count saturates", codes[:MaxAuditCodes+1], 1 << 40, codes[:MaxAuditCodes], maxAuditDropped},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

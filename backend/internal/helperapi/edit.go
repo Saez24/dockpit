@@ -36,8 +36,11 @@ func (s *Server) elevated(w http.ResponseWriter, r *http.Request, op string) (st
 	return user, sha256.Sum256([]byte(token)), true
 }
 
+// editAudit bounds ev and passes it to the EditAudit sink (A4). ev is a
+// copy; Bound never touches the caller's slices or maps.
 func (s *Server) editAudit(ev dockeredit.AuditEvent) {
 	if s.EditAudit != nil {
+		ev.Bound()
 		s.EditAudit(ev)
 	}
 }
@@ -192,7 +195,12 @@ func writeEditResult(w http.ResponseWriter, r *http.Request, status int, v any, 
 		writeEdit(w, http.StatusInternalServerError, editErrorBody{Error: "internal"})
 		return
 	}
-	envelope, err := json.Marshal(editEnvelope{Result: b, Audit: ev})
+	// A bounded event encodes to at most MaxAuditEventBytes (A3), so the
+	// envelope stays below 2*maxEditResponse and the fallback below is
+	// only reached if encoding fails.
+	bounded := *ev
+	bounded.Bound()
+	envelope, err := json.Marshal(editEnvelope{Result: b, Audit: &bounded})
 	if err != nil || len(envelope) > 2*maxEditResponse {
 		// The helper already audited the operation. Keep its original result.
 		writeEditJSON(w, status, b)

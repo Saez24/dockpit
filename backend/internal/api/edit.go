@@ -80,6 +80,7 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.Paths, ev.Values, ev.Codes = details.Paths, details.Values, details.Codes
 	ev.PathsDropped, ev.CodesDropped = details.PathsDropped, details.CodesDropped
 	ev.AdjustmentPaths, ev.AdjustmentsDropped = details.AdjustmentPaths, details.AdjustmentsDropped
+	ev.Truncated = details.Truncated
 }
 
 func (s *Server) editInspect(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {

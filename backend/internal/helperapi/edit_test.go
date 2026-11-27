@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"strings"
@@ -236,3 +238,57 @@ func TestEditRoutes(t *testing.T) {
 }
 
 func sha256Of(s string) [32]byte { return sha256.Sum256([]byte(s)) }
+
+// TestEditAuditBounds checks A4: the helper's sink receives a bounded
+// event, whatever the caller passes in.
+func TestEditAuditBounds(t *testing.T) {
+	var got []dockeredit.AuditEvent
+	s := &Server{EditAudit: func(ev dockeredit.AuditEvent) { got = append(got, ev) }}
+	paths := make([]string, 300)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("ports[%d/tcp]", i)
+	}
+	s.editAudit(dockeredit.AuditEvent{Operation: "preview", Paths: paths})
+	if len(got) != 1 {
+		t.Fatalf("sink called %d times, want 1", len(got))
+	}
+	if n, d := len(got[0].Paths), got[0].PathsDropped; n > dockeredit.MaxAuditPaths || d < 300-dockeredit.MaxAuditPaths {
+		t.Errorf("sink got %d paths, %d dropped; want <= %d, >= %d", n, d, dockeredit.MaxAuditPaths, 300-dockeredit.MaxAuditPaths)
+	}
+	if paths[299] != "ports[299/tcp]" {
+		t.Error("editAudit modified the caller's slice")
+	}
+}
+
+// TestWriteEditResultBoundsAudit checks A3 for the envelope to dockpitd:
+// a huge event is bounded before encoding, so the envelope keeps the audit
+// part instead of falling back to the plain result.
+func TestWriteEditResultBoundsAudit(t *testing.T) {
+	big := strings.Repeat("\x01<", 2048)
+	ev := dockeredit.AuditEvent{Operation: "apply_start", Values: map[string][2]string{}}
+	for i := range 4096 {
+		p := fmt.Sprintf("ports[%d/tcp]", i) + big
+		ev.Paths = append(ev.Paths, p)
+		ev.Values[p] = [2]string{big, big}
+	}
+	r := httptest.NewRequest("POST", "/v1/docker/containers/x/edit/apply", nil)
+	r.Header.Set(editAuditHeader, "1")
+	w := httptest.NewRecorder()
+	writeEditResult(w, r, http.StatusAccepted, map[string]string{"jobId": "j"}, &ev)
+	var env struct {
+		Result json.RawMessage        `json:"result"`
+		Audit  *dockeredit.AuditEvent `json:"audit"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || env.Audit == nil {
+		t.Fatalf("envelope without audit (%d bytes): %v", w.Body.Len(), err)
+	}
+	if n := w.Body.Len() - len(env.Result); n > dockeredit.MaxAuditEventBytes {
+		t.Errorf("audit part = %d bytes, want <= %d", n, dockeredit.MaxAuditEventBytes)
+	}
+	if !env.Audit.Truncated || env.Audit.PathsDropped == 0 {
+		t.Errorf("audit truncated %v, paths dropped %d; want marked", env.Audit.Truncated, env.Audit.PathsDropped)
+	}
+	if len(ev.Paths) != 4096 || len(ev.Values) != 4096 {
+		t.Error("writeEditResult modified the caller's event")
+	}
+}

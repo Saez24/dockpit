@@ -389,7 +389,9 @@ const (
 // AuditEvent is the structured audit record of an edit operation (spec §7,
 // M3). Values carries old -> new only for privilege-relevant, non-sensitive
 // paths; env, labels values, command, entrypoint and healthcheck.test never
-// appear.
+// appear. Every field is bounded by [AuditEvent.Bound] before it is
+// audited or sent to dockpitd: scalars by per-field byte limits, lists by
+// count and entry limits, the whole event by [MaxAuditEventBytes] (A2, A3).
 type AuditEvent struct {
 	Operation   string
 	Outcome     string
@@ -411,7 +413,9 @@ type AuditEvent struct {
 	ImageIDOld string
 	ImageIDNew string
 	// Paths, Values and Codes are bounded by [AuditEvent.Bound];
-	// PathsDropped and CodesDropped count what was left out (A2).
+	// PathsDropped and CodesDropped count the paths and codes left out by
+	// the count limits and, for paths, by the size limit (A2, A3). Values
+	// dropped for size are not counted; Truncated marks them.
 	Paths        []string
 	Values       map[string][2]string
 	Codes        []string
@@ -423,6 +427,11 @@ type AuditEvent struct {
 	// beyond [MaxAuditAdjustments].
 	AdjustmentPaths    []string
 	AdjustmentsDropped int
+	// Truncated reports that [AuditEvent.Bound] dropped values, paths or
+	// adjustment paths to keep the encoded event within
+	// [MaxAuditEventBytes] (A3). Once set it stays set, also across the
+	// helper-to-dockpitd hop.
+	Truncated bool
 }
 
 // Preview validates a new spec against the existing container, computes

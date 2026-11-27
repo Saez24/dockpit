@@ -63,5 +63,23 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
 		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values,
 		"codes", ev.Codes, "codes_dropped", ev.CodesDropped,
-		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped)
+		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
+		"truncated", ev.Truncated)
+}
+
+// HelperEdit records an edit event of the root helper in the journal, with
+// the job fields dockpitd does not log. Like [Logger.Edit] it bounds the
+// event first, so the line stays within
+// [dockeredit.MaxAuditEventBytes] (A3).
+func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
+	ev.Bound() // ev is a copy; Bound never touches the caller's slices or maps
+	a.Attrs(ev.User, "helper_docker_edit_"+ev.Operation,
+		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
+		"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
+		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values,
+		"codes", ev.Codes, "codes_dropped", ev.CodesDropped,
+		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
+		"truncated", ev.Truncated,
+		"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
+		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)
 }

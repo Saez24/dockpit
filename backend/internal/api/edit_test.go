@@ -301,7 +301,7 @@ func TestEditAuditAdjustmentPaths(t *testing.T) {
 
 // TestEditAuditBoundsHelperLists checks A2: dockpitd bounds Paths, Values
 // and Codes received from the helper again, keeps values only for kept,
-// uncut paths and saturates the helper's counters before adding its own.
+// uncut paths and saturates the helper's counters (A2, A3).
 func TestEditAuditBoundsHelperLists(t *testing.T) {
 	paths := make([]string, 0, dockeredit.MaxAuditPaths+2)
 	for i := range dockeredit.MaxAuditPaths + 2 {
@@ -354,6 +354,7 @@ func TestEditAuditBoundsHelperLists(t *testing.T) {
 		Values       map[string][2]string `json:"values"`
 		Codes        []string             `json:"codes"`
 		CodesDropped int                  `json:"codes_dropped"`
+		Truncated    bool                 `json:"truncated"`
 	}
 	var found int
 	for line := range strings.Lines(logs.String()) {
@@ -371,9 +372,13 @@ func TestEditAuditBoundsHelperLists(t *testing.T) {
 	if len(rec.Paths) != dockeredit.MaxAuditPaths || len(rec.Paths[0]) != 1024 || rec.Paths[1] != "env.TOKEN" {
 		t.Errorf("paths = %d entries (first %d bytes), want %d starting with the cut path", len(rec.Paths), len(rec.Paths[0]), dockeredit.MaxAuditPaths)
 	}
-	// 260 distinct paths, 256 kept: 4 dropped on top of the saturated 1<<20.
-	if rec.PathsDropped != 1<<20+4 {
-		t.Errorf("paths_dropped = %d, want %d", rec.PathsDropped, 1<<20+4)
+	// 260 distinct paths, 256 kept: the 4 dropped do not raise the
+	// saturated 1<<20 any further.
+	if rec.PathsDropped != 1<<20 {
+		t.Errorf("paths_dropped = %d, want %d", rec.PathsDropped, 1<<20)
+	}
+	if rec.Truncated {
+		t.Error("truncated = true, want false for an event within the size limit")
 	}
 	if want := map[string][2]string{paths[0]: {"", "8080"}}; !reflect.DeepEqual(rec.Values, want) {
 		t.Errorf("values = %v, want %v", rec.Values, want)
@@ -381,7 +386,7 @@ func TestEditAuditBoundsHelperLists(t *testing.T) {
 	if len(rec.Codes) != dockeredit.MaxAuditCodes || rec.Codes[0] != codes[0] {
 		t.Errorf("codes = %d entries, want %d", len(rec.Codes), dockeredit.MaxAuditCodes)
 	}
-	// code_256 and the long code are left out; the negative count clamps to 0.
+	// code_128 and the long code are left out; the negative count clamps to 0.
 	if rec.CodesDropped != 2 {
 		t.Errorf("codes_dropped = %d, want 2", rec.CodesDropped)
 	}

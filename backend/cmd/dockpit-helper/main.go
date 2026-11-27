@@ -89,16 +89,7 @@ func main() {
 		DockerAudit: func(action, outcome, user, container string) {
 			journalAudit.Event(nil, user, "helper_docker_"+action, outcome+" "+container)
 		},
-		EditAudit: func(ev dockeredit.AuditEvent) {
-			journalAudit.Attrs(ev.User, "helper_docker_edit_"+ev.Operation,
-				"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
-				"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
-				"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values,
-				"codes", ev.Codes, "codes_dropped", ev.CodesDropped,
-				"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
-				"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
-				"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)
-		},
+		EditAudit: journalAudit.HelperEdit,
 	}
 	editLog := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if edit := editService(*dockerSocket, *policyPath, *reservedPorts, editLog); edit != nil {
