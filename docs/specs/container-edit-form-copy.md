@@ -632,3 +632,43 @@ Kilian: Korrektur aus J an edit.help.json.enable anwenden. Die Entwürfe aus I s
 Offen: state_* und Konstanten-Bestätigung (Gregor, siehe G).
 Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwörter, de.json unverändert bis Kilian übernimmt.
 ```
+
+## L. Prüfung der Entwürfe von Kilian (Punkt 1) und CPU-Texte ohne {count} (Punkt 2)
+
+Geprüft am 2026-11-27 gegen den Stand von `src/i18n/de.json`.
+
+### L1. Entwürfe von Kilian
+
+| key | Entwurf | Ergebnis | Hinweis |
+|---|---|---|---|
+| edit.form.advanced.group.resources | Ressourcen | Freigegeben | Untergruppe laut Abschnitt Erweitert. |
+| edit.form.advanced.group.logging | Protokolle | Freigegeben | Entspricht dem Begriff im Abschnitt Erweitert. |
+| edit.form.advanced.group.healthcheck | Healthcheck | Freigegeben | Begriff bleibt unverändert. |
+| edit.form.advanced.group.stop | Stoppen | Freigegeben | Infinitiv passt als Gruppentitel. |
+| edit.form.resources.swap.custom | Eigener Wert | Freigegeben | Option im Select Swap. |
+| edit.form.advanced.errors.one | {n} Fehler | Freigegeben | Singular bei n = 1. |
+| edit.form.advanced.errors.other | {n} Fehler | Freigegeben | Deutsch: 0 nutzt ebenfalls „other“. |
+| edit.validation.json.invalidTypes | Falsche oder fehlende Felder: {keys}. Prüfe Schreibweise und Typ. | Freigegeben | Sätze mit 5 und 4 Wörtern. Passt zu `edit.validation.json.unknownKeys`. |
+
+Keine Korrekturen bei diesen acht Keys.
+
+### L2. CPU-Texte ohne {count}
+
+Der Client kennt die Anzahl der Host-CPUs nicht. Beide Texte nennen sie deshalb nicht mehr. Die Serverprüfung bleibt generisch. Der Text `edit.validation.cpus.range` deckt auch die Serverantwort „Mehr CPUs als der Server hat.“ ab.
+
+| key | Alt | Neu |
+|---|---|---|
+| edit.help.resources.cpus | Zum Beispiel 1,5. Höchstens {count} CPUs auf diesem Server. | Zum Beispiel 1,5. Höchstens so viele CPUs, wie der Server hat. |
+| edit.validation.cpus.range | Zwischen 0 und {count} CPUs. | Mehr CPUs als der Server hat. Negative Werte sind nicht erlaubt. |
+
+Satzlängen: 3 und 8 Wörter bzw. 6 und 5 Wörter. Keine Gedankenstriche, aktive Sprache, keine Füllwörter.
+
+### Fortsetzung
+
+```
+[Jelena] Prüfung fertig: docs/specs/container-edit-form-copy.md (Abschnitt L)
+Kilian: Entwürfe aus L1 übernehmen (alle freigegeben).
+Kilian: edit.help.resources.cpus und edit.validation.cpus.range auf die Texte aus L2 setzen. Keine {count}-Platzhalter mehr.
+Offen: frontend/src/i18n/en.json existiert nicht. Entscheidung, ob und wann die zweite Sprache das gleiche Key-Set bekommt.
+Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwörter, de.json unverändert bis Kilian übernimmt.
+```
