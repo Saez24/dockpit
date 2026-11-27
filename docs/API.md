@@ -271,9 +271,11 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `POST /v1/elevate/drop` | Bearer-Token | Widerruft den Nachweis (`204`) | – |
 | `GET /containers/json?all=true` | keine | Docker-Containerliste | – |
 | `GET /containers/{id}/stats?stream=false&one-shot=false` | Container-ID oder -Name | Ein Docker-Statistik-Snapshot | – |
-| `POST /containers/{id}/start\|stop\|restart` | volle Container-ID (`^[a-f0-9]{64}$`), Bearer-Token | Docker-Lifecycle-Aktion | PAM-Verwaltungsfreigabe / Helper-Audit im Journal |
+| `POST /containers/{id}/start\|stop\|restart` | volle Container-ID (`^[a-f0-9]{64}$`), Bearer-Token | Docker-Lifecycle-Aktion. Ist die ID durch eine laufende oder offene Bearbeitung gesperrt: `409` (Klartext `edit in progress`) | PAM-Verwaltungsfreigabe / Helper-Audit im Journal, bei Sperre `locked` |
 | `GET /v1/docker/containers/{id}/edit` | volle Container-ID, Bearer-Token | Bearbeiten: liest den Container als `EditSpec` mit Revision und Policy-Befund (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `helper_docker_edit_inspect` |
 | `POST /v1/docker/containers/{id}/edit/preview` | volle Container-ID, `EditSpec`, Bearer-Token | Bearbeiten: prüft den Spec, liefert Änderungen, Auswirkungen, Aufrufliste und eine einmalige Nonce (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `helper_docker_edit_preview` |
+| `POST /v1/docker/containers/{id}/edit/apply` | volle Container-ID, `confirmNonce`, `confirmName`, Bearer-Token | Bearbeiten: wiederholt alle Prüfungen und startet den Ersatz als Job, siehe unten (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `apply_start`, `apply_end` |
+| `GET /v1/docker/edit-jobs/{jobId}` | `jobId` (`^[A-Za-z0-9_-]{22}$`), Bearer-Token | Bearbeiten: liest den Jobstatus, nur für denselben Benutzer (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / nur `denied` |
 | `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |
@@ -282,6 +284,26 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 PAM-Anfragen für Authentifizierung und Verwaltungszugriff teilen sich ein Limit von vier gleichzeitigen Prüfungen und acht Starts pro Sekunde mit einem Burst von 16. Bei Überlast antwortet der Helper mit `429` und `Retry-After: 1`. Das Helper-Audit protokolliert feste Operations- und Ergebniswerte. Bei Docker-Aktionen mit gültiger Freigabe enthält es den vom Helper ermittelten Benutzernamen und die Container-ID auch bei einem Aktionsfehler. Passwörter, Einrichtungscodes und Freigabe-Token gelangen nicht ins Audit.
 
 Lifecycle-Aktionen und Bearbeiten nimmt der Helper nur mit der vollen 64-stelligen Container-ID an. `dockpitd` löst Namen und eindeutige ID-Präfixe ab 12 Zeichen vorher selbst über die Containerliste auf. Unbekannte oder mehrdeutige Angaben ergeben `404 not_found`. Ablauf, Grenzen und Policy der Bearbeitung beschreibt `docs/specs/container-edit.md`.
+
+### Bearbeiten: `apply` und `status` (Helper, intern)
+
+Die öffentlichen Routen in `dockpitd` (`/api/docker/containers/{id}/edit…`, `/api/docker/edit-jobs/{jobId}`) gibt es noch nicht. Sie folgen in Phase 3. Diese Beschreibung gilt nur für den Helper-Socket.
+
+- **`apply`:** Body ≤ 1 KiB `{"confirmNonce":"…","confirmName":"…"}`. Der Helper prüft zuerst die Freigabe und verbraucht erst danach die Nonce. Dann wiederholt er alle Prüfungen aus `preview` und vergleicht den Digest des neu berechneten Plans mit dem Plan aus `preview`.
+- **Antworten von `apply`:**
+
+| Status | `error` | Bedeutung |
+|---|---|---|
+| 202 | – | `{"jobId":"…"}`, der Job läuft |
+| 403 | – | Freigabe, Nonce, Benutzer oder `confirmName` passen nicht, Audit `denied` |
+| 409 | `conflict` | Revision, Image-, Netzwerk- oder Volume-Identität oder Plan-Digest weichen von `preview` ab, oder die volle ID ist durch eine laufende oder offene Bearbeitung gesperrt |
+| 409 | `busy` | Eine andere Ersetzung oder ein Aufräumlauf läuft, oder im Journalverzeichnis liegt ein offener, unlesbarer oder fremder Eintrag |
+| 422 | `policy_violation` | Der Plan verletzt die Policy inzwischen |
+
+- **`edit_unsupported`:** Ist das Zustandsverzeichnis des Helpers (`-state-dir`, Standard `/var/lib/dockpit-helper`) unbrauchbar, meldet bereits `inspect` `edit_unsupported`. Die Ursache steht nur im Error-Log des Helpers.
+- **`status`:** `200` mit `jobId`, `containerId`, `name`, `phase`, `outcome` (`null`, `applied`, `rolled_back`, `rollback_failed`), `newId`, `steps` und einer festen deutschen `message` ohne Docker-Rohtext. Bei `applied` kann der Job die Hinweise `backup_not_listed` und `backup_not_removed` tragen, dann lautet die Meldung „Container wurde ersetzt. Die Sicherung wird nicht automatisch entfernt.“ Ein Job eines anderen Benutzers ist nicht sichtbar (`404 not_found`, wie eine unbekannte `jobId`). Nach einem Helper-Neustart ist der Job nicht mehr im Speicher (`404`), das Ergebnis steht im Audit-Log.
+- **Sperre:** Während eines Jobs und solange ein Journal-Eintrag offen ist (etwa nach `rollback_failed`), sind die alte und die neue volle ID gesperrt. `start`, `stop` und `restart` auf einer gesperrten ID ergeben `409` (Klartext `edit in progress`, kein JSON-Fehlercode) mit Audit `locked`. Namen werden nicht gesperrt, deshalb nimmt der Helper jede ändernde Container-Operation nur mit voller ID an.
+- **Audit:** `apply_start`, `apply_end` (bei `rollback_failed` mit dem Hinweis `rollback_step:<schritt>`), `recover` und `backup_cleanup` mit dem Benutzer `system` und dem auslösenden Benutzer des ursprünglichen Jobs, `locked`.
 
 `dockpitd` speichert das Token ausschließlich in der serverseitigen Sitzung. Der Helper speichert nur den Hash des Tokens mit einer gleitenden Laufzeit von 15 Minuten und einem absoluten Ablauf nach 60 Minuten. Bei einer automatisch verdrängten Sitzung oder einem fehlgeschlagenen Widerruf kann die Freigabe bis zu ihrem Ablauf einen Platz im Helper-Kontingent belegen. Der Proxy begrenzt Docker-Antworten auf 16 MiB und nimmt bis zu acht gleichzeitige Anfragen an. Bei fehlendem Docker-Daemon oder ausgelastetem Proxy meldet der Helper `503`.
 

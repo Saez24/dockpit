@@ -1,6 +1,6 @@
 # Spezifikation: Einzelcontainer bearbeiten (Meilenstein 0.5, Schritt 1)
 
-Status: **freigegeben mit Bedingungen (Elena, 2026-11-27), C1–C3 eingearbeitet**. Lücken aus Gregors Phase 1 und Elenas Code-Review sind in Abschnitt 13 geschlossen und von Elena am 2026-11-27 entschieden. Offen ist nur G15, die echten Fixtures; sie sind vor Phase 2 Pflicht. Verfasst von Lars, Umsetzung durch Gregor. Stand 2026-11-27. Benutzerentscheidungen vom 2026-11-27 sind eingearbeitet (Abschnitt 11). Elenas Review vom 2026-11-27 (freigegeben mit Auflagen, IDs B1–B4, M1–M6) ist eingearbeitet. `/home`: freigegeben mit Auflagen (Elena, 2026-11-27).
+Status: **freigegeben mit Bedingungen (Elena, 2026-11-27), C1–C3 eingearbeitet**. Lücken aus Gregors Phase 1 und Elenas Code-Review sind in Abschnitt 13 geschlossen und von Elena am 2026-11-27 entschieden. Offen ist nur G15, die echten Fixtures; sie sind vor Phase 2 Pflicht. Verfasst von Lars, Umsetzung durch Gregor. Stand 2026-11-27. Benutzerentscheidungen vom 2026-11-27 sind eingearbeitet (Abschnitt 11). Elenas Review vom 2026-11-27 (freigegeben mit Auflagen, IDs B1–B4, M1–M6) ist eingearbeitet. `/home`: freigegeben mit Auflagen (Elena, 2026-11-27). Phase 2b (`9e5f398`, apply-Job, Journal, Rollback, Aufräumen der Sicherungen) ist umgesetzt und freigegeben. Gregors Abweichungen und Elenas Entscheidungen stehen in Abschnitt 13.1, die betroffenen Stellen in 3.3, 6.1–6.4 sind angepasst.
 
 Diese Spezifikation beschreibt die privilegierten Helper-Operationen, mit denen `dockpitd` einen einzelnen Container ohne Compose-Bezug aus seiner tatsächlichen Docker-Konfiguration bearbeiten und ersetzen kann. Dazu gehört die Konfigurationsprüfung im Helper. Container-Anlage, Entfernen und Compose folgen in späteren Schritten und nutzen dieselbe Policy.
 
@@ -61,7 +61,7 @@ Auch `inspect` verlangt eine Freigabe, obwohl es nur liest. Die Antwort enthält
 | `docker.container.edit.inspect` | `GET /v1/docker/containers/{id}/edit` | liest den Container und liefert `EditSpec`, Revision und Policy-Befund | ja | `helper_docker_edit_inspect` |
 | `docker.container.edit.preview` | `POST /v1/docker/containers/{id}/edit/preview` | prüft den Spec, erstellt Diff, Auswirkungen und Aufrufliste und liefert eine Nonce | ja | `helper_docker_edit_preview` |
 | `docker.container.edit.apply` | `POST /v1/docker/containers/{id}/edit/apply` | startet den Ersatz als Job | ja | `helper_docker_edit_apply` (Start und Ende) |
-| `docker.container.edit.status` | `GET /v1/docker/edit-jobs/{jobId}` | liest den Jobstatus | ja, nur derselbe Benutzer | – |
+| `docker.container.edit.status` | `GET /v1/docker/edit-jobs/{jobId}` | liest den Jobstatus | ja, nur derselbe Benutzer | nur `denied` (13.1, Punkt 7) |
 
 ### Pfadparameter
 
@@ -175,13 +175,14 @@ Request:
 
 - `confirmNonce` muss zum Muster `^[A-Za-z0-9_-]{22}$` passen. Sie gehört zu genau demselben Benutzer, der aus dem Bearer-Token ermittelt wird, und zur `{id}` im Pfad. Sie wird beim ersten Versuch verbraucht, auch wenn der Versuch scheitert.
 - `confirmName` muss byte-genau dem aktuellen Containernamen ohne führenden `/` entsprechen.
-- Vor dem Start prüft der Helper im Prüfschritt (6.1) die Revision erneut.
+- Vor dem Start wiederholt der Helper im Prüfschritt (6.1) alle Prüfungen. Er vergleicht dabei auch den Digest des neu berechneten Plans mit dem Plan aus `preview`.
 
 Antworten:
 - `202 {"jobId":"…"}` – der Job läuft.
-- `409 {"error":"conflict"}` – die Revision hat sich geändert oder der Container ist gesperrt.
-- `409 {"error":"busy"}` – eine andere Ersetzung läuft.
-- `403` – Nonce, Benutzer oder Name passen nicht. Das Audit verzeichnet `denied`.
+- `409 {"error":"conflict"}` – Revision, Abhängigkeiten oder Plan-Digest weichen von `preview` ab, oder die volle ID des Containers ist gesperrt (6.1).
+- `409 {"error":"busy"}` – eine andere Ersetzung oder ein Aufräumlauf läuft, oder im Journalverzeichnis liegt ein offener, unlesbarer oder fremder Eintrag (6.3).
+- `403` – Freigabe, Nonce, Benutzer oder Name passen nicht. Das Audit verzeichnet `denied`.
+- Ist das Zustandsverzeichnis des Helpers unbrauchbar, meldet schon `inspect` `edit_unsupported` (6.3). `apply` ist dann nicht erreichbar.
 
 ### 3.4 `status`
 
@@ -444,6 +445,7 @@ Ausweg für berechtigte Fälle wie Host-Netz bei Home Assistant oder `/dev/dri` 
 
 ### 6.1 Prüfschritt vor dem Job (synchron in `apply`)
 
+0. **Freigabe zuerst** (F-2b): `elevations.use` mit dem aktuellen Token-Hash läuft **vor** `Nonces.Take`. Ohne gültige Freigabe wird keine Nonce verbraucht, und die Antwort ist `403` mit Audit `denied`.
 1. **Nonce:**
    - Schlüssel in der Nonce-Map ist SHA-256 der Nonce. Der Eintrag wird unter der Sperre **zuerst entnommen** (verbraucht), erst danach folgen alle weiteren Prüfungen.
    - Die Nonce ist gebunden an:
@@ -456,18 +458,21 @@ Ausweg für berechtigte Fälle wie Host-Netz bei Home Assistant oder `/dev/dri` 
    - `confirmName` muss byte-genau übereinstimmen.
 2. **Sperre:**
    - Die helperweite Job-Sperre wird mit `TryLock` genommen. Ist sie belegt, folgt `409 busy`. Sie wird erst im Endzustand des Jobs freigegeben (`applied`, `rolled_back` oder `rollback_failed`).
-   - Zusätzlich gibt es eine Sperrmenge aus alter ID, Containername und Sicherungsname. Die neue ID kommt hinzu, sobald sie bekannt ist.
+   - Liegt im Journalverzeichnis ein offener Eintrag, ein unlesbarer Eintrag oder eine fremde Datei, folgt ebenfalls `409 busy` (6.3).
+   - Zusätzlich gibt es eine Sperrmenge `edit_in_progress`, die **nur volle Container-IDs** enthält: die alte ID, die zugleich die ID der Sicherung ist, und die neue ID, sobald sie bekannt ist. Namen werden nicht gesperrt (13.1, Punkt 2). `inspect`/`preview` melden für einen gesperrten Container `edit_in_progress`, `apply` antwortet mit `409 conflict`.
+   - **Auflage (Elena):** Jede künftige ändernde Container-Operation akzeptiert nur volle IDs `^[a-f0-9]{64}$` und prüft vor jedem Docker-Aufruf `Locked()`. Eine Sperre nach Namen ist damit nicht nötig.
 3. **Revision:** `GET /containers/{id}/json` erneut aufrufen und die Revision vergleichen. Bei einer Abweichung folgt `409 conflict`.
 4. **Abhängigkeiten nach Identität** (M4). Bei jeder Abweichung folgt `409 conflict`:
    - Die Image-**ID** aus `GET /images/{ref}/json` muss der Image-ID im Plan entsprechen. Ein Tag, der inzwischen auf ein anderes Image zeigt, ergibt einen Konflikt.
    - Jedes Netzwerk muss dieselbe Netzwerk-**ID** wie in der Vorschau haben. `EndpointsConfig` wird mit der Netzwerk-ID als Schlüssel gebaut, nicht mit dem Namen.
    - Jedes Volume muss in Existenz, Treiber und Options-Hash dem Plan entsprechen.
 5. **Policy erneut** auf den gespeicherten Plan anwenden: Bind-Identitäten und vertrauenswürdiger Pfad (5.2), belegte Ports (Abschnitt 4, M2) und die Host-Policy.
+5a. **Plan-Digest:** Der Helper berechnet den Plan aus dem aktuellen Stand neu und vergleicht seinen Digest mit dem Plan aus `preview`. Bei einer Abweichung folgt `409 conflict`.
 6. Journal-Eintrag `prepared` anlegen (6.3), dann `202` senden.
 
 **Start, Stopp und Neustart über den bestehenden Proxy** (M5):
 
-- Der Helper akzeptiert für `POST /containers/{id}/start|stop|restart` nur noch die volle ID `^[a-f0-9]{64}$`. Ist `{id}` in der Sperrmenge, antwortet er mit `409`.
+- Der Helper akzeptiert für `POST /containers/{id}/start|stop|restart` nur noch die volle ID `^[a-f0-9]{64}$`. Ist `{id}` in der Sperrmenge, antwortet er mit `409` (Klartext `edit in progress`) und schreibt das Audit-Ereignis `locked`.
 - `dockpitd` ermittelt die volle ID aus seiner Containerliste. Lesende Proxy-Routen dürfen weiterhin Namen verwenden.
 - Das ändert die Schnittstelle zwischen Helper und `dockpitd`. `API.md` muss angepasst werden (Lukas).
 
@@ -482,7 +487,7 @@ Für jeden Schritt gilt (Elena B4):
 | # | Zustand danach | Aufruf | Timeout |
 |---|---|---|---|
 | 1 | `old_restart_disabled` | `update` mit `RestartPolicy={"Name":"no"}`. Die ursprüngliche Richtlinie steht im Journal | 10 s |
-| 2 | `old_stopped` | `stop?t=<StopTimeout des alten Containers, sonst 10, höchstens 300>`, nur wenn er lief | t + 15 s |
+| 2 | `old_stopped` | `stop?t=<StopTimeout des alten Containers, sonst 10, höchstens 300>`, nur wenn er lief. Ob er läuft, liest der Helper in diesem Schritt **live aus Docker** und nicht aus dem Plan (S-2). Das Ergebnis steht als `oldWasRunning` im Journal | t + 15 s |
 | 3 | `old_renamed` | `rename?name=<name>-dockpit-bak-<8 hex>`. Der Sicherungsname steht schon in `prepared` | 10 s |
 | 4 | `new_created` | Bind-Prüfung (5.2) erneut. Dann `create?name=<name>`. Der Body enthält das Label **`io.dockpit.edit.job=<jobId>`**. Die `Id` kommt sofort ins Journal | 30 s |
 | 5 | `new_started` | Bind-Prüfung (5.2) erneut. Dann `start`, nur wenn der alte Container lief. Sonst weiter mit Schritt 7, ohne Laufprüfung, aber mit Bind-Prüfung vor dem Commit | 30 s |
@@ -492,8 +497,11 @@ Für jeden Schritt gilt (Elena B4):
 
 Scheitert das Entfernen in Schritt 7, lautet das Ergebnis trotzdem `applied` mit Hinweis. Das Audit vermerkt `backup_not_removed`, der Listeneintrag erhält `keepUntil = jetzt`, und der nächste Aufräumlauf (6.4) entfernt die Sicherung.
 
+Ist die Sicherungsliste nicht schreibbar, lautet das Ergebnis ebenfalls `applied`, mit dem Hinweis `backup_not_listed` (13.1, Punkt 5). Der Helper entfernt die Sicherung dann nie automatisch. Die Hinweise `backup_not_listed` und `backup_not_removed` können zusammen auftreten. Der Job meldet dann beide und die feste Meldung „Container wurde ersetzt. Die Sicherung wird nicht automatisch entfernt.“
+
 **Rollback** bei Fehlern in den Schritten 1–6, auch bei Kontextabbruch. Zustand `rolling_back`:
 
+0. **`check_old`** (M-1): Zuerst prüft der Helper über die alte ID, ob der alte Container noch existiert. Fehlt er, entfernt der Helper **nichts**, auch nicht den neuen Container, denn dieser wäre dann die einzige Kopie. Das Ergebnis lautet `rollback_failed`. Akzeptiertes Restrisiko: Zwischen `check_old` und `remove_new` bleibt ein kurzes Fenster, in dem der alte Container von außen entfernt werden kann (ROADMAP N-2).
 1. **Neuen Container entfernen** mit `DELETE /containers/{new}?v=false&force=true`, aber **nur**, wenn eine dieser Bedingungen gilt:
    - Die ID entspricht der `newId` im Journal.
    - Oder es gibt im Journal keine `newId` (Absturz zwischen `create` und Journal-Schreiben), und der Container trägt das Label `io.dockpit.edit.job=<jobId>` dieses Jobs. Er wird über `GET /containers/json?all=true&filters={"label":["io.dockpit.edit.job=<jobId>"]}` gefunden. Gibt es mehr als einen Treffer, wird nichts entfernt und das Ergebnis lautet `rollback_failed`.
@@ -501,7 +509,8 @@ Scheitert das Entfernen in Schritt 7, lautet das Ergebnis trotzdem `applied` mit
 2. Trägt der alte Container (geprüft über die ID) den Sicherungsnamen, wird er auf den Originalnamen zurückbenannt.
 3. Die ursprüngliche `RestartPolicy` wird wiederhergestellt.
 4. Lief der alte Container vorher, wird er gestartet.
-5. Ergebnis `rolled_back`, Journal löschen, Sperre freigeben. Scheitert ein Schritt, folgen bis zu 3 Wiederholungen mit Backoff, danach `rollback_failed`. Das Journal bleibt dann bestehen, das Audit erhält `rollback_failed`, und die Oberfläche zeigt feste Textbausteine mit den IDs. Die Sperre bleibt bis zum erfolgreichen Recovery bestehen.
+5. Ergebnis `rolled_back`, Journal löschen, Sperre freigeben. Scheitert ein Schritt, folgen bis zu 3 Wiederholungen mit Backoff, danach `rollback_failed`. Das Journal bleibt dann bestehen, das Audit erhält `apply_end` mit `rollback_failed` und dem Hinweis `rollback_step:<schritt>`, und die Oberfläche zeigt feste Textbausteine mit den IDs. Die Sperre bleibt bis zum erfolgreichen Recovery bestehen.
+6. **Erneuter Versuch nach `rollback_failed`** (13.1, Punkt 3): Der nächste automatische Versuch kommt mit dem Recovery-Lauf nach 6 Stunden oder beim nächsten Helper-Start. Er beginnt wieder mit `check_old`. Der neue Container wird beim Wiederholen nur noch mit `force=false` entfernt (S-1). Läuft er, schlägt das Entfernen fehl, und der Eintrag bleibt offen. Bis dahin antwortet `apply` mit `409 busy`. Die Abhilfe von Hand beschreibt `INSTALL.md` („Container-Bearbeitung: Störungen beheben“).
 
 **Label `io.dockpit.edit.job`:**
 
@@ -510,14 +519,16 @@ Scheitert das Entfernen in Schritt 7, lautet das Ergebnis trotzdem `applied` mit
 
 ### 6.3 Journal und Absturzsicherheit
 
-- **Ablage:** `/var/lib/dockpit-helper/edit-journal/<alte-id>.json` mit den Rechten `0600`, Verzeichnis `0700`. Neu in der Helper-Unit: `StateDirectory=dockpit-helper` mit `StateDirectoryMode=0700`. Das Verzeichnis ist getrennt von `/var/lib/dockpit` des Webdienstes. Zugriff nur über `os.Root` auf dem State-Verzeichnis (Abschnitt 9).
+- **Ablage:** Zustandsverzeichnis des Helpers über das Flag `-state-dir`, Standard `/var/lib/dockpit-helper`. Darin liegt das Journal unter `edit-journal/<volle-alte-id>.json` mit den Rechten `0600`, Verzeichnisse `0700`. Neu in der Helper-Unit: `StateDirectory=dockpit-helper` mit `StateDirectoryMode=0700` (kommt mit dem Packaging-PR). Das Verzeichnis ist getrennt von `/var/lib/dockpit` des Webdienstes. Zugriff nur über `os.Root` auf dem State-Verzeichnis (Abschnitt 9).
+- **Zustandsverzeichnis unbrauchbar** (fehlt, falscher Besitzer oder falsche Rechte, nicht beschreibbar): Bearbeiten ist aus. `inspect` meldet `edit_unsupported`, die Ursache steht nur im Error-Log des Helpers.
 - **Atomar schreiben:** temporäre Datei im selben Verzeichnis, `fsync`, `rename`, `fsync` des Verzeichnisses.
+- **Strikter Parser, fail closed:** Jede Datei im Journalverzeichnis wird streng dekodiert. Eine unlesbare Datei, ein ungültiger Eintrag oder eine fremde Datei, die nicht dem Muster `<64 hex>.json` entspricht, blockiert **alle** Bearbeitungen (`409 busy`), bis der Admin sie geprüft und entfernt hat (13.1, Punkt 6, Anleitung in `INSTALL.md`).
 - **Inhalt:**
-  - `version`, `jobId`, `user`, `grantHash` (nur intern, kein Token), `phase`, `intent`
+  - `version`, `jobId`, `user`, `phase`, `intent`. Einen `grantHash` enthält das Journal **nicht** (13.1, Punkt 1): Recovery läuft als `system` und braucht keine Freigabe.
   - `oldId`, `oldName`, `backupName`, `oldWasRunning`, `oldRestartPolicy`
   - `newId`, `imageId`, `networkIds`, `planHash`, `keepBackup`, `startedAt`
   - **keine** Env- oder Label-Werte
-- **Recovery** beim Start des Helpers und vor jedem neuen Job. Für jeden Eintrag gilt:
+- **Recovery** beim Start des Helpers, danach alle 6 Stunden und vor jedem neuen Job. Ist Docker nicht erreichbar, wiederholt der Helper den Lauf jede Minute. Für jeden Eintrag gilt:
   1. Ist-Zustand erheben:
      - alter Container über `oldId`: Name, Status und Restart-Policy
      - neuer Container über `newId`, sonst über den Label-Filter mit `jobId`
@@ -525,17 +536,19 @@ Scheitert das Entfernen in Schritt 7, lautet das Ergebnis trotzdem `applied` mit
   3. Bei `phase` gleich `verified` wird Schritt 7 abgeschlossen. Fehlt der neue Container inzwischen, folgt stattdessen ein Rollback.
   4. Bei `phase` gleich `committed` wird nur das Journal gelöscht.
   5. Ist Docker nicht erreichbar, versucht der Helper es jede Minute erneut. Solange Einträge offen sind, nimmt er keine neuen Jobs an (`409 busy`).
-- Recovery wird mit dem Benutzer `system` und der ursprünglichen `jobId` auditiert.
+- Recovery wird als Ereignis `recover` mit dem Benutzer `system` und der ursprünglichen `jobId` auditiert.
 - Ein Helper-Neustart beendet laufende HTTP-Verbindungen. `dockpitd` erhält auf `status` dann `404` und zeigt „Vorgang wurde vom Helper abgeschlossen; Ergebnis im Audit-Log“.
 
 ### 6.4 Automatisches Aufräumen der Sicherungen (Entscheidung 2026-11-27)
 
-**Sicherungsliste:** `/var/lib/dockpit-helper/backups.json` mit den Rechten `0600`, atomar geschrieben wie das Journal. Ein Eintrag besteht aus `backupId` (64 hex), `backupName`, `originalName`, `jobId`, `newId`, `committedAt`, `keepUntil` und `user`. Nur der Helper legt Einträge an, nämlich in Schritt 7 eines erfolgreich abgeschlossenen Jobs.
+**Sicherungsliste:** `/var/lib/dockpit-helper/backups.json` mit den Rechten `0600`, atomar geschrieben wie das Journal. Ein Eintrag besteht aus `backupId` (64 hex), `backupName`, `originalName`, `jobId`, `newId`, `committedAt`, `keepUntil` und `user`. Nur der Helper legt Einträge an, nämlich in Schritt 7 eines erfolgreich abgeschlossenen Jobs. Die Liste hat höchstens 1024 Einträge. Ab 80 % Füllstand schreibt der Helper eine Warnung ins Log. Ist die Liste nicht schreibbar, gilt der Hinweis `backup_not_listed` aus 6.2.
 
 **Wann aufgeräumt wird:**
 - direkt nach jedem Job mit dem Ergebnis `applied`
 - nach dem Abgleich des Journals beim Start des Helpers
 - danach alle 6 Stunden
+
+Jeder Lauf hat ein Zeitbudget von 5 Minuten. Was am Ende des Budgets noch offen ist, bleibt für den nächsten Lauf. Bekannte Schwäche: Ein durch das Budget-Ende abgebrochener Aufruf wird derzeit als `failed` gezählt und auditiert (ROADMAP N-1).
 
 **Eine Sicherung wird nur entfernt, wenn alle Bedingungen erfüllt sind:**
 1. Für die ID gibt es einen Eintrag in der Sicherungsliste, und `keepUntil` ist erreicht. Container, die nur dem Namensmuster `<name>-dockpit-bak-<8hex>` entsprechen, aber nicht in der Liste stehen, rührt der Helper **nie** an. Sie könnten per CLI angelegt worden sein. Solche Container werden einmal je Lauf im Helper-Log gemeldet, ohne Audit.
@@ -547,11 +560,11 @@ Scheitert das Entfernen in Schritt 7, lautet das Ergebnis trotzdem `applied` mit
    - `RestartPolicy.Name` ist `no`.
 4. Der neue Container `newId` existiert noch. Fehlt er, wurde er von außen entfernt, und die Sicherung ist dann die einzige Kopie. In diesem Fall bleibt sie erhalten, und das Audit erhält `backup_cleanup` mit dem Ergebnis `kept_orphan`.
 
-**Aufruf:** `DELETE /v1.44/containers/{backupId}?v=false&force=false`. Danach wird der Eintrag aus der Liste entfernt.
+**Aufruf:** `DELETE /v1.44/containers/{backupId}?v=false&force=false`, nie mit `force=true`. Danach wird der Eintrag aus der Liste entfernt.
 - `404` gilt als erledigt, der Eintrag wird entfernt und das Ergebnis lautet `already_gone`.
 - Andere Fehler: Der Eintrag bleibt, der nächste Lauf versucht es erneut. Nach 5 Fehlversuchen wird nur noch einmal täglich im Audit gemeldet.
 
-**Audit:** Operation `backup_cleanup` mit dem Benutzer `system`. Dazu kommen `backupId`, `backupName`, `originalName`, `jobId`, das Ergebnis (`removed`, `already_gone`, `kept_running`, `kept_orphan`, `kept_mismatch`, `failed`) und der auslösende Benutzer des ursprünglichen Jobs.
+**Audit:** Operation `backup_cleanup` mit dem Benutzer `system`. Dazu kommen `backupId`, `backupName`, `originalName`, `jobId`, das Ergebnis (`removed`, `already_gone`, `kept_running`, `kept_orphan`, `kept_mismatch`, `failed`) und der auslösende Benutzer des ursprünglichen Jobs (`TriggerUser`). Ergebnisse `kept_*` werden je Eintrag höchstens einmal am Tag auditiert (13.1, Punkt 4).
 
 **Sperren:** Der Aufräumlauf nutzt dieselbe helperweite Job-Sperre wie `apply`. Er läuft also nie parallel zu einer Ersetzung.
 
@@ -591,7 +604,7 @@ Die bestehende Signatur `DockerAudit(action, outcome, user, container)` reicht n
 | Feld | Helper | `dockpitd` |
 |---|---|---|
 | Zeit, Benutzer (Helper: aus dem Token), Request-ID | ja | ja |
-| Operation (`inspect`, `preview`, `apply_start`, `apply_end`, `recover`) | ja | ja |
+| Operation (`inspect`, `preview`, `apply_start`, `apply_end`, `recover`, `backup_cleanup`, `locked`; `status` nur bei `denied`) | ja | ja |
 | Ergebnis (`success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `applied`, `rolled_back`, `rollback_failed`) | ja | ja |
 | `containerId` (alt), `newId`, `name`, `jobId` | ja | ja |
 | Image alt → neu: Referenz **und Image-ID** | ja | ja |
@@ -830,3 +843,31 @@ Die bestehende Signatur `DockerAudit(action, outcome, user, container)` reicht n
 | R3 | Label-Präfixe | Vergleich ohne Rücksicht auf Groß- und Kleinschreibung (Abschnitt 4) | entschieden, Elena 2026-11-27 |
 | R4 | SCTP-Host-Ports | werden nicht gegen Host-Dienste geprüft. Dokumentiert, Hinweis in der Vorschau (Abschnitt 4) | entschieden, Elena 2026-11-27 |
 | R5 | Prüfung des Bestands in `inspect` | Pflicht für Phase 2 (Abschnitt 9, Punkt 10) | entschieden, Elena 2026-11-27 |
+
+### 13.1 Abgleich Phase 2b (Gregor, Commit `9e5f398`, Entscheidungen Elena 2026-11-27)
+
+Phase 2b setzt `apply` als Job, das Journal, Recovery, Rollback, die Sperre `edit_in_progress`, das Aufräumen der Sicherungen und `status` im Helper um. Die öffentlichen Routen in `dockpitd` folgen in Phase 3.
+
+| Nr. | Abweichung von Gregor | Entscheidung Elena | Angepasst in |
+|---|---|---|---|
+| 1 | Das Journal enthält keinen `grantHash` | akzeptiert. Recovery läuft als `system` und braucht keine Freigabe | 6.3 |
+| 2 | Die Sperrliste enthält nur volle IDs, keine Container- oder Sicherungsnamen | akzeptiert **mit Auflage**: Jede künftige ändernde Container-Operation akzeptiert nur volle IDs und prüft `Locked()` | 6.1 |
+| 3 | Ein offenes Journal ergibt für `apply` `409 busy`. Nach `rollback_failed` kommt der nächste automatische Versuch nach 6 Stunden oder beim Helper-Neustart | akzeptiert **nur zusammen** mit `check_old` als erstem Rollback-Schritt (M-1) und `force=false` beim Wiederholen (S-1) | 6.2, 6.3 |
+| 4 | Ergebnisse `kept_*` des Aufräumlaufs werden je Eintrag höchstens einmal am Tag auditiert | akzeptiert | 6.4 |
+| 5 | Ist die Sicherungsliste nicht schreibbar, lautet das Ergebnis `applied` mit dem Hinweis `backup_not_listed` und einer eigenen Meldung | akzeptiert | 6.2, 6.4 |
+| 6 | Eine unlesbare oder fremde Datei im Journalverzeichnis blockiert alle Bearbeitungen (`busy`) | akzeptiert, Admin-Doku ist Pflicht (S-5, `INSTALL.md`) | 6.3 |
+| 7 | `status` auditiert nur `denied` | akzeptiert | 3, 7 |
+
+Weitere Festlegungen aus dem Review:
+
+- **S-2 Laufzustand live:** Schritt 2 liest aus Docker, ob der alte Container läuft, und verlässt sich nicht auf den Stand aus `preview` (6.2).
+- **M-1 `check_old`:** Der Rollback beginnt mit der Prüfung, ob der alte Container noch existiert. Fehlt er, wird nichts entfernt, und das Ergebnis lautet `rollback_failed` (6.2).
+- **Zeitbudget beim Aufräumen:** 5 Minuten je Lauf, höchstens 1024 Einträge in der Sicherungsliste, Warnung ab 80 % Füllstand, Entfernen nur mit `force=false` (6.4).
+- **Freigabe vor Nonce (F-2b):** `elevations.use` läuft vor `Nonces.Take`. Alle Prüfungen aus 6.1 werden wiederholt, dazu kommt der Vergleich des Plan-Digests mit `preview` (`409 conflict`).
+- **Zustandsverzeichnis:** Flag `-state-dir`, Standard `/var/lib/dockpit-helper`. Ist es unbrauchbar, meldet `inspect` `edit_unsupported`. Ohne `StateDirectory=dockpit-helper` und `StateDirectoryMode=0700` in der Unit bleibt `apply` deshalb aus. Die Unit-Änderung kommt mit dem Packaging-PR (Abschnitt 8).
+- **Audit:** `apply_start`, `apply_end` (bei `rollback_failed` mit dem Hinweis `rollback_step:<schritt>`), `recover`, `backup_cleanup` (Benutzer `system` und `TriggerUser`), `locked` bei gesperrten Lifecycle-Aufrufen.
+
+Offene Nachbesserungen (keine Freigabeblocker, ROADMAP):
+
+- **N-1:** Der Aufräumlauf zählt einen durch das Budget-Ende abgebrochenen Kontext als `failed`. Abhilfe: In `failed()` bei `ctx.Err() != nil` weder zählen noch auditieren.
+- **N-2:** Zwischen `check_old` und `remove_new` bleibt ein kurzes Restfenster. Das Restrisiko ist akzeptiert.

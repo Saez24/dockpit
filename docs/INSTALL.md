@@ -75,6 +75,53 @@ Die GitHub-Pipeline prüft Go und Angular. Ein Release-Tag auf `main` stößt na
 - Hinter einem Reverse-Proxy wird `X-Forwarded-For` nur von Adressen aus `-trusted-proxies` ausgewertet (siehe Optionen oben).
 - Sessions liegen im Arbeitsspeicher: Ein Dienstneustart meldet alle ab.
 
+## Container-Bearbeitung: Störungen beheben
+
+Diese Anleitung gilt für die Container-Bearbeitung, die mit Meilenstein 0.5 kommt. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`. Alle Schritte brauchen root auf dem Server.
+
+**Hinweis:** Die Unit-Einträge `StateDirectory=dockpit-helper` und `StateDirectoryMode=0700` kommen erst mit dem nächsten Paket (Packaging-PR). Bis dahin ist die Bearbeitung aus, siehe (c).
+
+### (a) Ersetzen und Rückgängigmachen sind fehlgeschlagen (`rollback_failed`)
+
+Die Oberfläche und das Audit-Log melden `rollback_failed`. Der Helper hat dann bewusst nichts weiter verändert. Die betroffenen Container bleiben gesperrt, und weitere Bearbeitungen werden abgewiesen. Der Helper versucht es automatisch nach 6 Stunden oder beim nächsten Neustart erneut. Wer nicht warten will, räumt von Hand auf:
+
+1. IDs aus dem Audit-Log holen: Der Eintrag `apply_end` mit `rollback_failed` enthält im Helper-Log die alte ID (`container=`), die neue ID (`new_id=`), den Namen (`name=`), die Job-ID (`job=`) und den fehlgeschlagenen Schritt (`rollback_step:<schritt>`).
+   ```bash
+   sudo grep rollback_failed /var/log/dockpit/audit.log
+   sudo docker ps -a --no-trunc --filter "label=io.dockpit.edit.job=<jobId>"
+   sudo docker ps -a --no-trunc --filter "name=<name>"
+   ```
+2. Entscheiden, welcher Container bleiben soll, und ihn in Ordnung bringen:
+   - **Alter Container bleibt:** den neuen Container stoppen und entfernen (`docker rm <newId>`, ohne `-v`). Die Sicherung trägt den Namen `<name>-dockpit-bak-<8 Zeichen>`. Sie zurückbenennen (`docker rename <alte-id> <name>`), die Neustartrichtlinie wiederherstellen (`docker update --restart <richtlinie> <alte-id>`) und bei Bedarf starten.
+   - **Neuer Container bleibt:** prüfen, dass er läuft und den Originalnamen trägt. Die Sicherung danach entfernen (`docker rm <alte-id>`, ohne `-v`) oder unter einem eigenen Namen behalten. Eine von Hand behaltene Sicherung räumt Dockpit nicht auf.
+   - Nie `docker rm -v` verwenden, sonst gehen anonyme Volumes verloren.
+3. Erst wenn genau ein Container mit dem Originalnamen übrig ist, das Journal löschen und den Helper neu starten:
+   ```bash
+   sudo rm /var/lib/dockpit-helper/edit-journal/<alte-id>.json
+   sudo systemctl restart dockpit-helper
+   ```
+
+### (b) Alle Bearbeitungen melden „busy“ (blockiertes Journalverzeichnis)
+
+Liegt in `/var/lib/dockpit-helper/edit-journal/` eine Datei, die der Helper nicht lesen kann oder nicht kennt, sperrt er aus Vorsicht **alle** Bearbeitungen (`busy`). Gültig sind nur Dateien mit dem Namen `<64 Hex-Zeichen>.json`, die der Helper selbst geschrieben hat. Die Ursache steht im Log des Helpers.
+
+```bash
+journalctl -u dockpit-helper | grep -i journal
+sudo ls -la /var/lib/dockpit-helper/edit-journal/
+```
+
+Die Datei prüfen. Gehört sie zu einem Container, für den eine Bearbeitung offen ist, zuerst wie in (a) vorgehen. Andernfalls die Datei entfernen (oder zur Analyse an einen anderen Ort verschieben) und den Helper neu starten: `sudo systemctl restart dockpit-helper`.
+
+### (c) „Bearbeiten“ ist deaktiviert (`edit_unsupported`)
+
+Ist das Zustandsverzeichnis unbrauchbar, schaltet der Helper die Bearbeitung ab und schreibt den Grund ins Error-Log (`journalctl -u dockpit-helper -p err`). Dann prüfen:
+
+- Die Helper-Unit enthält `StateDirectory=dockpit-helper` und `StateDirectoryMode=0700` (`systemctl cat dockpit-helper`). Diese Zeilen kommen mit dem Packaging-PR. Bei älteren Paketen fehlen sie, und die Bearbeitung bleibt aus.
+- Das Verzeichnis gehört root und hat die Rechte `0700`: `sudo stat -c '%U:%G %a' /var/lib/dockpit-helper /var/lib/dockpit-helper/edit-journal` muss `root:root 700` ergeben.
+- Nach einer Korrektur den Helper neu starten: `sudo systemctl restart dockpit-helper`.
+
+`edit_unsupported` hat auch andere Ursachen, etwa eine Docker-API älter als 1.44 (Debian 12 mit `docker.io` 20.10). Den genauen Grund nennt das Helper-Log.
+
 ## Teststatus
 Geprüft (Debian 13, amd64, VM; ältere Einzelprüfungen zusätzlich in einem Ubuntu-24.04-Container ohne systemd): Installation per `apt`, Ersteinrichtung mit Einrichtungscode (falscher Code, schwaches Passwort,
 reservierter Name, zweite Einrichtung abgewiesen), Login über PAM, Verwaltungszugriff (ohne Rechte 403, falsches Passwort 401,
