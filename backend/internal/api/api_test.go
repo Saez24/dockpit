@@ -89,7 +89,7 @@ func fakeDocker(t *testing.T, e *env) *docker.Client {
 		e.dockerMu.Unlock()
 		switch {
 		case r.URL.Path == "/containers/json":
-			w.Write([]byte(`[{"Id":"a","State":"running","Status":"Up (unhealthy)"},{"Id":"b","State":"exited"}]`))
+			w.Write([]byte(`[{"Id":"` + web1ID + `","Names":["/web-1"],"State":"running","Status":"Up (unhealthy)"},{"Id":"` + strings.Repeat("b", 64) + `","Names":["/db"],"State":"exited"}]`))
 		case strings.HasPrefix(r.URL.Path, "/containers/missing/"):
 			w.WriteHeader(404)
 		default:
@@ -346,6 +346,8 @@ func TestCrossOriginProtection(t *testing.T) {
 	}
 }
 
+var web1ID = strings.Repeat("1", 64)
+
 func TestDockerRoutes(t *testing.T) {
 	e := newEnv(t, fakeSetup{})
 	s := e.login(t)
@@ -366,8 +368,13 @@ func TestDockerRoutes(t *testing.T) {
 	}
 	e.dockerMu.Lock()
 	defer e.dockerMu.Unlock()
-	want := []string{"GET /containers/json", "POST /containers/web-1/start", "POST /containers/web-1/stop",
-		"POST /containers/web-1/restart", "POST /containers/missing/start"}
+	// Lifecycle calls reach the helper only by full ID (M5); unknown names
+	// stop at the resolution.
+	want := []string{"GET /containers/json",
+		"GET /containers/json", "POST /containers/" + web1ID + "/start",
+		"GET /containers/json", "POST /containers/" + web1ID + "/stop",
+		"GET /containers/json", "POST /containers/" + web1ID + "/restart",
+		"GET /containers/json"}
 	if strings.Join(e.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("docker calls = %v, want %v", e.calls, want)
 	}

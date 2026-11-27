@@ -1,0 +1,145 @@
+// Container edit operations (spec docs/specs/container-edit.md §3).
+package helperapi
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"log"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/Saez24/dockpit/internal/dockeredit"
+)
+
+// maxEditResponse bounds inspect and preview responses (spec §3).
+const maxEditResponse = 1 << 20
+
+// editErrorBody is the error response of the edit routes.
+type editErrorBody struct {
+	Error      string                 `json:"error"`
+	Violations []dockeredit.Violation `json:"violations,omitempty"`
+}
+
+// elevated returns the actor and the grant hash of a valid elevation grant,
+// or writes 403 with an audit record. Edit routes need the grant even to
+// read, because inspect returns env values and labels.
+func (s *Server) elevated(w http.ResponseWriter, r *http.Request, op string) (string, [sha256.Size]byte, bool) {
+	token := bearer(r)
+	user := s.elevations.use(token, time.Now())
+	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
+		s.editAudit(dockeredit.AuditEvent{Operation: op, Outcome: "denied", ContainerID: r.PathValue("id")})
+		http.Error(w, "elevation required", http.StatusForbidden)
+		return "", [sha256.Size]byte{}, false
+	}
+	return user, sha256.Sum256([]byte(token)), true
+}
+
+func (s *Server) editAudit(ev dockeredit.AuditEvent) {
+	if s.EditAudit != nil {
+		s.EditAudit(ev)
+	}
+}
+
+// handleEditInspect serves GET /v1/docker/containers/{id}/edit.
+func (s *Server) handleEditInspect(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !dockerFullID.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	user, _, ok := s.elevated(w, r, "inspect")
+	if !ok {
+		return
+	}
+	res, err := s.Edit.Inspect(r.Context(), user, id)
+	ev := dockeredit.AuditEvent{Operation: "inspect", User: user, ContainerID: id, Outcome: "success"}
+	if err != nil {
+		ev.Outcome = "invalid"
+		s.editAudit(ev)
+		s.editError(w, err)
+		return
+	}
+	ev.Name = res.Name
+	for _, v := range res.Violations {
+		ev.Codes = append(ev.Codes, v.Code)
+	}
+	s.editAudit(ev)
+	writeEdit(w, http.StatusOK, res)
+}
+
+// handleEditPreview serves POST /v1/docker/containers/{id}/edit/preview.
+func (s *Server) handleEditPreview(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !dockerFullID.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	user, grant, ok := s.elevated(w, r, "preview")
+	if !ok {
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type", http.StatusUnsupportedMediaType)
+		return
+	}
+	req, err := dockeredit.DecodePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxPreviewBody+1))
+	if err != nil {
+		s.editAudit(dockeredit.AuditEvent{Operation: "preview", Outcome: "invalid", User: user, ContainerID: id})
+		writeEdit(w, http.StatusBadRequest, editErrorBody{Error: dockeredit.ErrCodeInvalid})
+		return
+	}
+	res, ev, err := s.Edit.Preview(r.Context(), user, grant, id, req)
+	if ev != nil {
+		s.editAudit(*ev)
+	}
+	if err != nil {
+		s.editError(w, err)
+		return
+	}
+	writeEdit(w, http.StatusOK, res)
+}
+
+// editError maps a classified edit error to status and fixed code. Details
+// go to the helper log only.
+func (s *Server) editError(w http.ResponseWriter, err error) {
+	var e *dockeredit.Error
+	if !errors.As(err, &e) {
+		log.Printf("edit: %v", err)
+		writeEdit(w, http.StatusInternalServerError, editErrorBody{Error: "internal"})
+		return
+	}
+	if e.Err != nil {
+		log.Printf("edit %s: %v", e.Code, e.Err)
+	}
+	body := editErrorBody{Error: e.Code, Violations: e.Violations}
+	status := http.StatusUnprocessableEntity
+	switch e.Code {
+	case dockeredit.ErrCodeNotFound:
+		status = http.StatusNotFound
+	case dockeredit.ErrCodeConflict, dockeredit.ErrCodePortInUse:
+		status = http.StatusConflict
+	case dockeredit.ErrCodeRateLimited, dockeredit.ErrCodeTooManyNonces:
+		w.Header().Set("Retry-After", "2")
+		status = http.StatusTooManyRequests
+	case dockeredit.ErrCodeNoChanges:
+		body = editErrorBody{Error: dockeredit.ErrCodeInvalid, Violations: []dockeredit.Violation{{Code: dockeredit.ErrCodeNoChanges}}}
+	}
+	writeEdit(w, status, body)
+}
+
+// writeEdit writes JSON with Cache-Control: no-store; responses above 1 MiB
+// are refused.
+func writeEdit(w http.ResponseWriter, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil || len(b) > maxEditResponse {
+		log.Printf("edit response not sent: %d bytes, %v", len(b), err)
+		status, b = http.StatusInternalServerError, []byte(`{"error":"internal"}`)
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(b) // the client may have gone
+}

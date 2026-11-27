@@ -17,6 +17,8 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+var hexID = strings.Repeat("ab", 32)
+
 func TestBrokerOperations(t *testing.T) {
 	for _, tc := range []struct {
 		method string
@@ -25,9 +27,9 @@ func TestBrokerOperations(t *testing.T) {
 	}{
 		{http.MethodGet, "/containers/json?all=true", http.StatusOK},
 		{http.MethodGet, "/containers/my_app.1/stats?stream=false&one-shot=false", http.StatusOK},
-		{http.MethodPost, "/containers/my_app.1/start", http.StatusNoContent},
-		{http.MethodPost, "/containers/my_app.1/stop", http.StatusNoContent},
-		{http.MethodPost, "/containers/my_app.1/restart", http.StatusNoContent},
+		{http.MethodPost, "/containers/" + hexID + "/start", http.StatusNoContent},
+		{http.MethodPost, "/containers/" + hexID + "/stop", http.StatusNoContent},
+		{http.MethodPost, "/containers/" + hexID + "/restart", http.StatusNoContent},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			var calls int
@@ -64,7 +66,7 @@ func TestBrokerOperations(t *testing.T) {
 			if tc.method == http.MethodGet && (reply.Header().Get("Content-Type") != "application/json" || reply.Body.String() != "[]") {
 				t.Errorf("read response = %v %q, want JSON list", reply.Header(), reply.Body.String())
 			}
-			if tc.method == http.MethodPost && (!strings.Contains(logs.String(), `"container":"my_app.1"`) || reply.Body.Len() != 0) {
+			if tc.method == http.MethodPost && (!strings.Contains(logs.String(), `"container":"`+hexID+`"`) || reply.Body.Len() != 0) {
 				t.Errorf("lifecycle response = %q, audit = %q, want empty body and audited target", reply.Body.String(), logs.String())
 			}
 		})
@@ -88,8 +90,11 @@ func TestBrokerRejectsOutsideAllowlist(t *testing.T) {
 		{"streaming stats", http.MethodGet, "/containers/app/stats?stream=true", "", http.StatusNotFound},
 		{"noncanonical path", http.MethodPost, "/containers/%61pp/stop", "", http.StatusNotFound},
 		{"invalid ID", http.MethodPost, "/containers/.app/start", "", http.StatusNotFound},
+		{"lifecycle by name", http.MethodPost, "/containers/app/start", "", http.StatusNotFound},
+		{"lifecycle by short id", http.MethodPost, "/containers/" + hexID[:12] + "/start", "", http.StatusNotFound},
+		{"lifecycle upper-case id", http.MethodPost, "/containers/" + strings.ToUpper(hexID) + "/start", "", http.StatusNotFound},
 		{"long ID", http.MethodPost, "/containers/" + strings.Repeat("a", 129) + "/start", "", http.StatusNotFound},
-		{"unexpected body", http.MethodPost, "/containers/app/start", "{}", http.StatusBadRequest},
+		{"unexpected body", http.MethodPost, "/containers/" + hexID + "/start", "{}", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &broker{}
@@ -126,7 +131,7 @@ func TestBrokerMapsDaemonStatus(t *testing.T) {
 				})},
 			}
 			reply := httptest.NewRecorder()
-			h.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, "/containers/app/start", nil))
+			h.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, "/containers/"+hexID+"/start", nil))
 			if reply.Code != tc.proxyCode || strings.Contains(reply.Body.String(), "private") {
 				t.Errorf("ServeHTTP = %d %q, want %d with generic body", reply.Code, reply.Body.String(), tc.proxyCode)
 			}
@@ -144,7 +149,7 @@ func TestBrokerRejectsSaturation(t *testing.T) {
 	}
 	h.active <- struct{}{}
 	reply := httptest.NewRecorder()
-	h.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, "/containers/app/start", nil))
+	h.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, "/containers/"+hexID+"/start", nil))
 	if reply.Code != http.StatusServiceUnavailable {
 		t.Errorf("busy ServeHTTP = %d, want %d", reply.Code, http.StatusServiceUnavailable)
 	}
@@ -152,7 +157,7 @@ func TestBrokerRejectsSaturation(t *testing.T) {
 	<-h.active
 	for range 2 {
 		reply := httptest.NewRecorder()
-		h.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, "/containers/app/start", nil))
+		h.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, "/containers/"+hexID+"/start", nil))
 		if reply.Code != http.StatusNoContent {
 			t.Errorf("available ServeHTTP = %d, want %d", reply.Code, http.StatusNoContent)
 		}
@@ -163,6 +168,7 @@ func FuzzAllowed(f *testing.F) {
 	f.Add(http.MethodGet, listTarget)
 	f.Add(http.MethodGet, "/containers/web/stats"+statsQuery)
 	f.Add(http.MethodPost, "/containers/web/restart")
+	f.Add(http.MethodPost, "/containers/"+hexID+"/restart")
 	f.Add(http.MethodPost, "/containers/%77eb/restart")
 	f.Fuzz(func(t *testing.T, method, target string) {
 		op, ok := allowed(method, target)

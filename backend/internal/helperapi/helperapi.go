@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/rapl"
@@ -241,6 +242,11 @@ type Server struct {
 	DockerProxy http.Handler
 	// DockerAudit receives the authenticated actor, validated container and outcome.
 	DockerAudit func(action, outcome, user, container string)
+	// Edit implements the container edit operations (optional; nil keeps
+	// the edit routes off, e.g. when the policy failed to load).
+	Edit *dockeredit.Service
+	// EditAudit receives structured edit audit events (M3).
+	EditAudit func(dockeredit.AuditEvent)
 	// ClientUID: nur dieser Unix-Benutzer darf den Helper ansprechen.
 	ClientUID uint32
 	// FailDelay bremst fehlgeschlagene Versuche (Brute-Force).
@@ -297,6 +303,10 @@ func (s *Server) Handler() http.Handler {
 	if s.DockerProxy != nil {
 		mux.HandleFunc("GET /containers/", s.handleDocker)
 		mux.HandleFunc("POST /containers/{id}/{action}", s.handleDocker)
+	}
+	if s.Edit != nil {
+		mux.HandleFunc("GET /v1/docker/containers/{id}/edit", s.handleEditInspect)
+		mux.HandleFunc("POST /v1/docker/containers/{id}/edit/preview", s.handleEditPreview)
 	}
 	return s.peerCheck(mux)
 }

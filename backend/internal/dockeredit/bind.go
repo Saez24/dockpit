@@ -376,3 +376,55 @@ func CheckVolumeOptions(driver string, opts map[string]string) (device, code str
 	}
 	return opts["device"], ""
 }
+
+// VolumeLookup returns driver and options of an existing named volume
+// (GET /volumes/{name}); exists is false for a volume Docker will create.
+type VolumeLookup func(name string) (driver string, opts map[string]string, exists bool, err error)
+
+// CheckMounts runs the host-side mount checks for every mount of s (F6):
+// CheckBind for binds, CheckVolumeOptions and CheckBind of the bind device
+// for existing named volumes. It returns the violations and the bind
+// identities by target for the plan. inspect runs it on the existing
+// container, so a container with a bad bind is never editable.
+func CheckMounts(env *BindEnv, s *EditSpec, vol VolumeLookup) ([]Violation, map[string]Identity) {
+	var out []Violation
+	ids := map[string]Identity{}
+	for _, m := range s.Mounts {
+		p := "mounts[" + m.Target + "]"
+		src := m.Source
+		switch m.Type {
+		case "bind":
+		case "volume":
+			if vol == nil {
+				out = append(out, violation(CodeEditUnsupported, p))
+				continue
+			}
+			driver, opts, exists, err := vol(m.Source)
+			if err != nil {
+				out = append(out, violation(CodeEditUnsupported, p))
+				continue
+			}
+			if !exists {
+				continue
+			}
+			dev, code := CheckVolumeOptions(driver, opts)
+			if code != "" {
+				out = append(out, violation(code, p))
+				continue
+			}
+			if dev == "" {
+				continue
+			}
+			src = dev
+		default:
+			continue
+		}
+		res, v := CheckBind(env, src)
+		if v != nil {
+			out = append(out, violation(v.Code, p))
+			continue
+		}
+		ids[m.Target] = res.Identity
+	}
+	return out, ids
+}

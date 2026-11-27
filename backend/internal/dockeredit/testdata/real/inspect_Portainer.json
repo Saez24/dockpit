@@ -1,0 +1,288 @@
+{
+  "Id": "951a34aa46df379fc0d7d5cba6ab7a731e36a1bba712a4b2cfb939dc879a4e53",
+  "Created": "2026-11-25T09:55:24.883376945Z",
+  "Path": "/portainer",
+  "Args": [],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 3779,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-27T05:27:02.311632269Z",
+    "FinishedAt": "2026-11-26T14:48:04.477742556Z"
+  },
+  "Image": "sha256:18616fff2998f8ca0e8ebe7f028658ae1682859cf43f212f81a849c1093ad639",
+  "ResolvConfPath": "/var/lib/docker/containers/951a34aa46df379fc0d7d5cba6ab7a731e36a1bba712a4b2cfb939dc879a4e53/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/951a34aa46df379fc0d7d5cba6ab7a731e36a1bba712a4b2cfb939dc879a4e53/hostname",
+  "HostsPath": "/var/lib/docker/containers/951a34aa46df379fc0d7d5cba6ab7a731e36a1bba712a4b2cfb939dc879a4e53/hosts",
+  "LogPath": "/var/lib/docker/containers/951a34aa46df379fc0d7d5cba6ab7a731e36a1bba712a4b2cfb939dc879a4e53/951a34aa46df379fc0d7d5cba6ab7a731e36a1bba712a4b2cfb939dc879a4e53-json.log",
+  "Name": "/Portainer",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "docker-default",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": [
+      "portainer_data:/data:rw",
+      "/var/run/docker.sock:/var/run/docker.sock:rw"
+    ],
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "proxy-net",
+    "PortBindings": {
+      "9443/tcp": [
+        {
+          "HostIp": "",
+          "HostPort": "9443"
+        }
+      ]
+    },
+    "RestartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": [],
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": [],
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": null,
+    "BlkioDeviceWriteBps": null,
+    "BlkioDeviceReadIOps": null,
+    "BlkioDeviceWriteIOps": null,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": null,
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/admin/compose/secrets",
+        "Target": "/home/admin/compose/secrets",
+        "ReadOnly": true,
+        "BindOptions": {}
+      }
+    ],
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "Storage": {
+    "RootFS": {
+      "Snapshot": {
+        "Name": "overlayfs"
+      }
+    }
+  },
+  "Mounts": [
+    {
+      "Type": "volume",
+      "Name": "portainer_data",
+      "Source": "/var/lib/docker/volumes/portainer_data/_data",
+      "Destination": "/data",
+      "Driver": "local",
+      "Mode": "rw",
+      "RW": true,
+      "Propagation": ""
+    },
+    {
+      "Type": "bind",
+      "Source": "/var/run/docker.sock",
+      "Destination": "/var/run/docker.sock",
+      "Mode": "rw",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/home/admin/compose/secrets",
+      "Destination": "/home/admin/compose/secrets",
+      "Mode": "",
+      "RW": false,
+      "Propagation": "rprivate"
+    }
+  ],
+  "Config": {
+    "Hostname": "951a34aa46df",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": true,
+    "AttachStderr": true,
+    "ExposedPorts": {
+      "8000/tcp": {},
+      "9000/tcp": {},
+      "9443/tcp": {}
+    },
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "PATH=REDACTED"
+    ],
+    "Cmd": null,
+    "Image": "portainer/portainer-ce:lts",
+    "Volumes": {
+      "/data": {}
+    },
+    "WorkingDir": "/",
+    "Entrypoint": [
+      "/portainer"
+    ],
+    "Labels": {
+      "com.docker.compose.config-hash": "ed5785f58d8a752e4565312425c2c4f20a04cbb48f1fa14e3f090af231dc9e69",
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.depends_on": "",
+      "com.docker.compose.image": "sha256:0896b627101b651102f4890968a39f6c245f05bf64f028f4723258cc831e2b3e",
+      "com.docker.compose.oneoff": "False",
+      "com.docker.compose.project": "management",
+      "com.docker.compose.project.config_files": "/home/admin/compose/management/compose.yaml",
+      "com.docker.compose.project.working_dir": "/home/admin/compose/management",
+      "com.docker.compose.replace": "Portainer",
+      "com.docker.compose.service": "portainer",
+      "com.docker.compose.version": "5.8.0",
+      "com.docker.desktop.extension.api.version": ">= 0.2.2",
+      "com.docker.desktop.extension.icon": "https://portainer-io-assets.sfo2.cdn.digitaloceanspaces.com/logos/portainer.png",
+      "com.docker.extension.additional-urls": "[{\"title\":\"Website\",\"url\":\"https://www.portainer.io?utm_campaign=DockerCon&utm_source=DockerDesktop\"},{\"title\":\"Documentation\",\"url\":\"https://docs.portainer.io\"}]",
+      "com.docker.extension.detailed-description": "<p data-renderer-start-pos=\"226\">Portainer&rsquo;s Docker Desktop extension gives you access to all of Portainer&rsquo;s rich management functionality within your docker desktop experience.</p><h2 data-renderer-start-pos=\"374\">With Portainer you can:</h2><ul><li>See all your running containers</li><li>Easily view all of your container logs</li><li>Console into containers</li></ul>",
+      "com.docker.extension.publisher-url": "https://www.portainer.io",
+      "com.docker.extension.screenshots": "[{\"alt\": \"screenshot one\", \"url\": \"https://portainer-io-assets.sfo2.digitaloceanspaces.com/screenshots/docker-extension-1.png\"},{\"alt\": \"screenshot two\", \"url\": \"https://portainer-io-assets.sfo2.digitaloceanspaces.com/screenshots/docker-extension-2.png\"}]",
+      "git_commit": "d859bc0",
+      "io.portainer.server": "true",
+      "org.opencontainers.image.created": "2026-11-18T20:19:47Z",
+      "org.opencontainers.image.description": "Portainer Community Edition server.",
+      "org.opencontainers.image.documentation": "https://docs.portainer.io",
+      "org.opencontainers.image.revision": "d859bc0",
+      "org.opencontainers.image.title": "Portainer CE",
+      "org.opencontainers.image.url": "https://www.portainer.io",
+      "org.opencontainers.image.vendor": "Portainer.io"
+    }
+  },
+  "NetworkSettings": {
+    "SandboxID": "f2d105d45184dcc1c04bbca0dbad57ca3fe3852b67edaa470a537608d25ae689",
+    "SandboxKey": "/var/run/docker/netns/f2d105d45184",
+    "Ports": {
+      "8000/tcp": null,
+      "9000/tcp": null,
+      "9443/tcp": [
+        {
+          "HostIp": "0.0.0.0",
+          "HostPort": "9443"
+        },
+        {
+          "HostIp": "::",
+          "HostPort": "9443"
+        }
+      ]
+    },
+    "Networks": {
+      "proxy-net": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": [
+          "Portainer",
+          "portainer"
+        ],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "bc0bdb4e50b1d6a2f35979ef34b78ac88aabf6ef19c31f3b982089073ea98fa6",
+        "EndpointID": "9848ebe0eca3db6919caf70c015712627629a71446963e286eabc47be269aee0",
+        "Gateway": "172.23.0.1",
+        "IPAddress": "172.23.0.2",
+        "MacAddress": "02:00:00:00:03:01",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": [
+          "Portainer",
+          "portainer",
+          "951a34aa46df"
+        ]
+      }
+    }
+  },
+  "ImageManifestDescriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:0896b627101b651102f4890968a39f6c245f05bf64f028f4723258cc831e2b3e",
+    "size": 1618,
+    "platform": {
+      "architecture": "amd64",
+      "os": "linux"
+    }
+  }
+}

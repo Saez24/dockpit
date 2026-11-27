@@ -315,7 +315,58 @@ func (c *Client) ContainerStats(ctx context.Context, id string) (Stats, error) {
 	return s, nil
 }
 
-// Do runs a lifecycle action. id must have been validated by the caller.
+// minPrefix is the shortest ID prefix ResolveID accepts (docker ps length).
+const minPrefix = 12
+
+// ResolveID maps a container reference from the UI (full ID, name or an ID
+// prefix of at least 12 characters) to the full 64-hex ID. The helper
+// accepts lifecycle actions only by full ID (M5). An unknown or ambiguous
+// reference returns ErrNotFound.
+func (c *Client) ResolveID(ctx context.Context, ref string) (string, error) {
+	raw, err := c.list(ctx)
+	if err != nil {
+		return "", err
+	}
+	var byName, byPrefix []string
+	for _, r := range raw {
+		if !isFullID(r.ID) {
+			continue
+		}
+		if r.ID == ref {
+			return r.ID, nil
+		}
+		for _, n := range r.Names {
+			if strings.TrimPrefix(n, "/") == ref {
+				byName = append(byName, r.ID)
+			}
+		}
+		if len(ref) >= minPrefix && strings.HasPrefix(r.ID, ref) {
+			byPrefix = append(byPrefix, r.ID)
+		}
+	}
+	switch {
+	case len(byName) == 1:
+		return byName[0], nil
+	case len(byName) == 0 && len(byPrefix) == 1:
+		return byPrefix[0], nil
+	}
+	return "", fmt.Errorf("%w: container %q unknown or ambiguous", ErrNotFound, ref)
+}
+
+func isFullID(id string) bool {
+	if len(id) != 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Do runs a lifecycle action. id must be a full 64-hex ID from ResolveID;
+// the helper rejects names and short IDs.
 func (c *Client) Do(ctx context.Context, id string, a Action, elevationToken string) error {
 	switch a {
 	case Start, Stop, Restart:

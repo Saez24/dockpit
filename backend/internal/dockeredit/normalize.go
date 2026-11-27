@@ -433,7 +433,8 @@ func (n *normalizer) customNetworks(mode string) {
 		ep := nets[name]
 		a := NetworkAttachment{Name: name, IPv4Address: ep.IPv4Address, IPv6Address: ep.IPv6Address}
 		for _, al := range ep.Aliases {
-			if al != shortID {
+			// Older daemons add the short ID; Compose may repeat an alias.
+			if al != shortID && !slices.Contains(a.Aliases, al) {
 				a.Aliases = append(a.Aliases, al)
 			}
 		}

@@ -1,0 +1,228 @@
+package dockeredit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// APIPrefix pins every edit call to Docker Engine API 1.44 (spec §2).
+const APIPrefix = "/v1.44"
+
+// Engine errors.
+var (
+	ErrNotFound = errors.New("docker object not found")
+	ErrEngine   = errors.New("docker engine error")
+)
+
+// VersionInfo is the subset of GET /version.
+type VersionInfo struct {
+	APIVersion    string `json:"ApiVersion"`
+	MinAPIVersion string `json:"MinAPIVersion"`
+}
+
+// EngineInfo is the subset of GET /info.
+type EngineInfo struct {
+	DockerRootDir   string   `json:"DockerRootDir"`
+	SecurityOptions []string `json:"SecurityOptions"`
+}
+
+// ContainerSummary is the subset of GET /containers/json the edit flow needs.
+type ContainerSummary struct {
+	ID    string   `json:"Id"`
+	Names []string `json:"Names"`
+	State string   `json:"State"`
+	Ports []struct {
+		PublicPort int    `json:"PublicPort"`
+		Type       string `json:"Type"`
+	} `json:"Ports"`
+}
+
+// Engine is the read side of the Docker Engine API used by the edit flow
+// (spec §2). Production uses [HTTPEngine]; tests use a fake.
+type Engine interface {
+	Version(ctx context.Context) (VersionInfo, error)
+	Info(ctx context.Context) (EngineInfo, error)
+	ContainerInspect(ctx context.Context, id string, size bool) ([]byte, error)
+	ImageInspect(ctx context.Context, ref string) ([]byte, error)
+	NetworkInspect(ctx context.Context, name string) ([]byte, error)
+	VolumeInspect(ctx context.Context, name string) ([]byte, error)
+	ContainerList(ctx context.Context) ([]ContainerSummary, error)
+}
+
+// HTTPEngine talks to the Docker socket with its own client and the fixed
+// /v1.44 prefix. Only GET requests exist in this step.
+type HTTPEngine struct {
+	client *http.Client
+}
+
+// NewHTTPEngine returns an engine for the Docker Unix socket.
+func NewHTTPEngine(socket string) *HTTPEngine {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	return &HTTPEngine{client: &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", socket)
+			},
+			ResponseHeaderTimeout:  12 * time.Second,
+			MaxResponseHeaderBytes: 16 << 10,
+			IdleConnTimeout:        60 * time.Second,
+			MaxIdleConns:           2,
+		},
+	}}
+}
+
+// get fetches APIPrefix+path (path already escaped) with a size limit.
+func (e *HTTPEngine) get(ctx context.Context, path string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+APIPrefix+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: GET %s: %w", ErrEngine, path, err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("%w: GET %s", ErrNotFound, path)
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("%w: GET %s: status %d", ErrEngine, path, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read %s: %w", ErrEngine, path, err)
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("%w: %s larger than %d bytes", ErrEngine, path, limit)
+	}
+	return body, nil
+}
+
+func (e *HTTPEngine) getJSON(ctx context.Context, path string, out any) error {
+	b, err := e.get(ctx, path, 1<<20)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, out); err != nil {
+		return fmt.Errorf("%w: decode %s: %w", ErrEngine, path, err)
+	}
+	return nil
+}
+
+// Version implements Engine.
+func (e *HTTPEngine) Version(ctx context.Context) (VersionInfo, error) {
+	var v VersionInfo
+	return v, e.getJSON(ctx, "/version", &v)
+}
+
+// Info implements Engine.
+func (e *HTTPEngine) Info(ctx context.Context) (EngineInfo, error) {
+	var v EngineInfo
+	return v, e.getJSON(ctx, "/info", &v)
+}
+
+// ContainerInspect implements Engine; id must be a full 64-hex ID.
+func (e *HTTPEngine) ContainerInspect(ctx context.Context, id string, size bool) ([]byte, error) {
+	if !reHex64.MatchString(id) {
+		return nil, fmt.Errorf("%w: invalid container id", ErrEngine)
+	}
+	q := ""
+	if size {
+		q = "?size=true"
+	}
+	return e.get(ctx, "/containers/"+id+"/json"+q, MaxInspectSize)
+}
+
+// ImageInspect implements Engine; ref must pass ValidImageRef.
+func (e *HTTPEngine) ImageInspect(ctx context.Context, ref string) ([]byte, error) {
+	if !ValidImageRef(ref) {
+		return nil, fmt.Errorf("%w: invalid image reference", ErrEngine)
+	}
+	return e.get(ctx, "/images/"+url.PathEscape(ref)+"/json", MaxInspectSize)
+}
+
+// NetworkInspect implements Engine; name is a network name or 64-hex ID.
+func (e *HTTPEngine) NetworkInspect(ctx context.Context, name string) ([]byte, error) {
+	if !reNetworkName.MatchString(name) {
+		return nil, fmt.Errorf("%w: invalid network name", ErrEngine)
+	}
+	return e.get(ctx, "/networks/"+url.PathEscape(name), maxNetworkInspect)
+}
+
+// VolumeInspect implements Engine.
+func (e *HTTPEngine) VolumeInspect(ctx context.Context, name string) ([]byte, error) {
+	if !reVolumeName.MatchString(name) {
+		return nil, fmt.Errorf("%w: invalid volume name", ErrEngine)
+	}
+	return e.get(ctx, "/volumes/"+url.PathEscape(name), 1<<20)
+}
+
+// ContainerList implements Engine (all containers).
+func (e *HTTPEngine) ContainerList(ctx context.Context) ([]ContainerSummary, error) {
+	var out []ContainerSummary
+	b, err := e.get(ctx, "/containers/json?all=true", 16<<20)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("%w: decode container list: %w", ErrEngine, err)
+	}
+	return out, nil
+}
+
+// apiSupported reports whether the daemon serves API 1.44 (spec §2).
+func apiSupported(v VersionInfo) bool {
+	return compareAPI(v.APIVersion, "1.44") >= 0 && (v.MinAPIVersion == "" || compareAPI(v.MinAPIVersion, "1.44") <= 0)
+}
+
+// compareAPI compares "major.minor" versions; unparsable versions sort
+// lowest so they fail the support check.
+func compareAPI(a, b string) int {
+	pa, okA := parseAPI(a)
+	pb, okB := parseAPI(b)
+	switch {
+	case !okA && !okB:
+		return 0
+	case !okA:
+		return -1
+	case !okB:
+		return 1
+	}
+	if pa[0] != pb[0] {
+		return pa[0] - pb[0]
+	}
+	return pa[1] - pb[1]
+}
+
+func parseAPI(v string) ([2]int, bool) {
+	maj, mi, ok := strings.Cut(v, ".")
+	if !ok {
+		return [2]int{}, false
+	}
+	a, err1 := strconv.Atoi(maj)
+	b, err2 := strconv.Atoi(mi)
+	if err1 != nil || err2 != nil || a < 0 || b < 0 {
+		return [2]int{}, false
+	}
+	return [2]int{a, b}, true
+}
+
+// VolumeInfo is the subset of GET /volumes/{name}.
+type VolumeInfo struct {
+	Name    string            `json:"Name"`
+	Driver  string            `json:"Driver"`
+	Options map[string]string `json:"Options"`
+}

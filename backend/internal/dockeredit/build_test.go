@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -200,6 +201,44 @@ func TestBuildErrors(t *testing.T) {
 // would report it, so Normalize(Build(spec)) can be checked.
 func synthInspect(t testing.TB, s *EditSpec, b *CreateBody, ids map[string]string) []byte {
 	t.Helper()
+	return synthInspectImage(t, s, b, ids, nil)
+}
+
+// synthInspectImage also merges the image defaults into Config the way the
+// daemon does at create time.
+func synthInspectImage(t testing.TB, s *EditSpec, b *CreateBody, ids map[string]string, img *ImageConfig) []byte {
+	t.Helper()
+	if img != nil {
+		mb := *b
+		b = &mb
+		if b.Entrypoint == nil {
+			b.Entrypoint = img.Entrypoint
+			if len(b.Cmd) == 0 {
+				b.Cmd = img.Cmd
+			}
+		}
+		if b.WorkingDir == "" {
+			b.WorkingDir = img.WorkingDir
+		}
+		if b.StopSignal == "" {
+			b.StopSignal = img.StopSignal
+		}
+		if b.Healthcheck == nil {
+			b.Healthcheck = img.Healthcheck
+		}
+		b.Env = append(slices.Clone(img.Env), b.Env...)
+		b.Labels = maps.Clone(b.Labels)
+		for k, v := range img.Labels {
+			if _, ok := b.Labels[k]; !ok {
+				b.Labels[k] = v
+			}
+		}
+		b.ExposedPorts = maps.Clone(b.ExposedPorts)
+		if b.ExposedPorts == nil {
+			b.ExposedPorts = map[string]struct{}{}
+		}
+		maps.Copy(b.ExposedPorts, img.ExposedPorts)
+	}
 	raw, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +251,9 @@ func synthInspect(t testing.TB, s *EditSpec, b *CreateBody, ids map[string]strin
 	delete(cfg, "HostConfig")
 	delete(cfg, "NetworkingConfig")
 	host["MaskedPaths"] = maskedPathsV28
+	if img != nil && len(img.Volumes) > 0 {
+		cfg["Volumes"] = img.Volumes
+	}
 	host["ReadonlyPaths"] = defaultReadonlyPaths
 	nets := map[string]any{}
 	switch s.Network.Mode {

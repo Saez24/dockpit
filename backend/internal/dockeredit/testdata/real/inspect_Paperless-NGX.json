@@ -1,0 +1,376 @@
+{
+  "Id": "8e027fec3302537cc8e5d34301336fcff2f2a40403db8927172d6e949333739b",
+  "Created": "2026-11-25T14:45:30.171402792Z",
+  "Path": "/init",
+  "Args": [],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 3831,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-27T05:27:02.552004389Z",
+    "FinishedAt": "2026-11-26T14:48:10.738919563Z",
+    "Health": {
+      "Status": "healthy",
+      "FailingStreak": 0,
+      "Log": [
+        {
+          "Start": "2026-11-27T10:44:49.595402346+01:00",
+          "End": "2026-11-27T10:44:49.665527948+01:00",
+          "ExitCode": 0,
+          "Output": "<!doctype html>REDACTED"
+        }
+      ]
+    }
+  },
+  "Image": "sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9",
+  "ResolvConfPath": "/var/lib/docker/containers/8e027fec3302537cc8e5d34301336fcff2f2a40403db8927172d6e949333739b/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/8e027fec3302537cc8e5d34301336fcff2f2a40403db8927172d6e949333739b/hostname",
+  "HostsPath": "/var/lib/docker/containers/8e027fec3302537cc8e5d34301336fcff2f2a40403db8927172d6e949333739b/hosts",
+  "LogPath": "/var/lib/docker/containers/8e027fec3302537cc8e5d34301336fcff2f2a40403db8927172d6e949333739b/8e027fec3302537cc8e5d34301336fcff2f2a40403db8927172d6e949333739b-json.log",
+  "Name": "/Paperless-NGX",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "docker-default",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": null,
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "proxy-net",
+    "PortBindings": {
+      "8000/tcp": [
+        {
+          "HostIp": "",
+          "HostPort": "8000"
+        }
+      ]
+    },
+    "RestartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": [],
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": [],
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": null,
+    "BlkioDeviceWriteBps": null,
+    "BlkioDeviceReadIOps": null,
+    "BlkioDeviceWriteIOps": null,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": null,
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/admin/volumes/paperless/personal/consume",
+        "Target": "/usr/src/paperless/consume",
+        "BindOptions": {}
+      },
+      {
+        "Type": "bind",
+        "Source": "/home/admin/volumes/paperless/personal/export",
+        "Target": "/usr/src/paperless/export",
+        "BindOptions": {}
+      },
+      {
+        "Type": "bind",
+        "Source": "/home/admin/volumes/paperless/personal/data",
+        "Target": "/usr/src/paperless/data",
+        "BindOptions": {}
+      },
+      {
+        "Type": "bind",
+        "Source": "/home/admin/volumes/paperless/personal/media",
+        "Target": "/usr/src/paperless/media",
+        "BindOptions": {}
+      }
+    ],
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "Storage": {
+    "RootFS": {
+      "Snapshot": {
+        "Name": "overlayfs"
+      }
+    }
+  },
+  "Mounts": [
+    {
+      "Type": "bind",
+      "Source": "/home/admin/volumes/paperless/personal/consume",
+      "Destination": "/usr/src/paperless/consume",
+      "Mode": "",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/home/admin/volumes/paperless/personal/data",
+      "Destination": "/usr/src/paperless/data",
+      "Mode": "",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/home/admin/volumes/paperless/personal/export",
+      "Destination": "/usr/src/paperless/export",
+      "Mode": "",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/home/admin/volumes/paperless/personal/media",
+      "Destination": "/usr/src/paperless/media",
+      "Mode": "",
+      "RW": true,
+      "Propagation": "rprivate"
+    }
+  ],
+  "Config": {
+    "Hostname": "8e027fec3302",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": true,
+    "AttachStderr": true,
+    "ExposedPorts": {
+      "8000/tcp": {}
+    },
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "USERMAP_UID=REDACTED",
+      "USERMAP_GID=REDACTED",
+      "PAPERLESS_CSRF_TRUSTED_ORIGINS=REDACTED",
+      "PAPERLESS_FILENAME_FORMAT=REDACTED",
+      "PAPERLESS_EMAIL_TASK_CRON=REDACTED",
+      "PAPERLESS_SECRET_KEY=REDACTED",
+      "PAPERLESS_REDIS=REDACTED",
+      "PAPERLESS_CONSUMER_POLLING=REDACTED",
+      "TZ=REDACTED",
+      "PAPERLESS_OCR_LANGUAGE=REDACTED",
+      "PAPERLESS_TIME_ZONE=REDACTED",
+      "PATH=REDACTED",
+      "LANG=REDACTED",
+      "PYTHON_VERSION=REDACTED",
+      "PYTHON_SHA256=REDACTED",
+      "UV_TOOL_BIN_DIR=REDACTED",
+      "S6_BEHAVIOUR_IF_STAGE2_FAILS=REDACTED",
+      "S6_CMD_WAIT_FOR_SERVICES_MAXTIME=REDACTED",
+      "S6_VERBOSITY=REDACTED",
+      "PYTHONDONTWRITEBYTECODE=REDACTED",
+      "PYTHONUNBUFFERED=REDACTED",
+      "PYTHONWARNINGS=REDACTED",
+      "PNGX_CONTAINERIZED=REDACTED",
+      "UV_LINK_MODE=REDACTED"
+    ],
+    "Cmd": null,
+    "Healthcheck": {
+      "Test": [
+        "CMD",
+        "curl",
+        "-fs",
+        "-S",
+        "-L",
+        "--max-time",
+        "2",
+        "http://localhost:8000"
+      ],
+      "Interval": 30000000000,
+      "Timeout": 10000000000,
+      "Retries": 5
+    },
+    "Image": "ghcr.io/paperless-ngx/paperless-ngx:latest",
+    "Volumes": {
+      "/usr/src/paperless/consume": {},
+      "/usr/src/paperless/data": {},
+      "/usr/src/paperless/export": {},
+      "/usr/src/paperless/media": {}
+    },
+    "WorkingDir": "/usr/src/paperless/src/",
+    "Entrypoint": [
+      "/init"
+    ],
+    "Labels": {
+      "com.docker.compose.config-hash": "ced8bc921a1d5a91e2a9ab88669847a1c0e045a09fa9075e315c26831d4d07fd",
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.depends_on": "",
+      "com.docker.compose.image": "sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9",
+      "com.docker.compose.oneoff": "False",
+      "com.docker.compose.project": "paperless",
+      "com.docker.compose.project.config_files": "/data/compose/4/docker-compose.yml",
+      "com.docker.compose.project.working_dir": "/data/compose/4",
+      "com.docker.compose.replace": "Paperless-NGX",
+      "com.docker.compose.service": "paperless",
+      "com.docker.compose.version": "",
+      "org.opencontainers.image.authors": "paperless-ngx team <hello@paperless-ngx.com>",
+      "org.opencontainers.image.created": "2026-11-18T05:06:44.498Z",
+      "org.opencontainers.image.description": "A community-supported supercharged document management system: scan, index and archive all your documents",
+      "org.opencontainers.image.documentation": "https://docs.paperless-ngx.com/",
+      "org.opencontainers.image.licenses": "GPL-3.0",
+      "org.opencontainers.image.revision": "35b0439195bbdb87a6d519152e6782abe0720c3b",
+      "org.opencontainers.image.source": "https://github.com/paperless-ngx/paperless-ngx",
+      "org.opencontainers.image.title": "paperless-ngx",
+      "org.opencontainers.image.url": "https://github.com/paperless-ngx/paperless-ngx",
+      "org.opencontainers.image.version": "3.5.1"
+    }
+  },
+  "NetworkSettings": {
+    "SandboxID": "51d22b6d52699be5f6eb56bd5b328ed259a786d862938e75415c7b86371a7878",
+    "SandboxKey": "/var/run/docker/netns/51d22b6d5269",
+    "Ports": {
+      "8000/tcp": [
+        {
+          "HostIp": "0.0.0.0",
+          "HostPort": "8000"
+        },
+        {
+          "HostIp": "::",
+          "HostPort": "8000"
+        }
+      ]
+    },
+    "Networks": {
+      "proxy-net": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": [
+          "Paperless-NGX",
+          "paperless"
+        ],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "bc0bdb4e50b1d6a2f35979ef34b78ac88aabf6ef19c31f3b982089073ea98fa6",
+        "EndpointID": "a01710902f8f55ae60c817644960ab296d5790e01a097d73e5cccf364e6fc8fc",
+        "Gateway": "172.23.0.1",
+        "IPAddress": "172.23.0.4",
+        "MacAddress": "02:00:00:00:04:01",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": [
+          "Paperless-NGX",
+          "paperless",
+          "8e027fec3302"
+        ]
+      },
+      "redis-net": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": [
+          "Paperless-NGX",
+          "paperless"
+        ],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "05a4e84096b1ffb34cddbba32648e75e8844190c1c7b32f8571bac7dd8ceb6b4",
+        "EndpointID": "a10fda3f0d669d46fbe6e19bd63494959d284c9fa863dd4bca478c164dc61f60",
+        "Gateway": "172.24.0.1",
+        "IPAddress": "172.24.0.3",
+        "MacAddress": "02:00:00:00:04:02",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": [
+          "Paperless-NGX",
+          "paperless",
+          "8e027fec3302"
+        ]
+      }
+    }
+  },
+  "ImageManifestDescriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:f477d12a1ff8740d9a32bccc50814cd7740bf00d5e2694c294ae0334bb956539",
+    "size": 3165,
+    "platform": {
+      "architecture": "amd64",
+      "os": "linux"
+    }
+  }
+}

@@ -43,3 +43,10 @@ func (a *Logger) Event(r *http.Request, user, event, detail string) {
 	}
 	a.l.Info("", "audit", event, "user", user, "ip", ip, "detail", detail, "request_id", id)
 }
+
+// Attrs records an event with structured attributes (key/value pairs). The
+// caller must never pass secrets; edit events carry only paths and
+// non-confidential values (container-edit spec M3).
+func (a *Logger) Attrs(user, event string, attrs ...any) {
+	a.l.Info("", append([]any{"audit", event, "user", user}, attrs...)...)
+}

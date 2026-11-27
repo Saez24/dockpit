@@ -328,6 +328,9 @@ func TestParseInspectLimits(t *testing.T) {
 
 func FuzzNormalizeInspect(f *testing.F) {
 	f.Add(readFixture(f, "inspect_jellyfin.json"))
+	for _, name := range realFixtures {
+		f.Add(readReal(f, name))
+	}
 	f.Add([]byte(`{"Config":{},"HostConfig":{"MaskedPaths":null},"NetworkSettings":{"Networks":{"x":{"NetworkID":1}}}}`))
 	f.Add([]byte(`{"Id":"aaaaaaaaaaaaaaaa","Config":{"Labels":{"com.docker.compose.project":"p"}},"HostConfig":{"Binds":["a:b:c:d"],"Tmpfs":{"/t":"size=1g"}},"Mounts":[{"Type":"volume","Name":"x"}]}`))
 	img := jellyfinImage(f)

@@ -17,7 +17,9 @@ const (
 	elevationMax  = 60 * time.Minute
 )
 
-var dockerContainerID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+// dockerFullID is the only accepted container reference for lifecycle and
+// edit operations (M5).
+var dockerFullID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type elevationGrant struct {
 	user      string
@@ -96,6 +98,9 @@ func (s *Server) handleDropElevation(w http.ResponseWriter, r *http.Request) {
 	s.elevations.mu.Lock()
 	delete(s.elevations.grants, key)
 	s.elevations.mu.Unlock()
+	if s.Edit != nil {
+		s.Edit.Nonces.DropGrant(key) // confirmations die with their grant
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -110,7 +115,7 @@ func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if !dockerContainerID.MatchString(id) {
+	if !dockerFullID.MatchString(id) {
 		http.NotFound(w, r)
 		return
 	}

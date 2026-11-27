@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/audit"
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/dockerproxy"
 	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/helperapi"
@@ -49,6 +50,8 @@ func main() {
 	groups := flag.String("allowed-groups", "dockpit-admin,sudo,wheel", "Gruppen, deren Mitglieder sich anmelden dürfen")
 	elevGroups := flag.String("elevate-groups", "sudo,wheel", "Gruppen, deren Mitglieder Verwaltungszugriff anfordern dürfen")
 	allowRoot := flag.Bool("allow-root-login", false, "Anmeldung als root zulassen (nicht empfohlen)")
+	reservedPorts := flag.String("reserved-ports", "", "immer belegte Host-Ports, z. B. 22/tcp,8443/tcp (Pflicht für Container bearbeiten)")
+	policyPath := flag.String("container-policy", dockeredit.PolicyPath, "Host-Policy für Container bearbeiten")
 	flag.Parse()
 
 	if os.Geteuid() != 0 {
@@ -84,7 +87,14 @@ func main() {
 		DockerAudit: func(action, outcome, user, container string) {
 			journalAudit.Event(nil, user, "helper_docker_"+action, outcome+" "+container)
 		},
+		EditAudit: func(ev dockeredit.AuditEvent) {
+			journalAudit.Attrs(ev.User, "helper_docker_edit_"+ev.Operation,
+				"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
+				"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
+				"paths", ev.Paths, "values", ev.Values, "codes", ev.Codes)
+		},
 	}
+	srv.Edit = editService(*dockerSocket, *policyPath, *reservedPorts, slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 
 	if err := prepareSocket(*sock, gid); err != nil {
 		log.Fatal(err)
@@ -249,4 +259,24 @@ func fingerprint(file string) string {
 		parts[i] = fmt.Sprintf("%02X", x)
 	}
 	return strings.Join(parts, ":")
+}
+
+// editService builds the container edit module. Any configuration error
+// keeps it off (fail closed); the rest of the helper keeps running.
+func editService(dockerSocket, policyPath, reserved string, logger *slog.Logger) *dockeredit.Service {
+	ports, err := dockeredit.ParseReservedPorts(reserved)
+	if err != nil {
+		logger.Warn("container edit disabled: -reserved-ports missing or invalid", "error", err)
+		return nil
+	}
+	pol, err := dockeredit.LoadPolicy(policyPath, nil)
+	if err != nil {
+		logger.Warn("container edit disabled: policy rejected", "error", err)
+		return nil
+	}
+	roots, _ := dockeredit.TrustedRoots(logger, pol.BindRoots, &dockeredit.FDWalker{})
+	return &dockeredit.Service{
+		Engine: dockeredit.NewHTTPEngine(dockerSocket), Host: &dockeredit.LinuxHost{DockerSocket: dockerSocket},
+		Policy: pol, Roots: roots, Reserved: ports, Log: logger,
+	}
 }

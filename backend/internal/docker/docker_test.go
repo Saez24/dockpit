@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -141,5 +142,38 @@ func TestBadJSONIsDockerError(t *testing.T) {
 	}))
 	if _, err := New(sock).Containers(t.Context()); !errors.Is(err, ErrDocker) {
 		t.Errorf("Containers() = %v, want ErrDocker", err)
+	}
+}
+
+func TestResolveID(t *testing.T) {
+	a := strings.Repeat("a", 64)
+	ab := "aaaaaaaaaaaa" + strings.Repeat("b", 52)
+	c := strings.Repeat("c", 64)
+	list := `[{"Id":"` + a + `","Names":["/web"]},{"Id":"` + ab + `","Names":["/db"]},{"Id":"` + c + `","Names":["/cache"]},{"Id":"short","Names":["/bad"]}]`
+	sock := fakeEngine(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(list)) }))
+	cl := New(sock)
+	tests := []struct {
+		ref, want string
+	}{
+		{a, a},
+		{"web", a},
+		{"db", ab},
+		{"cccccccccccc", c},
+		{"cccc", ""},         // too short a prefix
+		{"aaaaaaaaaaaa", ""}, // ambiguous prefix
+		{"bad", ""},          // entry without a full ID is ignored
+		{"missing", ""},
+	}
+	for _, tc := range tests {
+		got, err := cl.ResolveID(t.Context(), tc.ref)
+		if tc.want == "" {
+			if !errors.Is(err, ErrNotFound) {
+				t.Errorf("ResolveID(%q) = %q, %v, want ErrNotFound", tc.ref, got, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("ResolveID(%q) = %q, %v, want %q", tc.ref, got, err, tc.want)
+		}
 	}
 }

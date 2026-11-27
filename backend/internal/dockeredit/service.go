@@ -1,0 +1,714 @@
+package dockeredit
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// HostProbe provides the host state the checks need. Production uses
+// [LinuxHost]; tests inject fakes so no /proc or root is needed.
+type HostProbe interface {
+	// Mounts returns dockerd's mountinfo (verified equal to PID 1's, C2)
+	// and the helper's own.
+	Mounts(ctx context.Context) (host, self *MountTable, err error)
+	Accounts() (Accounts, LoginDefs, error)
+	Walker() PathWalker
+	Ports() (PortSet, error)
+	Addrs() ([]netip.Addr, error)
+	NumCPU() int
+	Devices() (DirLister, DeviceStatFunc)
+}
+
+// Error codes of the edit operations (spec §7). They map to HTTP statuses
+// in helperapi and never carry Docker raw text.
+const (
+	ErrCodeNotFound      = "not_found"
+	ErrCodeUnsupported   = "edit_unsupported"
+	ErrCodeConflict      = "conflict"
+	ErrCodePolicy        = "policy_violation"
+	ErrCodeInvalid       = "invalid_input"
+	ErrCodeNoChanges     = "no_changes"
+	ErrCodeImageMissing  = "image_missing"
+	ErrCodePortInUse     = "port_in_use"
+	ErrCodeRateLimited   = "rate_limited"
+	ErrCodeTooManyNonces = "too_many_confirmations"
+	CodeNameInUse        = "name_in_use"
+)
+
+// Error is a classified edit failure. Err holds details for the helper log.
+type Error struct {
+	Code       string
+	Violations []Violation
+	Err        error
+}
+
+func (e *Error) Error() string {
+	if e.Err != nil {
+		return e.Code + ": " + e.Err.Error()
+	}
+	return e.Code
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+func editErr(code string, err error, vs ...Violation) *Error {
+	return &Error{Code: code, Err: err, Violations: vs}
+}
+
+// Service implements the edit operations inspect and preview (spec §3).
+// It is safe for concurrent use.
+type Service struct {
+	Engine   Engine
+	Host     HostProbe
+	Policy   *Policy
+	Roots    []string // trusted bind roots, see TrustedRoots
+	Reserved PortSet  // -reserved-ports, see ParseReservedPorts
+	Log      *slog.Logger
+	Now      func() time.Time // nil = time.Now
+
+	Nonces NonceStore
+	gate   previewGate
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// InspectResult is the inspect response (spec §3.1).
+type InspectResult struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Revision   string      `json:"revision"`
+	State      string      `json:"state"`
+	Editable   bool        `json:"editable"`
+	Violations []Violation `json:"violations"`
+	ImageID    string      `json:"imageId"`
+	Spec       *EditSpec   `json:"spec"`
+	// Adjustments are changes recreation would make by itself (e.g.
+	// device permissions rwm -> rw).
+	Adjustments []Adjustment  `json:"adjustments"`
+	Impact      InspectImpact `json:"impact"`
+}
+
+// InspectImpact is the impact part of the inspect response.
+type InspectImpact struct {
+	AnonymousVolumes   []AnonymousVolume `json:"anonymousVolumes"`
+	WritableLayerBytes *int64            `json:"writableLayerBytes"`
+}
+
+// current is the checked state of the existing container.
+type current struct {
+	in        *Inspect
+	img       *ImageConfig
+	norm      *Normalized
+	env       *BindEnv
+	binds     map[string]Identity
+	devices   []Device
+	devAdjust []Adjustment
+}
+
+// Inspect reads the container with the full ID id and returns its spec and
+// every reason why it is not editable. The host-side checks (binds, volume
+// devices, devices, networks, reserved ports) run on the existing container
+// too, so a container with a forbidden bind is never editable (F6).
+func (s *Service) Inspect(ctx context.Context, user, id string) (*InspectResult, error) {
+	if !reHex64.MatchString(id) {
+		return nil, editErr(ErrCodeNotFound, errors.New("container id is not a full 64-hex id"))
+	}
+	cur, err := s.load(ctx, user, id)
+	if err != nil {
+		return nil, err
+	}
+	n := cur.norm
+	vs := slices.Clone(n.Violations)
+	if vs == nil {
+		vs = []Violation{}
+	}
+	return &InspectResult{
+		ID: cur.in.ID, Name: n.Spec.Name, Revision: cur.in.Revision, State: cur.in.State.Status,
+		Editable: len(vs) == 0, Violations: vs, ImageID: cur.in.ImageID, Spec: n.Spec,
+		Adjustments: append(slices.Clone(n.Adjustments), cur.devAdjust...),
+		Impact:      InspectImpact{AnonymousVolumes: orEmptyAnon(n.AnonymousVolumes)},
+	}, nil
+}
+
+func orEmptyAnon(a []AnonymousVolume) []AnonymousVolume {
+	if a == nil {
+		return []AnonymousVolume{}
+	}
+	return a
+}
+
+// load reads and checks the existing container.
+func (s *Service) load(ctx context.Context, user, id string) (*current, error) {
+	info, err := s.supported(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := s.Engine.ContainerInspect(ctx, id, false)
+	if err != nil {
+		return nil, engineErr(err)
+	}
+	in, err := ParseInspect(raw)
+	if err != nil {
+		return nil, editErr(ErrCodeUnsupported, err)
+	}
+	if in.ID != id {
+		return nil, editErr(ErrCodeNotFound, errors.New("inspect returned another container"))
+	}
+	imgRaw, err := s.Engine.ImageInspect(ctx, in.ImageID)
+	if err != nil {
+		return nil, engineErr(err)
+	}
+	img, err := ParseImage(imgRaw)
+	if err != nil {
+		return nil, editErr(ErrCodeUnsupported, err)
+	}
+	n := Normalize(in, img, s.Policy, s.Host.NumCPU())
+	env, err := s.bindEnv(ctx, user, info.DockerRootDir)
+	if err != nil {
+		return nil, err
+	}
+	cur := &current{in: in, img: img, norm: n, env: env}
+
+	// F6: host checks on the existing container.
+	mv, binds := CheckMounts(env, n.Spec, s.volumeLookup(ctx, nil))
+	n.Violations = append(n.Violations, mv...)
+	cur.binds = binds
+	list, stat := s.Host.Devices()
+	devs, adj, err := ExpandDevices(n.Spec.Devices, list, stat)
+	if err != nil {
+		n.Violations = append(n.Violations, violation(CodeDeviceType, "devices"))
+	}
+	cur.devices, cur.devAdjust = devs, adj
+	nv, _ := s.checkNetworks(ctx, n.Spec, n.NetworkIDs)
+	n.Violations = append(n.Violations, nv...)
+	n.Violations = append(n.Violations, CheckPorts(n.Spec.Ports, Occupancy{Reserved: s.Reserved})...)
+	return cur, nil
+}
+
+// supported checks API version and rootless mode (spec §2, §5.2).
+func (s *Service) supported(ctx context.Context) (EngineInfo, error) {
+	v, err := s.Engine.Version(ctx)
+	if err != nil {
+		return EngineInfo{}, engineErr(err)
+	}
+	if !apiSupported(v) {
+		return EngineInfo{}, editErr(ErrCodeUnsupported, fmt.Errorf("docker api %s (min %s)", v.APIVersion, v.MinAPIVersion))
+	}
+	info, err := s.Engine.Info(ctx)
+	if err != nil {
+		return EngineInfo{}, engineErr(err)
+	}
+	for _, o := range info.SecurityOptions {
+		if strings.Contains(o, "rootless") {
+			return EngineInfo{}, editErr(ErrCodeUnsupported, errors.New("rootless docker"))
+		}
+	}
+	return info, nil
+}
+
+func engineErr(err error) *Error {
+	if errors.Is(err, ErrNotFound) {
+		return editErr(ErrCodeNotFound, err)
+	}
+	return editErr(ErrCodeUnsupported, err)
+}
+
+// bindEnv builds and prepares a fresh BindEnv (mountinfo is re-read on
+// every check, spec §5.2).
+func (s *Service) bindEnv(ctx context.Context, user, dockerRoot string) (*BindEnv, error) {
+	host, self, err := s.Host.Mounts(ctx)
+	if err != nil {
+		return nil, editErr(ErrCodeUnsupported, err)
+	}
+	accts, defs, err := s.Host.Accounts()
+	if err != nil {
+		return nil, editErr(ErrCodeUnsupported, err)
+	}
+	env := &BindEnv{
+		Host: host, Self: self, DockerRootDir: dockerRoot, Roots: s.Roots, Admin: user,
+		Accounts: accts, LoginDefs: defs, Walker: s.Host.Walker(),
+	}
+	if err := env.Prepare(); err != nil {
+		return nil, editErr(ErrCodeUnsupported, err)
+	}
+	return env, nil
+}
+
+// volumeLookup adapts Engine.VolumeInspect; seen (if not nil) records the
+// volumes for the plan.
+func (s *Service) volumeLookup(ctx context.Context, seen *[]PlannedVolume) VolumeLookup {
+	return func(name string) (string, map[string]string, bool, error) {
+		raw, err := s.Engine.VolumeInspect(ctx, name)
+		if errors.Is(err, ErrNotFound) {
+			if seen != nil {
+				*seen = append(*seen, PlannedVolume{Name: name})
+			}
+			return "", nil, false, nil
+		}
+		if err != nil {
+			return "", nil, false, err
+		}
+		var v VolumeInfo
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return "", nil, false, fmt.Errorf("decode volume: %w", err)
+		}
+		if seen != nil {
+			*seen = append(*seen, PlannedVolume{Name: name, Exists: true, Driver: v.Driver, OptionsHash: hashJSON(v.Options)})
+		}
+		return v.Driver, v.Options, true, nil
+	}
+}
+
+// checkNetworks inspects every custom network, checks it (spec §4) and
+// returns the verified IDs by name. known (from the existing container)
+// must match where given (M4).
+func (s *Service) checkNetworks(ctx context.Context, spec *EditSpec, known map[string]string) ([]Violation, map[string]string) {
+	ids := map[string]string{}
+	if spec.Network.Mode != "custom" {
+		return nil, ids
+	}
+	addrs, err := s.Host.Addrs()
+	if err != nil {
+		return []Violation{violation(CodeEditUnsupported, "network")}, ids
+	}
+	var out []Violation
+	for _, a := range spec.Network.Networks {
+		p := "network.networks[" + a.Name + "]"
+		raw, err := s.Engine.NetworkInspect(ctx, a.Name)
+		if err != nil {
+			out = append(out, violation(CodeNetworkUnsupported, p))
+			continue
+		}
+		info, err := ParseNetwork(raw)
+		if err != nil {
+			out = append(out, violation(CodeNetworkUnsupported, p))
+			continue
+		}
+		if want, ok := known[a.Name]; ok && want != info.ID {
+			out = append(out, violation(CodeNetworkUnsupported, p))
+			continue
+		}
+		out = append(out, CheckNetworkAttachment(a, info, addrs)...)
+		ids[a.Name] = info.ID
+	}
+	return out, ids
+}
+
+// PreviewRequest is the preview body (spec §3.2).
+type PreviewRequest struct {
+	Revision    string    `json:"revision"`
+	Spec        *EditSpec `json:"spec"`
+	KeepBackup  bool      `json:"keepBackup"`
+	WaitSeconds int       `json:"waitSeconds"`
+}
+
+// DecodePreview reads a preview body strictly (256 KiB, unknown fields,
+// case-folded duplicate keys and invalid UTF-8 rejected).
+func DecodePreview(r io.Reader) (*PreviewRequest, error) {
+	var p PreviewRequest
+	if err := decodeStrict(r, MaxPreviewBody, &p); err != nil {
+		return nil, err
+	}
+	if p.Spec == nil {
+		return nil, fmt.Errorf("%w: spec missing", ErrSpec)
+	}
+	return &p, nil
+}
+
+// PreviewResult is the preview response (spec §3.2).
+type PreviewResult struct {
+	ConfirmNonce string          `json:"confirmNonce"`
+	ExpiresAt    time.Time       `json:"expiresAt"`
+	ConfirmName  string          `json:"confirmName"`
+	Changes      []Change        `json:"changes"`
+	Adjustments  []Adjustment    `json:"adjustments"`
+	Impact       PreviewImpact   `json:"impact"`
+	Warnings     []string        `json:"warnings"`
+	Calls        []string        `json:"calls"`
+	CreateBody   json.RawMessage `json:"createBody"`
+}
+
+// PreviewImpact is the impact part of the preview response.
+type PreviewImpact struct {
+	Downtime                 bool              `json:"downtime"`
+	WillStart                bool              `json:"willStart"`
+	WritableLayerBytes       *int64            `json:"writableLayerBytes"`
+	WritableLayerLost        bool              `json:"writableLayerLost"`
+	AnonymousVolumesKept     []AnonymousVolume `json:"anonymousVolumesKept"`
+	AnonymousVolumesDetached []AnonymousVolume `json:"anonymousVolumesDetached"`
+	NamedVolumesCreated      []string          `json:"namedVolumesCreated"`
+	BackupName               string            `json:"backupName"`
+}
+
+// Warning codes shown by the preview.
+const (
+	WarnHostNetwork   = "host_network"
+	WarnWritableHome  = "writable_home_bind"
+	WarnWritableBind  = "writable_bind_setuid"
+	WarnEntrypointCmd = "entrypoint_drops_image_cmd"
+)
+
+// AuditEvent is the structured audit record of an edit operation (spec §7,
+// M3). Values carries old -> new only for privilege-relevant, non-sensitive
+// paths; env, labels values, command, entrypoint and healthcheck.test never
+// appear.
+type AuditEvent struct {
+	Operation   string
+	Outcome     string
+	User        string
+	ContainerID string
+	Name        string
+	ImageOld    string
+	ImageNew    string
+	ImageIDOld  string
+	ImageIDNew  string
+	Paths       []string
+	Values      map[string][2]string
+	Codes       []string
+}
+
+// Preview validates a new spec against the existing container, computes
+// diff, impact and Docker call list, stores the checked plan and returns a
+// single-use nonce bound to user, grant, container, revision and plan (§3.2).
+func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Size]byte, id string, req *PreviewRequest) (*PreviewResult, *AuditEvent, error) {
+	ev := &AuditEvent{Operation: "preview", User: user, ContainerID: id}
+	fail := func(e *Error) (*PreviewResult, *AuditEvent, error) {
+		ev.Outcome = map[string]string{ErrCodePolicy: "policy_violation", ErrCodeConflict: "conflict", ErrCodeRateLimited: "busy"}[e.Code]
+		if ev.Outcome == "" {
+			ev.Outcome = "invalid"
+		}
+		for _, v := range e.Violations {
+			ev.Codes = append(ev.Codes, v.Code)
+		}
+		return nil, ev, e
+	}
+	if !reHex64.MatchString(id) {
+		return fail(editErr(ErrCodeNotFound, errors.New("container id is not a full 64-hex id")))
+	}
+	release, err := s.gate.acquire(user, s.now())
+	if err != nil {
+		return fail(editErr(ErrCodeRateLimited, err))
+	}
+	defer release()
+
+	if req.WaitSeconds < 10 || req.WaitSeconds > 120 {
+		return fail(editErr(ErrCodeInvalid, nil, violation(CodeInvalidValue, "waitSeconds")))
+	}
+	cur, err := s.load(ctx, user, id)
+	if err != nil {
+		var e *Error
+		if errors.As(err, &e) {
+			return fail(e)
+		}
+		return fail(editErr(ErrCodeUnsupported, err))
+	}
+	old := cur.norm.Spec
+	ev.Name, ev.ImageOld, ev.ImageIDOld = old.Name, old.Image, cur.in.ImageID
+	if req.Revision != cur.in.Revision {
+		return fail(editErr(ErrCodeConflict, errors.New("revision changed")))
+	}
+	if len(cur.norm.Violations) > 0 {
+		return fail(editErr(ErrCodePolicy, nil, cur.norm.Violations...))
+	}
+
+	spec := req.Spec
+	vs := Validate(spec, ValidateContext{Policy: s.Policy, OldLabels: old.Labels, NumCPU: s.Host.NumCPU()})
+	if len(vs) > 0 {
+		return fail(editErr(ErrCodeInvalid, nil, vs...))
+	}
+	changes := Diff(old, spec)
+	if len(changes) == 0 {
+		return fail(editErr(ErrCodeNoChanges, nil))
+	}
+	for _, c := range changes {
+		ev.Paths = append(ev.Paths, c.Path)
+	}
+
+	all, err := s.Engine.ContainerList(ctx)
+	if err != nil {
+		return fail(engineErr(err))
+	}
+	if spec.Name != old.Name {
+		for _, c := range all {
+			if c.ID != id && slices.Contains(c.Names, "/"+spec.Name) {
+				return fail(editErr(ErrCodeInvalid, nil, violation(CodeNameInUse, "name")))
+			}
+		}
+	}
+
+	imgRaw, err := s.Engine.ImageInspect(ctx, spec.Image)
+	if errors.Is(err, ErrNotFound) {
+		return fail(editErr(ErrCodeImageMissing, err))
+	}
+	if err != nil {
+		return fail(engineErr(err))
+	}
+	newImg, err := ParseImage(imgRaw)
+	if err != nil || !reImageID.MatchString(newImg.ID) {
+		return fail(editErr(ErrCodeUnsupported, fmt.Errorf("image id: %w", err)))
+	}
+	ev.ImageNew, ev.ImageIDNew = spec.Image, newImg.ID
+
+	// Host checks on the new spec with fresh mountinfo.
+	env, err := s.bindEnv(ctx, user, cur.env.DockerRootDir)
+	if err != nil {
+		var e *Error
+		errors.As(err, &e)
+		return fail(e)
+	}
+	var vols []PlannedVolume
+	mv, binds := CheckMounts(env, spec, s.volumeLookup(ctx, &vols))
+	list, stat := s.Host.Devices()
+	devs, devAdj, err := ExpandDevices(spec.Devices, list, stat)
+	if err != nil {
+		mv = append(mv, violation(CodeDeviceType, "devices"))
+	}
+	nv, netIDs := s.checkNetworks(ctx, spec, nil)
+	mv = append(mv, nv...)
+	if len(mv) > 0 {
+		return fail(editErr(ErrCodePolicy, nil, mv...))
+	}
+	occ, err := s.occupancy(id, all)
+	if err != nil {
+		return fail(editErr(ErrCodeUnsupported, err))
+	}
+	if pv := CheckPorts(spec.Ports, occ); len(pv) > 0 {
+		return fail(editErr(ErrCodePortInUse, nil, pv...))
+	}
+
+	built := *spec
+	built.Devices = devs
+	jobID := randomToken(16)
+	body, err := Build(&built, jobID, netIDs)
+	if err != nil {
+		return fail(editErr(ErrCodeInvalid, err))
+	}
+	bodyRaw, err := json.Marshal(body)
+	if err != nil {
+		return fail(editErr(ErrCodeUnsupported, err))
+	}
+	masked, err := maskCreateBody(body)
+	if err != nil {
+		return fail(editErr(ErrCodeUnsupported, err))
+	}
+
+	running := cur.in.State.Running
+	backup := backupName(old.Name)
+	impact := PreviewImpact{
+		Downtime: running, WillStart: running, BackupName: backup,
+		WritableLayerBytes: s.writableLayer(ctx, id),
+	}
+	impact.WritableLayerLost = impact.WritableLayerBytes == nil || *impact.WritableLayerBytes > 0
+	impact.AnonymousVolumesKept, impact.AnonymousVolumesDetached = splitAnon(cur.norm.AnonymousVolumes, spec)
+	for _, v := range vols {
+		if !v.Exists && !reHex64.MatchString(v.Name) {
+			impact.NamedVolumesCreated = append(impact.NamedVolumesCreated, v.Name)
+		}
+	}
+	if impact.NamedVolumesCreated == nil {
+		impact.NamedVolumesCreated = []string{}
+	}
+
+	plan := &Plan{
+		User: user, GrantHash: grantHash, ContainerID: id, Name: old.Name, Revision: cur.in.Revision,
+		KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds, JobID: jobID, BackupName: backup,
+		Spec: &built, ImageID: newImg.ID, NetworkIDs: netIDs, Volumes: vols, Binds: binds, CreateBody: bodyRaw,
+	}
+	plan.PlanHash = planDigest(plan)
+	nonce, exp, err := s.Nonces.Issue(plan, s.now())
+	if err != nil {
+		return fail(editErr(ErrCodeTooManyNonces, err))
+	}
+
+	ev.Outcome = "success"
+	ev.Values = map[string][2]string{}
+	for _, c := range changes {
+		if AuditValue(c) {
+			ev.Values[c.Path] = [2]string{c.Old, c.New}
+		}
+	}
+	return &PreviewResult{
+		ConfirmNonce: nonce, ExpiresAt: exp, ConfirmName: old.Name, Changes: changes,
+		Adjustments: append(append([]Adjustment{}, cur.norm.Adjustments...), devAdj...),
+		Impact:      impact, Warnings: warnings(spec, env), Calls: calls(id, backup, cur.in, spec, running, req),
+		CreateBody: masked,
+	}, ev, nil
+}
+
+// occupancy collects the port sets for CheckPorts (M2).
+func (s *Service) occupancy(id string, all []ContainerSummary) (Occupancy, error) {
+	host, err := s.Host.Ports()
+	if err != nil {
+		return Occupancy{}, err
+	}
+	occ := Occupancy{Host: host, Containers: PortSet{}, Own: PortSet{}, Reserved: s.Reserved}
+	for _, c := range all {
+		set := occ.Containers
+		if c.ID == id {
+			set = occ.Own
+		} else if c.State != "running" {
+			continue
+		}
+		for _, p := range c.Ports {
+			if p.PublicPort > 0 && p.PublicPort <= 65535 && validProto(p.Type) {
+				set.Add(PortKey{uint16(p.PublicPort), p.Type})
+			}
+		}
+	}
+	return occ, nil
+}
+
+// writableLayer reads SizeRw with ?size=true within 10 s; nil if unknown.
+func (s *Service) writableLayer(ctx context.Context, id string) *int64 {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := s.Engine.ContainerInspect(ctx, id, true)
+	if err != nil {
+		return nil
+	}
+	var w struct {
+		SizeRw *int64 `json:"SizeRw"`
+	}
+	if json.Unmarshal(raw, &w) != nil {
+		return nil
+	}
+	return w.SizeRw
+}
+
+func splitAnon(anon []AnonymousVolume, spec *EditSpec) (kept, detached []AnonymousVolume) {
+	kept, detached = []AnonymousVolume{}, []AnonymousVolume{}
+	for _, a := range anon {
+		if slices.ContainsFunc(spec.Mounts, func(m Mount) bool { return m.Type == "volume" && m.Source == a.Name }) {
+			kept = append(kept, a)
+		} else {
+			detached = append(detached, a)
+		}
+	}
+	return kept, detached
+}
+
+func warnings(spec *EditSpec, env *BindEnv) []string {
+	out := []string{}
+	if spec.Network.Mode == "host" {
+		out = append(out, WarnHostNetwork)
+	}
+	for _, m := range spec.Mounts {
+		if m.Type == "bind" && !m.ReadOnly {
+			if underPath(m.Source, "/home") {
+				out = append(out, WarnWritableHome)
+			}
+			if !slices.Contains(out, WarnWritableBind) {
+				out = append(out, WarnWritableBind)
+			}
+		}
+	}
+	if spec.Entrypoint != nil && spec.Command == nil {
+		out = append(out, WarnEntrypointCmd)
+	}
+	_ = env // reserved for identity-based warnings
+	return out
+}
+
+// calls lists the Docker calls apply will make (spec §3.2).
+func calls(id, backup string, in *Inspect, spec *EditSpec, running bool, req *PreviewRequest) []string {
+	t := 10
+	if in.Config.StopTimeout != nil {
+		t = min(max(*in.Config.StopTimeout, 0), 300)
+	}
+	out := []string{"POST " + APIPrefix + "/containers/" + id + "/update  RestartPolicy=no"}
+	if running {
+		out = append(out, "POST "+APIPrefix+"/containers/"+id+"/stop?t="+strconv.Itoa(t))
+	}
+	out = append(out,
+		"POST "+APIPrefix+"/containers/"+id+"/rename?name="+backup,
+		"POST "+APIPrefix+"/containers/create?name="+spec.Name,
+	)
+	if running {
+		out = append(out,
+			"POST "+APIPrefix+"/containers/<new>/start",
+			"GET  "+APIPrefix+"/containers/<new>/json  (bis zu "+strconv.Itoa(req.WaitSeconds)+" s)")
+	}
+	if !req.KeepBackup {
+		out = append(out, "DELETE "+APIPrefix+"/containers/"+id+"?v=false&force=false")
+	}
+	return out
+}
+
+// maskCreateBody replaces env and label values with "***" (spec §3.2).
+func maskCreateBody(b *CreateBody) (json.RawMessage, error) {
+	m := *b
+	m.Env = nil
+	for _, e := range b.Env {
+		k, _, _ := strings.Cut(e, "=")
+		m.Env = append(m.Env, k+"=***")
+	}
+	m.Labels = map[string]string{}
+	for k := range b.Labels {
+		m.Labels[k] = "***"
+	}
+	if b.Healthcheck != nil {
+		h := *b.Healthcheck
+		h.Test = []string{"***"}
+		m.Healthcheck = &h
+	}
+	if b.Cmd != nil {
+		m.Cmd = []string{"***"}
+	}
+	if b.Entrypoint != nil {
+		m.Entrypoint = []string{"***"}
+	}
+	return json.Marshal(m)
+}
+
+func randomToken(n int) string {
+	b := make([]byte, n)
+	rand.Read(b) // never fails (crypto/rand, Go 1.24+)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func backupName(name string) string {
+	b := make([]byte, 4)
+	rand.Read(b)
+	return name + "-dockpit-bak-" + hex.EncodeToString(b)
+}
+
+func hashJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// planDigest hashes the canonical plan (without the hash itself).
+func planDigest(p *Plan) [sha256.Size]byte {
+	c := *p
+	c.PlanHash = [sha256.Size]byte{}
+	c.GrantHash = [sha256.Size]byte{}
+	c.NetworkIDs = maps.Clone(p.NetworkIDs)
+	b, err := json.Marshal(c)
+	if err != nil {
+		return [sha256.Size]byte{}
+	}
+	return sha256.Sum256(b)
+}

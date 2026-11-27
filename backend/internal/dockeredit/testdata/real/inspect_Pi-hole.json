@@ -1,0 +1,312 @@
+{
+  "Id": "65f54f60b993f53eeaa0f46626f815c00e482526f60e4ab78d934f8c8b6a1f44",
+  "Created": "2026-11-25T09:51:58.298028411Z",
+  "Path": "start.sh",
+  "Args": [],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 3760,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-27T05:27:02.437500071Z",
+    "FinishedAt": "2026-11-26T14:48:07.188324174Z",
+    "Health": {
+      "Status": "healthy",
+      "FailingStreak": 0,
+      "Log": [
+        {
+          "Start": "2026-11-27T10:44:47.476860749+01:00",
+          "End": "2026-11-27T10:44:47.56736712+01:00",
+          "ExitCode": 0,
+          "Output": "127.0.0.1\n"
+        }
+      ]
+    }
+  },
+  "Image": "sha256:66c798d79a95c2691f280329c3611dba1746117c61c9f331907ca35a06a52778",
+  "ResolvConfPath": "/var/lib/docker/containers/65f54f60b993f53eeaa0f46626f815c00e482526f60e4ab78d934f8c8b6a1f44/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/65f54f60b993f53eeaa0f46626f815c00e482526f60e4ab78d934f8c8b6a1f44/hostname",
+  "HostsPath": "/var/lib/docker/containers/65f54f60b993f53eeaa0f46626f815c00e482526f60e4ab78d934f8c8b6a1f44/hosts",
+  "LogPath": "/var/lib/docker/containers/65f54f60b993f53eeaa0f46626f815c00e482526f60e4ab78d934f8c8b6a1f44/65f54f60b993f53eeaa0f46626f815c00e482526f60e4ab78d934f8c8b6a1f44-json.log",
+  "Name": "/Pi-hole",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "docker-default",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": null,
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "lan-net",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": [],
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": [],
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": null,
+    "BlkioDeviceWriteBps": null,
+    "BlkioDeviceReadIOps": null,
+    "BlkioDeviceWriteIOps": null,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": null,
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/admin/volumes/network/pihole",
+        "Target": "/etc/pihole",
+        "BindOptions": {}
+      },
+      {
+        "Type": "bind",
+        "Source": "/home/admin/compose/secrets/pihole_webpasswd.txt",
+        "Target": "/run/secrets/pihole_webpasswd",
+        "ReadOnly": true,
+        "BindOptions": {}
+      }
+    ],
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "Storage": {
+    "RootFS": {
+      "Snapshot": {
+        "Name": "overlayfs"
+      }
+    }
+  },
+  "Mounts": [
+    {
+      "Type": "bind",
+      "Source": "/home/admin/volumes/network/pihole",
+      "Destination": "/etc/pihole",
+      "Mode": "",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/home/admin/compose/secrets/pihole_webpasswd.txt",
+      "Destination": "/run/secrets/pihole_webpasswd",
+      "Mode": "",
+      "RW": false,
+      "Propagation": "rprivate"
+    }
+  ],
+  "Config": {
+    "Hostname": "pihole",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": true,
+    "AttachStderr": true,
+    "ExposedPorts": {
+      "123/udp": {},
+      "443/tcp": {},
+      "53/tcp": {},
+      "53/udp": {},
+      "67/udp": {},
+      "80/tcp": {}
+    },
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "FTLCONF_dns_upstreams=REDACTED",
+      "WEBPASSWORD_FILE=REDACTED",
+      "TZ=REDACTED",
+      "FTLCONF_dns_listeningMode=REDACTED",
+      "PATH=REDACTED",
+      "DNSMASQ_USER=REDACTED",
+      "FTL_CMD=REDACTED"
+    ],
+    "Cmd": null,
+    "Healthcheck": {
+      "Test": [
+        "CMD-SHELL",
+        "dig -p $(pihole-FTL --config dns.port) +short +norecurse +retry=0 @127.0.0.1 pi.hole || exit 1"
+      ]
+    },
+    "Image": "pihole/pihole:latest",
+    "Volumes": null,
+    "WorkingDir": "/",
+    "Entrypoint": [
+      "start.sh"
+    ],
+    "Labels": {
+      "com.docker.compose.config-hash": "5fa000a1ba30704dc34f5db14abfbe82a01ab4d062d7ef2df508925196b280d4",
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.depends_on": "",
+      "com.docker.compose.image": "sha256:66c798d79a95c2691f280329c3611dba1746117c61c9f331907ca35a06a52778",
+      "com.docker.compose.oneoff": "False",
+      "com.docker.compose.project": "network",
+      "com.docker.compose.project.config_files": "/data/compose/9/docker-compose.yml",
+      "com.docker.compose.project.working_dir": "/data/compose/9",
+      "com.docker.compose.replace": "Pi-hole",
+      "com.docker.compose.service": "pihole",
+      "com.docker.compose.version": "",
+      "org.opencontainers.image.created": "2026-11-11T19:39:38.766Z",
+      "org.opencontainers.image.description": "The official Pi-hole Docker image from pi-hole.net",
+      "org.opencontainers.image.licenses": "NOASSERTION",
+      "org.opencontainers.image.revision": "7a8d396946c3925ed63c8eae8722c7a3371700e4",
+      "org.opencontainers.image.source": "https://github.com/pi-hole/docker-pi-hole",
+      "org.opencontainers.image.title": "docker-pi-hole",
+      "org.opencontainers.image.url": "https://github.com/pi-hole/docker-pi-hole",
+      "org.opencontainers.image.version": "2026.11.0"
+    }
+  },
+  "NetworkSettings": {
+    "SandboxID": "4fe0e3a5d729694ec5f31579027e51dfeb971827bd40550a669c8d7490f10df6",
+    "SandboxKey": "/var/run/docker/netns/4fe0e3a5d729",
+    "Ports": {
+      "123/udp": null,
+      "443/tcp": null,
+      "53/tcp": null,
+      "53/udp": null,
+      "67/udp": null,
+      "80/tcp": null
+    },
+    "Networks": {
+      "lan-net": {
+        "IPAMConfig": {
+          "IPv4Address": "192.0.2.49"
+        },
+        "Links": null,
+        "Aliases": [
+          "Pi-hole",
+          "pihole"
+        ],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "7aed1140e0cfd4b0ad2ccc1528bbd578ec600c37f60143ab908894424cedacd3",
+        "EndpointID": "9feeb1e5ffe4b7e8ea417224b0c4bed14a7dbe34fcb0f1522c5e05d7d4f6bd9e",
+        "Gateway": "192.0.2.1",
+        "IPAddress": "192.0.2.49",
+        "MacAddress": "02:00:00:00:02:01",
+        "IPPrefixLen": 24,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": [
+          "Pi-hole",
+          "pihole",
+          "65f54f60b993"
+        ]
+      },
+      "proxy-net": {
+        "IPAMConfig": {},
+        "Links": null,
+        "Aliases": [
+          "Pi-hole",
+          "pihole"
+        ],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "bc0bdb4e50b1d6a2f35979ef34b78ac88aabf6ef19c31f3b982089073ea98fa6",
+        "EndpointID": "1a2b82da82b1f45cdf5f12fdc45b85321d74b62e49fcdcf9c87a5fc46a47daa1",
+        "Gateway": "172.23.0.1",
+        "IPAddress": "172.23.0.9",
+        "MacAddress": "02:00:00:00:02:02",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": [
+          "Pi-hole",
+          "pihole",
+          "65f54f60b993"
+        ]
+      }
+    }
+  },
+  "ImageManifestDescriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:52762e1620160b1e8cb3e12c585d0d0b0df901395c2bad6b514db379e526a9fb",
+    "size": 2762,
+    "platform": {
+      "architecture": "amd64",
+      "os": "linux"
+    }
+  }
+}

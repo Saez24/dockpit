@@ -1,0 +1,265 @@
+{
+  "Id": "8ddb27251a9cfd86c450d911991e63ded87e4dd07b532e4dc900028fe78c89bd",
+  "Created": "2026-11-25T10:28:54.011216185Z",
+  "Path": "docker-entrypoint.sh",
+  "Args": [
+    "postgres"
+  ],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 3767,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-27T05:27:02.39491326Z",
+    "FinishedAt": "2026-11-26T14:48:04.702964043Z"
+  },
+  "Image": "sha256:aaa10f7ba7328b4a221a6c3184d83eef885bd16bf1f6de864757863156b0a4d1",
+  "ResolvConfPath": "/var/lib/docker/containers/8ddb27251a9cfd86c450d911991e63ded87e4dd07b532e4dc900028fe78c89bd/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/8ddb27251a9cfd86c450d911991e63ded87e4dd07b532e4dc900028fe78c89bd/hostname",
+  "HostsPath": "/var/lib/docker/containers/8ddb27251a9cfd86c450d911991e63ded87e4dd07b532e4dc900028fe78c89bd/hosts",
+  "LogPath": "/var/lib/docker/containers/8ddb27251a9cfd86c450d911991e63ded87e4dd07b532e4dc900028fe78c89bd/8ddb27251a9cfd86c450d911991e63ded87e4dd07b532e4dc900028fe78c89bd-json.log",
+  "Name": "/postgresql",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "docker-default",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": [
+      "/home/admin/volumes/databases/postgresql19:/var/lib/postgresql:rw"
+    ],
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "postgres-net",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": [],
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": [],
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": null,
+    "BlkioDeviceWriteBps": null,
+    "BlkioDeviceReadIOps": null,
+    "BlkioDeviceWriteIOps": null,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": null,
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/admin/compose/secrets/postgresql_password.txt",
+        "Target": "/run/secrets/postgresql_password",
+        "ReadOnly": true,
+        "BindOptions": {}
+      }
+    ],
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "Storage": {
+    "RootFS": {
+      "Snapshot": {
+        "Name": "overlayfs"
+      }
+    }
+  },
+  "Mounts": [
+    {
+      "Type": "bind",
+      "Source": "/home/admin/compose/secrets/postgresql_password.txt",
+      "Destination": "/run/secrets/postgresql_password",
+      "Mode": "",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/home/admin/volumes/databases/postgresql19",
+      "Destination": "/var/lib/postgresql",
+      "Mode": "rw",
+      "RW": true,
+      "Propagation": "rprivate"
+    }
+  ],
+  "Config": {
+    "Hostname": "8ddb27251a9c",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": true,
+    "AttachStderr": true,
+    "ExposedPorts": {
+      "5432/tcp": {}
+    },
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "TZ=REDACTED",
+      "POSTGRES_DB=REDACTED",
+      "POSTGRES_USER=REDACTED",
+      "POSTGRES_PASSWORD_FILE=REDACTED",
+      "PGDATA=REDACTED",
+      "PATH=REDACTED",
+      "GOSU_VERSION=REDACTED",
+      "LANG=REDACTED",
+      "PG_MAJOR=REDACTED",
+      "PG_VERSION=REDACTED"
+    ],
+    "Cmd": [
+      "postgres"
+    ],
+    "Image": "postgres:19",
+    "Volumes": {
+      "/var/lib/postgresql": {}
+    },
+    "WorkingDir": "",
+    "Entrypoint": [
+      "docker-entrypoint.sh"
+    ],
+    "Labels": {
+      "com.docker.compose.config-hash": "3d96b37d1671f55f69c7bd8c3f9bbeb97d3c7fe4bba45115f10bca05d1456d4f",
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.depends_on": "",
+      "com.docker.compose.image": "sha256:aaa10f7ba7328b4a221a6c3184d83eef885bd16bf1f6de864757863156b0a4d1",
+      "com.docker.compose.oneoff": "False",
+      "com.docker.compose.project": "databases",
+      "com.docker.compose.project.config_files": "/data/compose/2/docker-compose.yml",
+      "com.docker.compose.project.working_dir": "/data/compose/2",
+      "com.docker.compose.replace": "postgresql",
+      "com.docker.compose.service": "postgresql",
+      "com.docker.compose.version": ""
+    },
+    "StopSignal": "SIGINT"
+  },
+  "NetworkSettings": {
+    "SandboxID": "475fc9c7c27a8671600726a74806a91c9f5b47e5bd24a1cec3917f50e7d9a009",
+    "SandboxKey": "/var/run/docker/netns/475fc9c7c27a",
+    "Ports": {
+      "5432/tcp": null
+    },
+    "Networks": {
+      "postgres-net": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": [
+          "postgresql",
+          "postgresql"
+        ],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "072b0444aa39758ff70b7badf20c19b9685c7735f33c30179795ab99a0a8a6d5",
+        "EndpointID": "ac467d3de04bb8791f2fb13d76487dd4a9542a76b225d8a6ec6731b55e198477",
+        "Gateway": "172.22.0.1",
+        "IPAddress": "172.22.0.4",
+        "MacAddress": "02:00:00:00:01:01",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": [
+          "postgresql",
+          "8ddb27251a9c"
+        ]
+      }
+    }
+  },
+  "ImageManifestDescriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:3fb624f672a1cb628d0bdc0f533cffad31345421eedf16ab1f85ed1ea0d07d2e",
+    "size": 3251,
+    "annotations": {
+      "com.docker.official-images.bashbrew.arch": "amd64",
+      "org.opencontainers.image.base.digest": "sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d",
+      "org.opencontainers.image.base.name": "debian:trixie-slim",
+      "org.opencontainers.image.created": "2026-11-24T04:28:32Z",
+      "org.opencontainers.image.revision": "431640c75318610961eabb6417cd3ea8140c643f",
+      "org.opencontainers.image.source": "https://github.com/docker-library/postgres.git#431640c75318610961eabb6417cd3ea8140c643f:19/trixie",
+      "org.opencontainers.image.url": "https://hub.docker.com/_/postgres",
+      "org.opencontainers.image.version": "19.0"
+    },
+    "platform": {
+      "architecture": "amd64",
+      "os": "linux"
+    }
+  }
+}

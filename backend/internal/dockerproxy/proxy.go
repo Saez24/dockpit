@@ -22,6 +22,11 @@ const (
 
 var containerID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
+// fullID is the only accepted form for lifecycle actions (M5): a name or
+// short ID could resolve to another container, e.g. the new container of a
+// running edit job with the original name.
+var fullID = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
 // operation holds the canonical target and, for lifecycle requests, the audit fields.
 type operation struct {
 	target string
@@ -47,7 +52,7 @@ func allowed(method, target string) (operation, bool) {
 	if method == http.MethodGet && route == "stats"+statsQuery {
 		return operation{target: path + "stats" + statsQuery}, true
 	}
-	if method == http.MethodPost {
+	if method == http.MethodPost && fullID.MatchString(id) {
 		switch route {
 		case "start", "stop", "restart":
 			return operation{target: path + route, id: id, action: route}, true

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,8 @@ func TestDockerProxyRequiresMatchingPeer(t *testing.T) {
 	}
 }
 
+var exampleID = strings.Repeat("e", 64)
+
 func TestDockerMutationRequiresPAMGrant(t *testing.T) {
 	type event struct{ operation, outcome, user, container string }
 	audit := make(chan event, 8)
@@ -109,7 +112,7 @@ func TestDockerMutationRequiresPAMGrant(t *testing.T) {
 		Authorize:        func(user string) ([]string, bool) { return nil, user == "admin" },
 		ElevateAuthorize: func(user string) bool { return user == "admin" },
 		DockerProxy: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/containers/example/stop" {
+			if r.URL.Path != "/containers/"+exampleID+"/stop" {
 				t.Errorf("unexpected request: %s", r.URL.Path)
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -122,24 +125,24 @@ func TestDockerMutationRequiresPAMGrant(t *testing.T) {
 	socket := startServer(t, s)
 	helper, engine := NewClient(socket), docker.New(socket)
 	ctx := t.Context()
-	if err := engine.Do(ctx, "example", docker.Stop, ""); !errors.Is(err, docker.ErrElevationRequired) {
+	if err := engine.Do(ctx, exampleID, docker.Stop, ""); !errors.Is(err, docker.ErrElevationRequired) {
 		t.Fatalf("missing grant: %v", err)
 	}
 	token, err := helper.Elevate(ctx, "admin", "pw")
 	if err != nil || token == "" {
 		t.Fatalf("issue grant: %v", err)
 	}
-	if err := engine.Do(ctx, "example", docker.Stop, token); err != nil {
+	if err := engine.Do(ctx, exampleID, docker.Stop, token); err != nil {
 		t.Fatalf("valid grant: %v", err)
 	}
 	if err := helper.DropElevation(ctx, token); err != nil {
 		t.Fatalf("revoke grant: %v", err)
 	}
-	if err := engine.Do(ctx, "example", docker.Stop, token); !errors.Is(err, docker.ErrElevationRequired) {
+	if err := engine.Do(ctx, exampleID, docker.Stop, token); !errors.Is(err, docker.ErrElevationRequired) {
 		t.Fatalf("revoked grant: %v", err)
 	}
 	for _, want := range []event{{"docker", "denied", "", ""}, {"elevate", "success", "admin", ""},
-		{"docker_stop", "success", "admin", "example"}, {"docker", "denied", "", ""}} {
+		{"docker_stop", "success", "admin", exampleID}, {"docker", "denied", "", ""}} {
 		select {
 		case got := <-audit:
 			if got != want {

@@ -201,6 +201,14 @@ func (s *Server) containerAction(a docker.Action) http.Handler {
 			return
 		}
 		user := auth.UserFrom(r.Context())
+		// The helper accepts lifecycle actions only by full ID (M5).
+		full, err := s.docker.ResolveID(r.Context(), id)
+		if err != nil {
+			s.audit.Event(r, user, event+"_failed", id)
+			s.dockerError(w, r, err)
+			return
+		}
+		id = full
 		if err := s.docker.Do(r.Context(), id, a, auth.ElevationTokenFrom(r.Context())); err != nil {
 			s.audit.Event(r, user, event+"_failed", id)
 			if errors.Is(err, docker.ErrElevationRequired) {
