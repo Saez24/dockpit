@@ -1,10 +1,11 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { catchError, EMPTY, firstValueFrom, from, map, mergeMap, toArray } from 'rxjs';
 
 export interface ContainerInfo {
   id: string; names: string[] | null; image: string; state: string; status: string;
   created?: number;
+  composeProject?: string;
   networks?: { name: string; ip?: string; mac?: string }[];
   mounts?: { source: string; destination: string }[];
   ports: { ip?: string; privatePort: number; publicPort?: number; type: string }[] | null;
@@ -23,8 +24,13 @@ export class ApiService {
   };
   /** Stats mehrerer Container; einzelne Fehler (z. B. gerade gestoppt) werden ausgelassen. */
   async containerStatsFor(ids: readonly string[]): Promise<Record<string, ContainerStats>> {
-    const entries = await Promise.all(ids.map((id) =>
-      firstValueFrom(this.containerStats(id)).then((s) => [id, s] as const, () => null)));
-    return Object.fromEntries(entries.filter((e) => e !== null));
+    const entries = await firstValueFrom(from(ids).pipe(
+      mergeMap((id) => this.containerStats(id).pipe(
+        map((stats) => [id, stats] as const),
+        catchError(() => EMPTY),
+      ), 4),
+      toArray(),
+    ));
+    return Object.fromEntries(entries);
   }
 }

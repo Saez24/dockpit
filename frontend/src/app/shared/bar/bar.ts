@@ -11,7 +11,7 @@ export function clampPercent(v: number | null | undefined): number {
  * viewBox-Einheiten – weder `style`-Attribut noch Style-Binding (CSP, docs/FRONTEND.md §5).
  * Farbe nie allein: Der Wert steht in `aria-valuetext` und gehört sichtbar daneben.
  *
- * `<app-bar [value]="cpu" [label]="locale.t('tiles.cpu.total')" [warnAt]="70" [badAt]="90" />`
+ * `<app-bar [value]="cpu" [label]="locale.t('tiles.cpu.total')" [warnAt]="40" [badAt]="80" />`
  */
 @Component({
   selector: 'app-bar',
@@ -27,7 +27,7 @@ export function clampPercent(v: number | null | undefined): number {
   },
   styles: `
     :host { display: block; height: 8px; margin: .4rem 0; border-radius: 4px; overflow: hidden; background: var(--hover); color: var(--accent); }
-    :host(.warn) { color: var(--warn); }
+    :host(.warn) { color: var(--usage-orange); }
     :host(.bad) { color: var(--bad); }
     svg { display: block; width: 100%; height: 100%; }
     rect { fill: currentColor; }`,
@@ -43,7 +43,7 @@ export class Bar {
   readonly value = input<number | null | undefined>(0);
   /** Bereits übersetzte Bezeichnung (Pflicht für Screenreader, z. B. „/mnt/data“). */
   readonly label = input('');
-  /** Ab diesem Wert gelb (`warn`), ab `badAt` rot (`bad`); `undefined` = nie. */
+  /** Ab diesem Wert orange (`warn`), ab `badAt` rot (`bad`); `undefined` = nie. */
   readonly warnAt = input<number | undefined>(undefined);
   readonly badAt = input<number | undefined>(undefined);
 
@@ -53,8 +53,8 @@ export class Bar {
   protected readonly level = computed(() => {
     const v = this.width();
     const bad = this.badAt(), warn = this.warnAt();
-    if (bad !== undefined && v > bad) return 'bad';
-    if (warn !== undefined && v > warn) return 'warn';
+    if (bad !== undefined && v >= bad) return 'bad';
+    if (warn !== undefined && v >= warn) return 'warn';
     return 'ok';
   });
 }

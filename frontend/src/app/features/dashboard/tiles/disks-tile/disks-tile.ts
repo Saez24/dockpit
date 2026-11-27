@@ -42,7 +42,7 @@ const SMART_KEYS: ReadonlyMap<DriveInfo['smart'], string> = new Map([
             @if (used != null && filesystem != null && filesystem > 0) {
               <p class="usage">{{ locale.format('tiles.disks.usage', { used: (used | bytes), total: (filesystem | bytes) }) }}</p>
               <app-bar [value]="used / filesystem * 100"
-                [label]="locale.format('tiles.disks.usageAria', { device: d.device })" [warnAt]="80" [badAt]="90" />
+                [label]="locale.format('tiles.disks.usageAria', { device: d.device })" [warnAt]="60" [badAt]="85" />
             } @else if (used != null) {
               <p class="usage">{{ locale.format('tiles.disks.used', { used: (used | bytes) }) }}</p>
             } @else {
