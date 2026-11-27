@@ -288,6 +288,12 @@ Die vollständigen Schemas stehen in [der Container-Edit-Spezifikation](specs/co
 Edit-Fehler verwenden `{"error":"<code>"}` mit optionaler `message`. `invalid_input`, `policy_violation`, `compose_managed` und `port_in_use` enthalten zusätzlich `violations` mit Einträgen `{code, path}`. `dockpitd` auditiert Inspect, Vorschau, Apply-Annahme oder -Ablehnung sowie verweigerten Jobstatus. Den asynchronen Abschluss, Recovery und Sicherungsbereinigung auditiert der Helper.
 
 - **Audit-Felder zu Anpassungen:** Die Ereignisse `preview` und `apply_start` (Helper-Journal und `dockpitd`-Audit, slog-JSON) enthalten `adjustment_paths` und `adjustments_dropped`. `adjustment_paths` listet nur die Pfade serverseitiger Anpassungen (`adjustments[].path`), nie deren Werte. Die Liste ist dedupliziert, auf 64 Einträge begrenzt, jeder Eintrag ist UTF-8-sicher auf 1024 Byte gekürzt. `adjustments_dropped` zählt die Einträge über der Grenze. `dockpitd` begrenzt die Liste des Helpers erneut.
+- **Grenzen der Edit-Audit-Ereignisse:** Der Helper begrenzt jedes Edit-Ereignis, das er zurückgibt oder auditiert (Inspect, Vorschau, Apply, Job-Ereignisse). `dockpitd` begrenzt es in seiner Audit-Senke noch einmal.
+  - `paths` ist dedupliziert und auf 256 Einträge begrenzt. Jeder Eintrag ist UTF-8-sicher auf 1024 Byte gekürzt, leere Einträge entfallen. `paths_dropped` zählt die wegen der Anzahl ausgelassenen Pfade.
+  - `codes` ist dedupliziert und auf 256 Einträge begrenzt, jeder Eintrag auf 64 Byte gekürzt. `codes_dropped` zählt die ausgelassenen Codes.
+  - `values` enthält alte und neue Werte nur für Pfade, die unverändert in `paths` erhalten bleiben und nicht sensibel sind (siehe **Maskierung**). Jeder Wert ist auf 1024 Byte gekürzt. Ein gekürzter oder ausgelassener Pfad verliert seine Werte, damit kein Wert einem anderen Pfad zugeordnet wird.
+  - Vom Helper empfangene Zähler (`paths_dropped`, `codes_dropped`, `adjustments_dropped`) setzt `dockpitd` auf den Bereich 0 bis 2^20, bevor es die eigenen Auslassungen addiert.
+  - Eine Gesamtgrenze für die kodierte Audit-Zeile fehlt noch (ROADMAP, Elena A3).
 
 ---
 
