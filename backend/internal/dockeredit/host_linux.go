@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,37 +18,119 @@ import (
 	"time"
 )
 
+// c2RetryPause is the production pause before the single C2 retry.
+const c2RetryPause = 100 * time.Millisecond
+
 // LinuxHost is the production HostProbe: it reads /proc, /etc/passwd and
 // /etc/login.defs and finds dockerd's mount namespace (spec §5.2, C2).
+// The zero value apart from DockerSocket is ready for production use.
 type LinuxHost struct {
 	// DockerSocket is the Docker Unix socket; SO_PEERCRED on a connection
 	// to it yields the dockerd PID.
 	DockerSocket string
+
+	// Test seams for checkC2; nil or zero selects the production default.
+	resolvePID func(context.Context) (int, error) // default h.dockerdPID
+	readMI     func(string) ([]MountEntry, error) // default readMountinfo
+	retryPause time.Duration                      // 0: c2RetryPause; negative: no pause (tests only)
 }
 
-// Mounts implements HostProbe. It reads /proc/<dockerd>/mountinfo and
-// fails with ErrEditUnsupported unless it equals /proc/1/mountinfo (C2).
+// Mounts implements HostProbe. It fails with ErrEditUnsupported unless
+// dockerd shares PID 1's mount namespace (C2, see checkC2).
 func (h *LinuxHost) Mounts(ctx context.Context) (host, self *MountTable, err error) {
-	pid, err := h.dockerdPID(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrEditUnsupported, err)
-	}
-	dockerd, err := readMountinfo("/proc/" + strconv.Itoa(pid) + "/mountinfo")
+	dockerd, err := h.checkC2(ctx)
 	if err != nil {
 		return nil, nil, err
-	}
-	pid1, err := readMountinfo("/proc/1/mountinfo")
-	if err != nil {
-		return nil, nil, err
-	}
-	if !reflect.DeepEqual(dockerd, pid1) {
-		return nil, nil, fmt.Errorf("%w: dockerd runs in another mount namespace", ErrEditUnsupported)
 	}
 	own, err := readMountinfo("/proc/self/mountinfo")
 	if err != nil {
 		return nil, nil, err
 	}
 	return NewMountTable(dockerd), NewMountTable(own), nil
+}
+
+// checkC2 returns dockerd's mountinfo entries if dockerd runs in the mount
+// namespace of PID 1 (spec §5.2, C2, N1). The criterion is the rootKey of
+// the topmost "/" mount in /proc/<dockerd>/mountinfo and /proc/1/mountinfo;
+// unrelated mounts may change between the two reads without failing the
+// check. Reading /proc/<pid>/ns/mnt is not an option: readlink there needs
+// CAP_SYS_PTRACE, which the helper does not have.
+//
+// If both keys are valid but differ, checkC2 waits retryPause and retries
+// exactly once, re-resolving the PID (dockerd may have restarted). PID or
+// read errors and a missing or ambiguous "/" fail closed at once.
+func (h *LinuxHost) checkC2(ctx context.Context) ([]MountEntry, error) {
+	resolve := h.resolvePID
+	if resolve == nil {
+		resolve = h.dockerdPID
+	}
+	read := h.readMI
+	if read == nil {
+		read = readMountinfo
+	}
+	pause := h.retryPause
+	if pause == 0 {
+		pause = c2RetryPause
+	}
+	for attempt := 0; ; attempt++ {
+		es, same, err := c2Attempt(ctx, resolve, read)
+		if err != nil {
+			return nil, err
+		}
+		if same {
+			return es, nil
+		}
+		if attempt > 0 {
+			return nil, fmt.Errorf("%w: dockerd runs in another mount namespace", ErrEditUnsupported)
+		}
+		if err := waitCtx(ctx, pause); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// c2Attempt runs one C2 comparison. same reports whether both root keys
+// are valid and equal; es holds dockerd's entries.
+func c2Attempt(ctx context.Context, resolve func(context.Context) (int, error),
+	read func(string) ([]MountEntry, error)) (es []MountEntry, same bool, err error) {
+	pid, err := resolve(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrEditUnsupported, err)
+	}
+	p := "/proc/" + strconv.Itoa(pid) + "/mountinfo"
+	dockerd, err := read(p)
+	if err != nil {
+		return nil, false, err
+	}
+	pid1, err := read("/proc/1/mountinfo")
+	if err != nil {
+		return nil, false, err
+	}
+	dk, ok := rootMountKey(dockerd)
+	if !ok {
+		return nil, false, fmt.Errorf("%w: no unique root mount in %s", ErrEditUnsupported, p)
+	}
+	ik, ok := rootMountKey(pid1)
+	if !ok {
+		return nil, false, fmt.Errorf("%w: no unique root mount in /proc/1/mountinfo", ErrEditUnsupported)
+	}
+	return dockerd, dk == ik, nil
+}
+
+// waitCtx waits d (d <= 0: not at all) unless ctx ends first, in which
+// case it returns ctx.Err().
+func waitCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // ContainerMounts implements HostProbe. The file is 0444 and needs no

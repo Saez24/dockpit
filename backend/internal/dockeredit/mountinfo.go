@@ -47,6 +47,48 @@ type Identity struct {
 
 func (id Identity) String() string { return fmt.Sprintf("%d:%d %s", id.Major, id.Minor, id.Root) }
 
+// rootKey identifies the topmost "/" mount of a mount namespace for the C2
+// comparison (spec §5.2, N1). Mount IDs come from one system-wide IDA
+// (mnt_alloc_id), so two namespaces never share an ID; Root and
+// Major:Minor additionally catch a chroot inside the same namespace.
+// ParentID is deliberately left out.
+type rootKey struct {
+	ID           int
+	Major, Minor uint32
+	Root         string
+}
+
+// rootMountKey returns the key of the topmost "/" mount in es: of all
+// entries mounted on "/", the only one whose ID is no other candidate's
+// ParentID. Line order does not matter. No candidate or more than one
+// topmost candidate yields ok=false so the caller fails closed.
+func rootMountKey(es []MountEntry) (rootKey, bool) {
+	var cands []MountEntry
+	for _, e := range es {
+		if e.MountPoint == "/" {
+			cands = append(cands, e)
+		}
+	}
+	var top []MountEntry
+	for i, c := range cands {
+		covered := false
+		for j, o := range cands {
+			if i != j && o.ParentID == c.ID {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			top = append(top, c)
+		}
+	}
+	if len(top) != 1 {
+		return rootKey{}, false
+	}
+	t := top[0]
+	return rootKey{ID: t.ID, Major: t.Major, Minor: t.Minor, Root: t.Root}, true
+}
+
 // ParseMountinfo reads a whole mountinfo file. More than 4 MiB or 20 000
 // lines fail closed.
 func ParseMountinfo(r io.Reader) ([]MountEntry, error) {
