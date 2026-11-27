@@ -256,7 +256,33 @@ Optionale Felder: `composeProject` enthält den Namen aus dem Docker-Label `com.
 `200 {"cpuPercent": 3.2, "memUsageBytes": 52428800, "memLimitBytes": 8589934592}` · `404 not_found` · `400 bad_request` (ID).
 
 ### `POST /api/docker/containers/{id}/start|stop|restart`
-Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
+Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `409 edit_in_progress` (Bearbeitung hält die Sperre) · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
+
+### Einzelcontainer bearbeiten
+
+Alle vier Routen verlangen Verwaltungszugriff. POST verlangt außerdem `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`. `{id}` akzeptiert den Namen, die volle ID oder ein eindeutiges ID-Präfix ab 12 Zeichen. `{jobId}` besteht aus 22 Base64url-Zeichen. Alle Antworten tragen `Cache-Control: no-store`.
+
+| Route | Request | Erfolg |
+|---|---|---|
+| `GET /api/docker/containers/{id}/edit` | – | `200` mit `id`, `name`, `revision`, `state`, `editable`, `violations`, `imageId`, `spec`, `adjustments`, `impact` |
+| `POST /api/docker/containers/{id}/edit/preview` | `{revision, spec, keepBackup, waitSeconds}`, max. 256 KiB | `200` mit `confirmNonce`, `expiresAt`, `confirmName`, `changes`, `adjustments`, `impact`, `warnings`, `calls`, `createBody` |
+| `POST /api/docker/containers/{id}/edit/apply` | `{confirmNonce, confirmName}`, max. 1 KiB. `confirmName` muss exakt dem aktuellen Namen entsprechen. Der Helper verbraucht die Nonce vor dem Namensabgleich. | `202 {"jobId":"…"}` |
+| `GET /api/docker/edit-jobs/{jobId}` | – | `200` mit `jobId`, `containerId`, `name`, `phase`, `outcome`, `newId`, `steps`, `message`. Der Helper prüft die Job-Zugehörigkeit. |
+
+Die vollständigen Schemas stehen in [der Container-Edit-Spezifikation](specs/container-edit.md#3-operationskatalog-helper-socket). `inspect` kann bei `200` mit `editable: false` Befunde wie `compose_managed` oder `edit_unsupported` liefern.
+
+| HTTP | Fehlercode | Bedeutung |
+|---|---|---|
+| 400 | `bad_request`, `invalid_input` | Ungültiger Pfadparameter, ungültiger JSON-Body oder Größenlimit |
+| 401 / 403 | `unauthorized`, `forbidden`, `elevation_required`, `denied` | Sitzung, CSRF, Origin, Verwaltungszugriff oder Bestätigung ungültig |
+| 404 | `not_found` | Containerreferenz unbekannt oder mehrdeutig oder Job nicht sichtbar. Bei fehlendem Job lautet die Meldung „Vorgang wurde vom Helper abgeschlossen; Ergebnis im Audit-Log“. |
+| 409 | `conflict`, `busy`, `port_in_use` | Vorschau veraltet, Job oder Recovery hält die Sperre oder Port belegt |
+| 415 | `unsupported_media_type` | JSON-Medientyp erforderlich |
+| 422 | `invalid_input`, `policy_violation`, `compose_managed`, `image_missing`, `edit_unsupported` | Spezifikation oder Host-Bedingung verhindert die Bearbeitung |
+| 429 | `rate_limited`, `too_many_confirmations` | Limit für Vorschauen oder offene Bestätigungen, mit `Retry-After: 2` |
+| 502 / 503 | `helper_unavailable`, `docker_error`, `docker_unavailable`, `edit_unsupported` | Socket oder Antwort fehlerhaft, Docker nicht erreichbar oder Edit-Modul im Helper nicht verfügbar |
+
+Edit-Fehler verwenden `{"error":"<code>"}` mit optionaler `message`. `invalid_input`, `policy_violation`, `compose_managed` und `port_in_use` enthalten zusätzlich `violations` mit Einträgen `{code, path}`. `dockpitd` auditiert Inspect, Vorschau, Apply-Annahme oder -Ablehnung sowie verweigerten Jobstatus. Den asynchronen Abschluss, Recovery und Sicherungsbereinigung auditiert der Helper.
 
 ---
 
@@ -272,10 +298,10 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `GET /containers/json?all=true` | keine | Docker-Containerliste | – |
 | `GET /containers/{id}/stats?stream=false&one-shot=false` | Container-ID oder -Name | Ein Docker-Statistik-Snapshot | – |
 | `POST /containers/{id}/start\|stop\|restart` | volle Container-ID (`^[a-f0-9]{64}$`), Bearer-Token | Docker-Lifecycle-Aktion. Ist die ID durch eine laufende oder offene Bearbeitung gesperrt: `409` (Klartext `edit in progress`) | PAM-Verwaltungsfreigabe / Helper-Audit im Journal, bei Sperre `locked` |
-| `GET /v1/docker/containers/{id}/edit` | volle Container-ID, Bearer-Token | Bearbeiten: liest den Container als `EditSpec` mit Revision und Policy-Befund (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `helper_docker_edit_inspect` |
-| `POST /v1/docker/containers/{id}/edit/preview` | volle Container-ID, `EditSpec`, Bearer-Token | Bearbeiten: prüft den Spec, liefert Änderungen, Auswirkungen, Aufrufliste und eine einmalige Nonce (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `helper_docker_edit_preview` |
-| `POST /v1/docker/containers/{id}/edit/apply` | volle Container-ID, `confirmNonce`, `confirmName`, Bearer-Token | Bearbeiten: wiederholt alle Prüfungen und startet den Ersatz als Job, siehe unten (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / `apply_start`, `apply_end` |
-| `GET /v1/docker/edit-jobs/{jobId}` | `jobId` (`^[A-Za-z0-9_-]{22}$`), Bearer-Token | Bearbeiten: liest den Jobstatus, nur für denselben Benutzer (intern, noch nicht über `dockpitd` erreichbar) | PAM-Verwaltungsfreigabe / nur `denied` |
+| `GET /v1/docker/containers/{id}/edit` | volle Container-ID, Bearer-Token | Bearbeiten: liest den Container als `EditSpec` mit Revision und Policy-Befund | PAM-Verwaltungsfreigabe / `helper_docker_edit_inspect` |
+| `POST /v1/docker/containers/{id}/edit/preview` | volle Container-ID, `EditSpec`, Bearer-Token | Bearbeiten: prüft den Spec, liefert Änderungen, Auswirkungen, Aufrufliste und eine einmalige Nonce | PAM-Verwaltungsfreigabe / `helper_docker_edit_preview` |
+| `POST /v1/docker/containers/{id}/edit/apply` | volle Container-ID, `confirmNonce`, `confirmName`, Bearer-Token | Bearbeiten: wiederholt alle Prüfungen und startet den Ersatz als Job, siehe unten | PAM-Verwaltungsfreigabe / `apply_start`, `apply_end` |
+| `GET /v1/docker/edit-jobs/{jobId}` | `jobId` (`^[A-Za-z0-9_-]{22}$`), Bearer-Token | Bearbeiten: liest den Jobstatus, nur für denselben Benutzer | PAM-Verwaltungsfreigabe / nur `denied` |
 | `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |
@@ -287,7 +313,6 @@ Lifecycle-Aktionen und Bearbeiten nimmt der Helper nur mit der vollen 64-stellig
 
 ### Bearbeiten: `apply` und `status` (Helper, intern)
 
-Die öffentlichen Routen in `dockpitd` (`/api/docker/containers/{id}/edit…`, `/api/docker/edit-jobs/{jobId}`) gibt es noch nicht. Sie folgen in Phase 3. Diese Beschreibung gilt nur für den Helper-Socket.
 
 - **`apply`:** Body ≤ 1 KiB `{"confirmNonce":"…","confirmName":"…"}`. Der Helper prüft zuerst die Freigabe und verbraucht erst danach die Nonce. Dann wiederholt er alle Prüfungen aus `preview` und vergleicht den Digest des neu berechneten Plans mit dem Plan aus `preview`.
 - **Antworten von `apply`:**

@@ -30,10 +30,11 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
   60 Minuten oder per Klick.
 - Weiteren Benutzer freischalten: `sudo usermod -aG dockpit-admin BENUTZER` (nur ansehen) bzw. zusätzlich `-aG sudo` (Verwaltungszugriff).
 
-### Hinweise zu Docker-Compose-Versionen
+### Docker-Versionen
 - Debian 13 (trixie): `docker-compose` ist Compose v2.
 - Debian 12 (bookworm): `docker-compose` aus den Debian-Quellen ist die alte Version 1.29. Wer Compose v2 möchte,
   installiert vorher Docker aus dem offiziellen Docker-Repository (`docker-ce` + `docker-compose-plugin`); dann wird nichts doppelt installiert.
+- Die Container-Bearbeitung benötigt Docker-API 1.44. Das `docker.io`-Paket auf Debian 12 (Docker 20.10, API 1.41) ist dafür zu alt. Verwende Docker CE oder Debian 13, wenn du Container bearbeiten möchtest.
 
 ### Betrieb
 ```bash
@@ -54,8 +55,12 @@ lauschen lassen, und die Proxy-Adresse in `-trusted-proxies` eintragen – sonst
 IP (die des Proxys). Der Proxy muss den `Host`-/`Origin`-Header unverändert durchreichen (Cross-Origin-Schutz) und darf
 SSE nicht puffern (nginx: `proxy_buffering off` für `/api/system/stream`).
 
+Bei einem abweichenden `-listen` in `/etc/default/dockpit` passe auch `-reserved-ports` in `DOCKPIT_HELPER_ARGS` an.
+Beispiel für Port 8080: `DOCKPIT_HELPER_ARGS="-reserved-ports 22/tcp,8080/tcp"`. Starte danach beide Dienste neu.
+Prüfe beim Upgrade einer angepassten Konfigurationsdatei, ob der neue Eintrag übernommen wurde.
+
 Firewall: Port 8443/tcp freigeben, falls eine Firewall aktiv ist (z. B. `sudo ufw allow 8443/tcp`).
-Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Zertifikat, Logs und Benutzer entfernen).
+Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Konfiguration, Zustand, Logs und Benutzer entfernen).
 
 APT installiert bei Bedarf auch `smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
 
@@ -75,11 +80,15 @@ Die GitHub-Pipeline prüft Go und Angular. Ein Release-Tag auf `main` stößt na
 - Hinter einem Reverse-Proxy wird `X-Forwarded-For` nur von Adressen aus `-trusted-proxies` ausgewertet (siehe Optionen oben).
 - Sessions liegen im Arbeitsspeicher: Ein Dienstneustart meldet alle ab.
 
+## Container-Bearbeitung konfigurieren
+
+Die Host-Policy liegt in `/etc/dockpit/container-policy.json` (`root:root`, `0644`). Für Host-Netzwerk, `NET_ADMIN` oder Grafikgeräte unter `/dev/dri` kannst du die benötigten Einträge aus `/usr/share/doc/dockpit/examples/container-policy.json` übernehmen. Starte nach einer Änderung `dockpit-helper` neu.
+
+Standardmäßig sind Bind-Quellen unter `/srv`, `/mnt` und `/media` vorgesehen. Alle Pfadkomponenten müssen die Eigentümer- und Schreibrechteprüfung des Helpers bestehen. Bei einem gemeinsam genutzten Elternverzeichnis mit Modus `0777` kannst du beispielsweise `chmod 1777` verwenden, wenn es für alle beschreibbar bleiben soll. Soll ausschließlich der Eigentümer schreiben können, ist `chmod 0755` eine Option.
+
 ## Container-Bearbeitung: Störungen beheben
 
 Diese Anleitung gilt für die Container-Bearbeitung, die mit Meilenstein 0.5 kommt. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`. Alle Schritte brauchen root auf dem Server.
-
-**Hinweis:** Die Unit-Einträge `StateDirectory=dockpit-helper` und `StateDirectoryMode=0700` kommen erst mit dem nächsten Paket (Packaging-PR). Bis dahin ist die Bearbeitung aus, siehe (c).
 
 ### (a) Ersetzen und Rückgängigmachen sind fehlgeschlagen (`rollback_failed`)
 
@@ -116,7 +125,7 @@ Die Datei prüfen. Gehört sie zu einem Container, für den eine Bearbeitung off
 
 Ist das Zustandsverzeichnis unbrauchbar, schaltet der Helper die Bearbeitung ab und schreibt den Grund ins Error-Log (`journalctl -u dockpit-helper -p err`). Dann prüfen:
 
-- Die Helper-Unit enthält `StateDirectory=dockpit-helper` und `StateDirectoryMode=0700` (`systemctl cat dockpit-helper`). Diese Zeilen kommen mit dem Packaging-PR. Bei älteren Paketen fehlen sie, und die Bearbeitung bleibt aus.
+- Die Helper-Unit enthält `StateDirectory=dockpit-helper` und `StateDirectoryMode=0700` (`systemctl cat dockpit-helper`). Ältere Pakete benötigen dafür ein Upgrade.
 - Das Verzeichnis gehört root und hat die Rechte `0700`: `sudo stat -c '%U:%G %a' /var/lib/dockpit-helper /var/lib/dockpit-helper/edit-journal` muss `root:root 700` ergeben.
 - Nach einer Korrektur den Helper neu starten: `sudo systemctl restart dockpit-helper`.
 
