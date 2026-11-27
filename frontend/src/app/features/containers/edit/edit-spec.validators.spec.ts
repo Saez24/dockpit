@@ -436,6 +436,10 @@ describe('issueTarget (server and client paths → section/row/field)', () => {
     expect(issueTarget({ path: 'network.networks[proxy].ipv4Address' }, model)).toEqual(
       expect.objectContaining({ section: 'network', list: 'network.networks', rowKey: 'proxy', field: 'ipv4Address' }),
     );
+    // network.go: ip_outside_subnet / ip_conflict landen am Adressfeld der Netzwerkzeile.
+    expect(issueTarget({ code: 'ip_outside_subnet', path: 'network.networks[media].ipv6Address' }, model)).toEqual(
+      expect.objectContaining({ section: 'network', rowIds: [model.network.networks[1].rowId], field: 'ipv6Address' }),
+    );
     expect(issueTarget({ path: 'devices[/dev/dri/renderD128].permissions' }, model).field).toBe('permissions');
     expect(issueTarget({ path: 'capAdd[CHOWN]' }, model)).toEqual(
       expect.objectContaining({ section: 'advanced', group: 'security', rowIds: [model.capAdd[1].rowId] }),
@@ -495,7 +499,8 @@ describe('violationMessage (server code → i18n key)', () => {
     [{ code: 'state_paused' }, 'edit.validation.state.paused'],
     [{ code: 'state_dead' }, 'edit.validation.state.dead'],
     [{ code: 'state_frozen' }, 'edit.validation.state.generic'],
-    [{ code: 'ip_conflict', path: 'network.networks[x]' }, 'form.invalid'],
+    [{ code: 'ip_conflict', path: 'network.networks[x].ipv4Address' }, 'edit.validation.network.ipConflict'],
+    [{ code: 'ip_outside_subnet', path: 'network.networks[x].ipv6Address' }, 'edit.validation.network.ipOutsideSubnet'],
   ])('%o → %s', (v, key) => {
     expect(violationMessage(v).key).toBe(key);
   });

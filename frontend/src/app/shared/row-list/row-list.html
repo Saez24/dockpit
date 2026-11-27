@@ -123,5 +123,7 @@
     }
   }
 
-  <p class="visually-hidden" role="status" aria-live="polite">{{ message() }}</p>
+  @if (ownLiveRegion) {
+    <p class="visually-hidden" role="status" aria-live="polite">{{ message() }}</p>
+  }
 </div>

@@ -1,0 +1,591 @@
+@let c = ctx();
+@let f = c.form;
+@let m = c.model();
+@let sub = c.submitted();
+@let ro = c.readOnly;
+@let ch = changed();
+
+<!-- Start -->
+<div class="adv-group" role="group" aria-labelledby="eg-start">
+  <h4 id="eg-start">{{ locale.t('edit.form.advanced.group.start') }}</h4>
+
+  @for (a of argLists; track a.key) {
+    @let list = f[a.key];
+    <div class="field-row" [class.is-changed]="ch.has(a.key)">
+      <span class="label" [id]="'el-' + a.key + '-rows'" tabindex="-1">{{ locale.t(a.label) }}</span>
+      <div class="field" [id]="'eg-' + a.key + '-list'">
+        <mat-checkbox [formField]="list.fromImage" [aria-label]="inheritLabel(a.label)"
+          (change)="inheritChanged($event.checked, 'eg-' + a.key + '-list')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+        @if (m[a.key].fromImage) {
+          <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
+        } @else {
+          <app-row-list [labelledBy]="'el-' + a.key + '-rows'" [items]="list.rows" [original]="c.initial[a.key].rows"
+            [equals]="sameRow" [keyOf]="keyOfRow" [newRow]="newValueRow" [itemLabel]="listItemLabel(a.label)"
+            [max]="limits.nameList" [orderable]="true" [readOnly]="ro" [addLabel]="locale.t('edit.form.args.add')">
+            <ng-template [appRowEditor]="list.rows" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+              <div class="cell">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                  <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
+                    [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
+                    [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />
+                </mat-form-field>
+                <app-edit-field-errors [field]="row.value" [errorId]="v.rowId + '-value-err'" [submitted]="sub" />
+              </div>
+            </ng-template>
+          </app-row-list>
+          <p class="hint">{{ locale.t(a.help) }}</p>
+          <app-edit-field-errors [field]="list.rows" [errorId]="'el-' + a.key + '-rows-err'" [submitted]="sub" />
+        }
+      </div>
+      @if (ch.has(a.key)) { <span class="visually-hidden">{{ changedText(a.label) }}</span> }
+    </div>
+  }
+
+  @for (s of startFields; track s.key) {
+    @let fld = f[s.key];
+    <div class="field-row" [class.is-changed]="ch.has(s.key)">
+      <label [for]="'ef-' + s.key">{{ locale.t(s.label) }}</label>
+      <div class="field">
+        <mat-checkbox [formField]="fld.fromImage" [aria-label]="inheritLabel(s.label)"
+          (change)="inheritChanged($event.checked, 'ef-' + s.key)">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+        @if (m[s.key].fromImage) {
+          <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
+        } @else {
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <input matInput class="mono" [id]="'ef-' + s.key" [formField]="fld.value" autocomplete="off" autocapitalize="off" spellcheck="false"
+              [attr.aria-invalid]="errorsVisible(fld.value, sub)" [attr.aria-describedby]="'ef-' + s.key + '-help ef-' + s.key + '-err'" />
+          </mat-form-field>
+          <p class="hint" [id]="'ef-' + s.key + '-help'">{{ locale.t(s.help) }}</p>
+          <app-edit-field-errors [field]="fld.value" [errorId]="'ef-' + s.key + '-err'" [submitted]="sub" />
+        }
+      </div>
+      @if (ch.has(s.key)) { <span class="visually-hidden">{{ changedText(s.label) }}</span> }
+    </div>
+  }
+
+  <div class="field-row" [class.is-changed]="ch.has('hostname')">
+    <label for="ef-hostname">{{ locale.t('edit.form.advanced.hostname.label') }}</label>
+    <div class="field">
+      <mat-checkbox [formField]="f.hostname.fromImage" [aria-label]="inheritLabel('edit.form.advanced.hostname.label')"
+        (change)="inheritChanged($event.checked, 'ef-hostname')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      @if (m.hostname.fromImage) {
+        <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
+      } @else {
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+          <input matInput class="mono" id="ef-hostname" [formField]="f.hostname.value" autocomplete="off" autocapitalize="off" spellcheck="false"
+            [attr.aria-invalid]="errorsVisible(f.hostname.value, sub)"
+            [attr.aria-describedby]="m.network.mode === 'host' ? 'ef-hostname-help ef-hostname-err' : 'ef-hostname-err'" />
+        </mat-form-field>
+        @if (m.network.mode === 'host') { <p class="hint" id="ef-hostname-help">{{ locale.t('edit.help.hostname') }}</p> }
+        <app-edit-field-errors [field]="f.hostname.value" errorId="ef-hostname-err" [submitted]="sub" />
+      }
+    </div>
+    @if (ch.has('hostname')) { <span class="visually-hidden">{{ changedText('edit.form.advanced.hostname.label') }}</span> }
+  </div>
+</div>
+
+<!-- Ressourcen -->
+<div class="adv-group" role="group" aria-labelledby="eg-resources">
+  <h4 id="eg-resources">{{ locale.t('edit.form.advanced.group.resources') }}</h4>
+
+  @for (r of resourceSizes; track r.key) {
+    @let size = f.resources[r.key];
+    @let id = 'ef-resources-' + r.key;
+    @let changedKey = r.key === 'memory' ? 'resources.memoryBytes' : 'resources.memoryReservationBytes';
+    <div class="field-row" [class.is-changed]="ch.has(changedKey)">
+      <label [for]="id">{{ locale.t(r.label) }}</label>
+      <div class="field">
+        <div class="inline">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+            <input matInput [id]="id" type="number" step="any" [formField]="size.value" [placeholder]="locale.t('edit.form.resources.noLimit')"
+              [attr.aria-invalid]="errorsVisible(size.value, sub)" [attr.aria-describedby]="id + '-help ' + id + '-err'" />
+          </mat-form-field>
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="unit">
+            <mat-select [formField]="size.unit" [aria-label]="locale.t(r.label)">
+              @for (u of units(m.resources[r.key].unit); track u) { <mat-option [value]="u">{{ u }}</mat-option> }
+            </mat-select>
+          </mat-form-field>
+        </div>
+        <p class="hint" [id]="id + '-help'">{{ locale.t(r.help) }}</p>
+        <app-edit-field-errors [field]="size.value" [errorId]="id + '-err'" [submitted]="sub" />
+      </div>
+      @if (ch.has(changedKey)) { <span class="visually-hidden">{{ changedText(r.label) }}</span> }
+    </div>
+  }
+
+  <div class="field-row" [class.is-changed]="ch.has('resources.memorySwapBytes')">
+    <span class="label" id="ef-resources-swap-label">{{ locale.t('edit.form.resources.swap.label') }}</span>
+    <div class="field">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+        <mat-select id="ef-resources-swap" aria-labelledby="ef-resources-swap-label" aria-describedby="ef-resources-swap-help"
+          [value]="swapMode()" [disabled]="locked()" (selectionChange)="setSwapMode($event.value)">
+          <mat-option value="default">{{ locale.t('edit.form.resources.swap.default') }}</mat-option>
+          <mat-option value="unlimited">{{ locale.t('edit.form.resources.swap.unlimited') }}</mat-option>
+          <mat-option value="custom">{{ locale.t('edit.form.resources.swap.custom') }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+      @if (swapMode() === 'custom') {
+        <div class="inline">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+            <input matInput id="ef-resources-memorySwap" type="number" step="any" [formField]="f.resources.memorySwap.value"
+              [attr.aria-label]="locale.t('edit.form.resources.swap.custom') + ' · ' + locale.t('edit.form.resources.swap.label')"
+              [attr.aria-invalid]="errorsVisible(f.resources.memorySwap.value, sub)" aria-describedby="ef-resources-swap-help ef-resources-memorySwap-err" />
+          </mat-form-field>
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="unit">
+            <mat-select [formField]="f.resources.memorySwap.unit" [aria-label]="locale.t('edit.form.resources.swap.label')">
+              @for (u of units(m.resources.memorySwap.unit); track u) { <mat-option [value]="u">{{ u }}</mat-option> }
+            </mat-select>
+          </mat-form-field>
+        </div>
+      }
+      <p class="hint" id="ef-resources-swap-help">{{ locale.t('edit.help.resources.swap') }}</p>
+      <app-edit-field-errors [field]="f.resources.memorySwap.value" errorId="ef-resources-memorySwap-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('resources.memorySwapBytes')) { <span class="visually-hidden">{{ changedText('edit.form.resources.swap.label') }}</span> }
+  </div>
+
+  <div class="field-row" [class.is-changed]="ch.has('resources.nanoCpus')">
+    <label for="ef-resources-cpus">{{ locale.t('edit.form.resources.cpus.label') }}</label>
+    <div class="field">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+        <input matInput id="ef-resources-cpus" type="number" step="0.01" inputmode="decimal" [formField]="f.resources.cpus"
+          [placeholder]="locale.t('edit.form.resources.noLimit')"
+          [attr.aria-invalid]="errorsVisible(f.resources.cpus, sub)" aria-describedby="ef-resources-cpus-err" />
+      </mat-form-field>
+      <app-edit-field-errors [field]="f.resources.cpus" errorId="ef-resources-cpus-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('resources.nanoCpus')) { <span class="visually-hidden">{{ changedText('edit.form.resources.cpus.label') }}</span> }
+  </div>
+
+  <div class="field-row" [class.is-changed]="ch.has('resources.cpuShares')">
+    <label for="ef-resources-cpuShares">{{ locale.t('edit.form.resources.cpuShares.label') }}</label>
+    <div class="field">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+        <input matInput id="ef-resources-cpuShares" type="number" step="1" inputmode="numeric" [formField]="f.resources.cpuShares"
+          [attr.aria-invalid]="errorsVisible(f.resources.cpuShares, sub)" aria-describedby="ef-resources-cpuShares-help ef-resources-cpuShares-err" />
+      </mat-form-field>
+      <p class="hint" id="ef-resources-cpuShares-help">{{ locale.t('edit.help.resources.cpuShares') }}</p>
+      <app-edit-field-errors [field]="f.resources.cpuShares" errorId="ef-resources-cpuShares-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('resources.cpuShares')) { <span class="visually-hidden">{{ changedText('edit.form.resources.cpuShares.label') }}</span> }
+  </div>
+
+  <div class="field-row" [class.is-changed]="ch.has('resources.cpusetCpus')">
+    <label for="ef-resources-cpusetCpus">{{ locale.t('edit.form.resources.cpuset.label') }}</label>
+    <div class="field">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+        <input matInput id="ef-resources-cpusetCpus" class="mono" [formField]="f.resources.cpusetCpus" autocomplete="off" spellcheck="false"
+          [attr.aria-invalid]="errorsVisible(f.resources.cpusetCpus, sub)" aria-describedby="ef-resources-cpusetCpus-help ef-resources-cpusetCpus-err" />
+      </mat-form-field>
+      <p class="hint" id="ef-resources-cpusetCpus-help">{{ locale.t('edit.help.resources.cpuset') }}</p>
+      <app-edit-field-errors [field]="f.resources.cpusetCpus" errorId="ef-resources-cpusetCpus-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('resources.cpusetCpus')) { <span class="visually-hidden">{{ changedText('edit.form.resources.cpuset.label') }}</span> }
+  </div>
+
+  <div class="field-row" [class.is-changed]="ch.has('resources.pidsLimit')">
+    <label for="ef-resources-pidsLimit">{{ locale.t('edit.form.resources.pids.label') }}</label>
+    <div class="field">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+        <input matInput id="ef-resources-pidsLimit" type="number" step="1" inputmode="numeric" [formField]="f.resources.pidsLimit"
+          [placeholder]="locale.t('edit.form.resources.noLimit')"
+          [attr.aria-invalid]="errorsVisible(f.resources.pidsLimit, sub)" aria-describedby="ef-resources-pidsLimit-help ef-resources-pidsLimit-err" />
+      </mat-form-field>
+      <p class="hint" id="ef-resources-pidsLimit-help">{{ locale.t('edit.help.resources.pids') }}</p>
+      <app-edit-field-errors [field]="f.resources.pidsLimit" errorId="ef-resources-pidsLimit-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('resources.pidsLimit')) { <span class="visually-hidden">{{ changedText('edit.form.resources.pids.label') }}</span> }
+  </div>
+</div>
+
+<!-- Protokolle -->
+<div class="adv-group" role="group" aria-labelledby="eg-logging">
+  <h4 id="eg-logging">{{ locale.t('edit.form.advanced.group.logging') }}</h4>
+  <div class="field-row" [class.is-changed]="ch.has('logging')">
+    <span class="label" id="ef-logging-driver-label">{{ locale.t('edit.form.logging.driver.label') }}</span>
+    <div class="field">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+        <mat-select id="ef-logging-driver" [formField]="f.logging.driver" aria-labelledby="ef-logging-driver-label"
+          [aria-describedby]="m.logging.driver === 'none' ? 'ef-logging-driver-help ef-logging-driver-err' : 'ef-logging-driver-err'"
+          (selectionChange)="logDriverChanged($event.value)">
+          @for (d of logDriverOptions(m.logging.driver); track d.value) { <mat-option [value]="d.value">{{ d.label }}</mat-option> }
+        </mat-select>
+      </mat-form-field>
+      @if (m.logging.driver === 'none') { <p class="hint" id="ef-logging-driver-help">{{ locale.t('edit.help.logging.none') }}</p> }
+      <app-edit-field-errors [field]="f.logging.driver" errorId="ef-logging-driver-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('logging')) { <span class="visually-hidden">{{ changedText('edit.form.logging.driver.label') }}</span> }
+  </div>
+  @if (m.logging.driver !== 'none') {
+    <div class="field-row">
+      <label for="ef-logging-maxSize">{{ locale.t('edit.form.logging.maxSize.label') }}</label>
+      <div class="field">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <input matInput id="ef-logging-maxSize" class="mono" [formField]="f.logging.maxSize" autocomplete="off" spellcheck="false"
+            [attr.aria-invalid]="errorsVisible(f.logging.maxSize, sub)" aria-describedby="ef-logging-maxSize-help ef-logging-maxSize-err" />
+        </mat-form-field>
+        <p class="hint" id="ef-logging-maxSize-help">{{ locale.t('edit.help.logging.maxSize') }}</p>
+        <app-edit-field-errors [field]="f.logging.maxSize" errorId="ef-logging-maxSize-err" [submitted]="sub" />
+      </div>
+    </div>
+    <div class="field-row">
+      <label for="ef-logging-maxFile">{{ locale.t('edit.form.logging.maxFile.label') }}</label>
+      <div class="field">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <input matInput id="ef-logging-maxFile" type="number" step="1" inputmode="numeric" [formField]="f.logging.maxFile"
+            [attr.aria-invalid]="errorsVisible(f.logging.maxFile, sub)" aria-describedby="ef-logging-maxFile-help ef-logging-maxFile-err" />
+        </mat-form-field>
+        <p class="hint" id="ef-logging-maxFile-help">{{ locale.t('edit.help.logging.maxFile') }}</p>
+        <app-edit-field-errors [field]="f.logging.maxFile" errorId="ef-logging-maxFile-err" [submitted]="sub" />
+      </div>
+    </div>
+  }
+</div>
+
+<!-- Healthcheck -->
+<div class="adv-group" role="group" aria-labelledby="eg-healthcheck">
+  <h4 id="eg-healthcheck">{{ locale.t('edit.form.advanced.group.healthcheck') }}</h4>
+  <div class="field-row" [class.is-changed]="ch.has('healthcheck')">
+    <span class="label" id="ef-healthcheck-label">{{ locale.t('edit.form.healthcheck.label') }}</span>
+    <div class="field">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+        <mat-select id="ef-healthcheck" aria-labelledby="ef-healthcheck-label" aria-describedby="ef-healthcheck-err"
+          [value]="healthMode()" [disabled]="locked()" (selectionChange)="setHealthMode($event.value)">
+          <mat-option value="inherit">{{ locale.t('edit.form.inherit') }}</mat-option>
+          <mat-option value="none">{{ locale.t('edit.form.healthcheck.none') }}</mat-option>
+          <mat-option value="custom">{{ locale.t('edit.form.healthcheck.custom') }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+      @if (healthMode() === 'inherit') { <p class="hint">{{ locale.t('edit.help.inherit') }}</p> }
+      <app-edit-field-errors [field]="f.healthcheck" errorId="ef-healthcheck-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('healthcheck')) { <span class="visually-hidden">{{ changedText('edit.form.healthcheck.label') }}</span> }
+  </div>
+
+  @if (healthMode() === 'custom') {
+    <div class="field-row">
+      <span class="label" id="ef-healthcheck-kind-label">{{ locale.t('edit.form.healthcheck.type.label') }}</span>
+      <div class="field">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+          <mat-select id="ef-healthcheck-kind" [formField]="f.healthcheck.kind" aria-labelledby="ef-healthcheck-kind-label"
+            aria-describedby="ef-healthcheck-kind-err">
+            @for (k of healthKindOptions(m.healthcheck.kind); track k.value) { <mat-option [value]="k.value">{{ k.label }}</mat-option> }
+          </mat-select>
+        </mat-form-field>
+        <app-edit-field-errors [field]="f.healthcheck.kind" errorId="ef-healthcheck-kind-err" [submitted]="sub" />
+      </div>
+    </div>
+
+    @if (m.healthcheck.kind === 'CMD-SHELL') {
+      <div class="field-row">
+        <label for="ef-healthcheck-shell">{{ locale.t('edit.form.healthcheck.test.label') }}</label>
+        <div class="field">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <input matInput id="ef-healthcheck-shell" class="mono" [formField]="f.healthcheck.shell" autocomplete="off" spellcheck="false"
+              [attr.aria-invalid]="errorsVisible(f.healthcheck.shell, sub)" aria-describedby="ef-healthcheck-test-help ef-healthcheck-shell-err" />
+          </mat-form-field>
+          <p class="hint" id="ef-healthcheck-test-help">{{ locale.t('edit.help.healthcheck.test') }}</p>
+          <app-edit-field-errors [field]="f.healthcheck.shell" errorId="ef-healthcheck-shell-err" [submitted]="sub" />
+        </div>
+      </div>
+    } @else if (m.healthcheck.kind !== '') {
+      <div class="field-row">
+        <span class="label" id="ef-healthcheck-args" tabindex="-1">{{ locale.t('edit.form.healthcheck.test.label') }}</span>
+        <div class="field">
+          <app-row-list labelledBy="ef-healthcheck-args" [items]="f.healthcheck.args" [newRow]="newValueRow"
+            [itemLabel]="listItemLabel('edit.form.healthcheck.test.label')" [max]="limits.healthArgs" [orderable]="true"
+            [readOnly]="ro" [addLabel]="locale.t('edit.form.args.add')">
+            <ng-template [appRowEditor]="f.healthcheck.args" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+              <div class="cell">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                  <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
+                    [attr.aria-label]="label" [attr.aria-describedby]="describedBy" />
+                </mat-form-field>
+              </div>
+            </ng-template>
+          </app-row-list>
+          <p class="hint">{{ locale.t('edit.help.healthcheck.test') }}</p>
+          <app-edit-field-errors [field]="f.healthcheck.args" errorId="ef-healthcheck-args-err" [submitted]="sub" />
+        </div>
+      </div>
+    }
+
+    @for (d of healthDurations; track d.key) {
+      @let id = 'ef-healthcheck-' + d.key;
+      <div class="field-row">
+        <label [for]="id">{{ locale.t(d.label) }}</label>
+        <div class="field">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+            <input matInput [id]="id" type="number" step="any" inputmode="decimal" [formField]="f.healthcheck[d.key]"
+              [attr.aria-invalid]="errorsVisible(f.healthcheck[d.key], sub)" [attr.aria-describedby]="id + '-help ' + id + '-err'" />
+          </mat-form-field>
+          <p class="hint" [id]="id + '-help'">{{ locale.t(d.help) }}</p>
+          <app-edit-field-errors [field]="f.healthcheck[d.key]" [errorId]="id + '-err'" [submitted]="sub" />
+        </div>
+      </div>
+    }
+    <div class="field-row">
+      <label for="ef-healthcheck-retries">{{ locale.t('edit.form.healthcheck.retries.label') }}</label>
+      <div class="field">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <input matInput id="ef-healthcheck-retries" type="number" step="1" inputmode="numeric" [formField]="f.healthcheck.retries"
+            [attr.aria-invalid]="errorsVisible(f.healthcheck.retries, sub)" aria-describedby="ef-healthcheck-retries-err" />
+        </mat-form-field>
+        <app-edit-field-errors [field]="f.healthcheck.retries" errorId="ef-healthcheck-retries-err" [submitted]="sub" />
+      </div>
+    </div>
+  }
+</div>
+
+<!-- Stoppen -->
+<div class="adv-group" role="group" aria-labelledby="eg-stop">
+  <h4 id="eg-stop">{{ locale.t('edit.form.advanced.group.stop') }}</h4>
+  <div class="field-row" [class.is-changed]="ch.has('stopSignal')">
+    <label for="ef-stopSignal">{{ locale.t('edit.form.stop.signal.label') }}</label>
+    <div class="field">
+      <mat-checkbox [formField]="f.stopSignal.fromImage" [aria-label]="inheritLabel('edit.form.stop.signal.label')"
+        (change)="inheritChanged($event.checked, 'ef-stopSignal')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      @if (m.stopSignal.fromImage) {
+        <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
+      } @else {
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+          <input matInput id="ef-stopSignal" class="mono" [formField]="f.stopSignal.value" autocomplete="off" autocapitalize="characters" spellcheck="false"
+            [attr.aria-invalid]="errorsVisible(f.stopSignal.value, sub)" aria-describedby="ef-stopSignal-help ef-stopSignal-err" />
+        </mat-form-field>
+        <p class="hint" id="ef-stopSignal-help">{{ locale.t('edit.help.stop.signal') }}</p>
+        <app-edit-field-errors [field]="f.stopSignal.value" errorId="ef-stopSignal-err" [submitted]="sub" />
+      }
+    </div>
+    @if (ch.has('stopSignal')) { <span class="visually-hidden">{{ changedText('edit.form.stop.signal.label') }}</span> }
+  </div>
+  <div class="field-row" [class.is-changed]="ch.has('stopTimeoutSeconds')">
+    <label for="ef-stopTimeoutSeconds">{{ locale.t('edit.form.stop.timeout.label') }}</label>
+    <div class="field">
+      <mat-checkbox [formField]="f.stopTimeoutSeconds.fromImage" [aria-label]="inheritLabel('edit.form.stop.timeout.label')"
+        (change)="inheritChanged($event.checked, 'ef-stopTimeoutSeconds')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      @if (m.stopTimeoutSeconds.fromImage) {
+        <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
+      } @else {
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <input matInput id="ef-stopTimeoutSeconds" type="number" step="1" inputmode="numeric" [formField]="f.stopTimeoutSeconds.value"
+            [attr.aria-invalid]="errorsVisible(f.stopTimeoutSeconds.value, sub)" aria-describedby="ef-stopTimeoutSeconds-help ef-stopTimeoutSeconds-err" />
+        </mat-form-field>
+        <p class="hint" id="ef-stopTimeoutSeconds-help">{{ locale.t('edit.help.stop.timeout') }}</p>
+        <app-edit-field-errors [field]="f.stopTimeoutSeconds.value" errorId="ef-stopTimeoutSeconds-err" [submitted]="sub" />
+      }
+    </div>
+    @if (ch.has('stopTimeoutSeconds')) { <span class="visually-hidden">{{ changedText('edit.form.stop.timeout.label') }}</span> }
+  </div>
+</div>
+
+<!-- Laufzeit -->
+<div class="adv-group" role="group" aria-labelledby="eg-runtime">
+  <h4 id="eg-runtime">{{ locale.t('edit.form.advanced.group.runtime') }}</h4>
+  @for (r of runtimeFlags; track r.key) {
+    <div class="field-row flag" [class.is-changed]="ch.has(r.key)">
+      <span class="label" aria-hidden="true"></span>
+      <div class="field">
+        <mat-checkbox [id]="'ef-' + r.key" [formField]="f[r.key]" [aria-describedby]="'ef-' + r.key + '-help ef-' + r.key + '-err'">
+          {{ locale.t(r.label) }}
+        </mat-checkbox>
+        <p class="hint" [id]="'ef-' + r.key + '-help'">{{ locale.t(r.help) }}</p>
+        <app-edit-field-errors [field]="f[r.key]" [errorId]="'ef-' + r.key + '-err'" [submitted]="sub" />
+      </div>
+      @if (ch.has(r.key)) { <span class="visually-hidden">{{ changedText(r.label) }}</span> }
+    </div>
+  }
+  <div class="field-row" [class.is-changed]="ch.has('shmSizeBytes')">
+    <label for="ef-shmSize">{{ locale.t('edit.form.limits.shm.label') }}</label>
+    <div class="field">
+      <div class="inline">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <input matInput id="ef-shmSize" type="number" step="any" [formField]="f.shmSize.value"
+            [attr.aria-invalid]="errorsVisible(f.shmSize.value, sub)" aria-describedby="ef-shmSize-help ef-shmSize-err" />
+        </mat-form-field>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="unit">
+          <mat-select [formField]="f.shmSize.unit" [aria-label]="locale.t('edit.form.limits.shm.label')">
+            @for (u of units(m.shmSize.unit); track u) { <mat-option [value]="u">{{ u }}</mat-option> }
+          </mat-select>
+        </mat-form-field>
+      </div>
+      <p class="hint" id="ef-shmSize-help">{{ locale.t('edit.help.limits.shm') }}</p>
+      <app-edit-field-errors [field]="f.shmSize.value" errorId="ef-shmSize-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('shmSizeBytes')) { <span class="visually-hidden">{{ changedText('edit.form.limits.shm.label') }}</span> }
+  </div>
+</div>
+
+<!-- Sicherheit -->
+<div class="adv-group" role="group" aria-labelledby="eg-security">
+  <h4 id="eg-security">{{ locale.t('edit.form.advanced.group.security') }}</h4>
+  <div class="field-row flag" [class.is-changed]="ch.has('securityOpt')">
+    <span class="label" aria-hidden="true"></span>
+    <div class="field">
+      <mat-checkbox id="ef-noNewPrivileges" [formField]="f.noNewPrivileges" aria-describedby="ef-noNewPrivileges-help ef-noNewPrivileges-err">
+        {{ locale.t('edit.form.security.securityOpt.label') }}
+      </mat-checkbox>
+      <p class="hint" id="ef-noNewPrivileges-help">{{ locale.t('edit.help.security.securityOpt') }}</p>
+      <app-edit-field-errors [field]="f.noNewPrivileges" errorId="ef-noNewPrivileges-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('securityOpt')) { <span class="visually-hidden">{{ changedText('edit.form.security.securityOpt.label') }}</span> }
+  </div>
+
+  @for (cap of capLists; track cap.key) {
+    @let list = f[cap.key];
+    <div class="field-row" [class.is-changed]="ch.has(cap.key)">
+      <span class="label" [id]="'el-' + cap.key" tabindex="-1">{{ locale.t(cap.label) }}</span>
+      <div class="field">
+        <app-row-list [labelledBy]="'el-' + cap.key" [items]="list" [original]="c.initial[cap.key]" [equals]="sameRow" [keyOf]="keyOfRow"
+          [newRow]="newValueRow" [itemLabel]="listItemLabel(cap.label)" [max]="cap.max" [readOnly]="ro"
+          [rowError]="rowError()" [addLabel]="locale.t('edit.form.args.add')">
+          <ng-template [appRowEditor]="list" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+            <div class="cell">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+                <mat-select [id]="v.rowId + '-value'" class="mono" [formField]="row.value" [aria-label]="label"
+                  [aria-describedby]="ids(v.rowId + '-value-err', describedBy) ?? ''">
+                  @for (o of withCurrent(cap.options, v.value); track o) { <mat-option [value]="o">{{ o }}</mat-option> }
+                </mat-select>
+              </mat-form-field>
+              <app-edit-field-errors [field]="row.value" [errorId]="v.rowId + '-value-err'" [submitted]="sub" />
+            </div>
+          </ng-template>
+        </app-row-list>
+        <p class="hint">{{ locale.t(cap.help) }}</p>
+        <app-edit-field-errors [field]="list" [errorId]="'el-' + cap.key + '-err'" [submitted]="sub" />
+      </div>
+      @if (ch.has(cap.key)) { <span class="visually-hidden">{{ changedText(cap.label) }}</span> }
+    </div>
+  }
+</div>
+
+<!-- Hosts und DNS -->
+<div class="adv-group" role="group" aria-labelledby="eg-hosts">
+  <h4 id="eg-hosts">{{ locale.t('edit.form.advanced.group.hosts') }}</h4>
+  <div class="field-row" [class.is-changed]="ch.has('extraHosts')">
+    <span class="label" id="el-extraHosts" tabindex="-1">{{ locale.t('edit.form.dns.extraHosts.label') }}</span>
+    <div class="field">
+      <app-row-list labelledBy="el-extraHosts" columnTemplate="minmax(8rem, 1fr) minmax(8rem, 1fr)"
+        [columns]="[locale.t('edit.form.dns.host.label'), locale.t('edit.form.dns.ip.label')]"
+        [items]="f.extraHosts" [original]="c.initial.extraHosts" [equals]="sameRow" [keyOf]="keyOfHost"
+        [newRow]="newExtraHostRow" [itemLabel]="hostLabel" [removeLabel]="hostRemove" [max]="limits.extraHosts" [readOnly]="ro"
+        [rowError]="rowError()" [addLabel]="locale.t('edit.form.dns.extraHosts.add')">
+        <ng-template [appRowEditor]="f.extraHosts" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+          <div class="cell">
+            <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.dns.host.label') }}</span>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <input matInput class="mono" [id]="v.rowId + '-host'" [formField]="row.host" autocomplete="off" spellcheck="false"
+                [attr.aria-label]="fieldLabel('edit.form.dns.host.label', label)" [attr.aria-invalid]="errorsVisible(row.host, sub)"
+                [attr.aria-describedby]="ids(v.rowId + '-host-err', describedBy)" />
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.host" [errorId]="v.rowId + '-host-err'" [submitted]="sub" />
+          </div>
+          <div class="cell">
+            <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.dns.ip.label') }}</span>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <input matInput class="mono" [id]="v.rowId + '-ip'" [formField]="row.ip" autocomplete="off" spellcheck="false"
+                [attr.aria-label]="fieldLabel('edit.form.dns.ip.label', label)" [attr.aria-invalid]="errorsVisible(row.ip, sub)"
+                [attr.aria-describedby]="v.rowId + '-ip-err'" />
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.ip" [errorId]="v.rowId + '-ip-err'" [submitted]="sub" />
+          </div>
+        </ng-template>
+      </app-row-list>
+      <p class="hint">{{ locale.t('edit.help.dns.ip') }}</p>
+      <app-edit-field-errors [field]="f.extraHosts" errorId="el-extraHosts-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('extraHosts')) { <span class="visually-hidden">{{ changedText('edit.form.dns.extraHosts.label') }}</span> }
+  </div>
+
+  @for (d of dnsLists; track d.key) {
+    @let list = f[d.key];
+    <div class="field-row" [class.is-changed]="ch.has(d.key)">
+      <span class="label" [id]="'el-' + d.key" tabindex="-1">{{ locale.t(d.label) }}</span>
+      <div class="field">
+        <app-row-list [labelledBy]="'el-' + d.key" [items]="list" [original]="c.initial[d.key]" [equals]="sameRow" [keyOf]="keyOfRow"
+          [newRow]="newValueRow" [itemLabel]="listItemLabel(d.label)" [max]="d.max" [readOnly]="ro" [addLabel]="locale.t('edit.form.args.add')">
+          <ng-template [appRowEditor]="list" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+            <div class="cell">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
+                  [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
+                  [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />
+              </mat-form-field>
+              <app-edit-field-errors [field]="row.value" [errorId]="v.rowId + '-value-err'" [submitted]="sub" />
+            </div>
+          </ng-template>
+        </app-row-list>
+        <p class="hint">{{ locale.t(d.help) }}</p>
+        <app-edit-field-errors [field]="list" [errorId]="'el-' + d.key + '-err'" [submitted]="sub" />
+      </div>
+      @if (ch.has(d.key)) { <span class="visually-hidden">{{ changedText(d.label) }}</span> }
+    </div>
+  }
+</div>
+
+<!-- Limits -->
+<div class="adv-group" role="group" aria-labelledby="eg-limits">
+  <h4 id="eg-limits">{{ locale.t('edit.form.advanced.group.limits') }}</h4>
+  <div class="field-row" [class.is-changed]="ch.has('ulimits')">
+    <span class="label" id="el-ulimits" tabindex="-1">{{ locale.t('edit.form.limits.ulimits.label') }}</span>
+    <div class="field">
+      <app-row-list labelledBy="el-ulimits" columnTemplate="minmax(10rem, 2fr) minmax(6rem, 1fr) minmax(6rem, 1fr)"
+        [columns]="[locale.t('edit.form.limits.ulimit.name.label'), locale.t('edit.form.limits.ulimit.soft'), locale.t('edit.form.limits.ulimit.hard')]"
+        [items]="f.ulimits" [original]="c.initial.ulimits" [equals]="sameRow" [keyOf]="keyOfUlimit"
+        [newRow]="newUlimitRow" [itemLabel]="ulimitLabel" [removeLabel]="ulimitRemove" [max]="limits.ulimits" [readOnly]="ro"
+        [rowError]="rowError()" [addLabel]="locale.t('edit.form.args.add')">
+        <ng-template [appRowEditor]="f.ulimits" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+          <div class="cell">
+            <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.limits.ulimit.name.label') }}</span>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-select [id]="v.rowId + '-name'" [formField]="row.name" [aria-label]="fieldLabel('edit.form.limits.ulimit.name.label', label)"
+                [aria-describedby]="ids(v.rowId + '-name-err', describedBy) ?? ''">
+                @for (n of ulimitOptions(v.name); track n) {
+                  <mat-option [value]="n">{{ ulimitName(n) }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.name" [errorId]="v.rowId + '-name-err'" [submitted]="sub" />
+          </div>
+          @for (u of ulimitValues; track u.key) {
+            @let k = u.key;
+            <div class="cell">
+              <span class="cell-label card-only" aria-hidden="true">{{ locale.t(u.label) }}</span>
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <input matInput type="number" step="1" inputmode="numeric" [id]="v.rowId + '-' + k" [formField]="row[k]"
+                  [attr.aria-label]="fieldLabel(u.label, label)" [attr.aria-invalid]="errorsVisible(row[k], sub)"
+                  [attr.aria-describedby]="v.rowId + '-' + k + '-err'" />
+              </mat-form-field>
+              <app-edit-field-errors [field]="row[k]" [errorId]="v.rowId + '-' + k + '-err'" [submitted]="sub" />
+            </div>
+          }
+        </ng-template>
+      </app-row-list>
+      <p class="hint">{{ locale.t('edit.help.limits.ulimits') }}</p>
+      <app-edit-field-errors [field]="f.ulimits" errorId="el-ulimits-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('ulimits')) { <span class="visually-hidden">{{ changedText('edit.form.limits.ulimits.label') }}</span> }
+  </div>
+
+  <div class="field-row" [class.is-changed]="ch.has('groupAdd')">
+    <span class="label" id="el-groupAdd" tabindex="-1">{{ locale.t('edit.form.security.groupAdd.label') }}</span>
+    <div class="field">
+      <app-row-list labelledBy="el-groupAdd" [items]="f.groupAdd" [original]="c.initial.groupAdd" [equals]="sameRow" [keyOf]="keyOfRow"
+        [newRow]="newValueRow" [itemLabel]="listItemLabel('edit.form.security.groupAdd.label')" [max]="limits.groupAdd" [readOnly]="ro"
+        [addLabel]="locale.t('edit.form.args.add')">
+        <ng-template [appRowEditor]="f.groupAdd" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+          <div class="cell">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+              <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
+                [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
+                [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.value" [errorId]="v.rowId + '-value-err'" [submitted]="sub" />
+          </div>
+        </ng-template>
+      </app-row-list>
+      <p class="hint">{{ locale.t('edit.help.security.groupAdd') }}</p>
+      <app-edit-field-errors [field]="f.groupAdd" errorId="el-groupAdd-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('groupAdd')) { <span class="visually-hidden">{{ changedText('edit.form.security.groupAdd.label') }}</span> }
+  </div>
+</div>

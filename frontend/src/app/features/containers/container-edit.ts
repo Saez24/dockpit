@@ -2,7 +2,7 @@ import { DatePipe, DOCUMENT, JsonPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   afterNextRender, Component, computed, DestroyRef, effect, inject, Injector, OnInit, runInInjectionContext, signal,
-  ViewEncapsulation,
+  untracked, ViewEncapsulation,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButton } from '@angular/material/button';
@@ -12,20 +12,23 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
-import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditSpec, EditViolation } from '../../core/api/edit-spec';
+import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditViolation } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
+import { deepEqual, ROW_LIST_ANNOUNCER } from '../../shared/row-list/row-list';
+import { EditAdvanced } from './edit/edit-advanced/edit-advanced';
 import { EditBasics } from './edit/edit-basics/edit-basics';
 import { EditDevices } from './edit/edit-devices/edit-devices';
 import { EditEnv } from './edit/edit-env/edit-env';
 import { messageText } from './edit/edit-field-errors';
 import { EditFormContext, focusId, FormIssue } from './edit/edit-form';
+import { parseSpecJson, SpecJsonResult } from './edit/edit-json';
 import { EditLabels } from './edit/edit-labels/edit-labels';
 import { EditMounts } from './edit/edit-mounts/edit-mounts';
 import { EditNetwork } from './edit/edit-network/edit-network';
 import { EditPorts } from './edit/edit-ports/edit-ports';
-import { toFormModel, toSpec } from './edit/edit-spec.mapper';
-import { violationMessage } from './edit/edit-spec.validators';
+import { EditSectionHead } from './edit/edit-section-head';
+import { type EditIssue, issueTarget, validateEditSpec, violationMessage } from './edit/edit-spec.validators';
 
 export type ContainerEditResult = 'refresh' | 'unavailable' | 'unsupported';
 
@@ -49,21 +52,24 @@ const WARNING_LABELS: Readonly<Partial<Record<string, string>>> = {
 
 interface SummaryEntry {
   text: string;
-  /** Fokusziel im Formular; `null` = nur Text (nicht zuordenbar bzw. noch nicht dargestellt). */
+  /** Fokusziel im Formular; `null` = nur Text (nicht zuordenbar bzw. JSON-Modus). */
   id: string | null;
+  /** Ziel liegt in „Erweitert“: vor dem Fokussieren aufklappen (Inhalt lädt verzögert). */
+  advanced: boolean;
 }
 
-/** Grobe Formprüfung vor JSON → Formular: Objekt mit allen Schlüsseln des Originals. */
-function parseSpec(text: string, original: EditSpec): EditSpec | null {
-  try {
-    const spec = JSON.parse(text) as unknown;
-    if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return null;
-    if (!Object.keys(original).every((k) => Object.hasOwn(spec, k))) return null;
-    toSpec(toFormModel(spec as EditSpec), spec as EditSpec);
-    return spec as EditSpec;
-  } catch {
-    return null;
-  }
+/** Fokussierbare Elemente, falls das Ziel ein Wrapper ist (mat-checkbox, Listenbereich). */
+const FOCUSABLE = 'input:not([type="hidden"]), textarea, select, button, [tabindex]:not([tabindex="-1"])';
+
+/** Eine `aria-live`-Region je Dialog (Spec §9.4); Zeilenlisten melden über `ROW_LIST_ANNOUNCER`. */
+class EditLiveRegion {
+  readonly message = signal('');
+  private flip = false;
+  /** Gleicher Text zweimal hintereinander wird durch ein unsichtbares Zeichen erneut angesagt. */
+  readonly announce = (text: string) => {
+    this.flip = !this.flip;
+    this.message.set(this.flip ? text : `${text}\u00a0`);
+  };
 }
 
 /**
@@ -73,7 +79,11 @@ function parseSpec(text: string, original: EditSpec): EditSpec | null {
 @Component({
   imports: [
     MatDialogModule, MatButton, MatCheckbox, MatFormFieldModule, MatInputModule, DatePipe, JsonPipe,
-    EditBasics, EditNetwork, EditMounts, EditPorts, EditEnv, EditLabels, EditDevices,
+    EditBasics, EditNetwork, EditMounts, EditPorts, EditEnv, EditLabels, EditDevices, EditSectionHead, EditAdvanced,
+  ],
+  providers: [
+    { provide: EditLiveRegion, useFactory: () => new EditLiveRegion() },
+    { provide: ROW_LIST_ANNOUNCER, useFactory: () => inject(EditLiveRegion).announce },
   ],
   styleUrl: './container-edit.scss',
   // Formular-Stile gelten für die Abschnittskomponenten (alle unter `.edit-body`).
@@ -88,6 +98,7 @@ function parseSpec(text: string, original: EditSpec): EditSpec | null {
             {{ locale.t('edit.json.enable') }}
           </button>
           <p class="hint" id="edit-json-help">{{ locale.t('edit.help.json.enable') }}</p>
+          @if (jsonError()) { <p class="err" id="edit-json-err" role="alert">{{ jsonError() }}</p> }
         </div>
       }
     </div>
@@ -101,8 +112,8 @@ function parseSpec(text: string, original: EditSpec): EditSpec | null {
           <ul>
             @for (entry of summary(); track $index) {
               <li>
-                @if (entry.id; as id) {
-                  <button matButton type="button" class="summary-link" (click)="focusField(id)">{{ entry.text }}</button>
+                @if (entry.id) {
+                  <button matButton type="button" class="summary-link" (click)="focusField(entry)">{{ entry.text }}</button>
                 } @else { <span>{{ entry.text }}</span> }
               </li>
             }
@@ -174,9 +185,8 @@ function parseSpec(text: string, original: EditSpec): EditSpec | null {
               <label class="json-label" for="edit-json">{{ locale.t('edit.json.label') }}</label>
               <p class="hint" id="edit-json-hint">{{ locale.t('edit.help.json') }}</p>
               <textarea #json id="edit-json" class="json" rows="20" autocomplete="off" spellcheck="false"
-                [attr.aria-invalid]="jsonError()" [attr.aria-describedby]="jsonError() ? 'edit-json-hint edit-json-err' : 'edit-json-hint'"
-                [value]="jsonText()" [disabled]="pending()" (input)="changeJson(json.value)"></textarea>
-              @if (jsonError()) { <p class="err" id="edit-json-err" role="alert">{{ locale.t('edit.validation.json.invalid') }}</p> }
+                [attr.aria-invalid]="!!jsonError()" [attr.aria-describedby]="jsonError() ? 'edit-json-hint edit-json-err' : 'edit-json-hint'"
+                [value]="jsonText()" [disabled]="pending()" [readOnly]="form.readOnly" (input)="changeJson(json.value)"></textarea>
             } @else {
               <app-edit-basics [ctx]="form" />
               <app-edit-network [ctx]="form" />
@@ -185,6 +195,20 @@ function parseSpec(text: string, original: EditSpec): EditSpec | null {
               <app-edit-env [ctx]="form" />
               <app-edit-labels [ctx]="form" />
               <app-edit-devices [ctx]="form" />
+              <section class="advanced" aria-labelledby="es-advanced">
+                <app-edit-section-head headingId="es-advanced" controls="edit-advanced-body" [title]="locale.t('edit.form.section.advanced')"
+                  [expanded]="form.advancedOpen()" [errors]="form.submitted() ? form.advancedErrors() : 0"
+                  [changes]="form.changes().advanced" [readOnly]="form.readOnly"
+                  (toggled)="form.advancedOpen.set(!form.advancedOpen())" (reset)="form.reset('advanced')" />
+                <div id="edit-advanced-body">
+                  <!-- Eigener Chunk: lädt im Leerlauf vor, rendert erst beim Aufklappen. -->
+                  @defer (when form.advancedOpen(); prefetch on idle) {
+                    @if (form.advancedOpen()) { <app-edit-advanced [ctx]="form" /> }
+                  } @loading {
+                    <p class="muted">{{ locale.t('common.loading') }}</p>
+                  }
+                </div>
+              </section>
             }
             @if (inspection()?.editable) {
               <section class="apply-options" aria-labelledby="edit-apply-options">
@@ -207,6 +231,7 @@ function parseSpec(text: string, original: EditSpec): EditSpec | null {
         }
       }
       @if (pending() && !jobId()) { <p role="status">{{ locale.t('common.loading') }}</p> }
+      <p class="visually-hidden" aria-live="polite" data-live>{{ live.message() }}</p>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button matButton type="button" [disabled]="pending()" (click)="ref.close(blocked() ?? (jobId() || applyUncertain() ? 'refresh' : undefined))">
@@ -239,6 +264,7 @@ export class ContainerEdit implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
+  protected readonly live = inject(EditLiveRegion);
 
   protected readonly inspection = signal<EditInspection | null>(null);
   protected readonly preview = signal<EditPreview | null>(null);
@@ -250,10 +276,15 @@ export class ContainerEdit implements OnInit {
   });
   /** Entwurf: Formularmodell samt Original (Schritt 6a). */
   protected readonly editForm = signal<EditFormContext | null>(null);
-  /** Vorübergehender JSON-Rückfall (Schritt 6b baut den Expertenmodus richtig). */
+  /** JSON-Expertenmodus (Spec §8): Text wird roh gesendet, das Formular ruht. */
   protected readonly jsonMode = signal(false);
   protected readonly jsonText = signal('');
-  protected readonly jsonError = signal(false);
+  /** Text beim Wechsel ins JSON: unverändert zurück → Modell bleibt, wie es war. */
+  private jsonSource = '';
+  /** Meldung unter dem Schalter (Parsen bzw. Form), `''` = keine. */
+  protected readonly jsonError = signal('');
+  /** Client-Prüfung des JSON-Texts (`validateEditSpec`), nur Fehlerübersicht. */
+  private readonly jsonIssues = signal<EditIssue[]>([]);
   protected readonly typed = signal('');
   protected readonly keepBackup = signal(false);
   protected readonly waitSeconds = signal(30);
@@ -271,12 +302,18 @@ export class ContainerEdit implements OnInit {
     const form = this.editForm();
     if (form && !this.jsonMode()) {
       if (!form.submitted() && this.inspection()?.editable) return [];
-      return form.errors().map((issue) => ({ text: this.issueText(issue), id: focusId(issue.target) }));
+      return form.errors().map((issue) => ({
+        text: this.issueText(issue), id: focusId(issue.target), advanced: issue.target.section === 'advanced',
+      }));
     }
-    return this.violations().map((v) => {
+    // JSON-Modus: nur Text, ohne Sprung zum Feld (Spec §8).
+    const client = this.jsonIssues().map((i) => ({
+      text: this.issueText({ ...i, source: 'client', target: issueTarget(i) }), id: null, advanced: false,
+    }));
+    return [...client, ...this.violations().map((v) => {
       const msg = violationMessage(v);
-      return { text: messageText(this.locale, msg.key, msg.params), id: null };
-    });
+      return { text: messageText(this.locale, msg.key, msg.params), id: null, advanced: false };
+    })];
   });
 
   constructor() {
@@ -306,33 +343,52 @@ export class ContainerEdit implements OnInit {
         const form = runInInjectionContext(this.injector, () =>
           new EditFormContext(spec, { pending: this.pending, readOnly: !result.editable }));
         form.setServerViolations(result.violations ?? []);
+        this.openAdvancedOnErrors(form);
         this.editForm.set(form);
       }
     });
+    // Spec §10: nach dem Laden steht der Fokus im Feld „Name“ (erst nach `pending`, sonst ist es deaktiviert).
+    if (this.editForm()) this.focusAfterRender('ef-name');
   }
 
   protected changeJson(value: string) {
     this.jsonText.set(value);
-    this.jsonError.set(false);
+    this.jsonError.set('');
+    this.jsonIssues.set([]);
   }
 
-  /** Formular ↔ JSON. Zurück zum Formular nur mit gültigem JSON; sonst bleibt der JSON-Modus. */
+  /**
+   * Formular → JSON immer (auch mit Feldfehlern). JSON → Formular nur, wenn der Text
+   * parst, nur bekannte Schlüssel hat und die Typen passen; sonst bleibt der Modus,
+   * die Meldung nennt die Schlüssel. Der Fokus bleibt in beiden Fällen auf dem Schalter.
+   */
   protected toggleJson() {
     const form = this.editForm();
     if (!form || this.pending()) return;
     if (!this.jsonMode()) {
       form.revealed.set(new Set());
-      this.jsonText.set(JSON.stringify(form.spec(), null, 2));
-      this.jsonError.set(false);
+      this.jsonSource = JSON.stringify(form.spec(), null, 2);
+      this.jsonText.set(this.jsonSource);
+      this.jsonError.set('');
+      this.jsonIssues.set([]);
       this.jsonMode.set(true);
       return;
     }
-    const spec = parseSpec(this.jsonText(), form.original);
-    if (!spec) {
-      this.jsonError.set(true);
-      return;
+    const text = this.jsonText();
+    if (text !== this.jsonSource) {
+      const parsed = parseSpecJson(text);
+      if (!parsed.ok) {
+        this.jsonError.set(this.jsonMessage(parsed));
+        return;
+      }
+      if (!deepEqual(parsed.spec, form.spec())) {
+        form.replaceSpec(parsed.spec);
+        this.live.announce(this.locale.t('edit.form.status.jsonApplied'));
+      }
     }
-    form.replaceSpec(spec);
+    this.jsonError.set('');
+    this.jsonIssues.set([]);
+    this.violations.set([]);
     this.jsonMode.set(false);
   }
 
@@ -346,17 +402,30 @@ export class ContainerEdit implements OnInit {
     const waitOk = Number.isInteger(waitSeconds) && waitSeconds >= 10 && waitSeconds <= 120;
     let rawSpec: string;
     if (this.jsonMode()) {
+      // Roh senden: der Server muss doppelte Schlüssel und unbekannte Felder selbst sehen.
       rawSpec = this.jsonText();
-      try {
-        const spec = JSON.parse(rawSpec) as { image?: unknown } | null;
-        if (typeof spec?.image !== 'string' || !waitOk) throw new Error();
-      } catch {
+      const parsed = parseSpecJson(rawSpec);
+      if (!parsed.ok) {
+        this.jsonError.set(this.jsonMessage(parsed));
+        this.focusAfterRender('edit-json');
+        return;
+      }
+      const issues = validateEditSpec(parsed.spec, { originalLabels: form.original.labels })
+        .filter((i) => i.severity === 'error');
+      this.jsonIssues.set(issues);
+      if (issues.length) {
+        this.error.set('');
+        this.focusAfterRender('edit-summary');
+        return;
+      }
+      if (!waitOk) {
         this.error.set(this.locale.t('edit.invalid'));
         return;
       }
     } else {
       if (form.submit()) {
         this.error.set('');
+        this.openAdvancedOnErrors(form);
         this.focusAfterRender('edit-summary');
         return;
       }
@@ -422,13 +491,54 @@ export class ContainerEdit implements OnInit {
     });
   }
 
-  /** Fehlerübersicht → Feld: aufklappen geschieht über den Fehlerzustand, dann scrollen und fokussieren. */
-  protected focusField(id: string) {
-    const el = this.document.getElementById(id);
+  /**
+   * Fehlerübersicht → Feld: Zeilen klappen über den Fehlerzustand auf, „Erweitert“
+   * wird hier geöffnet (Inhalt lädt verzögert); dann scrollen und fokussieren.
+   */
+  protected async focusField(entry: SummaryEntry) {
+    const form = this.editForm();
+    if (!entry.id) return;
+    if (entry.advanced && form && !form.advancedOpen()) form.advancedOpen.set(true);
+    const el = this.document.getElementById(entry.id) ?? await this.waitForElement(entry.id);
     if (!el) return;
-    if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
-    el.scrollIntoView?.({ block: 'center' });
-    el.focus();
+    const native = el.matches(FOCUSABLE) || el.hasAttribute('tabindex');
+    const target = native ? el : el.querySelector<HTMLElement>(FOCUSABLE) ?? el;
+    if (target === el && !native) el.setAttribute('tabindex', '-1');
+    target.scrollIntoView?.({ block: 'center' });
+    target.focus();
+  }
+
+  /** Wartet, bis ein Element mit `id` im Dialog erscheint (z. B. nach dem Laden von „Erweitert“). */
+  private waitForElement(id: string, timeoutMs = 5000): Promise<HTMLElement | null> {
+    return new Promise((resolve) => {
+      const done = (el: HTMLElement | null) => {
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve(el);
+      };
+      const observer = new MutationObserver(() => {
+        const el = this.document.getElementById(id);
+        if (el) done(el);
+      });
+      const timer = setTimeout(() => done(null), timeoutMs);
+      observer.observe(this.document.body, { childList: true, subtree: true });
+    });
+  }
+
+  /** Spec §6: Fehler in „Erweitert“ klappen den Abschnitt auf. */
+  private openAdvancedOnErrors(form: EditFormContext) {
+    if (untracked(() => form.advancedErrors()) > 0) form.advancedOpen.set(true);
+  }
+
+  private jsonMessage(result: Exclude<SpecJsonResult, { ok: true }>): string {
+    switch (result.reason) {
+      case 'parse':
+        return this.locale.t('edit.validation.json.invalid');
+      case 'unknown':
+        return this.locale.format('edit.validation.json.unknownKeys', { keys: result.keys.join(', ') });
+      case 'type':
+        return this.locale.format('edit.validation.json.invalidTypes', { keys: result.keys.join(', ') });
+    }
   }
 
   private focusAfterRender(id: string | null, selector?: string) {
@@ -441,8 +551,7 @@ export class ContainerEdit implements OnInit {
   private issueText(issue: FormIssue): string {
     const t = issue.target;
     const parts: string[] = [];
-    if (t.field === 'hostname') parts.push(this.locale.t('edit.form.section.network'));
-    else if (t.section) parts.push(this.locale.t(`edit.form.section.${t.section}`));
+    if (t.section) parts.push(this.locale.t(`edit.form.section.${t.section}`));
     if (t.rowKey) parts.push(t.rowKey);
     parts.push(messageText(this.locale, issue.messageKey, issue.params));
     return parts.join(' · ');
@@ -455,7 +564,9 @@ export class ContainerEdit implements OnInit {
     this.editForm.set(null);
     this.jsonMode.set(false);
     this.jsonText.set('');
-    this.jsonError.set(false);
+    this.jsonSource = '';
+    this.jsonError.set('');
+    this.jsonIssues.set([]);
     this.violations.set([]);
   }
 
@@ -474,7 +585,11 @@ export class ContainerEdit implements OnInit {
       if (Array.isArray(body?.violations)) {
         const violations = body.violations as EditViolation[];
         this.violations.set(violations);
-        this.editForm()?.setServerViolations(violations);
+        const form = this.editForm();
+        if (form) {
+          form.setServerViolations(violations);
+          this.openAdvancedOnErrors(form);
+        }
       }
       this.error.set(this.applyUncertain() ? this.locale.t('edit.applyUncertain')
         : this.jobId() && error instanceof HttpErrorResponse && error.status === 404

@@ -1,5 +1,5 @@
 /**
- * Zustand des Bearbeiten-Formulars (Schritt 6a): ein Entwurfsmodell aus
+ * Zustand des Bearbeiten-Formulars (Schritte 6a/6b): ein Entwurfsmodell aus
  * `toFormModel(inspection.spec)`, ein unveränderliches Original und die
  * Zuordnung von Client-Fehlern und Server-Verletzungen auf Felder bzw. Zeilen.
  *
@@ -60,16 +60,32 @@ interface ServerEntry {
 /** Fehlerobjekt für Signal Forms: `message` ist ein i18n-Schlüssel, `params` die Platzhalter. */
 export type EditValidationError = ValidationError & { params?: Record<string, string | number> };
 
-/** Abschnitte, die Schritt 6a darstellt (`advanced` folgt in 6b). */
+/** Abschnitte mit Fokuszielen im Formular. */
 export const RENDERED_SECTIONS: ReadonlySet<EditSection> = new Set([
-  'basics', 'network', 'mounts', 'ports', 'env', 'labels', 'devices',
+  'basics', 'network', 'mounts', 'ports', 'env', 'labels', 'devices', 'advanced',
 ]);
+
+/** Spec-Felder des Abschnitts „Erweitert“ (Änderungszahl, Zurücksetzen). */
+export const ADVANCED_SPEC_KEYS = [
+  'command', 'entrypoint', 'workingDir', 'user', 'hostname', 'logging', 'healthcheck', 'stopSignal',
+  'stopTimeoutSeconds', 'init', 'readOnlyRootfs', 'tty', 'openStdin', 'capAdd', 'capDrop', 'securityOpt',
+  'extraHosts', 'dns', 'dnsSearch', 'dnsOptions', 'shmSizeBytes', 'ulimits', 'groupAdd',
+] as const satisfies readonly (keyof EditSpec)[];
+
+/** Modellfelder des Abschnitts „Erweitert“ (Zurücksetzen). */
+const ADVANCED_MODEL_KEYS = [
+  'command', 'entrypoint', 'workingDir', 'user', 'hostname', 'resources', 'logging', 'healthcheck', 'stopSignal',
+  'stopTimeoutSeconds', 'init', 'readOnlyRootfs', 'tty', 'openStdin', 'capAdd', 'capDrop', 'noNewPrivileges',
+  'extraHosts', 'dns', 'dnsSearch', 'dnsOptions', 'shmSize', 'ulimits', 'groupAdd',
+] as const satisfies readonly (keyof EditFormModel)[];
 
 const RESERVED_LABEL_PREFIXES = ['com.docker.', 'io.dockpit.'];
 
 /** Erstes Feld je Liste (Fokusziel für Zeilenfehler ohne Feld). */
 const FIRST_FIELD: Readonly<Record<string, string>> = {
   env: 'name', labels: 'key', ports: 'containerPort', mounts: 'type', devices: 'path', 'network.networks': 'name',
+  'command.rows': 'value', 'entrypoint.rows': 'value', capAdd: 'value', capDrop: 'value', groupAdd: 'value',
+  dns: 'value', dnsSearch: 'value', dnsOptions: 'value', extraHosts: 'host', ulimits: 'name',
 };
 
 export const keyOf = {
@@ -146,7 +162,6 @@ function targetKeys(t: IssueTarget): string[] {
 
 /** DOM-Id des Fokusziels in der Fehlerübersicht; `null` = nicht im Formular dargestellt. */
 export function focusId(t: IssueTarget): string | null {
-  if (t.field === 'hostname') return 'ef-network-mode';
   if (!t.section || !RENDERED_SECTIONS.has(t.section)) return null;
   if (t.rowIds?.length && t.list) return `${t.rowIds[0]}-${t.field ?? FIRST_FIELD[t.list] ?? 'name'}`;
   if (t.field) return `ef-${t.field.replace(/\./g, '-')}`;
@@ -173,6 +188,8 @@ export class EditFormContext {
   readonly readOnly: boolean;
   /** Ein Vorschau-Versuch fand statt: Fehler sichtbar, Übersicht aktiv. */
   readonly submitted = signal(false);
+  /** „Erweitert“ aufgeklappt (Inhalt wird erst dann geladen und gerendert). */
+  readonly advancedOpen = signal(false);
   /** Zeilen, deren Variablenwert gerade sichtbar ist (nur Anzeige, nie gespeichert). */
   readonly revealed = signal<ReadonlySet<string>>(new Set());
   /** Reservierte Labels des Originals: gesperrt, kein Entfernen. */
@@ -200,13 +217,30 @@ export class EditFormContext {
   readonly errors = computed(() => this.issues().filter((i) => i.severity === 'error'));
   readonly hints = computed(() => this.issues().filter((i) => i.severity === 'hint'));
   readonly hasClientErrors = computed(() => this.clientIssues().some((i) => i.severity === 'error'));
+  /** Fehler in „Erweitert“ (Anzahl im Panelkopf, Aufklappen nach dem Vorschau-Versuch). */
+  readonly advancedErrors = computed(() => this.errors().filter((i) => i.target.section === 'advanced').length);
+
+  /** Ursprungs-Spec in der Projektion des Formulars (`toSpec(initial, original)` = `original`). */
+  private readonly originalSpec: EditSpec;
+
+  /** Geänderte Spec-Pfade in „Erweitert“ (`resources.*` je Feld, sonst Wurzelschlüssel). */
+  readonly advancedChanged = computed<ReadonlySet<string>>(() => {
+    const now = this.spec();
+    const o = this.originalSpec;
+    const out = new Set<string>();
+    for (const k of ADVANCED_SPEC_KEYS) if (!deepEqual(now[k], o[k])) out.add(k);
+    for (const k of Object.keys(o.resources) as (keyof EditSpec['resources'])[]) {
+      if (!deepEqual(now.resources[k], o.resources[k])) out.add(`resources.${k}`);
+    }
+    return out;
+  });
 
   private readonly index = computed(() => {
     const map = new Map<string, EditValidationError[]>();
     const model = this.model();
     for (const i of this.errors()) {
       const keys = targetKeys(i.target);
-      // Hostname liegt in „Erweitert“ (6b); im Host-Netzwerk gehört der Fehler zum Modus.
+      // Im Host-Netzwerk ist der Hostname gesperrt: der Fehler steht zusätzlich am Modus.
       if (i.target.field === 'hostname' && model.network.mode === 'host') keys.push('field:network.mode');
       for (const k of keys) {
         const list = map.get(k) ?? [];
@@ -232,7 +266,7 @@ export class EditFormContext {
       env: countRowChanges(o.env, m.env, keyOf.env),
       labels: countRowChanges(o.labels, m.labels, keyOf.labels),
       devices: countRowChanges(o.devices, m.devices, keyOf.devices),
-      advanced: 0,
+      advanced: this.advancedChanged().size,
     };
   });
 
@@ -241,6 +275,7 @@ export class EditFormContext {
     this.initial = toFormModel(this.original);
     this.base = signal(this.original);
     this.model = signal(structuredClone(this.initial));
+    this.originalSpec = toSpec(this.initial, this.original);
     this.readOnly = options.readOnly;
     this.lockedLabels = new Set(this.initial.labels
       .filter((l) => RESERVED_LABEL_PREFIXES.some((p) => l.key.toLowerCase().startsWith(p)))
@@ -314,6 +349,57 @@ export class EditFormContext {
         validate(row.path, (ctx) => rowAt('path')(ctx, row.rowId));
         validate(row.permissions, (ctx) => rowAt('permissions')(ctx, row.rowId));
       });
+
+      // ---- Erweitert (6b)
+      for (const list of ['command', 'entrypoint'] as const) {
+        validate(p[list].rows, at(`list:${list}.rows`));
+        applyEach(p[list].rows, (row) => validate(row.value, (ctx) => rowAt('value')(ctx, row.rowId)));
+      }
+      validate(p.workingDir.value, at('field:workingDir'));
+      validate(p.user.value, at('field:user'));
+      validate(p.hostname.value, at('field:hostname'));
+      // Host-Netzwerk: Hostname gesperrt (Spec §7); „Wert aus dem Image“ bleibt wählbar.
+      readonly(p.hostname.value, ({ valueOf }) => valueOf(p.network.mode) === 'host');
+      validate(p.stopSignal.value, at('field:stopSignal'));
+      validate(p.stopTimeoutSeconds.value, at('field:stopTimeoutSeconds'));
+      for (const f of ['init', 'tty', 'openStdin', 'readOnlyRootfs', 'noNewPrivileges'] as const) {
+        validate(p[f], at(`field:${f}`));
+      }
+      validate(p.resources.memory.value, at('field:resources.memory'));
+      validate(p.resources.memoryReservation.value, at('field:resources.memoryReservation'));
+      validate(p.resources.memorySwap.value, at('field:resources.memorySwap'));
+      validate(p.resources.cpus, at('field:resources.cpus'));
+      validate(p.resources.cpuShares, at('field:resources.cpuShares'));
+      validate(p.resources.cpusetCpus, at('field:resources.cpusetCpus'));
+      validate(p.resources.pidsLimit, at('field:resources.pidsLimit'));
+      validate(p.shmSize.value, at('field:shmSize'));
+      validate(p.logging.driver, at('field:logging.driver'));
+      validate(p.logging.maxSize, at('field:logging.maxSize'));
+      validate(p.logging.maxFile, at('field:logging.maxFile'));
+      validate(p.healthcheck, at('field:healthcheck'));
+      validate(p.healthcheck.kind, at('field:healthcheck.kind'));
+      validate(p.healthcheck.shell, at('field:healthcheck.shell'));
+      validate(p.healthcheck.args, at('field:healthcheck.args'));
+      for (const f of ['interval', 'timeout', 'startPeriod', 'startInterval', 'retries'] as const) {
+        validate(p.healthcheck[f], at(`field:healthcheck.${f}`));
+      }
+      for (const list of ['capAdd', 'capDrop', 'groupAdd', 'dns', 'dnsSearch', 'dnsOptions'] as const) {
+        validate(p[list], at(`list:${list}`));
+        applyEach(p[list], (row) => validate(row.value, (ctx) => rowAt('value')(ctx, row.rowId)));
+      }
+      validate(p.extraHosts, at('list:extraHosts'));
+      applyEach(p.extraHosts, (row) => {
+        validate(row, (ctx) => rowAt('')(ctx, row.rowId));
+        validate(row.host, (ctx) => rowAt('host')(ctx, row.rowId));
+        validate(row.ip, (ctx) => rowAt('ip')(ctx, row.rowId));
+      });
+      validate(p.ulimits, at('list:ulimits'));
+      applyEach(p.ulimits, (row) => {
+        validate(row, (ctx) => rowAt('')(ctx, row.rowId));
+        validate(row.name, (ctx) => rowAt('name')(ctx, row.rowId));
+        validate(row.soft, (ctx) => rowAt('soft')(ctx, row.rowId));
+        validate(row.hard, (ctx) => rowAt('hard')(ctx, row.rowId));
+      });
     });
   }
 
@@ -367,6 +453,11 @@ export class EditFormContext {
         case 'labels':
         case 'devices':
           return { ...m, [section]: o[section] };
+        case 'advanced': {
+          const next: EditFormModel = { ...m };
+          for (const k of ADVANCED_MODEL_KEYS) (next as unknown as Record<string, unknown>)[k] = o[k];
+          return next;
+        }
         default:
           return m;
       }

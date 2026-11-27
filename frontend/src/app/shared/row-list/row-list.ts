@@ -3,6 +3,7 @@ import {
   Component,
   Directive,
   ElementRef,
+  InjectionToken,
   Injector,
   TemplateRef,
   afterNextRender,
@@ -18,6 +19,12 @@ import { FieldTree, SchemaPath, form, readonly } from '@angular/forms/signals';
 import { MatButton } from '@angular/material/button';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { showFieldErrors } from '../field-errors/field-errors';
+
+/**
+ * Zentrale Live-Region (z. B. eine je Dialog, Spec §9.4). Ist sie bereitgestellt,
+ * rendert die Liste keine eigene Region und meldet Ansagen nur dorthin.
+ */
+export const ROW_LIST_ANNOUNCER = new InjectionToken<(text: string) => void>('ROW_LIST_ANNOUNCER');
 
 /** `compact`: Felder direkt in der Zeile. `expandable`: Zusammenfassung, Editor aufklappbar. */
 export type RowListMode = 'compact' | 'expandable';
@@ -122,6 +129,9 @@ export class RowList<T> {
   protected readonly locale = inject(LocaleService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly announcer = inject(ROW_LIST_ANNOUNCER, { optional: true });
+  /** Eigene Live-Region nur ohne zentrale Region. */
+  protected readonly ownLiveRegion = !this.announcer;
 
   /** Array-Feld aus `form()`, z. B. `f.env`. */
   readonly items = input.required<FieldTree<T[]>>();
@@ -355,7 +365,8 @@ export class RowList<T> {
   }
 
   private announce(text: string): void {
-    this.message.set(text);
+    if (this.announcer) this.announcer(text);
+    else this.message.set(text);
     this.announced.emit(text);
   }
 

@@ -694,8 +694,8 @@ function healthcheck(c: Collector, s: EditSpec, model: EditFormModel): void {
     (t.length === 2 && t[0] === 'CMD-SHELL');
   // Komfort: leerer Shell-Befehl bzw. CMD ohne Argument → „Bitte ausfüllen“.
   const empty = (t[0] === 'CMD-SHELL' && t.length === 2 && t[1].trim() === '') || (t[0] === 'CMD' && t.length === 1);
-  if (empty) c.add(CODE_REQUIRED, 'healthcheck.test', 'edit.validation.healthcheck.test', { field: model.healthcheck.kind === 'CMD-SHELL' ? 'shell' : 'args' });
-  else if (!shape) c.add('invalid_value', 'healthcheck.test', 'edit.validation.healthcheck.test', { field: 'kind' });
+  if (empty) c.add(CODE_REQUIRED, 'healthcheck.test', 'edit.validation.healthcheck.test', { field: model.healthcheck.kind === 'CMD-SHELL' ? 'healthcheck.shell' : 'healthcheck.args' });
+  else if (!shape) c.add('invalid_value', 'healthcheck.test', 'edit.validation.healthcheck.test', { field: 'healthcheck.kind' });
   let total = 0;
   for (const a of t) total += byteLen(a);
   if (t.some((a) => !textOk(a, false))) c.add('invalid_value', 'healthcheck.test', KEY.invalid);
@@ -1058,6 +1058,9 @@ const CODE_KEYS: Readonly<Record<string, string>> = {
   network_host_not_allowed: 'edit.validation.hostNetwork',
   network_mode_forbidden: 'edit.validation.network.modeForbidden',
   network_unsupported: 'edit.validation.network.unsupported',
+  // network.go CheckNetworkAttachment; Pfad network.networks[<Name>].ipv4Address/.ipv6Address.
+  ip_outside_subnet: 'edit.validation.network.ipOutsideSubnet',
+  ip_conflict: 'edit.validation.network.ipConflict',
   name_in_use: 'edit.validation.name.inUse',
   namespace_forbidden: 'edit.validation.namespace',
   privileged: 'edit.validation.privileged',
