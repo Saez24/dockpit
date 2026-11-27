@@ -287,6 +287,8 @@ Die vollständigen Schemas stehen in [der Container-Edit-Spezifikation](specs/co
 
 Edit-Fehler verwenden `{"error":"<code>"}` mit optionaler `message`. `invalid_input`, `policy_violation`, `compose_managed` und `port_in_use` enthalten zusätzlich `violations` mit Einträgen `{code, path}`. `dockpitd` auditiert Inspect, Vorschau, Apply-Annahme oder -Ablehnung sowie verweigerten Jobstatus. Den asynchronen Abschluss, Recovery und Sicherungsbereinigung auditiert der Helper.
 
+- **Audit-Felder zu Anpassungen:** Die Ereignisse `preview` und `apply_start` (Helper-Journal und `dockpitd`-Audit, slog-JSON) enthalten `adjustment_paths` und `adjustments_dropped`. `adjustment_paths` listet nur die Pfade serverseitiger Anpassungen (`adjustments[].path`), nie deren Werte. Die Liste ist dedupliziert, auf 64 Einträge begrenzt, jeder Eintrag ist UTF-8-sicher auf 1024 Byte gekürzt. `adjustments_dropped` zählt die Einträge über der Grenze. `dockpitd` begrenzt die Liste des Helpers erneut.
+
 ---
 
 ## Helper-Operationen (Unix-Socket)
@@ -331,7 +333,7 @@ Lifecycle-Aktionen und Bearbeiten nimmt der Helper nur mit der vollen 64-stellig
 - **`edit_unsupported`:** Ist das Zustandsverzeichnis des Helpers (`-state-dir`, Standard `/var/lib/dockpit-helper`) unbrauchbar, meldet bereits `inspect` `edit_unsupported`. Die Ursache steht nur im Error-Log des Helpers.
 - **`status`:** `200` mit `jobId`, `containerId`, `name`, `phase`, `outcome` (`null`, `applied`, `rolled_back`, `rollback_failed`), `newId`, `steps` und einer festen deutschen `message` ohne Docker-Rohtext. Bei `applied` kann der Job die Hinweise `backup_not_listed` und `backup_not_removed` tragen, dann lautet die Meldung „Container wurde ersetzt. Die Sicherung wird nicht automatisch entfernt.“ Ein Job eines anderen Benutzers ist nicht sichtbar (`404 not_found`, wie eine unbekannte `jobId`). Nach einem Helper-Neustart ist der Job nicht mehr im Speicher (`404`), das Ergebnis steht im Audit-Log.
 - **Sperre:** Während eines Jobs und solange ein Journal-Eintrag offen ist (etwa nach `rollback_failed`), sind die alte und die neue volle ID gesperrt. `start`, `stop` und `restart` auf einer gesperrten ID ergeben `409` (Klartext `edit in progress`, kein JSON-Fehlercode) mit Audit `locked`. Namen werden nicht gesperrt, deshalb nimmt der Helper jede ändernde Container-Operation nur mit voller ID an.
-- **Audit:** `apply_start`, `apply_end` (bei `rollback_failed` mit dem Hinweis `rollback_step:<schritt>`), `recover` und `backup_cleanup` mit dem Benutzer `system` und dem auslösenden Benutzer des ursprünglichen Jobs, `locked`.
+- **Audit:** `apply_start` (mit `adjustment_paths` und `adjustments_dropped`, siehe [Einzelcontainer bearbeiten](#einzelcontainer-bearbeiten)), `apply_end` (bei `rollback_failed` mit dem Hinweis `rollback_step:<schritt>`), `recover` und `backup_cleanup` mit dem Benutzer `system` und dem auslösenden Benutzer des ursprünglichen Jobs, `locked`.
 
 `dockpitd` speichert das Token ausschließlich in der serverseitigen Sitzung. Der Helper speichert nur den Hash des Tokens mit einer gleitenden Laufzeit von 15 Minuten und einem absoluten Ablauf nach 60 Minuten. Bei einer automatisch verdrängten Sitzung oder einem fehlgeschlagenen Widerruf kann die Freigabe bis zu ihrem Ablauf einen Platz im Helper-Kontingent belegen. Der Proxy begrenzt Docker-Antworten auf 16 MiB und nimmt bis zu acht gleichzeitige Anfragen an. Bei fehlendem Docker-Daemon oder ausgelastetem Proxy meldet der Helper `503`.
 
