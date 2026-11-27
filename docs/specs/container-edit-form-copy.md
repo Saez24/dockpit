@@ -1,0 +1,415 @@
+# Container-Bearbeitung: UX-Copy und i18n-Keys
+
+Autor: Jelena (UX-Copy). Quelle der Regeln: `backend/internal/dockeredit/spec.go`.
+Status: Vorschlag. `src/i18n/de.json` ist noch nicht geändert. Keys und Werte folgen dem Muster der bestehenden Datei (`containers.*`, `edit.*`, `errors.*`).
+
+Konventionen:
+- Platzhalter wie in `de.json`: `{name}`, `{n}`, `{max}`.
+- Plurale: zwei Keys mit Suffix `.one` und `.other`. Der Component wählt den Key.
+- Kommazahlen: deutsches Dezimalkomma (`1,5`).
+- Einheiten `MiB`, `GiB`, `k`, `m`, `g` sind Literale im Code. Sie brauchen keinen Key.
+- Felder ohne Wert setzen den Wert aus dem Image oder den Docker-Standard. Das steht im Hinweis.
+
+## Grunddaten
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.basics | Grunddaten | Abschnittstitel |
+| edit.form.name.label | Name | Feldlabel |
+| edit.help.name | Andere Container und Verknüpfungen sprechen diesen Container über den Namen an. Zum Bestätigen zählt weiterhin der bisherige Name. | Zwei Sätze, Hinweis unter dem Feld. Bestätigung nutzt den aktuellen (alten) Namen. |
+| edit.form.name.renamed | Der Name ändert sich beim Ersetzen. | Nur sichtbar, wenn der Name geändert ist. |
+| edit.validation.name.format | Erlaubt sind Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich. Der Name hat 2 bis 63 Zeichen. | Entspricht `reName`. |
+| edit.validation.name.backup | Dieser Name ist für Sicherungscontainer reserviert. | Entspricht `reBackupName`. |
+| edit.image | Image | Bestehender Key, wiederverwenden. |
+| edit.help.image | Das Image muss lokal vorhanden sein. | Ergänzt `errors.image_missing`. |
+| edit.validation.image.format | Prüfe die Schreibweise des Image-Namens. | Client-seitige Prüfung. |
+| edit.form.restart.label | Neustart-Richtlinie | Feldlabel |
+| edit.form.restart.no | Nie | Option `no` |
+| edit.form.restart.always | Immer | Option `always` |
+| edit.form.restart.unlessStopped | Außer bei manuellem Stopp | Option `unless-stopped` |
+| edit.form.restart.onFailure | Bei Fehler | Option `on-failure` |
+| edit.help.restart | Legt fest, wann Docker den Container neu startet. | |
+| edit.form.restart.retries.label | Wiederholungen | Nur sichtbar bei „Bei Fehler“. Bei anderen Richtlinien muss der Wert 0 sein. |
+| edit.help.restart.retries | Anzahl der Neustartversuche. 0 bedeutet unbegrenzt. | Docker-Semantik. Mit Gregor bestätigen. |
+| edit.validation.retries.range | Zwischen 0 und 100. | Auch für Healthcheck-Wiederholungen. |
+
+## Netzwerk
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.network | Netzwerk | Abschnittstitel. Verwendet denselben Begriff wie `containers.colNetworks`. |
+| edit.form.network.mode.label | Netzwerkmodus | Feldlabel |
+| edit.form.network.mode.bridge | Bridge | Option `bridge` |
+| edit.form.network.mode.none | Kein Netzwerk | Option `none` |
+| edit.form.network.mode.custom | Eigene Netzwerke | Option `custom` |
+| edit.form.network.mode.host | Host-Netzwerk | Option `host`. Nur verfügbar, wenn der Server es erlaubt. |
+| edit.help.network.mode.bridge | Standardnetz von Docker. Der Container erhält eine eigene Adresse. | |
+| edit.help.network.mode.none | Der Container hat keine Netzwerkverbindung. | |
+| edit.help.network.mode.custom | Der Container hängt an mindestens einem Netzwerk. | |
+| edit.help.network.mode.host | Der Container nutzt die Netzwerke des Servers direkt. | |
+| edit.form.network.list.label | Netzwerke | Überschrift der Anhänge |
+| edit.form.network.add | Netzwerk hinzufügen | Button |
+| edit.form.network.empty | Noch kein Netzwerk. Füge mindestens eines hinzu. | Leerzustand bei „Eigene Netzwerke“ |
+| edit.form.network.name.label | Netzwerkname | Feldlabel |
+| edit.form.network.ipv4.label | IPv4-Adresse | Feldlabel |
+| edit.form.network.ipv6.label | IPv6-Adresse | Feldlabel |
+| edit.form.network.mac.label | MAC-Adresse | Feldlabel |
+| edit.form.network.aliases.label | Aliase | Feldlabel |
+| edit.form.network.alias.add | Alias hinzufügen | Button |
+| edit.form.network.aliases.empty | Keine Aliase. | Leerzustand |
+| edit.help.network.aliases | Weitere Namen, unter denen andere Container diesen erreichen. | |
+| edit.help.network.ipv4 | Leer lassen, damit Docker eine Adresse vergibt. | |
+| edit.help.network.ipv6 | Optional. Leer lassen für die Vorgabe von Docker. | |
+| edit.help.network.mac | Optional. Kleinbuchstaben, z. B. 02:42:ac:11:00:02. | |
+| edit.row.network.remove | Netzwerk {name} entfernen | Row-Action, aria-label |
+| edit.row.alias.remove | Alias {alias} entfernen | Row-Action, aria-label |
+| edit.validation.network.required | Wähle mindestens ein Netzwerk. | Bei „Eigene Netzwerke“ |
+| edit.validation.network.max | Höchstens {max} Netzwerke sind erlaubt. | |
+| edit.validation.network.name | Erlaubt sind Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich. Die Namen host, none, bridge und default sind reserviert. | |
+| edit.validation.network.onlyCustom | Eigene Netzwerke gibt es nur im Modus „Eigene Netzwerke“. | Greift nur bei inkonsistentem Zustand. |
+| edit.validation.network.duplicate | Dieses Netzwerk ist schon eingetragen. | |
+| edit.validation.alias.format | Erlaubt sind Buchstaben, Ziffern und Bindestrich. Höchstens 63 Zeichen. | Entspricht `reHostLabel`. |
+| edit.validation.alias.max | Höchstens {max} Aliase je Netzwerk. | |
+| edit.validation.ipv4 | Gib eine gültige IPv4-Adresse an, z. B. 172.20.0.10. | |
+| edit.validation.ipv6 | Gib eine gültige IPv6-Adresse an. IPv4-Adressen gehören ins IPv4-Feld. | |
+| edit.validation.mac | Gib eine gültige MAC-Adresse an, z. B. 02:42:ac:11:00:02. Das erste Paar muss auf 0, 2, 4, 6, 8, a, c oder e enden. | Unicast-Regel aus `validUnicastMAC`. |
+
+## Mounts
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.mounts | Mounts | Abschnittstitel. Die Art heißt „Bind-Mount“, wie in `containers.mounts`. |
+| edit.form.mounts.add | Mount hinzufügen | Button |
+| edit.form.mounts.empty | Keine Mounts. Füge einen Ordner, ein Volume oder tmpfs hinzu. | Leerzustand |
+| edit.form.mount.type.label | Art | Feldlabel |
+| edit.form.mount.type.bind | Bind-Mount | Option `bind` |
+| edit.form.mount.type.volume | Volume | Option `volume` |
+| edit.form.mount.type.tmpfs | tmpfs | Option `tmpfs`. Name bleibt klein. |
+| edit.form.mount.source.bind | Pfad auf dem Server | Feldlabel bei `bind` |
+| edit.form.mount.source.volume | Volume-Name | Feldlabel bei `volume` |
+| edit.help.mount.source.bind | Absoluter Pfad auf dem Server, z. B. /srv/daten. | |
+| edit.help.mount.source.volume | Name des Docker-Volumes, z. B. daten. | |
+| edit.form.mount.target.label | Ziel im Container | Feldlabel |
+| edit.help.mount.target | Absoluter Pfad im Container, z. B. /data. | |
+| edit.form.mount.readOnly.label | Nur lesen | Toggle |
+| edit.help.mount.readOnly | Der Container kann die Daten nur lesen. | |
+| edit.form.mount.tmpfsSize.label | Größe | Feld bei `tmpfs`, Einheit MiB oder GiB |
+| edit.help.mount.tmpfsSize | Höchstens 16 GiB. Leer lassen für die Vorgabe von Docker. | |
+| edit.form.mount.tmpfsMode.label | Rechte | Feld bei `tmpfs` |
+| edit.help.mount.tmpfsMode | Oktal, z. B. 1777 oder 0755. | Maximal 1777. |
+| edit.row.mount.remove | Mount {target} entfernen | Row-Action, aria-label |
+| edit.validation.mount.type | Diese Art von Mount ist nicht erlaubt. | Code `mount_type` |
+| edit.validation.mount.target | Gib einen absoluten Zielpfad an, nicht „/“. Die Zeichen „:“ und „,“ sind nicht erlaubt. | |
+| edit.validation.mount.targetDuplicate | Dieser Zielpfad ist schon belegt. | |
+| edit.validation.mount.bindSource | Gib einen absoluten Pfad ohne „..“ an. Die Zeichen „:“ und „,“ sind nicht erlaubt. | |
+| edit.validation.mount.volumeName | Erlaubt sind Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich. | |
+| edit.validation.mount.tmpfsSize | Zwischen 0 und 16 GiB. | |
+| edit.validation.mount.tmpfsMode | Gib die Rechte oktal an, höchstens 1777. | |
+
+## Ports
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.ports | Ports | Abschnittstitel. Entspricht `containers.colPorts`. |
+| edit.form.ports.add | Port hinzufügen | Button |
+| edit.form.ports.empty | Keine Ports veröffentlicht. | Leerzustand |
+| edit.form.port.container.label | Container-Port | Feldlabel |
+| edit.form.port.protocol.label | Protokoll | Select: TCP, UDP, SCTP als Literale |
+| edit.form.port.hostIp.label | Host-IP | Feldlabel |
+| edit.form.port.hostPort.label | Host-Port | Feldlabel |
+| edit.help.port.container | Zwischen 1 und 65535. | |
+| edit.help.port.hostIp | Leer lassen für alle Adressen des Servers. | |
+| edit.help.port.hostPort | Leer lassen oder 0 für einen zufälligen Port. | |
+| edit.form.port.publishAll.label | Ports aus dem Image veröffentlichen | Toggle, entspricht `publishAllPorts` |
+| edit.help.port.publishAll | Docker wählt für jeden Port einen freien Host-Port. | |
+| edit.row.port.remove | Port {port} entfernen | `{port}` z. B. „8080/tcp“. Row-Action. |
+| edit.validation.port.containerRange | Der Container-Port liegt zwischen 1 und 65535. | |
+| edit.validation.port.hostRange | Der Host-Port liegt zwischen 0 und 65535. | |
+| edit.validation.port.hostIp | Gib eine gültige IP-Adresse ohne %-Zusatz an. | |
+| edit.validation.port.duplicate | Diese Port-Zuordnung gibt es schon. | |
+| edit.validation.port.hostDuplicate | Dieser Host-Port ist mit diesem Protokoll schon vergeben. | Code `duplicate`, Host-Port-Fall. |
+| edit.validation.port.hostNetwork | Im Host-Netzwerk entfallen Port-Zuordnungen. | Regel nicht in `spec.go` gefunden. Siehe offene Punkte. |
+
+## Variablen
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.env | Variablen | Abschnittstitel. Begriff „Variable“ überall, siehe Terme. |
+| edit.form.env.add | Variable hinzufügen | Button |
+| edit.form.env.empty | Keine Variablen gesetzt. | Leerzustand |
+| edit.form.env.name.label | Name | Feldlabel |
+| edit.form.env.value.label | Wert | Feld als `type="password"` mit Toggle |
+| edit.form.env.show | Anzeigen | Toggle-Label, Zustand „Wert verborgen“ |
+| edit.form.env.hide | Verbergen | Toggle-Label, Zustand „Wert sichtbar“ |
+| edit.row.env.show | Wert von {name} anzeigen | Toggle, aria-label |
+| edit.row.env.hide | Wert von {name} verbergen | Toggle, aria-label |
+| edit.row.env.remove | Variable {name} entfernen | Row-Action, aria-label |
+| edit.help.env.name | Beginnt mit Buchstabe oder Unterstrich. Erlaubt sind Ziffern, Punkt und Bindestrich. | |
+| edit.help.env.value | Die Vorschau zeigt den Wert nur maskiert. | |
+| edit.validation.env.name | Gib einen gültigen Namen an. Er beginnt nicht mit einer Ziffer. | Backend meldet nur das Feld `env`. Client prüft je Zeile. |
+| edit.validation.env.duplicate | Die Variable {name} gibt es schon. | |
+| edit.validation.env.valueTooLong | Der Wert ist zu lang. Höchstens 32 KiB. | |
+| edit.validation.env.total | Die Variablen sind insgesamt zu groß. Höchstens 128 KiB. | |
+
+## Labels
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.labels | Labels | Abschnittstitel |
+| edit.form.labels.add | Label hinzufügen | Button |
+| edit.form.labels.empty | Keine Labels gesetzt. | Leerzustand |
+| edit.form.label.key.label | Schlüssel | Feldlabel |
+| edit.form.label.value.label | Wert | Feldlabel |
+| edit.help.label.reserved | Die Präfixe com.docker. und io.dockpit. sind reserviert. | |
+| edit.help.label.privileged | Dieses Label steuert andere Dienste mit erhöhten Rechten. | Präfixe: traefik., caddy, ofelia. u. a. |
+| edit.row.label.remove | Label {key} entfernen | Row-Action, aria-label |
+| edit.validation.label.key | Gib einen gültigen Schlüssel an, z. B. app.name. | |
+| edit.validation.label.duplicate | Dieser Schlüssel ist schon vergeben. | |
+| edit.validation.label.reserved | Dieses Präfix ist reserviert. Wähle einen anderen Schlüssel. | Code `label_reserved` |
+| edit.validation.label.privileged | Der Server gibt dieses Präfix nicht frei. Wähle einen anderen Schlüssel. | Code `label_privileged` |
+| edit.validation.label.value | Der Wert ist zu lang. Höchstens 4 KiB. | |
+
+## Geräte
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.devices | Geräte | Abschnittstitel |
+| edit.form.devices.add | Gerät hinzufügen | Button |
+| edit.form.devices.empty | Keine Geräte hinzugefügt. | Leerzustand |
+| edit.form.device.path.label | Pfad | Feldlabel |
+| edit.form.device.permissions.label | Rechte | Select |
+| edit.form.device.perm.r | Lesen | Option `r` |
+| edit.form.device.perm.w | Schreiben | Option `w` |
+| edit.form.device.perm.rw | Lesen und Schreiben | Option `rw` |
+| edit.help.device.path | Nur freigegebene Geräte sind erlaubt. Der Pfad bleibt im Container gleich. | |
+| edit.row.device.remove | Gerät {path} entfernen | Row-Action, aria-label |
+| edit.validation.device.notAllowed | Dieses Gerät ist auf dem Server nicht freigegeben. | Code `device_not_allowed` |
+| edit.validation.device.duplicate | Dieses Gerät ist schon eingetragen. | |
+
+## Erweitert
+
+Untergruppen: Start, Ressourcen, Protokolle, Healthcheck, Stoppen, Laufzeit, Sicherheit, Hosts und DNS, Limits.
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.section.advanced | Erweitert | Abschnittstitel |
+| edit.form.advanced.group.start | Start | Untertitel |
+| edit.form.advanced.command.label | Befehl | |
+| edit.help.command | Ersetzt den Standardbefehl des Images. Die Vorschau zeigt ihn maskiert. | |
+| edit.form.advanced.entrypoint.label | Einstiegspunkt | |
+| edit.help.entrypoint | Ersetzt den Einstiegspunkt des Images. Der Standardbefehl kann entfallen. | Ergänzt Warnung `edit.entrypoint_drops_image_cmd`. |
+| edit.form.advanced.workingDir.label | Arbeitsverzeichnis | |
+| edit.help.workingDir | Absoluter Pfad im Container, z. B. /app. | |
+| edit.form.advanced.user.label | Benutzer | |
+| edit.help.user | Name oder UID, optional mit Gruppe, z. B. 1000:1000. | |
+| edit.form.advanced.hostname.label | Hostname | |
+| edit.help.hostname | Nicht im Host-Netzwerk. | Nur deaktiviert anzeigen, wenn Modus „Host-Netzwerk“. |
+| edit.form.args.add | Eintrag hinzufügen | Button für Listen (Befehl, Einstiegspunkt) |
+| edit.row.listItem.remove | {value} entfernen | Generisch für einfache Listen. `{value}` ist der Eintrag. |
+| edit.validation.arg.tooLong | Dieser Eintrag ist zu lang. Höchstens 4 KiB. | |
+| edit.validation.args.total | Die Einträge sind insgesamt zu lang. Höchstens 64 KiB. | |
+| edit.validation.hostname.format | Erlaubt sind Buchstaben, Ziffern und Bindestrich. Höchstens 63 Zeichen. | |
+| edit.validation.hostname.hostNetwork | Im Host-Netzwerk ist kein Hostname möglich. | |
+| edit.validation.user.format | Gib einen Namen oder eine UID an, z. B. 1000:1000. | |
+| edit.validation.path.absolute | Gib einen absoluten Pfad an, z. B. /app. Ohne „..“ und ohne Schrägstrich am Ende. | Gilt für Arbeitsverzeichnis. |
+| edit.form.inherit | Wert aus dem Image | Option für nullable Felder: Befehl, Einstiegspunkt, Arbeitsverzeichnis, Benutzer, Hostname, Stopp-Signal, Wartezeit, Healthcheck |
+| edit.help.inherit | Dockpit übernimmt den Wert aus dem Image. | |
+| edit.form.custom | Eigene Einträge | Option neben „Wert aus dem Image“ bei Listen |
+| edit.form.resources.noLimit | Kein Limit | Platzhalter bei Ressourcen mit 0 |
+| edit.form.resources.memory.label | Speicher-Limit | Feld, Einheit MiB oder GiB |
+| edit.help.resources.memory | Zwischen 6 MiB und 1 TiB. Ohne Wert gibt es kein Limit. | |
+| edit.form.resources.reservation.label | Speicher-Reservierung | |
+| edit.help.resources.reservation | Richtwert für den Speicherbedarf. Darf das Limit nicht überschreiten. | |
+| edit.form.resources.swap.label | Swap | Select |
+| edit.form.resources.swap.default | Docker-Standard | Option (Wert 0) |
+| edit.form.resources.swap.unlimited | Unbegrenzt | Option (Wert -1) |
+| edit.help.resources.swap | Nur mit Speicher-Limit. Mindestens so groß wie das Limit, höchstens 2 TiB. | Option „Eigener Wert“ ist die Größe in MiB oder GiB. |
+| edit.form.resources.cpus.label | CPUs | Dezimalzahl |
+| edit.help.resources.cpus | Zum Beispiel 1,5. Höchstens {count} CPUs auf diesem Server. | `{count}` = NumCPU. |
+| edit.form.resources.cpuShares.label | CPU-Gewichtung | |
+| edit.help.resources.cpuShares | Relativer Anteil bei CPU-Last, 2 bis 262144. | |
+| edit.form.resources.cpuset.label | CPU-Kerne | |
+| edit.help.resources.cpuset | Zum Beispiel 0-3,5. Ohne Wert gibt es keine Einschränkung. | |
+| edit.form.resources.pids.label | Prozesslimit | Feld |
+| edit.help.resources.pids | -1 bedeutet unbegrenzt. Höchstens 4194304. | |
+| edit.validation.memory.range | Zwischen 6 MiB und 1 TiB. | |
+| edit.validation.memory.reservation | Die Reservierung darf das Speicher-Limit nicht überschreiten. | |
+| edit.validation.memory.swap | Swap braucht ein Speicher-Limit. Er muss mindestens so groß sein. | |
+| edit.validation.cpus.range | Zwischen 0 und {count} CPUs. | |
+| edit.validation.cpuShares.range | Zwischen 2 und 262144. | |
+| edit.validation.cpuset | Gib Kerne im Format 0-3,5 an. | |
+| edit.validation.pids.range | Zwischen -1 und 4194304. | |
+| edit.form.logging.driver.label | Treiber | Select |
+| edit.form.logging.driver.jsonFile | JSON-Datei | Option `json-file` |
+| edit.form.logging.driver.local | Lokal | Option `local` |
+| edit.form.logging.driver.none | Keine Protokolle | Option `none` |
+| edit.form.logging.maxSize.label | Maximale Dateigröße | Nur bei `json-file` und `local` |
+| edit.help.logging.maxSize | Zahl mit k, m oder g, z. B. 10m für 10 MiB. | |
+| edit.form.logging.maxFile.label | Anzahl Dateien | Nur bei `json-file` und `local` |
+| edit.help.logging.maxFile | Zwischen 1 und 100. | |
+| edit.help.logging.none | Ohne Protokollierung entfallen Größe und Anzahl. | |
+| edit.validation.logging.maxSize | Format: Zahl mit k, m oder g, z. B. 10m. | |
+| edit.validation.logging.maxFile | Zwischen 1 und 100. | |
+| edit.form.healthcheck.label | Healthcheck | Feldgruppe |
+| edit.form.healthcheck.none | Keine Prüfung | Option (Test `NONE`) |
+| edit.form.healthcheck.custom | Eigene Prüfung | Option |
+| edit.form.healthcheck.type.label | Art | Select |
+| edit.form.healthcheck.type.cmd | Befehl (CMD) | Option `CMD` |
+| edit.form.healthcheck.type.shell | Shell-Befehl (CMD-SHELL) | Option `CMD-SHELL` |
+| edit.form.healthcheck.test.label | Befehl | |
+| edit.help.healthcheck.test | Zum Beispiel curl -f http://localhost/. Die Vorschau zeigt den Befehl maskiert. | |
+| edit.form.healthcheck.interval.label | Intervall | Sekunden |
+| edit.form.healthcheck.timeout.label | Timeout | Sekunden |
+| edit.form.healthcheck.startPeriod.label | Startphase | Sekunden |
+| edit.form.healthcheck.startInterval.label | Intervall in der Startphase | Sekunden |
+| edit.help.healthcheck.duration | In Sekunden, 1 bis 3600. Leer lassen für die Vorgabe von Docker. | |
+| edit.help.healthcheck.startInterval | In Sekunden, mindestens 1. Leer lassen für die Vorgabe von Docker. | |
+| edit.form.healthcheck.retries.label | Wiederholungen | |
+| edit.validation.healthcheck.test | Gib den Befehl an. | |
+| edit.validation.healthcheck.duration | Zwischen 1 und 3600 Sekunden. | |
+| edit.validation.healthcheck.startInterval | Mindestens 1 Sekunde. | |
+| edit.form.stop.signal.label | Stopp-Signal | Feld |
+| edit.help.stop.signal | Zum Beispiel SIGTERM. Beginnt mit SIG. | |
+| edit.validation.stop.signal | Gib ein Signal wie SIGTERM an. | |
+| edit.form.stop.timeout.label | Wartezeit beim Stoppen | Sekunden |
+| edit.help.stop.timeout | In Sekunden, 0 bis 300. Danach beendet Docker den Container. | |
+| edit.validation.stop.timeout | Zwischen 0 und 300 Sekunden. | |
+| edit.form.advanced.group.runtime | Laufzeit | Untertitel |
+| edit.form.runtime.init.label | Init-Prozess verwenden | Toggle, Feld `init` |
+| edit.help.runtime.init | Startet einen kleinen Init-Prozess, der beendete Kindprozesse aufräumt. | |
+| edit.form.runtime.readOnlyRootfs.label | Dateisystem schreibgeschützt | Toggle, Feld `readOnlyRootfs` |
+| edit.help.runtime.readOnlyRootfs | Der Container kann sein Dateisystem nicht ändern. Mounts sind nicht betroffen. | |
+| edit.form.runtime.tty.label | Terminal zuweisen | Toggle, Feld `tty` |
+| edit.help.runtime.tty | Für interaktive Programme mit Terminal-Ausgabe. | |
+| edit.form.runtime.openStdin.label | Eingabe offen halten | Toggle, Feld `openStdin` |
+| edit.help.runtime.openStdin | Hält die Standardeingabe des Containers offen. | |
+| edit.form.advanced.group.security | Sicherheit | Untertitel |
+| edit.form.security.capAdd.label | Capabilities hinzufügen | Liste, Feld `capAdd` |
+| edit.form.security.capDrop.label | Capabilities entfernen | Liste, Feld `capDrop` |
+| edit.help.security.capAdd | Nur freigegebene Capabilities, z. B. NET_ADMIN. Das Präfix CAP_ ist optional. | |
+| edit.help.security.capDrop | Mit dem Wert ALL entfällt jede Capability. | ALL ist ein Docker-Wert und bleibt unverändert. |
+| edit.form.security.securityOpt.label | Keine neuen Rechte | Toggle, schreibt `no-new-privileges` in `securityOpt` |
+| edit.help.security.securityOpt | Verhindert, dass Programme über Setuid-Dateien mehr Rechte erhalten. | |
+| edit.form.security.groupAdd.label | Zusatzgruppen | Liste, Feld `groupAdd` |
+| edit.help.security.groupAdd | Gruppenname oder numerische ID, höchstens 16. | |
+| edit.validation.capability.format | Gib einen Namen wie NET_ADMIN an. Das Präfix CAP_ ist optional. | |
+| edit.validation.capability.forbidden | Diese Capability ist nicht erlaubt. | Code `cap_forbidden`. Harte Sperre. |
+| edit.validation.capability.notAllowed | Diese Capability ist auf dem Server nicht freigegeben. | Code `cap_not_allowed` |
+| edit.validation.capability.duplicate | Diese Capability steht schon in der Liste. | |
+| edit.validation.securityOpt | Nur „no-new-privileges“ ist erlaubt. | Code `security_opt` |
+| edit.validation.groupAdd | Gib einen Gruppennamen oder eine numerische ID an. | |
+| edit.validation.tooMany | Höchstens {max} Einträge erlaubt. | Generisch für alle Listen. Code `too_many`. |
+| edit.validation.tooLong | Der Eintrag ist zu lang. | Code `too_long`, generisch. |
+| edit.form.advanced.group.hosts | Hosts und DNS | Untertitel |
+| edit.form.dns.extraHosts.label | Host-Einträge | Liste, Feld `extraHosts` |
+| edit.form.dns.extraHosts.add | Host-Eintrag hinzufügen | Button |
+| edit.form.dns.host.label | Name | Feld Host im Eintrag |
+| edit.form.dns.ip.label | IP-Adresse | Feld im Eintrag |
+| edit.help.dns.ip | IP-Adresse oder host-gateway. | |
+| edit.row.host.remove | Host-Eintrag {host} entfernen | Row-Action, aria-label |
+| edit.form.dns.servers.label | DNS-Server | Liste, Feld `dns` |
+| edit.form.dns.search.label | Suchdomänen | Liste, Feld `dnsSearch` |
+| edit.form.dns.options.label | DNS-Optionen | Liste, Feld `dnsOptions` |
+| edit.help.dns.servers | IP-Adressen, höchstens 8. | |
+| edit.help.dns.search | Domänen, höchstens 8, z. B. intern.example. | |
+| edit.help.dns.options | Zum Beispiel ndots:2 oder edns0. | |
+| edit.validation.dns.ip | Gib IP-Adressen an, z. B. 192.168.1.1. | |
+| edit.validation.dns.domain | Gib einen gültigen Domänennamen an. | |
+| edit.validation.dns.option | Erlaubt sind ndots, timeout, attempts, rotate, edns0 und use-vc. | |
+| edit.validation.host.name | Gib einen gültigen Hostnamen an. | |
+| edit.validation.host.ip | Gib eine IP-Adresse oder host-gateway an. | |
+| edit.form.advanced.group.limits | Limits | Untertitel |
+| edit.form.limits.shm.label | Shared Memory (/dev/shm) | Feld `shmSizeBytes`, Einheit MiB oder GiB |
+| edit.help.limits.shm | Zwischen 1 MiB und 16 GiB. Leer lassen für die Vorgabe von Docker. | |
+| edit.validation.shm.range | Zwischen 1 MiB und 16 GiB. | |
+| edit.form.limits.ulimits.label | Ressourcengrenzen | Liste, Feld `ulimits` |
+| edit.form.limits.ulimit.name.label | Grenze | Select |
+| edit.form.limits.ulimit.nofile | Offene Dateien (nofile) | Option |
+| edit.form.limits.ulimit.nproc | Prozesse (nproc) | Option |
+| edit.form.limits.ulimit.soft | Weich | Feld |
+| edit.form.limits.ulimit.hard | Hart | Feld |
+| edit.help.limits.ulimits | Höchstens 2 Grenzen. nofile bis 1048576, nproc bis 65535. | |
+| edit.row.ulimit.remove | Grenze {name} entfernen | Row-Action, aria-label |
+| edit.validation.ulimit.soft | Die weiche Grenze darf die harte nicht überschreiten. | |
+| edit.validation.ulimit.max | Höchstens {max} für {name}. | |
+
+## JSON-Expertenmodus
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.json.enable | JSON-Expertenmodus | Toggle, `aria-pressed` |
+| edit.help.json.enable | Bearbeitet alle Felder als JSON. Änderungen gelten wie im Formular. | |
+| edit.json.toForm | Zum Formular wechseln | Button. Gesperrt bei Fehlern, siehe unten. |
+| edit.json.label | JSON-Konfiguration | Label des Textfelds. Ersetzt `edit.json` (EditSpec). |
+| edit.help.json | Dieselben Felder wie im Formular. Unbekannte Felder lehnt Dockpit ab. | |
+| edit.json.blocked | Zum Formular geht es erst, wenn das JSON gültig ist. | Hinweis neben dem gesperrten Button. |
+| edit.validation.json.invalid | Das JSON ist ungültig. Prüfe Klammern, Kommas und Anführungszeichen. | |
+| edit.validation.json.unknownKeys | Unbekannte Felder: {keys}. Entferne sie oder korrigiere die Schreibweise. | `{keys}` als kommagetrennte Liste, z. B. „imag, foo“. |
+| edit.form.status.jsonApplied | Änderungen aus dem JSON übernommen. | Live-Region nach Wechsel zurück |
+
+## Zustände, Status und Änderungen
+
+| key | Text | Hinweis |
+|---|---|---|
+| edit.form.changed.label | Geändert | Marker neben geändertem Feld |
+| edit.form.changed.aria | {field}: geändert | Screen-Reader-Text am Marker |
+| edit.help.changed | Geänderte Felder gelten nach dem Ersetzen. | Unter dem Formularkopf |
+| edit.form.status.added | {item} hinzugefügt. | Live-Region (`role="status"`) nach Hinzufügen |
+| edit.form.status.removed | {item} entfernt. | Live-Region nach Entfernen |
+| edit.form.item.env | Variable {name} | Platzhalter `{item}` für Statusmeldungen |
+| edit.form.item.label | Label {key} | |
+| edit.form.item.port | Port {port} | |
+| edit.form.item.network | Netzwerk {name} | |
+| edit.form.item.alias | Alias {alias} | |
+| edit.form.item.mount | Mount {target} | |
+| edit.form.item.device | Gerät {path} | |
+| edit.form.item.host | Host-Eintrag {host} | |
+| edit.form.count.variables.one | {n} Variable | Beispiel für Plural. Gleiches Muster für andere Listen. |
+| edit.form.count.variables.other | {n} Variablen | |
+
+## Allgemeine Validierung
+
+| key | Text | Hinweis |
+|---|---|---|
+| form.required | Bitte ausfüllen. | Bestehender Key, wiederverwenden. Kein eigener `edit.validation.required`. |
+| form.invalid | Bitte prüfe diese Eingabe. | Bestehender Key, Fallback für Serverfehler ohne Feldtext. |
+
+## Terme (standardisiert)
+
+- **Variable** (nicht „Umgebungsvariable“): kurz, passt zur Oberfläche. Der Abschnitt heißt „Variablen“. Die Vorschau nutzt denselben Begriff.
+- **Mount** als Oberbegriff. Arten: „Bind-Mount“, „Volume“, „tmpfs“. Das passt zu `containers.mounts`.
+- **Netzwerk** für Modi und Anhänge. Modi: „Bridge“, „Kein Netzwerk“, „Eigene Netzwerke“, „Host-Netzwerk“.
+- **Port**: „Container-Port“, „Host-IP“, „Host-Port“. Protokolle bleiben TCP, UDP, SCTP.
+- **Label**, **Capability** (mit CAP_-Präfix-Hinweis), **Healthcheck**, **Image**, **Volume**: unverändert.
+- **Wert aus dem Image** für alle Felder mit Tristate (Nil-Wert). Booleans haben diese Option nicht.
+- **Ersetzen** statt „Neu erstellen“, passend zu `edit.apply`.
+- **Sekunden**, **MiB**, **GiB** ausgeschrieben im Label. Im Feld selbst nur die Zahl.
+- Kein „alle“, „vollständig“, „ausschließlich“, „keinerlei“. Ausnahme: der Docker-Wert `ALL`.
+
+## Offene Punkte für Gregor, Lars und Kilian
+
+1. **Ports im Host-Netzwerk**: Die Regel steht nicht in `spec.go`. Docker ignoriert Ports in diesem Modus. Entscheiden: Blocker (Validierung) oder nur Hinweis. Der Text `edit.validation.port.hostNetwork` gilt für beides.
+2. **Nil statt leer**: Die Oberfläche muss bei Listen zwischen „Wert aus dem Image“ (nil) und „Eigene Einträge, leer“ (leeres Slice) unterscheiden. Sonst geht die Semantik verloren. Gilt für Befehl, Einstiegspunkt, Healthcheck und Listen wie `capAdd`.
+3. **Retry-Wert 0**: Hinweis „0 bedeutet unbegrenzt“ folgt der Docker-Semantik. Bitte bestätigen.
+4. **Gerätepfad**: Die Regel `deviceShape` ist nicht in `spec.go` sichtbar. Der Text nennt keine Form. Ergänzen, sobald bekannt.
+5. **Violation-Codes**: Client-Keys sollten die Backend-Codes abbilden: `invalid_value`, `too_many`, `too_long`, `duplicate`, `label_reserved`, `label_privileged`, `host_network`, `device_not_allowed`, `cap_forbidden`, `cap_not_allowed`, `mount_type`, `security_opt`. Der Key `edit.host_network` ist schon eine Warnung („Der Container verwendet das Netzwerk des Hosts.“). Daher heißt der Validierungstext `edit.validation.hostNetwork`. Hinweis: `edit.validation.host_network` wäre ebenfalls möglich, ist aber näher an der Warnung.
+6. **Ersetzte Keys**: `edit.advanced`, `edit.json` und `edit.reveal` verlieren mit dem Formular ihre Funktion. Nicht sofort löschen. Kilian entscheidet, wann sie fallen.
+7. **Eigene Keys je Feld**: Die Keys sind je Feld gewählt. Kilian kann sie kürzen, aber Schlüsselnamen sollten stabil bleiben.
+8. **Sensible Werte**: Env-Werte, Labels, Befehl, Einstiegspunkt und Healthcheck-Test werden in der Vorschau maskiert. Die Hilfetexte nennen das.
+
+## Fortsetzung
+
+```
+[Jelena] Copy fertig: docs/specs/container-edit-form-copy.md
+Offen: Port-Regel bei Host-Netzwerk klären (Gregor), Nil-vs-leer bei Listen (Gregor), Violation-Code-Mapping (Kilian).
+Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwörter, de.json unverändert.
+```
+
+## Entscheidungen zu den offenen Punkten (Teamlead, 2026-11-27, aus dem Backend-Code)
+
+1. **Ports bei Host-Netzwerk:** `spec.go` lehnt Ports bei `network.mode = host` nicht ab, nur `hostname` (`spec.go:370`); der Server meldet die Warnung `host_network` (`service.go:682`). → Im Formular nur **Hinweis**, kein Blocker. Hostname bei Host-Netzwerk ist dagegen ein Fehler (Spiegel der Server-Regel).
+2. **`null` vs. leere Liste:** wird mit den TS-Typen in Schritt 3 (Kilian) festgelegt; „Wert aus dem Image“ = `null`, „eigene leere Liste“ = `[]`.
+3. **Restart-Wiederholungen:** Server erlaubt 0–1000 (`engine_write.go:23`); 0 bedeutet bei `on-failure` Docker-seitig „unbegrenzt“. Text so belassen.
+4. **Geräte:** freigebbar sind nur `/dev/dri`, `/dev/dri/renderD<N>`, `/dev/dri/card<N>` und `/dev/net/tun` (`device.go`, `deviceShape`). → Formular bietet diese als Auswahl an; der Hilfetext darf sie nennen.
+5. **Violation-Mapping:** Kilian bestätigt bei der Umsetzung.
+6. **Obsolete Schlüssel** (`edit.advanced`, `edit.json`, `edit.reveal`): im selben Commit entfernen, in dem das Formular sie ersetzt.
