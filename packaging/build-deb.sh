@@ -2,24 +2,58 @@
 # Baut dist/dockpit_<version>_amd64.deb aus bin/ und frontend/dist (vorher: make build).
 set -eu
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-0.2.2}"
+if [ -z "${VERSION:-}" ]; then
+    commit=$(git rev-parse --short HEAD)
+    tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' \
+        --exclude 'v*[!0-9.]*' --exclude 'v*.*.*.*' HEAD 2>/dev/null || true)
+    suffix=
+    if [ -n "$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no)" ]; then
+        suffix=.dirty
+    fi
+    if [ -z "$tag" ]; then
+        VERSION="0.0.0+git.$commit$suffix"
+    else
+        VERSION="${tag#v}"
+        distance=$(git rev-list --count "refs/tags/$tag..HEAD")
+        if [ "$distance" -gt 0 ] || [ -n "$suffix" ]; then
+            VERSION="$VERSION+git.$distance.$commit$suffix"
+        fi
+    fi
+fi
+case "$VERSION" in
+    [!0-9]*|*[!0-9A-Za-z.+~:-]*) echo "Ungültige Paketversion" >&2; exit 1 ;;
+esac
+dpkg --validate-version "$VERSION"
 ARCH=amd64
 ROOT=dist/pkg
+DOC="$ROOT/usr/share/doc/dockpit"
+MAINTAINER='Dockpit Contributors <noreply@example.invalid>'
 rm -rf "$ROOT" && mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/bin" "$ROOT/usr/share/dockpit" \
-    "$ROOT/lib/systemd/system" "$ROOT/etc/pam.d" "$ROOT/etc/default"
+    "$ROOT/lib/systemd/system" "$ROOT/etc/pam.d" "$ROOT/etc/default" "$DOC" "$ROOT/usr/share/lintian/overrides"
 install -m 0755 bin/dockpitd bin/dockpit-helper "$ROOT/usr/bin/"
 cp -r frontend/dist/frontend/browser "$ROOT/usr/share/dockpit/web"
+# Keep the installed paths stable for upgrades on merged-/usr Debian systems.
 install -m 0644 packaging/*.service "$ROOT/lib/systemd/system/"
 install -m 0644 packaging/pam-dockpit "$ROOT/etc/pam.d/dockpit"
 install -m 0644 packaging/default-dockpit "$ROOT/etc/default/dockpit"
 install -m 0755 packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm "$ROOT/DEBIAN/"
+install -m 0644 packaging/deb/copyright "$DOC/copyright"
+install -m 0644 packaging/deb/lintian-overrides "$ROOT/usr/share/lintian/overrides/dockpit"
+changelog_date=$(LC_ALL=C date -Ru)
+cat <<CHANGELOG | gzip -n -9 > "$DOC/changelog.gz"
+dockpit ($VERSION) unstable; urgency=medium
+
+  * Build Dockpit from the upstream source. See the Git history for changes.
+
+ -- $MAINTAINER  $changelog_date
+CHANGELOG
 printf '/etc/pam.d/dockpit\n/etc/default/dockpit\n' > "$ROOT/DEBIAN/conffiles"
 SIZE=$(du -sk "$ROOT" | cut -f1)
 cat > "$ROOT/DEBIAN/control" <<CTL
 Package: dockpit
 Version: $VERSION
 Architecture: $ARCH
-Maintainer: Dockpit Contributors <noreply@example.invalid>
+Maintainer: $MAINTAINER
 Installed-Size: $SIZE
 Section: admin
 Priority: optional

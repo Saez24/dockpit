@@ -1,9 +1,21 @@
 #!/bin/sh
 set -e
-if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+if [ -d /run/systemd/system ]; then systemctl --system daemon-reload >/dev/null || true; fi
+if [ "$1" = "remove" ] && command -v deb-systemd-helper >/dev/null; then
+    deb-systemd-helper mask dockpitd.service dockpit-helper.service >/dev/null || true
+fi
 if [ "$1" = "purge" ]; then
+    if command -v deb-systemd-helper >/dev/null; then
+        deb-systemd-helper purge dockpitd.service dockpit-helper.service >/dev/null || true
+        deb-systemd-helper unmask dockpitd.service dockpit-helper.service >/dev/null || true
+    fi
     rm -rf /var/lib/dockpit /var/log/dockpit
-    getent passwd dockpit >/dev/null && userdel dockpit 2>/dev/null || true
-    getent group dockpit-admin >/dev/null && groupdel dockpit-admin 2>/dev/null || true
+    if command -v deluser >/dev/null; then
+        deluser --system dockpit >/dev/null 2>&1 || true
+    fi
+    if command -v delgroup >/dev/null; then
+        delgroup --system dockpit >/dev/null 2>&1 || true
+        delgroup --system dockpit-admin >/dev/null 2>&1 || true
+    fi
 fi
 exit 0
