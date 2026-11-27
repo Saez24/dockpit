@@ -297,6 +297,9 @@ describe('edit-spec.validators restart, resources, logging, healthcheck', () => 
     ok((s) => (s.restartPolicy.maximumRetryCount = 100));
     bad((s) => (s.restartPolicy.maximumRetryCount = 101), 'invalid_value@restartPolicy.maximumRetryCount');
     bad((s) => (s.restartPolicy = { name: 'always', maximumRetryCount: 1 }), 'invalid_value@restartPolicy.maximumRetryCount');
+    const always = validSpec();
+    always.restartPolicy = { name: 'always', maximumRetryCount: 1 };
+    expect(vs(always).find((i) => i.path === 'restartPolicy.maximumRetryCount')?.messageKey).toBe('edit.validation.restart.onlyOnFailure');
     ok((s) => (s.restartPolicy = { name: 'unless-stopped', maximumRetryCount: 0 }));
     bad((s) => (s.restartPolicy.name = 'sometimes'), 'invalid_value@restartPolicy.name');
   });
@@ -464,7 +467,15 @@ describe('violationMessage (server code → i18n key)', () => {
   it.each([
     [{ code: 'invalid_value', path: 'name' }, 'edit.validation.name.format'],
     [{ code: 'invalid_value', path: 'network.networks[x].macAddress' }, 'edit.validation.mac'],
-    [{ code: 'invalid_value', path: 'mounts[/a].source' }, 'edit.validation.mount.bindSource'],
+    [{ code: 'invalid_value', path: 'mounts[/a].source' }, 'edit.validation.mount.source'],
+    [{ code: 'invalid_value', path: 'ports[80/tcp]' }, 'edit.validation.port.value'],
+    [{ code: 'invalid_value', path: 'env.TZ' }, 'edit.validation.text.invalid'],
+    [{ code: 'invalid_value', path: 'command[0]' }, 'edit.validation.text.invalid'],
+    [{ code: 'invalid_value', path: 'logging' }, 'edit.validation.logging.none'],
+    [{ code: 'invalid_value', path: 'ulimits' }, 'edit.validation.ulimit.name'],
+    [{ code: 'invalid_value', path: 'ulimits[nofile]' }, 'edit.validation.ulimit.value'],
+    [{ code: 'duplicate', path: 'ulimits[nofile]' }, 'edit.validation.ulimit.duplicate'],
+    [{ code: 'duplicate', path: 'groupAdd' }, 'edit.validation.groupAdd.duplicate'],
     [{ code: 'invalid_value', path: 'capDrop' }, 'edit.validation.capability.format'],
     [{ code: 'invalid_value', path: 'HostConfig.Foo' }, 'form.invalid'],
     [{ code: 'too_long', path: 'env.TZ' }, 'edit.validation.env.valueTooLong'],
@@ -474,7 +485,17 @@ describe('violationMessage (server code → i18n key)', () => {
     [{ code: 'label_privileged', path: 'labels.traefik.enable' }, 'edit.validation.label.privileged'],
     [{ code: 'cap_not_allowed', path: 'capAdd[NET_ADMIN]' }, 'edit.validation.capability.notAllowed'],
     [{ code: 'network_host_not_allowed', path: 'network.mode' }, 'edit.validation.hostNetwork'],
-    [{ code: 'bind_denied', path: 'mounts[/a].source' }, 'form.invalid'],
+    [{ code: 'bind_denied', path: 'mounts[/a]' }, 'edit.validation.mount.bind.denied'],
+    [{ code: 'bind_home_dotfile', path: 'mounts[/a]' }, 'edit.validation.mount.bind.homeDotfile'],
+    [{ code: 'name_in_use', path: 'name' }, 'edit.validation.name.inUse'],
+    [{ code: 'network_unsupported', path: 'network.networks[x]' }, 'edit.validation.network.unsupported'],
+    [{ code: 'mount_type_forbidden', path: 'mounts[/a]' }, 'edit.validation.mount.type'],
+    [{ code: 'security_opt_forbidden', path: 'securityOpt' }, 'edit.validation.securityOpt'],
+    [{ code: 'swarm_managed' }, 'errors.swarm_managed'],
+    [{ code: 'state_paused' }, 'edit.validation.state.paused'],
+    [{ code: 'state_dead' }, 'edit.validation.state.dead'],
+    [{ code: 'state_frozen' }, 'edit.validation.state.generic'],
+    [{ code: 'ip_conflict', path: 'network.networks[x]' }, 'form.invalid'],
   ])('%o → %s', (v, key) => {
     expect(violationMessage(v).key).toBe(key);
   });

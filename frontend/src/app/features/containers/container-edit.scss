@@ -1,0 +1,258 @@
+// Bearbeiten-Dialog (Spec docs/specs/container-edit-form.md §3–§9).
+// ViewEncapsulation.None: alle Regeln sind unter .edit-title / .edit-body gebunden.
+
+.edit-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-inline-end: var(--space-5);
+
+  .json-toggle {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding-top: var(--space-4);
+    max-inline-size: 18rem;
+    text-align: end;
+  }
+}
+
+.edit-body {
+  // Fokus nie unter dem fixierten Dialogfuß (2.4.11).
+  scroll-padding-block-end: 72px;
+
+  label {
+    display: block;
+  }
+  pre {
+    white-space: pre-wrap;
+    font-family: var(--font-mono);
+  }
+  pre,
+  li,
+  code {
+    overflow-wrap: anywhere;
+  }
+  summary {
+    cursor: pointer;
+  }
+  .confirm-name input {
+    display: block;
+    inline-size: 100%;
+    margin-top: var(--space-1);
+  }
+
+  .hint {
+    color: var(--muted);
+    margin-top: var(--space-1);
+  }
+  .notice {
+    margin-bottom: var(--space-2);
+  }
+  .mono,
+  .json {
+    font-family: var(--font-mono);
+  }
+  .field-err {
+    font-size: small;
+  }
+
+  .error-summary {
+    border: 1px solid var(--bad);
+    border-radius: var(--r-md);
+    padding: var(--space-3) var(--space-4);
+    margin-bottom: var(--space-4);
+
+    h3 {
+      margin: 0 0 var(--space-2);
+      font-size: 1rem;
+      color: var(--bad);
+    }
+    ul {
+      margin: 0;
+      padding-inline-start: var(--space-4);
+    }
+    .summary-link {
+      text-align: start;
+      height: auto;
+      min-height: 44px;
+      white-space: normal;
+    }
+  }
+
+  .edit-form {
+    container-type: inline-size;
+  }
+
+  section {
+    margin-top: var(--space-6);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+  }
+  section:first-of-type {
+    margin-top: 0;
+    border-top: 0;
+    padding-top: 0;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
+
+    h3 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+    .changes {
+      font-size: small;
+    }
+    .reset {
+      margin-inline-start: auto;
+      min-height: 44px;
+    }
+  }
+  h4,
+  h5 {
+    margin: var(--space-4) 0 var(--space-2);
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+  h5 {
+    margin-top: 0;
+    font-size: 0.9rem;
+    font-weight: 500;
+  }
+
+  // Feldzeile: Beschriftung links, Feld rechts; Änderungsmarke als 3px-Balken.
+  .field-row {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    column-gap: var(--space-5);
+    margin-bottom: var(--space-4);
+    padding-inline-start: var(--space-2);
+    border-inline-start: 3px solid transparent;
+
+    &.is-changed {
+      border-inline-start-color: var(--accent);
+    }
+    > label,
+    > .label {
+      font-weight: 500;
+      padding-top: var(--space-3);
+    }
+  }
+  .field {
+    min-width: 0;
+  }
+
+  mat-form-field {
+    inline-size: 100%;
+  }
+  mat-form-field.short {
+    max-inline-size: 12ch;
+    min-inline-size: 8rem;
+  }
+  mat-form-field.short-wide {
+    max-inline-size: 22rem;
+  }
+  mat-form-field.unit {
+    inline-size: 7rem;
+  }
+
+  .row-fields.stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: var(--space-3);
+    grid-column: 1 / -1;
+  }
+  .cell {
+    min-width: 0;
+  }
+  .cell-label {
+    display: block;
+    margin-bottom: var(--space-1);
+    font-size: small;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .card-only {
+    display: none;
+  }
+  .inline {
+    display: flex;
+    gap: var(--space-2);
+    align-items: flex-start;
+
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+  .reveal {
+    min-width: 44px;
+    min-height: 44px;
+    margin-top: 6px;
+  }
+
+  .json-label {
+    font-weight: 500;
+  }
+  textarea.json {
+    display: block;
+    inline-size: 100%;
+    min-block-size: 20lh;
+    margin-top: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--field-outline);
+    border-radius: var(--r-sm);
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  .apply-options {
+    mat-checkbox {
+      display: block;
+      margin-bottom: var(--space-3);
+    }
+  }
+
+  @container (min-width: 600px) and (max-width: 719px) {
+    .field-row {
+      grid-template-columns: 10rem minmax(0, 1fr);
+    }
+  }
+  @container (max-width: 599px) {
+    .field-row {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--space-1);
+
+      > label,
+      > .label {
+        padding-top: 0;
+      }
+    }
+    .card-only {
+      display: block;
+    }
+    mat-button-toggle-group {
+      flex-direction: column;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}
+
+// Vollbild unter 600px Viewport (Klasse beim Öffnen, containers.ts).
+.edit-dialog--full .mat-mdc-dialog-surface {
+  border-radius: 0;
+}

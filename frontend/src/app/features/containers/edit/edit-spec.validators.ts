@@ -410,7 +410,7 @@ function args(c: Collector, p: string, a: string[] | null, rows: ValueRow[]): vo
     total += byteLen(s);
     const extra = { rowId: rows[i]?.rowId, field: 'value' };
     if (byteLen(s) > EDIT_LIMITS.argLen) c.add('too_long', `${p}[${i}]`, 'edit.validation.arg.tooLong', extra);
-    else if (!textOk(s, false)) c.add('invalid_value', `${p}[${i}]`, KEY.invalid, extra);
+    else if (!textOk(s, false)) c.add('invalid_value', `${p}[${i}]`, 'edit.validation.text.invalid', extra);
   });
   if (total > EDIT_LIMITS.argsTotal) c.add('too_long', p, 'edit.validation.args.total');
 }
@@ -431,7 +431,7 @@ function env(c: Collector, s: EditSpec, model: EditFormModel): void {
     seen.add(e.name);
     total += byteLen(e.name) + 1 + byteLen(e.value);
     if (byteLen(e.value) > EDIT_LIMITS.envValue) c.add('too_long', p, 'edit.validation.env.valueTooLong', { rowId, field: 'value' });
-    else if (!textOk(e.value, true)) c.add('invalid_value', p, KEY.invalid, { rowId, field: 'value' });
+    else if (!textOk(e.value, true)) c.add('invalid_value', p, 'edit.validation.text.invalid', { rowId, field: 'value' });
   });
   if (total > EDIT_LIMITS.envTotal) c.add('too_long', 'env', 'edit.validation.env.total');
 }
@@ -454,7 +454,7 @@ function labels(c: Collector, model: EditFormModel, old: Record<string, string> 
     if (seen.has(key)) c.add('duplicate', p, 'edit.validation.label.duplicate', { rowId, field: 'key' });
     seen.add(key);
     if (byteLen(value) > EDIT_LIMITS.labelValue) c.add('too_long', p, 'edit.validation.label.value', { rowId, field: 'value' });
-    else if (!textOk(value, true)) c.add('invalid_value', p, KEY.invalid, { rowId, field: 'value' });
+    else if (!textOk(value, true)) c.add('invalid_value', p, 'edit.validation.text.invalid', { rowId, field: 'value' });
     const unchanged = old !== null && Object.hasOwn(old, key) && old[key] === value;
     if (unchanged) continue;
     if (RESERVED_LABEL_PREFIXES.some((rp) => key.toLowerCase().startsWith(rp))) {
@@ -624,7 +624,7 @@ function restart(c: Collector, s: EditSpec): void {
     case 'no':
     case 'always':
     case 'unless-stopped':
-      if (r.maximumRetryCount !== 0) c.add('invalid_value', p, KEY.invalid);
+      if (r.maximumRetryCount !== 0) c.add('invalid_value', p, 'edit.validation.restart.onlyOnFailure');
       return;
     case 'on-failure':
       if (!isInt(r.maximumRetryCount) || r.maximumRetryCount < 0 || r.maximumRetryCount > EDIT_LIMITS.restartRetries) {
@@ -675,7 +675,7 @@ function logging(c: Collector, s: EditSpec): void {
       }
       return;
     case 'none':
-      if (l.maxSize !== '' || l.maxFile !== 0) c.add('invalid_value', 'logging', KEY.invalid);
+      if (l.maxSize !== '' || l.maxFile !== 0) c.add('invalid_value', 'logging', 'edit.validation.logging.none');
       return;
     default:
       c.add('invalid_value', 'logging.driver', KEY.invalid);
@@ -783,13 +783,13 @@ function ulimits(c: Collector, s: EditSpec, model: EditFormModel): void {
     const rowId = model.ulimits[i]?.rowId;
     const p = `ulimits[${u.name}]`;
     const limit = Object.hasOwn(ULIMIT_MAX, u.name) ? ULIMIT_MAX[u.name] : undefined;
-    if (limit === undefined) return c.add('invalid_value', 'ulimits', KEY.invalid, { rowId, field: 'name' });
-    if (seen.has(u.name)) c.add('duplicate', p, KEY.invalid, { rowId, field: 'name' });
+    if (limit === undefined) return c.add('invalid_value', 'ulimits', 'edit.validation.ulimit.name', { rowId, field: 'name' });
+    if (seen.has(u.name)) c.add('duplicate', p, 'edit.validation.ulimit.duplicate', { rowId, field: 'name' });
     seen.add(u.name);
     if (Number.isNaN(u.soft) || Number.isNaN(u.hard)) {
       return c.add(CODE_REQUIRED, p, KEY.required, { rowId, field: Number.isNaN(u.soft) ? 'soft' : 'hard' });
     }
-    if (!isInt(u.soft) || !isInt(u.hard) || u.soft < 0 || u.hard < 0) c.add('invalid_value', p, KEY.invalid, { rowId });
+    if (!isInt(u.soft) || !isInt(u.hard) || u.soft < 0 || u.hard < 0) c.add('invalid_value', p, 'edit.validation.ulimit.value', { rowId });
     else if (u.hard > limit) c.add('invalid_value', p, 'edit.validation.ulimit.max', { rowId, field: 'hard', params: { max: limit, name: u.name } });
     else if (u.soft > u.hard) c.add('invalid_value', p, 'edit.validation.ulimit.soft', { rowId, field: 'soft' });
   });
@@ -805,7 +805,7 @@ function groupAdd(c: Collector, s: EditSpec, model: EditFormModel): void {
     if (!RE.groupName.test(g) && !RE.numeric.test(g)) {
       return c.add('invalid_value', 'groupAdd', 'edit.validation.groupAdd', { rowId, field: 'value' });
     }
-    if (seen.has(g)) c.add('duplicate', 'groupAdd', KEY.invalid, { rowId, field: 'value' });
+    if (seen.has(g)) c.add('duplicate', 'groupAdd', 'edit.validation.groupAdd.duplicate', { rowId, field: 'value' });
     seen.add(g);
   });
 }
@@ -996,13 +996,15 @@ const INVALID_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^env$/, 'edit.validation.env.name'],
   [/^labels$/, 'edit.validation.label.key'],
   [/^ports$/, 'edit.validation.port.containerRange'],
+  [/^ports\[/, 'edit.validation.port.value'],
+  [/^(env\.|labels\.|command\[|entrypoint\[)/, 'edit.validation.text.invalid'],
   [/^network\.networks$/, 'edit.validation.network.name'],
   [/^network\.networks\[.*\]\.aliases$/s, 'edit.validation.alias.format'],
   [/^network\.networks\[.*\]\.ipv4Address$/s, 'edit.validation.ipv4'],
   [/^network\.networks\[.*\]\.ipv6Address$/s, 'edit.validation.ipv6'],
   [/^network\.networks\[.*\]\.macAddress$/s, 'edit.validation.mac'],
   [/^mounts$/, 'edit.validation.mount.target'],
-  [/^mounts\[.*\]\.source$/s, 'edit.validation.mount.bindSource'],
+  [/^mounts\[.*\]\.source$/s, 'edit.validation.mount.source'],
   [/^mounts\[.*\]\.type$/s, 'edit.validation.mount.type'],
   [/^restartPolicy\.maximumRetryCount$/, 'edit.validation.retries.range'],
   [/^resources\.memoryBytes$/, 'edit.validation.memory.range'],
@@ -1012,6 +1014,7 @@ const INVALID_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^resources\.cpuShares$/, 'edit.validation.cpuShares.range'],
   [/^resources\.cpusetCpus$/, 'edit.validation.cpuset'],
   [/^resources\.pidsLimit$/, 'edit.validation.pids.range'],
+  [/^logging$/, 'edit.validation.logging.none'],
   [/^logging\.maxSize$/, 'edit.validation.logging.maxSize'],
   [/^logging\.maxFile$/, 'edit.validation.logging.maxFile'],
   [/^healthcheck\.test$/, 'edit.validation.healthcheck.test'],
@@ -1027,6 +1030,8 @@ const INVALID_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^dnsSearch$/, 'edit.validation.dns.domain'],
   [/^dnsOptions$/, 'edit.validation.dns.option'],
   [/^shmSizeBytes$/, 'edit.validation.shm.range'],
+  [/^ulimits$/, 'edit.validation.ulimit.name'],
+  [/^ulimits\[/, 'edit.validation.ulimit.value'],
   [/^groupAdd$/, 'edit.validation.groupAdd'],
 ];
 
@@ -1038,6 +1043,8 @@ const DUPLICATE_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^devices\[/, 'edit.validation.device.duplicate'],
   [/^network\.networks\[/, 'edit.validation.network.duplicate'],
   [/^cap(Add|Drop)\[/, 'edit.validation.capability.duplicate'],
+  [/^ulimits\[/, 'edit.validation.ulimit.duplicate'],
+  [/^groupAdd$/, 'edit.validation.groupAdd.duplicate'],
 ];
 
 const CODE_KEYS: Readonly<Record<string, string>> = {
@@ -1049,6 +1056,33 @@ const CODE_KEYS: Readonly<Record<string, string>> = {
   mount_type_forbidden: 'edit.validation.mount.type',
   security_opt_forbidden: 'edit.validation.securityOpt',
   network_host_not_allowed: 'edit.validation.hostNetwork',
+  network_mode_forbidden: 'edit.validation.network.modeForbidden',
+  network_unsupported: 'edit.validation.network.unsupported',
+  name_in_use: 'edit.validation.name.inUse',
+  namespace_forbidden: 'edit.validation.namespace',
+  privileged: 'edit.validation.privileged',
+  sysctls_forbidden: 'edit.validation.sysctls',
+  runtime_forbidden: 'edit.validation.runtime',
+  device_requests_forbidden: 'edit.validation.deviceRequests',
+  device_type: 'edit.validation.device.type',
+  masked_paths_modified: 'edit.validation.maskedPaths',
+  bind_propagation_forbidden: 'edit.validation.mount.propagation',
+  volume_driver_unsupported: 'edit.validation.volume.driver',
+  unsupported_field: 'edit.validation.unsupportedField',
+  swarm_managed: 'errors.swarm_managed',
+  no_changes: 'errors.no_changes',
+  bind_source_missing: 'edit.validation.mount.bind.missing',
+  bind_source_type: 'edit.validation.mount.bind.type',
+  bind_symlink: 'edit.validation.mount.bind.symlink',
+  bind_untrusted_path: 'edit.validation.mount.bind.untrustedPath',
+  bind_not_under_root: 'edit.validation.mount.bind.notUnderRoot',
+  bind_denied: 'edit.validation.mount.bind.denied',
+  bind_denied_submount: 'edit.validation.mount.bind.deniedSubmount',
+  bind_identity_mismatch: 'edit.validation.mount.bind.identityMismatch',
+  bind_home_too_broad: 'edit.validation.mount.bind.homeTooBroad',
+  bind_home_owner: 'edit.validation.mount.bind.homeOwner',
+  bind_home_foreign: 'edit.validation.mount.bind.homeForeign',
+  bind_home_dotfile: 'edit.validation.mount.bind.homeDotfile',
   port_in_use: 'errors.port_in_use',
   compose_managed: 'errors.compose_managed',
   edit_unsupported: 'errors.edit_unsupported',
@@ -1056,6 +1090,8 @@ const CODE_KEYS: Readonly<Record<string, string>> = {
   [CODE_REQUIRED]: KEY.required,
   [CODE_HOST_NETWORK]: 'edit.validation.port.hostNetwork',
 };
+
+const STATE_CODES: ReadonlySet<string> = new Set(['paused', 'restarting', 'removing', 'dead']);
 
 const firstMatch = (table: ReadonlyArray<readonly [RegExp, string]>, path: string) =>
   table.find(([re]) => re.test(path))?.[1];
@@ -1087,6 +1123,12 @@ export function violationMessage(v: EditViolation): { key: string; params?: Reco
       return key === 'edit.validation.env.duplicate' ? { key, params: { name: path.slice(4) } } : { key };
     }
     default:
-      return { key: CODE_KEYS[v.code] ?? KEY.invalid };
+      if (Object.hasOwn(CODE_KEYS, v.code)) return { key: CODE_KEYS[v.code] };
+      // normalize.go: state_<paused|restarting|removing|dead>; künftige Zustände → generisch.
+      if (v.code.startsWith('state_')) {
+        const state = v.code.slice(6);
+        return { key: STATE_CODES.has(state) ? `edit.validation.state.${state}` : 'edit.validation.state.generic' };
+      }
+      return { key: KEY.invalid };
   }
 }

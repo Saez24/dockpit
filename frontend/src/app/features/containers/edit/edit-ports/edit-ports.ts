@@ -1,0 +1,131 @@
+import { Component, computed, inject, input } from '@angular/core';
+import { FormField } from '@angular/forms/signals';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { LocaleService } from '../../../../core/i18n/locale.service';
+import { RowEditor, RowList } from '../../../../shared/row-list/row-list';
+import { EditFieldErrors, errorsVisible, messageText, rowLevelError } from '../edit-field-errors';
+import { type EditFormContext, keyOf, sameRow } from '../edit-form';
+import { type PortRow, newPortRow } from '../edit-spec.mapper';
+import { EDIT_LIMITS } from '../edit-spec.validators';
+import { EditSectionHead } from '../edit-section-head';
+
+/** Ports: kompakte Zeilen und `publishAllPorts` (Spec §4.4). */
+@Component({
+  selector: 'app-edit-ports',
+  imports: [FormField, MatFormFieldModule, MatInputModule, MatSelectModule, MatSlideToggleModule, RowList, RowEditor, EditFieldErrors, EditSectionHead],
+  template: `
+    @let f = ctx().form;
+    @let sub = ctx().submitted();
+    @let ro = ctx().readOnly;
+    <section aria-labelledby="es-ports">
+      <app-edit-section-head headingId="es-ports" [title]="locale.t('edit.form.section.ports')"
+        [changes]="ctx().changes().ports" [readOnly]="ro" (reset)="ctx().reset('ports')" />
+      @for (hint of hints(); track $index) { <p class="hint notice" role="note">{{ hint }}</p> }
+      <span id="el-ports" tabindex="-1"></span>
+      <app-row-list labelledBy="es-ports" columnTemplate="minmax(6rem, 9rem) minmax(6rem, 8rem) minmax(8rem, 1fr) minmax(6rem, 9rem)"
+        [columns]="columns()" [items]="f.ports" [original]="ctx().initial.ports" [equals]="sameRow" [keyOf]="keyOfPort"
+        [newRow]="newPortRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel" [max]="max" [readOnly]="ro"
+        [rowError]="rowError()" [addLabel]="locale.t('edit.form.ports.add')" [emptyText]="locale.t('edit.form.ports.empty')">
+        <ng-template [appRowEditor]="f.ports" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+          @let id = v.rowId;
+          <div class="cell">
+            <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.port.container.label') }}</span>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <input matInput [id]="id + '-containerPort'" type="number" step="1" inputmode="numeric"
+                [formField]="row.containerPort" [attr.aria-label]="fieldLabel('edit.form.port.container.label', label)"
+                [attr.aria-invalid]="errorsVisible(row.containerPort, sub)" [attr.aria-describedby]="ids(id + '-containerPort-err', describedBy)" />
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.containerPort" [errorId]="id + '-containerPort-err'" [submitted]="sub" />
+          </div>
+          <div class="cell">
+            <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.port.protocol.label') }}</span>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-select [id]="id + '-protocol'" [formField]="row.protocol" [attr.aria-label]="fieldLabel('edit.form.port.protocol.label', label)"
+                [attr.aria-describedby]="id + '-protocol-err'">
+                @for (p of protocols(v.protocol); track p) { <mat-option [value]="p">{{ p.toUpperCase() }}</mat-option> }
+              </mat-select>
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.protocol" [errorId]="id + '-protocol-err'" [submitted]="sub" />
+          </div>
+          <div class="cell">
+            <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.port.hostIp.label') }}</span>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <input matInput class="mono" [id]="id + '-hostIp'" [formField]="row.hostIp" autocomplete="off" spellcheck="false"
+                [attr.aria-label]="fieldLabel('edit.form.port.hostIp.label', label)"
+                [attr.aria-invalid]="errorsVisible(row.hostIp, sub)" [attr.aria-describedby]="id + '-hostIp-err'" />
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.hostIp" [errorId]="id + '-hostIp-err'" [submitted]="sub" />
+          </div>
+          <div class="cell">
+            <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.port.hostPort.label') }}</span>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <input matInput [id]="id + '-hostPort'" type="number" step="1" inputmode="numeric"
+                [formField]="row.hostPort" [attr.aria-label]="fieldLabel('edit.form.port.hostPort.label', label)"
+                [attr.aria-invalid]="errorsVisible(row.hostPort, sub)" [attr.aria-describedby]="id + '-hostPort-err'" />
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.hostPort" [errorId]="id + '-hostPort-err'" [submitted]="sub" />
+          </div>
+        </ng-template>
+      </app-row-list>
+      <p class="hint">{{ locale.t('edit.help.port.container') }} {{ locale.t('edit.help.port.hostIp') }} {{ locale.t('edit.help.port.hostPort') }}</p>
+      <app-edit-field-errors [field]="f.ports" errorId="el-ports-err" [submitted]="sub" />
+
+      <div class="field-row" [class.is-changed]="ctx().model().publishAllPorts !== ctx().initial.publishAllPorts">
+        <span class="label"></span>
+        <div class="field">
+          <mat-slide-toggle id="ef-publishAllPorts" [formField]="f.publishAllPorts" aria-describedby="ef-publishAllPorts-help">
+            {{ locale.t('edit.form.port.publishAll.label') }}
+          </mat-slide-toggle>
+          <p class="hint" id="ef-publishAllPorts-help">{{ locale.t('edit.help.port.publishAll') }}</p>
+        </div>
+      </div>
+    </section>
+  `,
+})
+export class EditPorts {
+  protected readonly locale = inject(LocaleService);
+  readonly ctx = input.required<EditFormContext>();
+  protected readonly errorsVisible = errorsVisible;
+  protected readonly sameRow = sameRow;
+  protected readonly keyOfPort = keyOf.ports;
+  protected readonly newPortRow = newPortRow;
+  protected readonly max = EDIT_LIMITS.ports;
+
+  protected readonly columns = computed(() => [
+    this.locale.t('edit.form.port.container.label'), this.locale.t('edit.form.port.protocol.label'),
+    this.locale.t('edit.form.port.hostIp.label'), this.locale.t('edit.form.port.hostPort.label'),
+  ]);
+
+  /** Hinweise ohne Blocker, z. B. Ports im Host-Netzwerk (Entscheidung 1 der Copy-Spec). */
+  protected readonly hints = computed(() => this.ctx().hints()
+    .filter((h) => h.target.section === 'ports')
+    .map((h) => messageText(this.locale, h.messageKey, h.params)));
+
+  protected readonly rowError = computed(() => {
+    const ctx = this.ctx();
+    return (row: PortRow) => rowLevelError(ctx, this.locale, row.rowId);
+  });
+
+  private portName(row: PortRow, i: number): string {
+    return row.containerPort === null ? String(i + 1) : `${row.containerPort}/${row.protocol}`;
+  }
+
+  protected readonly itemLabel = (row: PortRow, i: number) => this.locale.format('edit.form.item.port', { port: this.portName(row, i) });
+  protected readonly removeLabel = (row: PortRow, i: number) => this.locale.format('edit.row.port.remove', { port: this.portName(row, i) });
+
+  protected protocols(current: string): string[] {
+    const known = ['tcp', 'udp', 'sctp'];
+    return known.includes(current) ? known : [...known, current];
+  }
+
+  protected fieldLabel(key: string, row: string): string {
+    return `${this.locale.t(key)} · ${row}`;
+  }
+
+  protected ids(...parts: (string | null)[]): string | null {
+    return parts.filter(Boolean).join(' ') || null;
+  }
+}

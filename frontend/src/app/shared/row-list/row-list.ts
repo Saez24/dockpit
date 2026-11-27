@@ -137,6 +137,8 @@ export class RowList<T> {
   readonly keyOf = input<(row: T) => string>(defaultKey);
   /** Zeilen aus der Inspektion; `null` = keine Änderungsmarken. */
   readonly original = input<readonly T[] | null>(null);
+  /** Vergleich Original ↔ Zeile für die Änderungsmarke (Standard: strukturell). */
+  readonly equals = input<(a: T, b: T) => boolean>(deepEqual);
   readonly max = input<number | null>(null);
   readonly mode = input<RowListMode>('compact');
   readonly orderable = input(false);
@@ -260,7 +262,7 @@ export class RowList<T> {
     if (!orig) return 'unchanged';
     const o = orig.get(this.keyOf()(value));
     if (o === undefined) return 'new';
-    return deepEqual(o, value) ? 'unchanged' : 'changed';
+    return this.equals()(o, value) ? 'unchanged' : 'changed';
   }
 
   private write(values: T[], ids: string[]): void {

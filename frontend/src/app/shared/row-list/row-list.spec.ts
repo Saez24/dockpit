@@ -119,7 +119,7 @@ describe('RowList', () => {
 
   it('Zähler sichtbar und für Screenreader', () => {
     expect(el().querySelector('.count [aria-hidden="true"]')!.textContent!.trim()).toBe('3 / 256');
-    expect(el().querySelector('.count .visually-hidden')!.textContent!.trim()).toBe('3 von 256');
+    expect(el().querySelector('.count .visually-hidden')!.textContent!.trim()).toBe('3 von 256 Einträgen');
   });
 
   it('Buttons tragen kontextbezogene zugängliche Namen', () => {
@@ -134,7 +134,7 @@ describe('RowList', () => {
     const hint = locked.querySelector('.hint')!;
     expect(hint.textContent!.trim()).toBe('Von Docker gesetzt.');
     expect(locked.querySelector('input.name')!.getAttribute('aria-describedby')).toBe(hint.id);
-    expect(locked.textContent).toContain('gesperrt');
+    expect(locked.textContent).toContain(de['edit.row.state.locked']);
   });
 
   it('Hinzufügen: neue Zeile im Modell, Fokus auf erstem Feld, Live-Ansage, Marke „neu“', async () => {
@@ -144,7 +144,7 @@ describe('RowList', () => {
     expect(document.activeElement).toBe(added.querySelector('input.name'));
     expect(status()).toBe('Variable 4 hinzugefügt.');
     expect(added.classList).toContain('is-new');
-    expect(added.querySelector('.badge')!.textContent!.trim()).toBe('neu');
+    expect(added.querySelector('.badge')!.textContent!.trim()).toBe(de['edit.row.state.new']);
   });
 
   it('Bearbeiten in der Zeile behält die rowId und markiert „geändert“', async () => {
@@ -156,7 +156,7 @@ describe('RowList', () => {
     expect(host.model().env[0].value).toBe('UTC');
     expect(rows()[0].dataset['rowId']).toBe(id);
     expect(rows()[0].classList).toContain('is-changed');
-    expect(rows()[0].querySelector('.visually-hidden')!.textContent).toBe('geändert');
+    expect(rows()[0].querySelector('.visually-hidden')!.textContent).toBe(de['edit.row.state.changed']);
     expect(host.list().changeCount()).toBe(1);
   });
 

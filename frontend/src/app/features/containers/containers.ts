@@ -348,8 +348,10 @@ export class Containers {
       const ref = this.injector.get(MatDialog).open<InstanceType<typeof ContainerEdit>,
         ContainerEditData, ContainerEditResult>(ContainerEdit, {
         data: { id: c.id, name: this.containerName(c) },
-        width: 'min(760px, 92vw)',
-        panelClass: 'app-dialog',
+        // Spec container-edit-form §3: breiter Dialog, unter 600 px Vollbild.
+        ...(globalThis.matchMedia?.('(max-width: 599.98px)').matches
+          ? { width: '100dvw', height: '100dvh', maxWidth: '100dvw', maxHeight: '100dvh', panelClass: ['app-dialog', 'edit-dialog', 'edit-dialog--full'] }
+          : { width: 'min(960px, calc(100vw - 32px))', maxWidth: '100vw', panelClass: ['app-dialog', 'edit-dialog'] }),
       });
       const unregister = this.destroyRef.onDestroy(() => ref.close());
       const result = await firstValueFrom(ref.afterClosed());
