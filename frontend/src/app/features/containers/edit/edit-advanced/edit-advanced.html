@@ -150,8 +150,9 @@
       <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
         <input matInput id="ef-resources-cpus" type="number" step="0.01" inputmode="decimal" [formField]="f.resources.cpus"
           [placeholder]="locale.t('edit.form.resources.noLimit')"
-          [attr.aria-invalid]="errorsVisible(f.resources.cpus, sub)" aria-describedby="ef-resources-cpus-err" />
+          [attr.aria-invalid]="errorsVisible(f.resources.cpus, sub)" aria-describedby="ef-resources-cpus-help ef-resources-cpus-err" />
       </mat-form-field>
+      <p class="hint" id="ef-resources-cpus-help">{{ locale.t('edit.help.resources.cpus') }}</p>
       <app-edit-field-errors [field]="f.resources.cpus" errorId="ef-resources-cpus-err" [submitted]="sub" />
     </div>
     @if (ch.has('resources.nanoCpus')) { <span class="visually-hidden">{{ changedText('edit.form.resources.cpus.label') }}</span> }
@@ -299,8 +300,10 @@
               <div class="cell">
                 <mat-form-field appearance="outline" subscriptSizing="dynamic">
                   <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
-                    [attr.aria-label]="label" [attr.aria-describedby]="describedBy" />
+                    [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
+                    [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />
                 </mat-form-field>
+                <app-edit-field-errors [field]="row.value" [errorId]="v.rowId + '-value-err'" [submitted]="sub" />
               </div>
             </ng-template>
           </app-row-list>
@@ -456,6 +459,29 @@
       @if (ch.has(cap.key)) { <span class="visually-hidden">{{ changedText(cap.label) }}</span> }
     </div>
   }
+
+  <div class="field-row" [class.is-changed]="ch.has('groupAdd')">
+    <span class="label" id="el-groupAdd" tabindex="-1">{{ locale.t('edit.form.security.groupAdd.label') }}</span>
+    <div class="field">
+      <app-row-list labelledBy="el-groupAdd" [items]="f.groupAdd" [original]="c.initial.groupAdd" [equals]="sameRow" [keyOf]="keyOfRow"
+        [newRow]="newValueRow" [itemLabel]="listItemLabel('edit.form.security.groupAdd.label')" [max]="limits.groupAdd" [readOnly]="ro"
+        [addLabel]="locale.t('edit.form.args.add')">
+        <ng-template [appRowEditor]="f.groupAdd" let-row let-v="value" let-label="label" let-describedBy="describedBy">
+          <div class="cell">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+              <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
+                [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
+                [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />
+            </mat-form-field>
+            <app-edit-field-errors [field]="row.value" [errorId]="v.rowId + '-value-err'" [submitted]="sub" />
+          </div>
+        </ng-template>
+      </app-row-list>
+      <p class="hint">{{ locale.t('edit.help.security.groupAdd') }}</p>
+      <app-edit-field-errors [field]="f.groupAdd" errorId="el-groupAdd-err" [submitted]="sub" />
+    </div>
+    @if (ch.has('groupAdd')) { <span class="visually-hidden">{{ changedText('edit.form.security.groupAdd.label') }}</span> }
+  </div>
 </div>
 
 <!-- Hosts und DNS -->
@@ -564,28 +590,5 @@
       <app-edit-field-errors [field]="f.ulimits" errorId="el-ulimits-err" [submitted]="sub" />
     </div>
     @if (ch.has('ulimits')) { <span class="visually-hidden">{{ changedText('edit.form.limits.ulimits.label') }}</span> }
-  </div>
-
-  <div class="field-row" [class.is-changed]="ch.has('groupAdd')">
-    <span class="label" id="el-groupAdd" tabindex="-1">{{ locale.t('edit.form.security.groupAdd.label') }}</span>
-    <div class="field">
-      <app-row-list labelledBy="el-groupAdd" [items]="f.groupAdd" [original]="c.initial.groupAdd" [equals]="sameRow" [keyOf]="keyOfRow"
-        [newRow]="newValueRow" [itemLabel]="listItemLabel('edit.form.security.groupAdd.label')" [max]="limits.groupAdd" [readOnly]="ro"
-        [addLabel]="locale.t('edit.form.args.add')">
-        <ng-template [appRowEditor]="f.groupAdd" let-row let-v="value" let-label="label" let-describedBy="describedBy">
-          <div class="cell">
-            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
-              <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
-                [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
-                [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />
-            </mat-form-field>
-            <app-edit-field-errors [field]="row.value" [errorId]="v.rowId + '-value-err'" [submitted]="sub" />
-          </div>
-        </ng-template>
-      </app-row-list>
-      <p class="hint">{{ locale.t('edit.help.security.groupAdd') }}</p>
-      <app-edit-field-errors [field]="f.groupAdd" errorId="el-groupAdd-err" [submitted]="sub" />
-    </div>
-    @if (ch.has('groupAdd')) { <span class="visually-hidden">{{ changedText('edit.form.security.groupAdd.label') }}</span> }
   </div>
 </div>

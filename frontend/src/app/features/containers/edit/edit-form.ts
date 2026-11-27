@@ -81,10 +81,35 @@ const ADVANCED_MODEL_KEYS = [
 
 const RESERVED_LABEL_PREFIXES = ['com.docker.', 'io.dockpit.'];
 
+/** Reservierter Label-Präfix; ohne Groß-/Kleinschreibung wie der Server. */
+export function isReservedLabelKey(key: string): boolean {
+  const k = key.toLowerCase();
+  return RESERVED_LABEL_PREFIXES.some((p) => k.startsWith(p));
+}
+
+/** Variablenwert mit Zeilenumbruch: im Passwortfeld nicht darstellbar, nur über JSON. */
+export function hasLineBreak(value: string): boolean {
+  return /[\r\n]/.test(value);
+}
+
+/**
+ * Gesperrtes Label (aus dem Inhalt, nicht aus Zeilen-Ids, damit es JSON → Formular übersteht):
+ * reservierter Präfix, Schlüssel steht im Original, und es ist die erste Zeile mit diesem
+ * Schlüssel (ein später eingetipptes Duplikat bleibt bearbeit- und entfernbar).
+ */
+export function isLabelLocked(
+  row: Pick<LabelRow, 'rowId' | 'key'>,
+  rows: readonly Pick<LabelRow, 'rowId' | 'key'>[],
+  originalLabels: Readonly<Record<string, string>> | null,
+): boolean {
+  if (originalLabels === null || !isReservedLabelKey(row.key) || !Object.hasOwn(originalLabels, row.key)) return false;
+  return rows.find((r) => r.key === row.key)?.rowId === row.rowId;
+}
+
 /** Erstes Feld je Liste (Fokusziel für Zeilenfehler ohne Feld). */
 const FIRST_FIELD: Readonly<Record<string, string>> = {
   env: 'name', labels: 'key', ports: 'containerPort', mounts: 'type', devices: 'path', 'network.networks': 'name',
-  'command.rows': 'value', 'entrypoint.rows': 'value', capAdd: 'value', capDrop: 'value', groupAdd: 'value',
+  'command.rows': 'value', 'entrypoint.rows': 'value', 'healthcheck.args': 'value', capAdd: 'value', capDrop: 'value', groupAdd: 'value',
   dns: 'value', dnsSearch: 'value', dnsOptions: 'value', extraHosts: 'host', ulimits: 'name',
 };
 
@@ -192,10 +217,6 @@ export class EditFormContext {
   readonly advancedOpen = signal(false);
   /** Zeilen, deren Variablenwert gerade sichtbar ist (nur Anzeige, nie gespeichert). */
   readonly revealed = signal<ReadonlySet<string>>(new Set());
-  /** Reservierte Labels des Originals: gesperrt, kein Entfernen. */
-  readonly lockedLabels: ReadonlySet<string>;
-  /** Variablen mit Zeilenumbruch: im Passwortfeld nicht darstellbar, nur über JSON. */
-  readonly multilineEnv: ReadonlySet<string>;
 
   private readonly server = signal<ServerEntry[]>([]);
 
@@ -277,17 +298,12 @@ export class EditFormContext {
     this.model = signal(structuredClone(this.initial));
     this.originalSpec = toSpec(this.initial, this.original);
     this.readOnly = options.readOnly;
-    this.lockedLabels = new Set(this.initial.labels
-      .filter((l) => RESERVED_LABEL_PREFIXES.some((p) => l.key.toLowerCase().startsWith(p)))
-      .map((l) => l.rowId));
-    this.multilineEnv = new Set(this.initial.env.filter((e) => /[\r\n]/.test(e.value)).map((e) => e.rowId));
 
     const at = (key: string) => () => this.index().get(key) ?? [];
     const rowAt = (field: string) =>
       ({ valueOf }: { valueOf: (p: SchemaPath<string>) => string }, rowId: SchemaPath<string>) =>
         this.index().get(`row:${valueOf(rowId)}:${field}`) ?? [];
-    const locked = this.lockedLabels;
-    const multiline = this.multilineEnv;
+    const originalLabels = this.original.labels;
 
     this.form = form(this.model, (p) => {
       disabled(p, () => options.pending());
@@ -314,12 +330,13 @@ export class EditFormContext {
         validate(row, (ctx) => rowAt('')(ctx, row.rowId));
         validate(row.name, (ctx) => rowAt('name')(ctx, row.rowId));
         validate(row.value, (ctx) => rowAt('value')(ctx, row.rowId));
-        readonly(row.value, ({ valueOf }) => multiline.has(valueOf(row.rowId)));
+        readonly(row.value, ({ valueOf }) => hasLineBreak(valueOf(row.value)));
       });
 
       validate(p.labels, at('list:labels'));
       applyEach(p.labels, (row) => {
-        readonly(row, ({ valueOf }) => locked.has(valueOf(row.rowId)));
+        readonly(row, ({ valueOf }) =>
+          isLabelLocked({ rowId: valueOf(row.rowId), key: valueOf(row.key) }, valueOf(p.labels), originalLabels));
         validate(row, (ctx) => rowAt('')(ctx, row.rowId));
         validate(row.key, (ctx) => rowAt('key')(ctx, row.rowId));
         validate(row.value, (ctx) => rowAt('value')(ctx, row.rowId));
@@ -380,6 +397,7 @@ export class EditFormContext {
       validate(p.healthcheck.kind, at('field:healthcheck.kind'));
       validate(p.healthcheck.shell, at('field:healthcheck.shell'));
       validate(p.healthcheck.args, at('field:healthcheck.args'));
+      applyEach(p.healthcheck.args, (row) => validate(row.value, (ctx) => rowAt('value')(ctx, row.rowId)));
       for (const f of ['interval', 'timeout', 'startPeriod', 'startInterval', 'retries'] as const) {
         validate(p.healthcheck[f], at(`field:healthcheck.${f}`));
       }
@@ -462,6 +480,11 @@ export class EditFormContext {
           return m;
       }
     });
+  }
+
+  /** Reserviertes Label des Originals: nur lesend, kein Entfernen (liest das aktuelle Modell). */
+  labelLocked(row: LabelRow): boolean {
+    return isLabelLocked(row, this.model().labels, this.original.labels);
   }
 
   toggleReveal(rowId: string): void {

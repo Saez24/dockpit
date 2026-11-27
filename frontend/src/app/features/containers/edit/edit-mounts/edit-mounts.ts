@@ -37,8 +37,8 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
             <div class="cell">
               <label class="cell-label" [id]="id + '-type-label'">{{ locale.t('edit.form.mount.type.label') }}</label>
               <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
-                <mat-select [id]="id + '-type'" [formField]="row.type" [attr.aria-labelledby]="id + '-type-label'"
-                  [attr.aria-describedby]="ids(id + '-type-err', describedBy)">
+                <mat-select [id]="id + '-type'" [formField]="row.type" [aria-labelledby]="id + '-type-label'"
+                  [aria-describedby]="ids(id + '-type-err', describedBy) ?? ''">
                   @for (t of typeOptions(v); track t.value) { <mat-option [value]="t.value">{{ t.label }}</mat-option> }
                 </mat-select>
               </mat-form-field>
@@ -90,7 +90,7 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
                       [attr.aria-invalid]="errorsVisible(row.tmpfsSize.value, sub)" [attr.aria-describedby]="id + '-tmpfsSize-help ' + id + '-tmpfsSize-err'" />
                   </mat-form-field>
                   <mat-form-field appearance="outline" subscriptSizing="dynamic" class="unit">
-                    <mat-select [formField]="row.tmpfsSize.unit" [attr.aria-label]="locale.t('edit.form.mount.tmpfsSize.label')">
+                    <mat-select [formField]="row.tmpfsSize.unit" [aria-label]="locale.t('edit.form.mount.tmpfsSize.label')">
                       @for (u of units(v.tmpfsSize.unit); track u) { <mat-option [value]="u">{{ u }}</mat-option> }
                     </mat-select>
                   </mat-form-field>

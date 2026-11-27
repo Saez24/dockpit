@@ -70,7 +70,6 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     }
     .container-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .menu-icon { inline-size: 1.1rem; block-size: 1.1rem; flex: none; }
-    .mat-mdc-menu-item { border: 0; }
     .mat-mdc-menu-item .menu-icon { margin-inline-end: .65rem; vertical-align: middle; }
     details { margin-top: .4rem; font-size: .65rem; font-weight: 400; }
     summary { cursor: pointer; color: var(--muted); }

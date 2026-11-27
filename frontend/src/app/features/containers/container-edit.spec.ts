@@ -267,6 +267,19 @@ describe('ContainerEdit', () => {
     expect(value.type).toBe('password');
   });
 
+  it('Variablenwerte: Browser und Passwortmanager speichern und füllen nichts (Elena M-1)', () => {
+    const values = Array.from(element.querySelectorAll<HTMLInputElement>('input.env-value'));
+    expect(values.length).toBeGreaterThan(0);
+    for (const v of values) {
+      expect(v.autocomplete).toBe('new-password');
+      expect(v.getAttribute('autocomplete')).toBe('new-password');
+      expect(v.getAttribute('data-lpignore')).toBe('true');
+      expect(v.hasAttribute('data-1p-ignore')).toBe(true);
+      expect(v.getAttribute('data-bwignore')).toBe('true');
+      expect(v.getAttribute('data-form-type')).toBe('other');
+    }
+  });
+
   it('Umbenennen ändert den Spec, bestätigt wird mit dem bisherigen Namen', async () => {
     input(element.querySelector<HTMLInputElement>('#ef-name')!, 'web2');
     expect(element.textContent).toContain(de['edit.form.name.renamed']);
@@ -305,6 +318,25 @@ describe('ContainerEdit', () => {
     const row = key.closest('li')!;
     expect(row.querySelector('[data-action="remove"]')).toBeNull();
     expect(row.textContent).toContain(de['edit.help.label.reserved']);
+  });
+
+  it('JSON → Formular: reserviertes Label bleibt gesperrt, mehrzeilige Variable nur lesend (Elena L-1)', async () => {
+    jsonSwitch().click();
+    await render();
+    input(jsonArea(), JSON.stringify({ ...inspectedSpec(), image: 'nginx:3' }));
+    jsonSwitch().click();
+    await render();
+    expect(element.querySelector<HTMLInputElement>('#ef-image')!.value).toBe('nginx:3');
+
+    const key = byLabel(`${de['edit.form.label.key.label']} · Label com.docker.compose.x`);
+    expect(key.readOnly).toBe(true);
+    const row = key.closest('li')!;
+    expect(row.classList).toContain('is-locked');
+    expect(row.querySelector('[data-action="remove"]')).toBeNull();
+
+    const multi = byLabel(`${de['edit.form.env.value.label']} · Variable MULTI`);
+    expect(multi.readOnly).toBe(true);
+    expect(multi.closest('li')!.querySelector('[data-action="reveal"]')).toBeNull();
   });
 
   it('Host-Netzwerk mit Hostname ist ein Fehler, Ports nur ein Hinweis', async () => {
@@ -377,7 +409,7 @@ describe('ContainerEdit', () => {
     check(q('#ef-init input'));                                          // Laufzeit
     check(q('#ef-noNewPrivileges input'));                               // Sicherheit
     input(byLabel(`${de['edit.form.dns.ip.label']} · Host-Eintrag nas.local`), '192.168.1.2'); // Hosts und DNS
-    input(byLabel(`${de['edit.form.security.groupAdd.label']} 1`), 'render'); // Limits
+    input(byLabel(`${de['edit.form.security.groupAdd.label']} 1`), 'render'); // Sicherheit
     expect(element.querySelector('#es-advanced')!.parentElement!.textContent).toContain('9 Änderungen');
 
     const req = previewRequest();
@@ -450,6 +482,64 @@ describe('ContainerEdit', () => {
       expect(document.activeElement?.id).toBe('ef-stopSignal');
     });
     expect(disclosure().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('JSON-Schalter: Zustand sichtbar über Glyphe und aria-pressed, Label bleibt fest', async () => {
+    const glyph = () => jsonSwitch().querySelector('[aria-hidden="true"]')!.textContent!.trim();
+    expect(jsonSwitch().getAttribute('aria-pressed')).toBe('false');
+    expect(glyph()).toBe('○');
+    jsonSwitch().click();
+    await render();
+    expect(jsonSwitch().getAttribute('aria-pressed')).toBe('true');
+    expect(glyph()).toBe('●');
+    expect(jsonSwitch().textContent).toContain(de['edit.json.enable']);
+  });
+
+  it('Zusatzgruppen stehen in der Gruppe „Sicherheit“', async () => {
+    await openAdvanced();
+    const group = element.querySelector('#el-groupAdd')!.closest('[role="group"]')!;
+    expect(group.getAttribute('aria-labelledby')).toBe('eg-security');
+  });
+
+  it('Protokoll-Select hat einen zugänglichen Namen und Fehlerbezug', () => {
+    const port = formContext().model().ports[0];
+    const select = element.querySelector<HTMLElement>(`[id="${port.rowId}-protocol"]`)!;
+    expect(select.getAttribute('aria-label')).toContain(de['edit.form.port.protocol.label']);
+    expect(select.getAttribute('aria-describedby')).toContain(`${port.rowId}-protocol-err`);
+  });
+
+  it('sr-Text „geändert“ an Neustart, Wiederholungen und „Alle Ports veröffentlichen“', async () => {
+    const changed = (key: string) => de['edit.form.changed.aria'].replace('{field}', de[key as keyof typeof de]);
+    const hidden = () => Array.from(element.querySelectorAll('.visually-hidden')).map((e) => e.textContent!.trim());
+    expect(hidden()).not.toContain(changed('edit.form.port.publishAll.label'));
+    expect(hidden()).not.toContain(changed('edit.form.restart.label'));
+    formContext().model.update((m) => ({ ...m, restartPolicy: { name: 'always', maximumRetryCount: null } }));
+    await render();
+    expect(hidden()).toContain(changed('edit.form.restart.label'));
+    formContext().reset('basics');
+    formContext().model.update((m) => ({
+      ...m,
+      restartPolicy: { name: 'on-failure', maximumRetryCount: (m.restartPolicy.maximumRetryCount ?? 0) + 1 },
+      publishAllPorts: !m.publishAllPorts,
+    }));
+    await render();
+    expect(hidden()).not.toContain(changed('edit.form.restart.label'));
+    expect(hidden()).toContain(changed('edit.form.restart.retries.label'));
+    expect(hidden()).toContain(changed('edit.form.port.publishAll.label'));
+  });
+
+  it('Healthcheck-Argument mit ungültigem Text: aria-invalid und Fehler an der Zeile', async () => {
+    await openAdvanced();
+    const row = element.querySelector('#ef-healthcheck-args')!.closest('.field-row')!;
+    const arg = row.querySelectorAll<HTMLInputElement>('input')[1];
+    input(arg, 'bad\u0001');
+    button(de['edit.preview']).click();
+    await render();
+    http.expectNone({ method: 'POST', url: url + '/preview' });
+    expect(arg.getAttribute('aria-invalid')).toBe('true');
+    const errId = `${arg.id}-err`;
+    expect(arg.getAttribute('aria-describedby')).toContain(errId);
+    expect(element.querySelector(`[id="${errId}"]`)!.textContent).toContain(de['edit.validation.text.invalid']);
   });
 
   it('eine Live-Region je Dialog: Zeilenlisten melden dorthin', async () => {

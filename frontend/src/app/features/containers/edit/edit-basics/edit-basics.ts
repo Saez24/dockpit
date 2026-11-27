@@ -69,10 +69,12 @@ export const RESTART_POLICIES = [
           <p class="hint" id="ef-restartPolicy-name-help">{{ locale.t('edit.help.restart') }}</p>
           <app-edit-field-errors [field]="f.restartPolicy.name" errorId="ef-restartPolicy-name-err" [submitted]="sub" />
         </div>
+        @if (m.restartPolicy.name !== o.restartPolicy.name) { <span class="visually-hidden">{{ changedText('edit.form.restart.label') }}</span> }
       </div>
 
       @if (m.restartPolicy.name === 'on-failure') {
-        <div class="field-row" [class.is-changed]="(m.restartPolicy.maximumRetryCount ?? 0) !== (o.restartPolicy.maximumRetryCount ?? 0)">
+        @let retriesChanged = (m.restartPolicy.maximumRetryCount ?? 0) !== (o.restartPolicy.maximumRetryCount ?? 0);
+        <div class="field-row" [class.is-changed]="retriesChanged">
           <label for="ef-restartPolicy-maximumRetryCount">{{ locale.t('edit.form.restart.retries.label') }}</label>
           <div class="field">
             <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
@@ -83,6 +85,7 @@ export const RESTART_POLICIES = [
             <p class="hint" id="ef-retries-help">{{ locale.t('edit.help.restart.retries') }}</p>
             <app-edit-field-errors [field]="f.restartPolicy.maximumRetryCount" errorId="ef-retries-err" [submitted]="sub" />
           </div>
+          @if (retriesChanged) { <span class="visually-hidden">{{ changedText('edit.form.restart.retries.label') }}</span> }
         </div>
       } @else if (m.restartPolicy.maximumRetryCount) {
         <!-- Unerwarteter Wert ungleich 0 bei anderer Richtlinie (z. B. aus JSON): Fehler sichtbar halten. -->

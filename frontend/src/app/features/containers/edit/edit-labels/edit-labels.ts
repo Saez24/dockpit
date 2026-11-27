@@ -12,7 +12,8 @@ import { EditSectionHead } from '../edit-section-head';
 
 /**
  * Labels (Spec §4.6). Reservierte Labels des Originals (`com.docker.`/`io.dockpit.`)
- * sind gesperrt: nur lesend, ohne Entfernen (offener Punkt §12, bis Max/Elena klären).
+ * sind gesperrt: nur lesend, ohne Entfernen. Die Sperre folgt dem Inhalt (Schlüssel),
+ * nicht der Zeilen-Id, und bleibt deshalb auch nach JSON → Formular bestehen.
  */
 @Component({
   selector: 'app-edit-labels',
@@ -69,8 +70,8 @@ export class EditLabels {
   protected readonly columns = computed(() => [this.locale.t('edit.form.label.key.label'), this.locale.t('edit.form.label.value.label')]);
 
   protected readonly isLocked = computed(() => {
-    const locked = this.ctx().lockedLabels;
-    return (row: LabelRow) => locked.has(row.rowId);
+    const ctx = this.ctx();
+    return (row: LabelRow) => ctx.labelLocked(row);
   });
   protected readonly lockedHint = () => this.locale.t('edit.help.label.reserved');
 

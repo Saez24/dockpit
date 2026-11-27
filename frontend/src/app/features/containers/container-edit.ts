@@ -1,7 +1,7 @@
 import { DatePipe, DOCUMENT, JsonPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender, Component, computed, DestroyRef, effect, inject, Injector, OnInit, runInInjectionContext, signal,
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, OnInit, runInInjectionContext, signal,
   untracked, ViewEncapsulation,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -95,7 +95,7 @@ class EditLiveRegion {
         <div class="json-toggle">
           <button matButton type="button" data-action="json" [attr.aria-pressed]="jsonMode()" aria-describedby="edit-json-help"
             [disabled]="pending()" (click)="toggleJson()">
-            {{ locale.t('edit.json.enable') }}
+            <span aria-hidden="true">{{ jsonMode() ? '●\u00a0' : '○\u00a0' }}</span>{{ locale.t('edit.json.enable') }}
           </button>
           <p class="hint" id="edit-json-help">{{ locale.t('edit.help.json.enable') }}</p>
           @if (jsonError()) { <p class="err" id="edit-json-err" role="alert">{{ jsonError() }}</p> }
@@ -264,6 +264,7 @@ export class ContainerEdit implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly live = inject(EditLiveRegion);
 
   protected readonly inspection = signal<EditInspection | null>(null);
@@ -516,12 +517,14 @@ export class ContainerEdit implements OnInit {
         clearTimeout(timer);
         resolve(el);
       };
+      const root = this.host.nativeElement;
       const observer = new MutationObserver(() => {
         const el = this.document.getElementById(id);
-        if (el) done(el);
+        if (el && root.contains(el)) done(el);
       });
       const timer = setTimeout(() => done(null), timeoutMs);
-      observer.observe(this.document.body, { childList: true, subtree: true });
+      // Nur den Dialog beobachten, nicht das ganze Dokument (Elena I-4).
+      observer.observe(root, { childList: true, subtree: true });
     });
   }
 

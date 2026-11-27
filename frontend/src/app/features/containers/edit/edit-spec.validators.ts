@@ -37,6 +37,8 @@ export interface EditIssue {
   rowId?: string;
   /** Nur Client: feineres Feld (Modellpfad relativ zur Zeile bzw. zum Abschnitt). */
   field?: string;
+  /** Nur Client: Modellpfad der Liste, wenn der Server-Pfad keine Liste nennt (z. B. `healthcheck.args`). */
+  list?: string;
 }
 
 export interface EditValidateContext {
@@ -651,7 +653,7 @@ function resources(c: Collector, s: EditSpec, numCpu: number): void {
   const swapOk = sw === -1 || sw === 0 || (isInt(sw) && r.memoryBytes > 0 && sw >= r.memoryBytes && sw <= 2 * L.maxMemory);
   if (!swapOk) c.add('invalid_value', 'resources.memorySwapBytes', 'edit.validation.memory.swap');
   if (!isInt(r.nanoCpus) || r.nanoCpus < 0 || (numCpu > 0 && r.nanoCpus > numCpu * SECOND)) {
-    c.add('invalid_value', 'resources.nanoCpus', 'edit.validation.cpus.range', { params: { count: numCpu } });
+    c.add('invalid_value', 'resources.nanoCpus', 'edit.validation.cpus.range');
   }
   if (!isInt(r.cpuShares) || (r.cpuShares !== 0 && (r.cpuShares < L.cpuShares[0] || r.cpuShares > L.cpuShares[1]))) {
     c.add('invalid_value', 'resources.cpuShares', 'edit.validation.cpuShares.range');
@@ -698,7 +700,16 @@ function healthcheck(c: Collector, s: EditSpec, model: EditFormModel): void {
   else if (!shape) c.add('invalid_value', 'healthcheck.test', 'edit.validation.healthcheck.test', { field: 'healthcheck.kind' });
   let total = 0;
   for (const a of t) total += byteLen(a);
-  if (t.some((a) => !textOk(a, false))) c.add('invalid_value', 'healthcheck.test', KEY.invalid);
+  // Ungültiger Text: bei CMD an der Argumentzeile (Fehlerbezug §9.3), sonst am Test insgesamt.
+  const argRows = t[0] === 'CMD' && model.healthcheck.kind === 'CMD' ? model.healthcheck.args : null;
+  let rowFlagged = false;
+  t.forEach((a, i) => {
+    const rowId = i > 0 ? argRows?.[i - 1]?.rowId : undefined;
+    if (rowId === undefined || textOk(a, false)) return;
+    c.add('invalid_value', 'healthcheck.test', 'edit.validation.text.invalid', { list: 'healthcheck.args', rowId, field: 'value' });
+    rowFlagged = true;
+  });
+  if (!rowFlagged && t.some((a) => !textOk(a, false))) c.add('invalid_value', 'healthcheck.test', KEY.invalid);
   if (t.length > EDIT_LIMITS.healthArgs || total > EDIT_LIMITS.healthTotal) c.add('too_long', 'healthcheck.test', KEY.tooLong);
   const dur = [['intervalNs', h.intervalNs], ['timeoutNs', h.timeoutNs], ['startPeriodNs', h.startPeriodNs]] as const;
   for (const [f, v] of dur) {
@@ -936,12 +947,13 @@ function subField(model: EditFormModel | undefined, rowIds: string[] | undefined
  * `rowId`/`field` behält diese (genauer als der Pfad).
  */
 export function issueTarget(
-  issue: { path?: string; code?: string; rowId?: string; field?: string },
+  issue: { path?: string; code?: string; rowId?: string; field?: string; list?: string },
   model?: EditFormModel,
 ): IssueTarget {
   const path = issue.path ?? '';
   const withIssue = (t: IssueTarget): IssueTarget => ({
     ...t,
+    ...(issue.list ? { list: issue.list } : {}),
     ...(issue.rowId ? { rowIds: [issue.rowId] } : {}),
     ...(issue.field ? { field: issue.field } : {}),
   });

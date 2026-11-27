@@ -191,6 +191,10 @@ describe('RowList', () => {
     expect(removed.dataset['rowId']).toBe(id);
     expect(removed.classList).toContain('is-removed');
     expect(removed.querySelector<HTMLInputElement>('input.name')!.readOnly).toBe(true);
+    // Zustand sichtbar (nicht nur für Screenreader), wie „neu“.
+    const badge = removed.querySelector('.badge')!;
+    expect(badge.textContent!.trim()).toBe(de['edit.row.state.removed']);
+    expect(badge.classList).not.toContain('visually-hidden');
     const restore = btn(removed, 'restore')!;
     expect(restore.getAttribute('aria-label')).toBe('Variable TZ wiederherstellen');
     expect(document.activeElement).toBe(restore);
@@ -260,6 +264,14 @@ describe('RowList', () => {
     const added = rows()[3];
     expect(btn(added, 'edit')!.getAttribute('aria-expanded')).toBe('true');
     expect(document.activeElement).toBe(added.querySelector('input.name'));
+  });
+
+  it('Host-Klasse rl-compact nur im Modus compact (Ausrichtung der Aktionen)', async () => {
+    const list = el().querySelector('app-row-list')!;
+    expect(list.classList).toContain('rl-compact');
+    host.mode.set('expandable');
+    await render();
+    expect(list.classList).not.toContain('rl-compact');
   });
 
   it('readOnly: keine Hinzufügen-/Entfernen-Buttons', async () => {

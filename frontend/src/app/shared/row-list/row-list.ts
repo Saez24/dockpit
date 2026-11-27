@@ -122,6 +122,7 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 @Component({
   selector: 'app-row-list',
   imports: [NgTemplateOutlet, MatButton],
+  host: { '[class.rl-compact]': "mode() === 'compact'" },
   templateUrl: './row-list.html',
   styleUrl: './row-list.scss',
 })

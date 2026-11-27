@@ -43,8 +43,9 @@ import { EditSectionHead } from '../edit-section-head';
           <div class="cell">
             <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.port.protocol.label') }}</span>
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
-              <mat-select [id]="id + '-protocol'" [formField]="row.protocol" [attr.aria-label]="fieldLabel('edit.form.port.protocol.label', label)"
-                [attr.aria-describedby]="id + '-protocol-err'">
+              <!-- Inputs statt attr.: das Host-Binding von mat-select überschreibt aria-label/-describedby (4.1.2). -->
+              <mat-select [id]="id + '-protocol'" [formField]="row.protocol" [aria-label]="fieldLabel('edit.form.port.protocol.label', label)"
+                [aria-describedby]="id + '-protocol-err'">
                 @for (p of protocols(v.protocol); track p) { <mat-option [value]="p">{{ p.toUpperCase() }}</mat-option> }
               </mat-select>
             </mat-form-field>
@@ -73,7 +74,8 @@ import { EditSectionHead } from '../edit-section-head';
       <p class="hint">{{ locale.t('edit.help.port.container') }} {{ locale.t('edit.help.port.hostIp') }} {{ locale.t('edit.help.port.hostPort') }}</p>
       <app-edit-field-errors [field]="f.ports" errorId="el-ports-err" [submitted]="sub" />
 
-      <div class="field-row" [class.is-changed]="ctx().model().publishAllPorts !== ctx().initial.publishAllPorts">
+      @let publishChanged = ctx().model().publishAllPorts !== ctx().initial.publishAllPorts;
+      <div class="field-row" [class.is-changed]="publishChanged">
         <span class="label"></span>
         <div class="field">
           <mat-slide-toggle id="ef-publishAllPorts" [formField]="f.publishAllPorts" aria-describedby="ef-publishAllPorts-help">
@@ -81,6 +83,7 @@ import { EditSectionHead } from '../edit-section-head';
           </mat-slide-toggle>
           <p class="hint" id="ef-publishAllPorts-help">{{ locale.t('edit.help.port.publishAll') }}</p>
         </div>
+        @if (publishChanged) { <span class="visually-hidden">{{ changedText('edit.form.port.publishAll.label') }}</span> }
       </div>
     </section>
   `,
@@ -119,6 +122,10 @@ export class EditPorts {
   protected protocols(current: string): string[] {
     const known = ['tcp', 'udp', 'sctp'];
     return known.includes(current) ? known : [...known, current];
+  }
+
+  protected changedText(labelKey: string): string {
+    return this.locale.format('edit.form.changed.aria', { field: this.locale.t(labelKey) });
   }
 
   protected fieldLabel(key: string, row: string): string {

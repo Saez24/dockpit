@@ -30,7 +30,7 @@
               @switch (r.ctx.state) {
                 @case ('new') { <span class="badge">{{ locale.t('edit.row.state.new') }}</span> }
                 @case ('changed') { <span class="visually-hidden">{{ locale.t('edit.row.state.changed') }}</span> }
-                @case ('removed') { <span class="visually-hidden">{{ locale.t('edit.row.state.removed') }}</span> }
+                @case ('removed') { <span class="badge">{{ locale.t('edit.row.state.removed') }}</span> }
               }
               @if (r.ctx.locked) {
                 <span class="badge">{{ locale.t('edit.row.state.locked') }}</span>

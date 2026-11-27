@@ -17,7 +17,7 @@ import { LocaleService } from '../../../core/i18n/locale.service';
       padding: 0 var(--space-2); margin-inline-start: calc(-1 * var(--space-2));
       border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; cursor: pointer;
     }
-    .disclosure:focus-visible { outline-offset: 2px; box-shadow: 0 0 0 3px var(--accent); }
+    .disclosure:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
     .err.changes { color: var(--bad); }
   `,
   template: `

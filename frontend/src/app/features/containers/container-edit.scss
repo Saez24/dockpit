@@ -17,6 +17,11 @@
     max-inline-size: 18rem;
     text-align: end;
   }
+  // JSON-Schalter: Zustand nicht nur über Farbe, Glyphe ●/○ im Button plus Fläche (Spec §8, Abnahme b).
+  button[aria-pressed='true'] {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
 }
 
 .edit-body {
@@ -55,9 +60,6 @@
   .json {
     font-family: var(--font-mono);
   }
-  .field-err {
-    font-size: small;
-  }
 
   .error-summary {
     border: 1px solid var(--bad);
@@ -91,7 +93,8 @@
     padding-top: var(--space-4);
     border-top: 1px solid var(--border);
   }
-  section:first-of-type {
+  // Jede Abschnitts-<section> ist das einzige Kind ihres Hosts; nur „Grunddaten“ steht ohne Trenner.
+  app-edit-basics > section {
     margin-top: 0;
     border-top: 0;
     padding-top: 0;
@@ -113,7 +116,6 @@
     }
     .reset {
       margin-inline-start: auto;
-      min-height: 44px;
     }
   }
   h4,
@@ -194,8 +196,6 @@
     }
   }
   .reveal {
-    min-width: 44px;
-    min-height: 44px;
     margin-top: 6px;
   }
 

@@ -1,7 +1,7 @@
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { EditSpec } from '../../../core/api/edit-spec';
-import { countRowChanges, EditFormContext, focusId, stripRowIds } from './edit-form';
+import { countRowChanges, EditFormContext, focusId, hasLineBreak, isLabelLocked, isReservedLabelKey, stripRowIds } from './edit-form';
 import { fullSpec } from './edit-spec.fixtures';
 import { newEnvRow, newLabelRow } from './edit-spec.mapper';
 
@@ -163,7 +163,7 @@ describe('EditFormContext', () => {
     const ctx = create();
     const labels = ctx.model().labels;
     const reserved = labels.findIndex((l) => l.key === 'com.docker.compose.x');
-    expect(ctx.lockedLabels).toEqual(new Set([labels[reserved].rowId]));
+    expect(labels.filter((l) => ctx.labelLocked(l)).map((l) => l.rowId)).toEqual([labels[reserved].rowId]);
     expect(ctx.form.labels[reserved].value().readonly()).toBe(true);
     expect(ctx.form.labels[0].value().readonly()).toBe(false);
 
@@ -171,6 +171,33 @@ describe('EditFormContext', () => {
     expect(ctx.form.env[multi].value().readonly()).toBe(true);
     expect(ctx.form.env[multi].name().readonly()).toBe(false);
     expect(ctx.form.env[0].value().readonly()).toBe(false);
+  });
+
+  it('Sperren folgen dem Inhalt und überstehen replaceSpec (JSON → Formular, neue Zeilen-Ids)', () => {
+    const ctx = create();
+    const before = ctx.model().labels.find((l) => l.key === 'com.docker.compose.x')!.rowId;
+    ctx.replaceSpec({ ...validSpec(), image: 'nginx:3' });
+    const labels = ctx.model().labels;
+    const reserved = labels.findIndex((l) => l.key === 'com.docker.compose.x');
+    expect(labels[reserved].rowId).not.toBe(before);
+    expect(ctx.labelLocked(labels[reserved])).toBe(true);
+    expect(ctx.form.labels[reserved].key().readonly()).toBe(true);
+    expect(ctx.form.labels[reserved].value().readonly()).toBe(true);
+
+    const multi = ctx.model().env.findIndex((e) => e.name === 'MULTI');
+    expect(ctx.form.env[multi].value().readonly()).toBe(true);
+  });
+
+  it('neue reservierte Labels und eingetippte Duplikate bleiben bearbeitbar', () => {
+    const ctx = create();
+    ctx.model.update((m) => ({
+      ...m,
+      labels: [...m.labels, { ...newLabelRow(), key: 'io.dockpit.new' }, { ...newLabelRow(), key: 'com.docker.compose.x' }],
+    }));
+    const n = ctx.model().labels.length;
+    expect(ctx.form.labels[n - 2].key().readonly()).toBe(false);
+    expect(ctx.form.labels[n - 1].key().readonly()).toBe(false);
+    expect(ctx.labelLocked(ctx.model().labels[n - 1])).toBe(false);
   });
 
   it('toggleReveal schaltet je Zeile um', () => {
@@ -184,6 +211,28 @@ describe('EditFormContext', () => {
 });
 
 describe('edit-form helpers', () => {
+  it('isReservedLabelKey prüft die Präfixe ohne Groß-/Kleinschreibung', () => {
+    expect(isReservedLabelKey('COM.DOCKER.compose.project')).toBe(true);
+    expect(isReservedLabelKey('Io.Dockpit.x')).toBe(true);
+    expect(isReservedLabelKey('com.dockerx')).toBe(false);
+  });
+
+  it('isLabelLocked: nur Original-Schlüssel mit reserviertem Präfix, erste Zeile', () => {
+    const orig = { 'com.docker.a': '1', plain: 'x' };
+    const rows = [{ rowId: 'r1', key: 'com.docker.a' }, { rowId: 'r2', key: 'plain' }, { rowId: 'r3', key: 'com.docker.a' }];
+    expect(isLabelLocked(rows[0], rows, orig)).toBe(true);
+    expect(isLabelLocked(rows[1], rows, orig)).toBe(false);
+    expect(isLabelLocked(rows[2], rows, orig)).toBe(false);
+    expect(isLabelLocked({ rowId: 'n', key: 'com.docker.b' }, rows, orig)).toBe(false);
+    expect(isLabelLocked(rows[0], rows, null)).toBe(false);
+  });
+
+  it('hasLineBreak erkennt \\r und \\n', () => {
+    expect(hasLineBreak('a\nb')).toBe(true);
+    expect(hasLineBreak('a\rb')).toBe(true);
+    expect(hasLineBreak('ab')).toBe(false);
+  });
+
   it('stripRowIds entfernt rowId und orig auf jeder Ebene', () => {
     expect(stripRowIds({ rowId: 'a', orig: { x: 1 }, rows: [{ rowId: 'b', value: 'v' }], n: null }))
       .toEqual({ rows: [{ value: 'v' }], n: null });

@@ -6,7 +6,7 @@ import { MatInputModule } from '@angular/material/input';
 import { LocaleService } from '../../../../core/i18n/locale.service';
 import { RowEditor, RowList } from '../../../../shared/row-list/row-list';
 import { EditFieldErrors, errorsVisible, rowLevelError } from '../edit-field-errors';
-import { type EditFormContext, keyOf, sameRow } from '../edit-form';
+import { type EditFormContext, hasLineBreak, keyOf, sameRow } from '../edit-form';
 import { type EnvRow, newEnvRow } from '../edit-spec.mapper';
 import { EDIT_LIMITS } from '../edit-spec.validators';
 import { EditSectionHead } from '../edit-section-head';
@@ -14,7 +14,8 @@ import { EditSectionHead } from '../edit-section-head';
 /**
  * Variablen (Spec §4.5, §5.4). Der Wert ist ein Passwortfeld; „Anzeigen“ ändert nur
  * die Darstellung, nie das Modell. Der Zustand liegt in `ctx.revealed` und wird bei
- * Vorschau, JSON-Modus und Schließen zurückgesetzt.
+ * Vorschau, JSON-Modus und Schließen zurückgesetzt. `autocomplete="new-password"` und die
+ * Ignore-Attribute halten Browser und Passwortmanager davon ab, Werte zu speichern oder einzusetzen.
  */
 @Component({
   selector: 'app-edit-env',
@@ -35,7 +36,7 @@ import { EditSectionHead } from '../edit-section-head';
         <ng-template [appRowEditor]="f.env" let-row let-v="value" let-label="label" let-describedBy="describedBy">
           @let id = v.rowId;
           @let visible = shown.has(id);
-          @let multiline = ctx().multilineEnv.has(id);
+          @let multiline = hasLineBreak(v.value);
           <div class="cell">
             <span class="cell-label card-only" aria-hidden="true">{{ locale.t('edit.form.env.name.label') }}</span>
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
@@ -50,7 +51,8 @@ import { EditSectionHead } from '../edit-section-head';
             <div class="inline">
               <mat-form-field appearance="outline" subscriptSizing="dynamic" class="grow">
                 <input matInput class="mono env-value" [id]="id + '-value'" [type]="visible ? 'text' : 'password'" [formField]="row.value"
-                  autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true"
+                  autocomplete="new-password" autocapitalize="off" spellcheck="false"
+                  data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other"
                   [attr.aria-label]="fieldLabel('edit.form.env.value.label', label)"
                   [attr.aria-invalid]="errorsVisible(row.value, sub)"
                   [attr.aria-describedby]="ids(id + '-value-err', multiline ? id + '-value-multi' : '')" />
@@ -80,6 +82,7 @@ export class EditEnv {
   protected readonly sameRow = sameRow;
   protected readonly keyOfEnv = keyOf.env;
   protected readonly newEnvRow = newEnvRow;
+  protected readonly hasLineBreak = hasLineBreak;
   protected readonly max = EDIT_LIMITS.env;
 
   protected readonly columns = computed(() => [this.locale.t('edit.form.env.name.label'), this.locale.t('edit.form.env.value.label')]);
