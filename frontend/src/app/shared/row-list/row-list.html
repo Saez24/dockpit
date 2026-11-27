@@ -1,0 +1,127 @@
+<div class="rl" [style.--row-cols]="columnTemplate() || null">
+  @if (max() !== null) {
+    <p class="count muted">
+      <span aria-hidden="true">{{ liveCount() }} / {{ max() }}</span>
+      <span class="visually-hidden">{{ locale.format('edit.row.count', { n: liveCount(), max: max() ?? 0 }) }}</span>
+    </p>
+  }
+
+  @if (rows().length) {
+    @if (mode() === 'compact' && columns().length) {
+      <div class="head" aria-hidden="true">
+        @for (c of columns(); track c) {
+          <span>{{ c }}</span>
+        }
+      </div>
+    }
+    <ul role="list" class="list" [attr.aria-labelledby]="labelledBy()">
+      @for (r of rows(); track r.id) {
+        <li
+          class="row"
+          [attr.data-row-id]="r.id"
+          [class.is-new]="r.ctx.state === 'new'"
+          [class.is-changed]="r.ctx.state === 'changed'"
+          [class.is-removed]="r.ctx.removed"
+          [class.is-error]="r.hasError"
+          [class.is-locked]="r.ctx.locked"
+        >
+          <div class="main">
+            <div class="body">
+              @switch (r.ctx.state) {
+                @case ('new') { <span class="badge">{{ locale.t('edit.row.state.new') }}</span> }
+                @case ('changed') { <span class="visually-hidden">{{ locale.t('edit.row.state.changed') }}</span> }
+                @case ('removed') { <span class="visually-hidden">{{ locale.t('edit.row.state.removed') }}</span> }
+              }
+              @if (r.ctx.locked) {
+                <span class="badge">{{ locale.t('edit.row.state.locked') }}</span>
+              }
+              @if (mode() === 'expandable') {
+                <div class="summary">
+                  @if (summaryTpl(); as s) {
+                    <ng-container [ngTemplateOutlet]="s.template" [ngTemplateOutletContext]="r.ctx" />
+                  } @else {
+                    {{ r.ctx.label }}
+                  }
+                </div>
+                @if (r.expanded) {
+                  <div class="editor" [id]="r.editorId">
+                    <ng-container [ngTemplateOutlet]="editorTpl().template" [ngTemplateOutletContext]="r.ctx" />
+                  </div>
+                }
+              } @else {
+                <div class="editor" [id]="r.editorId">
+                  <ng-container [ngTemplateOutlet]="editorTpl().template" [ngTemplateOutletContext]="r.ctx" />
+                </div>
+              }
+            </div>
+
+            <div class="actions">
+              @if (orderable() && !readOnly() && !r.ctx.removed) {
+                <span class="move">
+                  <button matButton type="button" data-action="up" [attr.aria-label]="r.aria.up" [disabled]="r.first" [disabledInteractive]="true" (click)="move(r.id, -1)">
+                    <span aria-hidden="true">↑</span>
+                  </button>
+                  <button matButton type="button" data-action="down" [attr.aria-label]="r.aria.down" [disabled]="r.last" [disabledInteractive]="true" (click)="move(r.id, 1)">
+                    <span aria-hidden="true">↓</span>
+                  </button>
+                </span>
+              }
+              @if (mode() === 'expandable' && !r.ctx.removed && !r.ctx.locked && !readOnly()) {
+                <button
+                  matButton
+                  type="button"
+                  data-action="edit"
+                  [attr.aria-label]="r.aria.edit"
+                  [attr.aria-expanded]="r.expanded"
+                  [attr.aria-controls]="r.editorId"
+                  (click)="toggle(r.id)"
+                >
+                  {{ locale.t('edit.row.edit') }}
+                </button>
+              }
+              @if (!readOnly() && !r.ctx.locked) {
+                @if (r.ctx.removed) {
+                  <button matButton type="button" data-action="restore" [attr.aria-label]="r.aria.restore" (click)="restore(r.id)">
+                    {{ locale.t('edit.row.restore') }}
+                  </button>
+                } @else {
+                  <button matButton type="button" data-action="remove" [attr.aria-label]="r.aria.remove" (click)="remove(r.id)">
+                    {{ locale.t('edit.row.remove') }}
+                  </button>
+                }
+              }
+            </div>
+          </div>
+          @if (r.hint) {
+            <p class="hint muted" [id]="r.hintId">{{ r.hint }}</p>
+          }
+          @if (r.error) {
+            <p class="err" [id]="r.errorId">{{ r.error }}</p>
+          }
+        </li>
+      }
+    </ul>
+  } @else if (emptyText()) {
+    <p class="empty muted">{{ emptyText() }}</p>
+  }
+
+  @if (!readOnly()) {
+    <button
+      matButton="outlined"
+      type="button"
+      class="add"
+      data-action="add"
+      [disabled]="atMax()"
+      [disabledInteractive]="true"
+      [attr.aria-describedby]="atMax() ? maxHintId : null"
+      (click)="add()"
+    >
+      <span aria-hidden="true">+ </span>{{ addLabel() }}
+    </button>
+    @if (atMax()) {
+      <p class="hint muted" [id]="maxHintId">{{ locale.format('edit.validation.tooMany', { max: max() ?? 0 }) }}</p>
+    }
+  }
+
+  <p class="visually-hidden" role="status" aria-live="polite">{{ message() }}</p>
+</div>
