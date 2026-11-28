@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,8 @@ var (
 type editEngine struct {
 	container, image []byte
 	gate             chan struct{}
+	// others holds further inspect documents by full ID (string -> []byte).
+	others sync.Map
 }
 
 func (e *editEngine) write(ctx context.Context) error {
@@ -63,6 +66,9 @@ func (e *editEngine) Info(context.Context) (dockeredit.EngineInfo, error) {
 func (e *editEngine) ContainerInspect(_ context.Context, id string, _ bool) ([]byte, error) {
 	if id == jfID {
 		return e.container, nil
+	}
+	if b, ok := e.others.Load(id); ok {
+		return b.([]byte), nil
 	}
 	return nil, dockeredit.ErrNotFound
 }

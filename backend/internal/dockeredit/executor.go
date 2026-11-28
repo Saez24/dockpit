@@ -112,12 +112,16 @@ type jobManager struct {
 	// Recovery and backup cleanup hold it as well.
 	run sync.Mutex
 
-	mu     sync.Mutex
-	state  *stateStore
-	ctx    context.Context
-	ids    map[string]bool // locked full container IDs (M5)
-	open   int             // journal entries on disk
-	broken bool            // journal directory unreadable: no new jobs
+	mu    sync.Mutex
+	state *stateStore
+	ctx   context.Context
+	ids   map[string]bool // locked full container IDs (M5)
+	// jobIDs are the job IDs of running jobs and open journal entries; a
+	// container carrying one of them as io.dockpit.edit.job is locked as
+	// well (S-3).
+	jobIDs map[string]bool
+	open   int  // journal entries on disk
+	broken bool // journal directory unreadable: no new jobs
 	status map[string]*JobStatus
 	wg     sync.WaitGroup
 
@@ -191,6 +195,51 @@ func (s *Service) unlockIDs(ids ...string) {
 	}
 }
 
+func (s *Service) lockJob(jobID string) {
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	if s.jobs.jobIDs == nil {
+		s.jobs.jobIDs = map[string]bool{}
+	}
+	s.jobs.jobIDs[jobID] = true
+}
+
+func (s *Service) unlockJob(jobID string) {
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	delete(s.jobs.jobIDs, jobID)
+}
+
+// LockedContainer reports whether start, stop and restart of the container
+// with the full ID id must be refused: its ID is in the lock set ([Locked]),
+// or its io.dockpit.edit.job label names a running job or an open journal
+// entry (S-3). The label check covers the window between create and the
+// journal learning the new ID. Docker is asked only while a job is open; an
+// inspect error other than "not found" then counts as locked (fail closed).
+func (s *Service) LockedContainer(ctx context.Context, id string) bool {
+	s.jobs.mu.Lock()
+	locked, open := s.jobs.ids[id], len(s.jobs.jobIDs) > 0
+	s.jobs.mu.Unlock()
+	if locked || !open {
+		return locked
+	}
+	st, err := s.liveState(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		s.log().Warn("edit lock: inspect failed; treating container as locked", "error", err)
+		return true
+	}
+	job, ok := st.Config.Labels[JobLabel]
+	if !ok {
+		return false
+	}
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	return s.jobs.jobIDs[job]
+}
+
 func (s *Service) store() *stateStore {
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
@@ -238,6 +287,7 @@ func (s *Service) setJournals(recs []*JournalRecord, err error) {
 	}
 	for _, r := range recs {
 		s.lockIDs(r.OldID, r.NewID)
+		s.lockJob(r.JobID)
 	}
 	s.jobs.mu.Lock()
 	s.jobs.broken = err != nil
@@ -390,8 +440,10 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 		KeepBackup: plan.KeepBackup, StartedAt: s.now().UTC(),
 	}
 	s.lockIDs(id)
+	s.lockJob(plan.JobID)
 	if err := s.store().putJournal(rec); err != nil {
 		s.unlockIDs(id)
+		s.unlockJob(plan.JobID)
 		return nil, editErr(ErrCodeUnsupported, fmt.Errorf("write journal: %w", err))
 	}
 	s.jobs.mu.Lock()
@@ -829,6 +881,7 @@ func (s *Service) settle(r *JournalRecord, outcome string) {
 		return
 	}
 	s.unlockIDs(r.OldID, r.NewID)
+	s.unlockJob(r.JobID)
 	s.jobs.mu.Lock()
 	s.jobs.open = max(s.jobs.open-1, 0)
 	s.jobs.mu.Unlock()

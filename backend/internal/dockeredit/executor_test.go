@@ -686,3 +686,61 @@ func TestApplyImageChanged(t *testing.T) {
 		})
 	}
 }
+
+// TestLockedContainerByLabel covers S-3: after a crash between create and
+// the journal learning the new ID, the new container is not in the lock
+// set, but its job label names an open journal entry.
+func TestLockedContainerByLabel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, e, _ := newJobService(t, "")
+		if s.LockedContainer(t.Context(), jfID) {
+			t.Error("container locked without any job")
+		}
+		s.jobs.crash = func(p string) bool { return p == "call:"+intentCreate }
+		nonce := previewFor(t, s, false, nil)
+		jobID, _, err := s.Apply(t.Context(), "anna", testGrant, jfID, &ApplyRequest{nonce, "jellyfin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Wait()
+		list, _ := e.ContainersByJob(t.Context(), jobID)
+		if len(list) != 1 {
+			t.Fatalf("containers by job = %v", list)
+		}
+		newID := list[0].ID
+		foreign := strings.Repeat("f", 64)
+		e.put(foreign, map[string]any{"Id": foreign, "Name": "/other", "State": map[string]any{},
+			"Config": map[string]any{"Labels": map[string]any{JobLabel: "BBBBBBBBBBBBBBBBBBBBBB"}}, "HostConfig": map[string]any{}})
+
+		r, _ := restarted(t, s, e)
+		if r.Locked(newID) {
+			t.Fatal("new ID unexpectedly in the lock set; the test needs the label path")
+		}
+		if !r.LockedContainer(t.Context(), newID) {
+			t.Error("container with the label of an open journal entry not locked")
+		}
+		if !r.LockedContainer(t.Context(), jfID) {
+			t.Error("old container not locked by ID")
+		}
+		if r.LockedContainer(t.Context(), foreign) {
+			t.Error("container with a foreign job label locked")
+		}
+		if r.LockedContainer(t.Context(), strings.Repeat("9", 64)) {
+			t.Error("unknown container locked")
+		}
+		e.mu.Lock()
+		e.down = true
+		e.mu.Unlock()
+		if !r.LockedContainer(t.Context(), foreign) {
+			t.Error("inspect error while a job is open must lock (fail closed)")
+		}
+		e.mu.Lock()
+		e.down = false
+		e.mu.Unlock()
+
+		r.maintain(t.Context()) // recovery removes the new container and the entry
+		if r.LockedContainer(t.Context(), jfID) {
+			t.Error("old container still locked after recovery")
+		}
+	})
+}

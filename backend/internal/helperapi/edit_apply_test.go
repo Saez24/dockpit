@@ -146,8 +146,19 @@ func TestEditApplyRoutes(t *testing.T) {
 			t.Errorf("%s during edit: %d", action, code)
 		}
 	}
+	// S-3: a container carrying the job label is locked even though its
+	// ID is not in the lock set; a foreign job label is not.
+	labelled, foreign := strings.Repeat("c", 64), strings.Repeat("d", 64)
+	engine.others.Store(labelled, []byte(`{"Id":"`+labelled+`","Config":{"Labels":{"`+dockeredit.JobLabel+`":"`+accepted.JobID+`"}}}`))
+	engine.others.Store(foreign, []byte(`{"Id":"`+foreign+`","Config":{"Labels":{"`+dockeredit.JobLabel+`":"BBBBBBBBBBBBBBBBBBBBBB"}}}`))
+	if code, _ := do("POST", "/containers/"+labelled+"/start", token, ""); code != 409 {
+		t.Errorf("start of a container with the open job label: %d", code)
+	}
 	if proxied != 0 {
 		t.Errorf("locked lifecycle reached the proxy %d times", proxied)
+	}
+	if code, _ := do("POST", "/containers/"+foreign+"/start", token, ""); code != 204 || proxied != 1 {
+		t.Errorf("start of a container with a foreign job label: %d (proxied %d)", code, proxied)
 	}
 	if code, _ := do("POST", base+"/preview", token, string(pb)); code != 422 {
 		t.Errorf("preview of a locked container: %d", code)
@@ -188,7 +199,7 @@ func TestEditApplyRoutes(t *testing.T) {
 			t.Errorf("audit lacks %s: %s", want, joined)
 		}
 	}
-	if strings.Join(lifecycle, ",") != "start locked,stop locked,restart locked,stop success" {
+	if strings.Join(lifecycle, ",") != "start locked,stop locked,restart locked,start locked,start success,stop success" {
 		t.Errorf("lifecycle audit = %q", lifecycle)
 	}
 }
