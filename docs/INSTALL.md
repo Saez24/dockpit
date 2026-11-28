@@ -34,7 +34,7 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 - Debian 13 (trixie): `docker-compose` ist Compose v2.
 - Debian 12 (bookworm): `docker-compose` aus den Debian-Quellen ist die alte Version 1.29. Wer Compose v2 möchte,
   installiert vorher Docker aus dem offiziellen Docker-Repository (`docker-ce` + `docker-compose-plugin`); dann wird nichts doppelt installiert.
-- Die Container-Bearbeitung benötigt Docker-API 1.44. Das `docker.io`-Paket auf Debian 12 (Docker 20.10, API 1.41) ist dafür zu alt. Verwende Docker CE oder Debian 13, wenn du Container bearbeiten möchtest. Dasselbe gilt für „Image laden“ (`pull_unsupported` auf Debian 12 mit `docker.io`).
+- Die Container-Bearbeitung benötigt Docker-API 1.44. Das `docker.io`-Paket auf Debian 12 (Docker 20.10, API 1.41) ist dafür zu alt. Verwende Docker CE oder Debian 13, wenn du Container bearbeiten möchtest. Dasselbe gilt für „Image laden“ (`pull_unsupported` auf Debian 12 mit `docker.io`) und „Container entfernen“ (`remove_unsupported`).
 
 ### Betrieb
 ```bash
@@ -143,6 +143,29 @@ Container, die mit Dockpit angelegt oder bearbeitet wurden (Label `io.dockpit.ed
 - Starts durch dockerd selbst (Restart-Policy beim Booten oder nach einem Daemon-Neustart) und `docker start` auf der Konsole umgehen die Prüfung.
 - Beendet sich ein Container sofort nach dem Start, kann Dockpit die Mounts nicht prüfen (Meldung „ungeprüft“, Audit mit Warnstufe). Hat er eine Restart-Policy (`always`, `unless-stopped`, `on-failure`), startet Docker ihn danach selbst ohne Prüfung weiter neu. Prüfe solche Container und ihre Logs.
 
+### Container entfernen
+
+Dockpit entfernt nur **gestoppte** Einzelcontainer (`exited`, `created`, `dead`), nach Vorschau und Eingabe des Namens. Laufende, pausierte oder neu startende Container stoppst du vorher selbst; Dockpit stoppt nie automatisch und nutzt kein `force`. Entfernt werden nur der Container und seine Konfiguration samt Dateien in der Container-Schicht. **Volumes, Daten in Host-Ordnern (Bind-Quellen), Images und Netzwerke bleiben erhalten** (Docker-Aufruf fest mit `v=false`, wie `docker rm` ohne `-v`).
+
+- **Achtung, anonyme Volumes:** Sie bleiben stehen, gehören danach aber zu keinem Container mehr. `docker volume prune` und `docker system prune --volumes` löschen solche unbenutzten Volumes **und damit ihre Daten**. Prüfe vor einem Prune, was betroffen ist:
+
+  ```bash
+  sudo docker volume ls -f dangling=true
+  ```
+
+- **Compose und Swarm:** Container mit dem Label `com.docker.compose.project` (auch Reste von `docker compose run`) oder mit Swarm-Labels entfernt Dockpit nicht (`remove_refused`). `docker compose up` bzw. Swarm würden sie sonst neu anlegen. Entferne sie über den Stack bzw. auf der Konsole mit `docker compose down`/`rm`.
+- **Nicht geprüft:** Abhängigkeiten über `--volumes-from` und alte Links ermittelt Dockpit nicht. Container mit `--network container:<name>` nennt die Vorschau als Warnung; sie starten nach dem Entfernen nicht mehr.
+- **Sicherungen:** Eine Dockpit-Sicherung (`<name>-dockpit-bak-<8 Zeichen>`) lässt sich so von Hand entfernen; der Helper streicht sie danach aus seiner Sicherungsliste. Entfernst du den Ersatzcontainer einer Sicherung, bleibt die Sicherung dauerhaft stehen.
+- **Voraussetzungen:** Docker-API 1.44 wie beim Bearbeiten (`remove_unsupported` auf Debian 12 mit `docker.io`). Ist die Container-Policy ungültig oder das Zustandsverzeichnis unbrauchbar, ist auch das Entfernen aus (`remove_unavailable`). Läuft gerade eine Bearbeitung, ein Anlegen, ein Aufräumlauf oder ein geprüfter Start, meldet Dockpit `busy`.
+- **Audit:** Der Helper schreibt `helper_docker_remove_preview`, `helper_docker_remove_start` (unmittelbar vor dem Docker-Aufruf) und `helper_docker_remove`, `dockpitd` schreibt `docker_remove_preview` und `docker_remove`. Steht im Audit ein `remove_start` ohne folgendes `remove`, wurde der Helper während des Aufrufs beendet; den tatsächlichen Zustand zeigt `sudo docker ps -a`.
+
+  ```bash
+  sudo grep docker_remove /var/log/dockpit/audit.log
+  journalctl -u dockpit-helper | grep helper_docker_remove
+  ```
+
+Keine Paketänderung: Unit, Policy-Schlüssel und Rechte des Helpers bleiben unverändert.
+
 ## Container-Bearbeitung: Störungen beheben
 
 Diese Anleitung gilt für die Container-Bearbeitung, die mit Meilenstein 0.5 kommt. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`, das von Anlege-Jobs in `…/edit-journal/create-<jobId>.json`. Alle Schritte brauchen root auf dem Server.
@@ -223,5 +246,7 @@ Die Standard-Policy mit `/home` ist auf der VM noch nicht geprüft.
 **Nicht geprüft:** Debian 12, Härtung der `dockpitd`-Unit zur Laufzeit, `systemd-analyze security` auf einem laufenden System
 (bisher nur offline, siehe Meilenstein „Packaging/Helper-Härtung“), arm64 und andere Distributionen. Image laden und geprüfter
 Start (Phase B) sind nur mit Unit-Tests und Testdoppeln geprüft: echte Pulls mit overlay2 und containerd-Store, Upgrade mit
-geänderter Policy (`--force-confold`) und Restart-Policy beim Daemon-Neustart stehen aus.
+geänderter Policy (`--force-confold`) und Restart-Policy beim Daemon-Neustart stehen aus. Container entfernen (Phase C) ist ebenfalls
+nur mit Unit-Tests und Testdoppeln geprüft: Dauer des Entfernens bei großer Container-Schicht auf HDD, `--network container:` und
+der Zustand `dead` stehen auf der VM aus.
 Falls ein Dienst nicht startet: `journalctl -u dockpitd -u dockpit-helper`.
