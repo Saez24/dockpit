@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/imagepull"
 )
 
@@ -37,5 +38,19 @@ func TestPullEvents(t *testing.T) {
 	if second["audit"] != "docker_image_pull_end" || second["ref"] != "docker.io/library/nginx:1" ||
 		second["bytes_total"] != float64(42) || second["job"] != "AAAAAAAAAAAAAAAAAAAAAA" {
 		t.Errorf("web line = %v", second)
+	}
+}
+
+// TestEditWarnLevel is E-3: a warn event carries level WARN, ordinary
+// lines keep no level.
+func TestEditWarnLevel(t *testing.T) {
+	var buf bytes.Buffer
+	a := New(&buf)
+	a.HelperEdit(dockeredit.AuditEvent{Operation: "checked_start", Outcome: "unverified", Severity: "warn", Note: "exited_before_check"})
+	a.HelperEdit(dockeredit.AuditEvent{Operation: "checked_start", Outcome: "success"})
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"level":"WARN"`) || !strings.Contains(lines[0], `"severity":"warn"`) ||
+		strings.Contains(lines[1], `"level"`) || !strings.Contains(lines[1], `"audit":"helper_docker_checked_start"`) {
+		t.Errorf("lines = %s", buf.String())
 	}
 }

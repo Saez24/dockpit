@@ -3,6 +3,7 @@
 package audit
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,7 +22,9 @@ type Logger struct{ l *slog.Logger }
 func New(w io.Writer) *Logger {
 	return &Logger{l: slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.LevelKey || a.Key == slog.MessageKey {
+			// The level only appears on lines above Info (warn events,
+			// Elena E-3); ordinary audit lines stay as they were.
+			if a.Key == slog.MessageKey || (a.Key == slog.LevelKey && a.Value.Any() == slog.LevelInfo) {
 				return slog.Attr{}
 			}
 			return a
@@ -54,12 +57,22 @@ func (a *Logger) Attrs(user, event string, attrs ...any) {
 	a.l.Info("", append([]any{"audit", event, "user", user}, attrs...)...)
 }
 
+// edit writes an edit event at Warn level when its Severity is "warn"
+// (e.g. an unverified checked start, IP-7), otherwise at Info.
+func (a *Logger) edit(ev dockeredit.AuditEvent, event string, attrs ...any) {
+	level := slog.LevelInfo
+	if ev.Severity == "warn" {
+		level = slog.LevelWarn
+	}
+	a.l.Log(context.Background(), level, "", append([]any{"audit", event, "user", ev.User}, attrs...)...)
+}
+
 // Edit records whitelisted fields of an edit event with request correlation.
 // The event is bounded first ([dockeredit.AuditEvent.Bound]): the web audit
 // log keeps its own limits, whatever the helper or a handler put in.
 func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 	ev.Bound() // ev is a copy; Bound never touches the caller's slices or maps
-	a.Attrs(ev.User, "docker_"+editEventName(ev), append([]any{"request_id", reqinfo.ID(r.Context()),
+	a.edit(ev, "docker_"+editEventName(ev), append([]any{"request_id", reqinfo.ID(r.Context()),
 		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
 		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
@@ -114,7 +127,7 @@ func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
 		"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
 		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
 		editTail(ev)...)
-	a.Attrs(ev.User, "helper_docker_"+editEventName(ev), append(attrs,
+	a.edit(ev, "helper_docker_"+editEventName(ev), append(attrs,
 		"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
 		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)...)
 }
