@@ -109,6 +109,18 @@
     border-inline-start: 0;
     padding-inline-start: var(--space-2);
   }
+  // Zustand „neu“/„entfernt“ im Block: unter dem Label in der Label-Spalte.
+  .field-row > .label .badge {
+    display: block;
+    color: var(--muted);
+    font-size: var(--ed-hint);
+    font-weight: 400;
+    line-height: var(--ed-hint-lh);
+  }
+  // „Eigenes Netzwerk verwenden“: Textbutton bündig mit dem Wert darüber.
+  .use-custom {
+    margin-inline-start: calc(-1 * var(--ed-btn-px));
+  }
 
   @container (min-width: 600px) and (max-width: 719px) {
     .field-row {

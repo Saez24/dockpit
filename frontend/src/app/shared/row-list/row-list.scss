@@ -165,16 +165,18 @@
 }
 
 // Block (Netzwerk, §13.4): offene Feldzeilen ohne Fläche; Trenner erst ab zwei Blöcken.
-:host(.rl-block) {
-  .row,
-  .row:first-child {
-    padding: 0;
-    border-block: 0;
-  }
-  .row + .row {
+// Kindkombinatoren: verschachtelte Listen (Aliase) teilen die Encapsulation-Attribute.
+:host(.rl-block) > .rl > .list > .row {
+  padding: 0;
+  border-block: 0;
+
+  & + .row {
     margin-top: var(--space-4);
     padding-top: var(--space-4);
     border-block-start: 1px solid var(--border);
+  }
+  > .main > .body > .editor {
+    display: block;
   }
 }
 

@@ -1,10 +1,12 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import { Component, Injector, afterNextRender, computed, inject, input } from '@angular/core';
 import { FieldTree, FormField } from '@angular/forms/signals';
+import { MatButton } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { LocaleService } from '../../../../core/i18n/locale.service';
-import { RowEditor, RowList, RowSummary } from '../../../../shared/row-list/row-list';
+import { ROW_LIST_ANNOUNCER, RowEditor, RowList } from '../../../../shared/row-list/row-list';
 import { EditFieldErrors, errorsVisible, rowLevelError } from '../edit-field-errors';
 import { type EditFormContext, keyOf, sameRow } from '../edit-form';
 import { type NetworkRow, type ValueRow, newNetworkRow, newValueRow } from '../edit-spec.mapper';
@@ -13,10 +15,31 @@ import { EditSectionHead } from '../edit-section-head';
 
 const MODES = ['bridge', 'none', 'custom', 'host'] as const;
 
-/** Netzwerk: Modus und (bei „Eigene Netzwerke“) Anhänge mit Adressen und Aliasen (Spec §4.2). */
+/** Modi ohne eigene Netzwerke: Zeile „IP-Adresse“ mit Wert und Begründung (Spec §13.4). */
+const FIXED_IP = {
+  bridge: { value: 'edit.form.network.fixedIp.value.bridge', help: 'edit.help.network.fixedIp.bridge' },
+  host: { value: 'edit.form.network.fixedIp.value.host', help: 'edit.help.network.fixedIp.host' },
+  none: { value: 'edit.form.network.fixedIp.value.none', help: 'edit.help.network.fixedIp.none' },
+} as const;
+
+/**
+ * Bekanntes Docker-Netzwerk (Vorbereitung für `GET /api/docker/networks`, Spec §13.4).
+ * Ist `networks` gesetzt, nennt der Hinweis unter IPv4/IPv6 das Subnetz; später auch Auswahl statt Freitext.
+ */
+export interface NetworkChoice {
+  name: string;
+  ipv4Subnet?: string;
+  ipv6Subnet?: string;
+}
+
+/**
+ * Netzwerk (Spec §4.2, §13.4): Modus; bei „Eigene Netzwerke“ je Netzwerk ein offener Block mit
+ * Name, IPv4, IPv6, MAC und Aliasen. Bei Bridge/Host/Kein Netzwerk erklärt „IP-Adresse“, warum es
+ * keine feste Adresse gibt.
+ */
 @Component({
   selector: 'app-edit-network',
-  imports: [FormField, MatButtonToggleModule, MatFormFieldModule, MatInputModule, RowList, RowEditor, RowSummary, EditFieldErrors, EditSectionHead],
+  imports: [FormField, MatButton, MatButtonToggleModule, MatFormFieldModule, MatInputModule, RowList, RowEditor, EditFieldErrors, EditSectionHead],
   template: `
     @let f = ctx().form;
     @let m = ctx().model();
@@ -41,54 +64,87 @@ const MODES = ['bridge', 'none', 'custom', 'host'] as const;
       </div>
 
       @if (m.network.mode === 'custom' || m.network.networks.length) {
-        <h4 id="el-network-networks" tabindex="-1">{{ locale.t('edit.form.network.list.label') }}</h4>
-        <app-row-list mode="expandable" labelledBy="el-network-networks"
-          [items]="f.network.networks" [original]="ctx().initial.network.networks" [equals]="sameRow"
-          [keyOf]="keyOfNetwork" [newRow]="newNetworkRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel"
-          [max]="max" [readOnly]="ro" [rowError]="rowError()"
-          [addLabel]="locale.t('edit.form.network.add')" [emptyText]="locale.t('edit.form.network.empty')">
-          <ng-template [appRowSummary]="f.network.networks" let-v="value">
-            {{ v.name || '—' }}@if (v.ipv4Address) { · {{ v.ipv4Address }} }@if (v.ipv6Address) { · {{ v.ipv6Address }} }
-          </ng-template>
-          <ng-template [appRowEditor]="f.network.networks" let-row let-v="value" let-label="label" let-describedBy="describedBy">
-            <div class="row-fields stack">
-              @for (fld of textFields; track fld.key) {
-                <div class="cell">
-                  <label class="cell-label" [for]="v.rowId + '-' + fld.key">{{ locale.t(fld.label) }}</label>
-                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                    <input matInput class="mono" [id]="v.rowId + '-' + fld.key" [formField]="row[fld.key]" autocomplete="off" spellcheck="false"
-                      [attr.aria-invalid]="errorsVisible(row[fld.key], sub)"
-                      [attr.aria-describedby]="ids(fld.help ? v.rowId + '-' + fld.key + '-help' : '', v.rowId + '-' + fld.key + '-err', fld.key === 'name' ? describedBy : '')" />
+        <!-- Fokusziel der Fehlerübersicht (Liste): erstes Feld bzw. „Netzwerk verbinden“. -->
+        <div id="el-network-networks">
+          <app-row-list mode="block" labelledBy="es-network"
+            [items]="f.network.networks" [original]="ctx().initial.network.networks" [equals]="sameRow"
+            [keyOf]="keyOfNetwork" [newRow]="newNetworkRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel"
+            [removeText]="locale.t('edit.form.network.detach')" [max]="max" [readOnly]="ro" [rowError]="rowError()"
+            [addLabel]="locale.t(m.network.networks.length ? 'edit.form.network.addMore' : 'edit.form.network.add')"
+            [emptyText]="locale.t('edit.form.network.empty')">
+            <ng-template [appRowEditor]="f.network.networks" let-row let-v="value" let-state="state" let-describedBy="describedBy">
+              @let id = v.rowId;
+              <div class="field-row">
+                <span class="label">
+                  <label [for]="id + '-name'">{{ locale.t('edit.form.network.name.label') }}</label>
+                  @if (state === 'new' || state === 'removed') { <span class="badge">{{ locale.t(state === 'new' ? 'edit.row.state.new' : 'edit.row.state.removed') }}</span> }
+                </span>
+                <div class="field">
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-mid">
+                    <input matInput class="mono" [id]="id + '-name'" [formField]="row.name" autocomplete="off" spellcheck="false"
+                      [attr.aria-invalid]="errorsVisible(row.name, sub)" [attr.aria-describedby]="ids(id + '-name-err', describedBy)" />
                   </mat-form-field>
-                  @if (fld.help) { <p class="hint" [id]="v.rowId + '-' + fld.key + '-help'">{{ locale.t(fld.help) }}</p> }
-                  <app-edit-field-errors [field]="row[fld.key]" [errorId]="v.rowId + '-' + fld.key + '-err'" [submitted]="sub" />
+                  <app-edit-field-errors [field]="row.name" [errorId]="id + '-name-err'" [submitted]="sub" />
+                </div>
+              </div>
+              @for (fld of addressFields; track fld.key) {
+                <div class="field-row">
+                  <label [for]="id + '-' + fld.key">{{ locale.t(fld.label) }}</label>
+                  <div class="field">
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" [class]="fld.width">
+                      <input matInput class="mono" [id]="id + '-' + fld.key" [formField]="row[fld.key]" [placeholder]="fld.placeholder"
+                        [attr.inputmode]="fld.inputmode" autocomplete="off" autocapitalize="off" spellcheck="false"
+                        [attr.aria-invalid]="errorsVisible(row[fld.key], sub)"
+                        [attr.aria-describedby]="id + '-' + fld.key + '-help ' + id + '-' + fld.key + '-err'" />
+                    </mat-form-field>
+                    <p class="hint" [id]="id + '-' + fld.key + '-help'">{{ addressHelp(fld.key, v.name) }}</p>
+                    <app-edit-field-errors [field]="row[fld.key]" [errorId]="id + '-' + fld.key + '-err'" [submitted]="sub" />
+                  </div>
                 </div>
               }
-              <div class="cell">
-                <h5 class="cell-label" [id]="v.rowId + '-aliases'" tabindex="-1">{{ locale.t('edit.form.network.aliases.label') }}</h5>
-                <app-row-list [items]="row.aliases" [newRow]="newAlias" [itemLabel]="aliasLabel" [removeLabel]="aliasRemove"
-                  [max]="maxAliases" [readOnly]="ro" [labelledBy]="v.rowId + '-aliases'"
-                  [addLabel]="locale.t('edit.form.network.alias.add')" [emptyText]="locale.t('edit.form.network.aliases.empty')">
-                  <ng-template [appRowEditor]="row.aliases" let-alias let-av="value" let-alabel="label">
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <input matInput class="mono" [id]="av.rowId + '-value'" [formField]="alias.value" [attr.aria-label]="alabel"
-                        autocomplete="off" spellcheck="false" />
-                    </mat-form-field>
-                  </ng-template>
-                </app-row-list>
-                <p class="hint">{{ locale.t('edit.help.network.aliases') }}</p>
-                <app-edit-field-errors [field]="row.aliases" [errorId]="v.rowId + '-aliases-err'" [submitted]="sub" />
+              <div class="field-row">
+                <span class="label" [id]="id + '-aliases'" tabindex="-1">{{ locale.t('edit.form.network.aliases.label') }}</span>
+                <div class="field">
+                  <app-row-list [items]="row.aliases" [newRow]="newAlias" [itemLabel]="aliasLabel" [removeLabel]="aliasRemove"
+                    [max]="maxAliases" [readOnly]="ro" [labelledBy]="id + '-aliases'"
+                    [addLabel]="locale.t('edit.form.network.alias.add')" [emptyText]="locale.t('edit.form.network.aliases.empty')">
+                    <ng-template [appRowEditor]="row.aliases" let-alias let-av="value" let-alabel="label">
+                      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-mid">
+                        <input matInput class="mono" [id]="av.rowId + '-value'" [formField]="alias.value" [attr.aria-label]="alabel"
+                          autocomplete="off" spellcheck="false" />
+                      </mat-form-field>
+                    </ng-template>
+                  </app-row-list>
+                  <p class="hint">{{ locale.t('edit.help.network.aliases') }}</p>
+                  <app-edit-field-errors [field]="row.aliases" [errorId]="id + '-aliases-err'" [submitted]="sub" />
+                </div>
               </div>
-            </div>
-          </ng-template>
-        </app-row-list>
-        <app-edit-field-errors [field]="f.network.networks" errorId="el-network-networks-err" [submitted]="sub" />
+            </ng-template>
+          </app-row-list>
+          <app-edit-field-errors [field]="f.network.networks" errorId="el-network-networks-err" [submitted]="sub" />
+        </div>
+      } @else if (fixedIp(); as fixed) {
+        <div class="field-row">
+          <span class="label" id="ef-network-ip-label">{{ locale.t('edit.form.network.fixedIp.label') }}</span>
+          <div class="field" role="group" aria-labelledby="ef-network-ip-label" aria-describedby="ef-network-ip-help">
+            <p class="value">{{ locale.t(fixed.value) }}</p>
+            <p class="hint" id="ef-network-ip-help">{{ locale.t(fixed.help) }}</p>
+            @if (m.network.mode === 'bridge' && !ro) {
+              <button matButton type="button" class="use-custom" data-action="use-custom" (click)="useCustom()">
+                {{ locale.t('edit.form.network.fixedIp.useCustom') }}
+              </button>
+            }
+          </div>
+        </div>
       }
     </section>
   `,
 })
 export class EditNetwork {
   protected readonly locale = inject(LocaleService);
+  private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
+  private readonly announce = inject(ROW_LIST_ANNOUNCER, { optional: true });
   readonly ctx = input.required<EditFormContext>();
   protected readonly errorsVisible = errorsVisible;
   protected readonly sameRow = sameRow;
@@ -97,12 +153,14 @@ export class EditNetwork {
   protected readonly newAlias = () => newValueRow();
   protected readonly max = EDIT_LIMITS.networks;
   protected readonly maxAliases = EDIT_LIMITS.aliases;
-  protected readonly textFields = [
-    { key: 'name', label: 'edit.form.network.name.label', help: '' },
-    { key: 'ipv4Address', label: 'edit.form.network.ipv4.label', help: 'edit.help.network.ipv4' },
-    { key: 'ipv6Address', label: 'edit.form.network.ipv6.label', help: 'edit.help.network.ipv6' },
-    { key: 'macAddress', label: 'edit.form.network.mac.label', help: 'edit.help.network.mac' },
+  protected readonly addressFields = [
+    { key: 'ipv4Address', label: 'edit.form.network.ipv4.label', width: 'w-addr', placeholder: '172.20.0.10', inputmode: 'decimal' },
+    { key: 'ipv6Address', label: 'edit.form.network.ipv6.label', width: 'w-addr6', placeholder: 'fd00::10', inputmode: null },
+    { key: 'macAddress', label: 'edit.form.network.mac.label', width: 'w-addr', placeholder: '02:42:ac:14:00:0a', inputmode: null },
   ] as const;
+
+  /** Bekannte Netzwerke samt Subnetz (später aus `GET /api/docker/networks`); `null` = unbekannt. */
+  readonly networks = input<readonly NetworkChoice[] | null>(null);
 
   /** Netzwerke, die beim Wechsel weg von „custom“ ausgeblendet wurden (bis zum Schließen gemerkt). */
   private stash: NetworkRow[] = [];
@@ -136,16 +194,49 @@ export class EditNetwork {
     return parts.filter(Boolean).join(' ') || null;
   }
 
-  protected modeChanged(mode: string): void {
+  /** Wert und Begründung der Zeile „IP-Adresse“ für Bridge, Host und Kein Netzwerk; sonst `null`. */
+  protected readonly fixedIp = computed(() => {
+    const mode = this.ctx().model().network.mode;
+    return Object.hasOwn(FIXED_IP, mode) ? FIXED_IP[mode as keyof typeof FIXED_IP] : null;
+  });
+
+  /** Hinweis unter IPv4/IPv6/MAC; mit bekanntem Subnetz (Endpunkt Netzwerkliste) nennt er es. */
+  protected addressHelp(key: 'ipv4Address' | 'ipv6Address' | 'macAddress', name: string): string {
+    if (key === 'macAddress') return this.locale.t('edit.help.network.mac');
+    const net = this.networks()?.find((n) => n.name === name);
+    const subnet = key === 'ipv4Address' ? net?.ipv4Subnet : net?.ipv6Subnet;
+    if (key === 'ipv4Address') {
+      return subnet ? this.locale.format('edit.help.network.ipv4.subnet', { subnet }) : this.locale.t('edit.help.network.ipv4');
+    }
+    return subnet ? this.locale.format('edit.help.network.ipv6.subnet', { subnet }) : this.locale.t('edit.help.network.ipv6');
+  }
+
+  /** „Eigenes Netzwerk verwenden“ (nur bei Bridge): Modus auf „Eigene Netzwerke“, Fokus in den Block. */
+  protected useCustom(): void {
+    if (this.ctx().readOnly) return;
+    this.ctx().form.network.mode().value.set('custom');
+    this.modeChanged('custom', true);
+  }
+
+  /** Merkt bzw. stellt Netzwerke beim Moduswechsel wieder her; `focus` = Fokus in den ersten Block. */
+  protected modeChanged(mode: string, focus = false): void {
     const field: FieldTree<NetworkRow[]> = this.ctx().form.network.networks;
     const rows = field().value();
     if (mode !== 'custom' && rows.length) {
       this.stash = rows;
       field().value.set([]);
-    } else if (mode === 'custom' && !rows.length && this.stash.length) {
-      field().value.set(this.stash);
+    } else if (mode === 'custom' && !rows.length) {
+      // Gemerkte Netzwerke zurück; sonst ein leerer Block, damit Name und Adressen sofort sichtbar sind.
+      const next = this.stash.length ? this.stash : [newNetworkRow()];
+      const created = !this.stash.length;
       this.stash = [];
+      field().value.set(next);
+      if (created) this.announce?.(this.locale.format('edit.form.status.added', { item: this.itemLabel(next[0], 0) }));
+      if (created || focus) this.focusAfterRender(`${next[0].rowId}-name`);
     }
   }
-}
 
+  private focusAfterRender(id: string): void {
+    afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
+  }
+}

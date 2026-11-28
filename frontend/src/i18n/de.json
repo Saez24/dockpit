@@ -171,7 +171,6 @@
   "edit.help.network.mode.none": "Der Container hat keine Netzwerkverbindung.",
   "edit.help.network.mode.custom": "Der Container hängt an mindestens einem Netzwerk.",
   "edit.help.network.mode.host": "Der Container nutzt die Netzwerke des Servers direkt.",
-  "edit.form.network.list.label": "Netzwerke",
   "edit.form.network.add": "Netzwerk verbinden",
   "edit.form.network.addMore": "Weiteres Netzwerk verbinden",
   "edit.form.network.detach": "Trennen",
