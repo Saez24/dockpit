@@ -5,39 +5,25 @@
 
 // ── Zentrierte Spalte: Kopf, Karte, sticky Aktionsleiste ─────────────────────────
 // Seitenrand kommt aus der Shell (main, mobil 16 px); die Spalte füllt darunter die volle Breite.
+// 960 px: die Listenbreite (app-row-list) erreicht so die 880 px des Mount-Rasters.
 .edit-page {
   display: block;
-  max-inline-size: 840px;
+  max-inline-size: 960px;
   margin-inline: auto;
 }
 // Fokus nie unter der sticky Aktionsleiste (WCAG 2.4.11): Platz beim Scrollen zum Fokusziel.
 html:has(.edit-page .edit-actions) {
   scroll-padding-block-end: 112px;
 }
+// Mobil umbrechende Leiste (bis zwei Buttonzeilen) plus Abstand und Safe Area.
+@media (max-width: 599.98px) {
+  html:has(.edit-page .edit-actions) {
+    scroll-padding-block-end: calc(2 * var(--ed-ctl) + 64px + env(safe-area-inset-bottom, 0px));
+  }
+}
 
 .edit-head {
   margin-bottom: var(--space-4);
-}
-.back-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-block-size: var(--ed-ctl);
-  margin-inline-start: calc(-1 * var(--space-2));
-  padding-inline: var(--space-2);
-  border-radius: var(--r-sm);
-  color: var(--accent);
-  font-size: var(--ed-text);
-  text-decoration: none;
-
-  &:hover {
-    background: var(--hover);
-  }
-  svg {
-    inline-size: 18px;
-    block-size: 18px;
-    flex: none;
-  }
 }
 
 // Titel und JSON-Schalter in einer Zeile, Hinweis darunter über die volle Breite.
@@ -64,6 +50,7 @@ html:has(.edit-page .edit-actions) {
   }
   > .edit-title-note {
     grid-column: 1 / -1;
+    max-inline-size: 72ch;
     margin: 0;
     font-size: var(--ed-hint);
     line-height: var(--ed-hint-lh);
@@ -104,19 +91,22 @@ html:has(.edit-page .edit-actions) {
   gap: var(--space-2);
   margin-top: var(--space-4);
   padding: var(--space-3) var(--space-4);
-  background: color-mix(in srgb, var(--panel) 85%, transparent);
-  backdrop-filter: blur(20px);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
 }
 
 @media (max-width: 599.98px) {
+  // JSON-Schalter unter dem Titel (Spec §8), Text bündig mit dem Titel.
+  .edit-title {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .edit-title > .json-toggle {
+    justify-self: start;
+    margin-inline-start: calc(-1 * var(--ed-btn-px));
+  }
   .edit-body {
     padding: var(--space-4);
   }
   .edit-actions {
-    inset-block-end: max(var(--space-2), env(safe-area-inset-bottom));
+    inset-block-end: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
     padding: var(--space-3);
 
     .mat-mdc-button-base {
@@ -213,7 +203,7 @@ html:has(.edit-page .edit-actions) {
   }
 
   section {
-    margin-top: 20px;
+    margin-top: var(--space-5);
     padding-top: var(--space-4);
     border-top: 1px solid var(--border);
   }
@@ -295,8 +285,9 @@ html:has(.edit-page .edit-actions) {
     gap: var(--space-3);
     grid-column: 1 / -1;
   }
-  // Mounts: Art/Modus 8rem, Quelle/Ziel je minmax(10rem, 1fr). Erst ab 880px Listenbreite, weil die
-  // Zeilenaktionen (Bearbeiten, Entfernen) daneben stehen; darunter greift das Auto-Raster bzw. die Karte.
+  // Mounts: Art/Modus 8rem, Quelle/Ziel je minmax(10rem, 1fr). Erst ab 880px Listenbreite (Container
+  // app-row-list), weil die Zeilenaktionen (Bearbeiten, Entfernen) daneben stehen; darunter greift das
+  // Auto-Raster bzw. die Karte.
   @container (min-width: 880px) {
     .row-fields.stack.mount-cols {
       grid-template-columns: 8rem minmax(10rem, 1fr) minmax(10rem, 1fr) 8rem;

@@ -117,7 +117,7 @@
   .edit-actions {
     @include mat.button-overrides(
       (
-        outlined-outline-color: var(--border),
+        outlined-outline-color: var(--ed-outline), // ≥ 3:1 wie die Felder (WCAG 1.4.11)
         outlined-label-text-color: var(--text),
       )
     );
@@ -213,4 +213,35 @@
     outline: 2px solid CanvasText;
     outline-offset: -4px;
   }
+}
+
+// ── Seitenskin: Zurück-Link und Aktionsleiste (Layout/Position in container-edit.scss) ──
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--ed-ctl);
+  margin-inline-start: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  border-radius: var(--r-sm);
+  color: var(--accent);
+  font-size: var(--ed-text);
+  text-decoration: none;
+
+  &:hover {
+    background: var(--hover);
+  }
+  svg {
+    inline-size: 18px;
+    block-size: 18px;
+    flex: none;
+  }
+}
+// Aktionsleiste als schwebende, mattierte Fläche (Apple frosted glass).
+.edit-actions {
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
 }
