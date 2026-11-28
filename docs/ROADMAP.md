@@ -123,7 +123,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
     - ✅ `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` (Schritt 5)
     - Shell später ggf. als Layout-Route statt fest in `app.ts`
-    - Design-Briefing (Hinweis Isabel, 2026-11-28): `styles.scss` nutzt noch `system-ui` und `--r-sm`/`--r-md` statt DM Sans und `--r-lg` 22px → angleichen (Isabel/Kilian)
+    - Design-Briefing (Hinweis Isabel, 2026-11-28): `styles.scss` nutzt noch `system-ui` und `--r-sm`/`--r-md` statt DM Sans und `--r-lg` 22px → angleichen (Isabel/Kilian). Teilweise erledigt: `--r-lg` 22px existiert seit `1ec4ee9` (bisher nur im Edit-Dialog genutzt). DM Sans fehlt noch → eigener globaler Schritt, Bundle-Größe mit Finn prüfen.
   - ⏳ Eigener Schritt, später (User): `.github/dependabot.yml` (npm + GitHub Actions) fehlt – über `/devteam:deps-update`, eigener Commit/PR
 
 ## Frontend – Dashboard-Anpassung nach VM-Test
@@ -232,18 +232,27 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Elena H-2: sehr lange Label-Schlüssel im Abschnittsfehler umbrechen (`overflow-wrap: anywhere`).
     - Elena-Hinweis zu L-2 (MEDIUM-LOW, Lars/Max entscheiden): Image-Wechsel umgeht die Label-Sperre indirekt. Container-Labels gleich dem alten Image-Label fallen aus der Spec (`normalize.go`); ein neues lokales Image ohne sie entfernt sie, eines mit `traefik.*` o. ä. fügt sie ungeprüft hinzu. Vorschlag: `checkSpec` vergleicht bei Image-Wechsel die geschützten Labels von altem und neuem Image → `label_reserved`/`label_privileged`, alternativ Warnung in der Vorschau.
     - Dependabot-Konfiguration fehlt: `.github/dependabot.yml` für `github-actions` und `npm` anlegen (Nutzer: später über `/devteam:deps-update`).
-    - ⏳ Browserprüfung Finn (Playwright): teilweise erledigt. 44-px-Ziele und Vollbild auf Mobilbreite sind seit `083f6bf` in Headless-Chromium gemessen. Offen sind der Fokusring unter `forced-colors` und die zugeklappten Checkboxen (Mounts „Nur lesen“, Erweitert). Playwright-MCP braucht Chrome im Container, das dort fehlt.
+    - ⏳ Browserprüfung Finn (Playwright): teilweise erledigt. 44-px-Ziele und Vollbild auf Mobilbreite sind seit `083f6bf` in Headless-Chromium gemessen, seit `1ec4ee9` beide Größenmodi (44/32 px). Offen sind der Fokusring unter `forced-colors` und die zugeklappten Checkboxen (Mounts „Nur lesen“, Erweitert). Playwright-MCP braucht Chrome im Container, das dort fehlt.
     - Isabels optionaler Feinschliff (Spec „Abnahme“); Jelena optional: `edit.form.limits.shm.*` → `edit.form.runtime.shm.*`
     - `en.json` fehlt (projektweite i18n-Frage); Coverage-Provider `@vitest/coverage-v8` nicht installiert
     - ✅ Spec-Abweichung korrigiert: `noCopy`, `oomScoreAdj`, `ipcMode` sind im Go-Struct nicht vorhanden und in `docs/specs/container-edit.md` als nicht unterstützt markiert
   - ✅ Layout des Edit-Dialogs nach Nutzerfeedback zur VM-Abnahme (Frontend, Branch `feature/edit-dialog-layout`, Commit `083f6bf`, Spezifikation Isabel, Umsetzung Kilian; Details `FRONTEND.md` §11). Die Edit-Funktion war in Ordnung, bemängelt wurden doppeltes Scrollen und zu große Felder.
     - Genau ein Scroller (`.edit-body`), Kopf und Aktionsleiste fixiert, Desktop-Höhe `min(880px, 100dvh − 48px)`, Vollbild unter 600 px unverändert. JSON-Textarea wächst mit dem Inhalt.
-    - Felder 44 px hoch über `form-field-density(-3)` nur im Dialog, Schrift 16 px. Spaltenraster für Ports, Labels und Mounts, Kartenansicht unter 600 px. Titel und JSON-Schalter in einer Zeile, Checkbox-Label ausgerichtet.
+    - Felder 44 px hoch über `form-field-density(-3)` nur im Dialog, Schrift 16 px (seit `1ec4ee9` durch das Modell nach Zeigegerät ersetzt, siehe unten). Spaltenraster für Ports, Labels und Mounts, Kartenansicht unter 600 px. Titel und JSON-Schalter in einer Zeile, Checkbox-Label ausgerichtet.
     - Budget `anyComponentStyle`: Warngrenze 4 → 6 kB, Fehlergrenze bleibt 8 kB (`container-edit.scss` 5,6 kB, nur im lazy Dialog-Chunk).
     - Gate: `ng build` ohne Warnung, `ng test` 553/553. Headless-Chromium gegen ein Mock-Backend (1280×800, 390×844): Surface `scrollTop` 0 nach 40 Wheel-Schritten, Felder 44 px.
   - ⏳ Offen aus dem Dialog-Layout:
     - Kopf auf Mobilgeräten 119 px statt höchstens 96 px, weil der Hinweis zum JSON-Modus dreizeilig umbricht → kürzere Copy (Jelena).
-    - Zugeklappte Checkboxen (Mounts „Nur lesen“, Erweitert) und `forced-colors` im Browser prüfen (siehe Browserprüfung Finn oben).
+    - Zugeklappte Checkboxen (Mounts „Nur lesen“, Erweitert) und `forced-colors` im Browser prüfen (siehe Browserprüfung Finn oben). Seit `1ec4ee9` gehört dazu auch der zusätzliche Auswahlring des Netzwerkmodus unter `forced-colors`.
+  - ✅ Apple-Stil im Edit-Dialog nach Nutzerfeedback (Frontend, Branch `feature/edit-dialog-apple-style`, Commit `1ec4ee9`, Spezifikation Isabel, Umsetzung Kilian; Details `FRONTEND.md` §11). Feedback: „Apple-Style wie alles andere, Inputfelder und Schriften zu groß, alles kleiner.“
+    - Größen nach Zeigegerät über die Modus-Variablen `--ed-*`: Standard (Touch) 44 px Steuerhöhe und 16 px Feldtext. Kompakt nur unter `@media (pointer: fine) and (not (any-pointer: coarse))` mit 32 px und 13 px. Laptops mit Touchscreen bleiben bei 44 px. Alle Ziele ≥ 24 px (WCAG 2.5.8), Feld- und Buttonhöhe je Modus gleich.
+    - Material-Overrides im neuen Partial `container-edit-theme.scss` (zweiter Eintrag in `styleUrls` von `ContainerEdit`, lazy mit dem Dialog-Chunk) für form-field, select, checkbox, slide-toggle, button-toggle und Buttons. Sie ersetzen `form-field-density(-3)`. Select-Panels über `MAT_SELECT_CONFIG` mit `overlayPanelClass` `edit-select-panel`, auch in Unterkomponenten und im `@defer`-Chunk „Erweitert“.
+    - Typografie Titel 17/600, Abschnitte 15/600 (Touch 16), Labels 13/500 (Touch 15), Feldtext 13/20 (Touch 16/24), Hinweise 12/16 (Touch 13). Fließtextfarbe bleibt `--muted` (Teamlead). Buttons als Pille: Primär filled, Sekundär outlined, „+ hinzufügen“ tonal, Zeilenaktionen als Text-Buttons.
+    - Ruherand `#5f6b7c` auf `--bg` (≥ 3:1, WCAG 1.4.11), Fokus 2 px `--accent` mit `--accent-glow`, Fehler `--bad` mit `--danger-glow`. row-list-Zeilen auf `--hover`, zugeklappte Zeilen ab 600 px auf einer Mittellinie. Netzwerkmodus unter 600 px als vertikale Liste nach iOS-Muster.
+    - Neue Tokens in `styles.scss` ohne Wirkung auf den Rest: `--r-lg` 22px, `--accent-glow`, `--danger-glow`. Bestehende Tokens, Radien und Schrift unverändert.
+    - Budget nicht angehoben, alle Stylesheets < 6 kB (`container-edit` 5,4 kB, Theme-Partial 4,8 kB, `row-list` 2,3 kB). Gate: `ng build` ohne Warnung, `ng test` 556/556, Headless-Chromium-Messung in beiden Modi.
+  - ⏳ Offen aus dem Apple-Stil:
+    - Nutzerentscheidung: 44-px-Regel in `.claude/rules/angular.md` auf „coarse ≥ 44 px, fine ≥ 32 px, nie < 24 px“ ändern? Bis dahin weicht der Kompaktmodus bewusst von der Regel ab, die Regel ist nicht angepasst.
   - Geplant: P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
