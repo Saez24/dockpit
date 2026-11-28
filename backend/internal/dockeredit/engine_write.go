@@ -145,7 +145,7 @@ func dockerMessage(data []byte) string {
 
 func checkID(id string) error {
 	if !reHex64.MatchString(id) {
-		return fmt.Errorf("%w: invalid container id", ErrEngine)
+		return fmt.Errorf("%w: %w", ErrInvalidID, ErrEngine)
 	}
 	return nil
 }

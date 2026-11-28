@@ -35,6 +35,9 @@ const (
 	ErrCodeEditInProgress    = CodeEditInProgress
 	ErrCodeDockerUnavailable = "docker_unavailable"
 	ErrCodeDockerError       = "docker_error"
+	// ErrCodeInternal is a programming error, e.g. an ID that fails the
+	// check right before the request (RC-7); 500 internal.
+	ErrCodeInternal = "internal"
 )
 
 // Preview warnings of the remove operation (spec §4.1). The set is closed;
@@ -58,11 +61,21 @@ const (
 	noteOutcomeUnknown        = "outcome_unknown"
 	noteBackupListStale       = "backup_list_stale"
 	removeCrashPoint          = "remove:delete"
-	removeDependentsMax       = 32
+	removeDependentsMax       = MaxRemoveDependents
 	removeListMaxBytes        = 8 << 20
 	removeListMaxEntries      = 4096
 	removeSizeSuspension      = time.Minute
 	removeSizeSuspendedMaxIDs = 64
+)
+
+// Limits of the impact lists of a preview (spec §4.1, RC-6). A list cut
+// to its limit sets its ...Truncated flag.
+const (
+	// MaxRemoveImpactList bounds bindMounts, namedVolumes,
+	// anonymousVolumes and networks.
+	MaxRemoveImpactList = 256
+	// MaxRemoveDependents bounds dependents.
+	MaxRemoveDependents = 32
 )
 
 // RemoveWarnings is the closed set of preview warnings in display order.
@@ -291,16 +304,32 @@ type RemoveNetwork struct {
 	ID   string `json:"id"`
 }
 
-// RemoveImpact is what stays and what is lost (spec §4.1).
+// RemoveImpact is what stays and what is lost (spec §4.1). Each list holds
+// at most [MaxRemoveImpactList] entries (dependents [MaxRemoveDependents]);
+// a list cut to its limit sets its ...Truncated flag, which is omitted
+// when false (RC-6).
 type RemoveImpact struct {
 	// WritableLayerBytes is SizeRw; nil when it could not be read.
-	WritableLayerBytes  *int64          `json:"writableLayerBytes"`
-	BindMounts          []RemoveBind    `json:"bindMounts"`
-	NamedVolumes        []RemoveVolume  `json:"namedVolumes"`
-	AnonymousVolumes    []RemoveVolume  `json:"anonymousVolumes"`
-	Networks            []RemoveNetwork `json:"networks"`
-	Dependents          []string        `json:"dependents"`
-	DependentsTruncated bool            `json:"dependentsTruncated,omitempty"`
+	WritableLayerBytes        *int64          `json:"writableLayerBytes"`
+	BindMounts                []RemoveBind    `json:"bindMounts"`
+	BindMountsTruncated       bool            `json:"bindMountsTruncated,omitempty"`
+	NamedVolumes              []RemoveVolume  `json:"namedVolumes"`
+	NamedVolumesTruncated     bool            `json:"namedVolumesTruncated,omitempty"`
+	AnonymousVolumes          []RemoveVolume  `json:"anonymousVolumes"`
+	AnonymousVolumesTruncated bool            `json:"anonymousVolumesTruncated,omitempty"`
+	Networks                  []RemoveNetwork `json:"networks"`
+	NetworksTruncated         bool            `json:"networksTruncated,omitempty"`
+	Dependents                []string        `json:"dependents"`
+	DependentsTruncated       bool            `json:"dependentsTruncated,omitempty"`
+}
+
+// capList returns l cut to [MaxRemoveImpactList] entries (never nil) and
+// whether it was cut.
+func capList[T any](l []T) ([]T, bool) {
+	if len(l) > MaxRemoveImpactList {
+		return l[:MaxRemoveImpactList:MaxRemoveImpactList], true
+	}
+	return nonNil(l), false
 }
 
 // RemoveBackup describes a listed backup container (warning is_backup).
@@ -631,22 +660,32 @@ func (s *Service) RemovePreview(ctx context.Context, user string, grantHash [sha
 	res := &RemovePreviewResult{
 		ConfirmName: in.ContainerName(), ID: id, Name: in.ContainerName(), Image: in.Config.Image, ImageID: v.imageID,
 		State: in.State.Status, CreatedAt: rfc3339(in.Created), FinishedAt: rfc3339(in.State.FinishedAt),
-		Impact: RemoveImpact{
-			BindMounts: nonNil(v.binds), NamedVolumes: nonNil(v.named), AnonymousVolumes: nonNil(v.anon),
-			Networks: []RemoveNetwork{}, Dependents: []string{},
-		},
+		Impact: RemoveImpact{Networks: []RemoveNetwork{}, Dependents: []string{}},
 	}
+	imp := &res.Impact
+	imp.BindMounts, imp.BindMountsTruncated = capList(v.binds)
+	imp.NamedVolumes, imp.NamedVolumesTruncated = capList(v.named)
+	imp.AnonymousVolumes, imp.AnonymousVolumesTruncated = capList(v.anon)
 	if in.State.Status == "exited" {
 		code := in.State.ExitCode
 		res.ExitCode = &code
 	}
 	_, res.DockpitManaged = in.Config.Labels[JobLabel]
+	skipped := 0
 	for _, name := range slices.Sorted(maps.Keys(in.NetworkSettings.Networks)) {
 		nid := in.NetworkSettings.Networks[name].NetworkID
-		if reNetworkName.MatchString(name) && reHex64.MatchString(nid) {
-			res.Impact.Networks = append(res.Impact.Networks, RemoveNetwork{Name: name, ID: nid})
+		if !reNetworkName.MatchString(name) || !reHex64.MatchString(nid) {
+			skipped++
+			continue
 		}
+		imp.Networks = append(imp.Networks, RemoveNetwork{Name: name, ID: nid})
 	}
+	if skipped > 0 {
+		// RC-5: networks with an unusable name or ID are left out of the
+		// preview (display only); the count goes to the helper log.
+		s.log().Warn("remove preview: networks left out", "container", id, "count", skipped)
+	}
+	imp.Networks, imp.NetworksTruncated = capList(imp.Networks)
 	warnings := staticWarnings(in, v)
 	if asBackup, asNew, err := s.backupInfo(id); err != nil {
 		s.log().Warn("remove preview: backup list unreadable", "error", err)
@@ -687,7 +726,7 @@ func (s *Service) RemovePreview(ctx context.Context, user string, grantHash [sha
 	ev.Codes = append(ev.Codes, res.Warnings...)
 	line, err := RemoveCallLine(id)
 	if err != nil {
-		return nil, ev, removeErr(ev, "invalid", ErrCodeNotFound, err)
+		return nil, ev, removeErr(ev, "failed", ErrCodeInternal, err)
 	}
 	res.Calls = []string{line}
 
@@ -840,6 +879,9 @@ func (s *Service) Remove(ctx context.Context, user string, grantHash [sha256.Siz
 		return ev, removeErr(ev, "conflict", ErrCodeConflict, err)
 	case errors.Is(err, ErrStatus):
 		return ev, removeErr(ev, "docker_error", ErrCodeDockerError, err)
+	case errors.Is(err, ErrInvalidID):
+		// RC-7: refused before any request; nothing to verify.
+		return ev, removeErr(ev, "failed", ErrCodeInternal, err)
 	default:
 		if e := s.verifyRemoved(ctx, id, ev, err); e != nil {
 			return ev, e

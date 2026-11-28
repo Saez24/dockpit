@@ -1,11 +1,13 @@
 package dockeredit
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -229,8 +231,8 @@ func TestRemoveGoldenRawURL(t *testing.T) {
 	seen = nil
 	mu.Unlock()
 	for _, id := range []string{"jellyfin", jfID[:12], strings.ToUpper(jfID), jfID + "a", "../" + jfID[3:]} {
-		if err := eng.ContainerRemoveKeepVolumes(t.Context(), id); err == nil {
-			t.Errorf("ContainerRemoveKeepVolumes(%q) = nil", id)
+		if err := eng.ContainerRemoveKeepVolumes(t.Context(), id); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("ContainerRemoveKeepVolumes(%q) = %v, want ErrInvalidID (RC-7)", id, err)
 		}
 		if _, err := RemoveCallLine(id); err == nil {
 			t.Errorf("RemoveCallLine(%q) = nil error", id)
@@ -1286,4 +1288,72 @@ func FuzzDecodeApplyRemove(f *testing.F) {
 			}
 		}
 	})
+}
+
+// RC-6: impact lists are cut to 256 entries with a flag; RC-5: networks
+// left out are counted in the helper log.
+func TestRemovePreviewListLimits(t *testing.T) {
+	s, e, _ := newRemoveService(t)
+	var logs bytes.Buffer
+	s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	editDoc(t, e, jfID, func(m map[string]any) {
+		var mounts []any
+		for i := range MaxRemoveImpactList + 10 {
+			mounts = append(mounts, map[string]any{"Type": "bind", "Source": fmt.Sprintf("/srv/b%03d", i), "Destination": fmt.Sprintf("/b%03d", i), "RW": true})
+		}
+		m["Mounts"] = mounts
+		nets := map[string]any{"bad name!": map[string]any{"NetworkID": strings.Repeat("c", 64)}, "badid": map[string]any{"NetworkID": "short"}}
+		for i := range MaxRemoveImpactList + 1 {
+			nets[fmt.Sprintf("n%03d", i)] = map[string]any{"NetworkID": fmt.Sprintf("%064x", i)}
+		}
+		m["NetworkSettings"] = map[string]any{"Networks": nets}
+	})
+	res := mustPreview(t, s)
+	imp := res.Impact
+	if len(imp.BindMounts) != MaxRemoveImpactList || !imp.BindMountsTruncated || len(imp.Networks) != MaxRemoveImpactList || !imp.NetworksTruncated {
+		t.Errorf("binds %d/%v, networks %d/%v", len(imp.BindMounts), imp.BindMountsTruncated, len(imp.Networks), imp.NetworksTruncated)
+	}
+	if imp.NamedVolumesTruncated || imp.AnonymousVolumesTruncated || imp.DependentsTruncated {
+		t.Error("flag set for a short list")
+	}
+	b, _ := json.Marshal(imp)
+	for _, want := range []string{`"bindMountsTruncated":true`, `"networksTruncated":true`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("JSON lacks %s", want)
+		}
+	}
+	for _, absent := range []string{"namedVolumesTruncated", "anonymousVolumesTruncated", "dependentsTruncated"} {
+		if strings.Contains(string(b), absent) {
+			t.Errorf("JSON has %s although false", absent)
+		}
+	}
+	if !strings.Contains(logs.String(), "networks left out") || !strings.Contains(logs.String(), "count=2") {
+		t.Errorf("RC-5 log missing: %s", logs.String())
+	}
+}
+
+// RC-7: an ID refused right before the request is a programming error;
+// no inspect after it.
+func TestRemoveInvalidIDBeforeCall(t *testing.T) {
+	s, e, _ := newRemoveService(t)
+	res := mustPreview(t, s)
+	var inspects atomic.Int32
+	removing := atomic.Bool{}
+	s.Engine = &hookEngine{fakeEngine: e, inspect: func(context.Context, string) error {
+		if removing.Load() {
+			inspects.Add(1)
+		}
+		return nil
+	}}
+	e.onRemove = func(context.Context, string) error {
+		removing.Store(true)
+		return fmt.Errorf("%w: %w", ErrInvalidID, ErrEngine)
+	}
+	ev, err := removeWith(t, s, res.ConfirmNonce, "jellyfin")
+	if errCode(err) != ErrCodeInternal || ev.Outcome != "failed" || ev.Note != "" {
+		t.Fatalf("remove = %v, %+v", err, ev)
+	}
+	if inspects.Load() != 0 {
+		t.Errorf("%d inspects after a refused call", inspects.Load())
+	}
 }

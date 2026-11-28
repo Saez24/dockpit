@@ -28,6 +28,10 @@ var (
 	// status other than 404 and 409; the call is known to have failed. It
 	// always comes together with ErrEngine.
 	ErrStatus = errors.New("docker error status")
+	// ErrInvalidID reports a container ID that failed the ^[a-f0-9]{64}$
+	// check right before a request was built; no request was sent (RC-7).
+	// It always comes together with ErrEngine.
+	ErrInvalidID = errors.New("invalid container id")
 )
 
 // VersionInfo is the subset of GET /version.
