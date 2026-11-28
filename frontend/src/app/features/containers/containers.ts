@@ -474,7 +474,8 @@ export class Containers {
       text = this.locale.t('containers.startRefused');
       details = await this.violationTexts(body['violations']).catch(() => []);
     } else if (body?.['error'] === 'edit_unsupported') {
-      text = this.locale.t('containers.startUnsupported');
+      text = this.locale.t(hasViolation(body['violations'], 'restart_stop_timeout')
+        ? 'containers.restartStopTimeout' : 'containers.startUnsupported');
     }
     if (this.destroyRef.destroyed) return;
     this.actionError.set(text);
@@ -494,4 +495,10 @@ export class Containers {
     });
     return [...new Set(texts)];
   }
+}
+
+/** Ob die Befundliste einer Fehlerantwort den Code `code` enthält (Eingabe ungeprüft). */
+function hasViolation(raw: unknown, code: string): boolean {
+  return Array.isArray(raw) && raw.slice(0, VIOLATIONS_MAX).some((v) =>
+    typeof v === 'object' && v !== null && (v as { code?: unknown }).code === code);
 }

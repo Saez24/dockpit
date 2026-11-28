@@ -187,6 +187,16 @@ describe('Containers', () => {
       await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de[key as keyof typeof de]); });
       expect(alertRegion().querySelector('[data-violations]')).toBeNull();
     });
+
+    it('422 edit_unsupported mit restart_stop_timeout beim Neustart: eigener Text', async () => {
+      ask.mockResolvedValueOnce(true);
+      menuAction('Restart', 'web');
+      await vi.waitFor(() => ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/abc123/restart' }).flush({
+        error: 'edit_unsupported', violations: [{ code: 'restart_stop_timeout', path: 'stopTimeoutSeconds' }],
+      }, { status: 422, statusText: 'x' }));
+      await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['containers.restartStopTimeout']); });
+      expect(alertRegion().textContent).not.toContain(de['containers.startUnsupported']);
+    });
   });
 
   it('zeigt einen laufenden Container mit null für Namen und Ports und verwendet seine ID für Aktionen', async () => {
