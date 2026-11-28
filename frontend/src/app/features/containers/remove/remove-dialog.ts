@@ -17,6 +17,8 @@ import { FirstPreview, RemoveOutcome, RemoveTarget } from './remove-launcher';
 
 /** Gültigkeit der Nonce laut Spec §6.2. */
 export const REMOVE_NONCE_TTL_SECONDS = 120;
+/** Ab dieser Restzeit kommt eine einmalige Ansage (D-7). */
+export const REMOVE_EXPIRES_SOON_SECONDS = 20;
 /** Abzug, wenn die Uhr des Browsers deutlich von der des Servers abweicht. */
 const CLOCK_SKEW_MARGIN_SECONDS = 5;
 
@@ -69,8 +71,11 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
     data: { target, preview: first.preview },
     role: 'alertdialog',
     ariaLabelledBy: 'rm-title',
-    ariaDescribedBy: 'rm-summary',
-    autoFocus: '#rm-name',
+    // Warnungen gehören zur Beschreibung, wenn es welche gibt (D-4).
+    ariaDescribedBy: first.preview.warnings.some((w) => (REMOVE_WARNINGS as readonly string[]).includes(w))
+      ? 'rm-summary rm-warnings' : 'rm-summary',
+    // Erst Titel und Zusammenfassung lesen, dann tippen (D-3); das Namensfeld folgt per Tab.
+    autoFocus: 'first-heading',
     restoreFocus: true,
     width: 'min(640px, 94vw)',
     maxHeight: '92vh',
@@ -89,32 +94,49 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
   imports: [DatePipe, FormField, MatDialogTitle, MatDialogContent, MatDialogActions],
   styles: `
     .facts { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr); gap: .3rem .9rem; margin: .5rem 0 0; }
-    .facts dt { color: var(--muted); }
+    .facts dt { color: var(--muted); text-align: end; }
     .facts dd { margin: 0; overflow-wrap: anywhere; }
     .facts dd + dd { grid-column: 2; }
-    h3 { margin: 1.1rem 0 .2rem; font-size: .9rem; }
+    @media (max-width: 30rem) {
+      .facts { grid-template-columns: minmax(0, 1fr); gap: .15rem; }
+      .facts dt { text-align: start; margin-top: .35rem; }
+      .facts dd + dd { grid-column: auto; }
+    }
+    h3 { margin: 1.1rem 0 .2rem; font-size: .95rem; }
     .keep-note { margin-top: .4rem; font-weight: 600; }
-    .warnings { margin: .9rem 0 0; padding: .6rem .8rem .6rem 1.8rem; border: 1px solid var(--warn); border-radius: 12px; }
+    .warnings { margin: .9rem 0 0; padding: .6rem .8rem; border: 1px solid var(--warn); border-radius: var(--r-md); }
+    .warnings h3 { margin: 0 0 .3rem; color: var(--warn); }
+    .warnings ul { margin: 0; padding-inline-start: 1.1rem; }
     .warnings li { font-size: small; }
     .warnings li + li { margin-top: .3rem; }
     .tag { margin-inline-start: .35rem; color: var(--warn); }
     .lost { margin: .2rem 0 0; padding-inline-start: 1.2rem; }
     .lost li { font-size: small; }
     details { margin-top: 1rem; }
-    summary { cursor: pointer; font-size: small; min-block-size: 24px; }
-    pre { margin: .4rem 0; padding: .6rem .75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    summary { display: list-item; cursor: pointer; font-size: small; min-block-size: 44px; padding-block: .7rem; box-sizing: border-box; }
+    pre { margin: .4rem 0; padding: .6rem .75rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
     pre code { background: none; padding: 0; }
     .confirm { display: block; margin-top: 1rem; font-size: small; }
-    input { width: 100%; margin: .4rem 0 .5rem; padding: .6rem; background: var(--bg); color: var(--text); border: 1px solid var(--field-outline); border-radius: 6px; }
-    .alerts:empty { display: none; }
+    .confirm-name { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); overflow-wrap: anywhere; }
+    input {
+      display: block; box-sizing: border-box; width: 100%; max-inline-size: 24rem; min-block-size: 44px; margin: .4rem 0 .5rem;
+      padding: .5rem .6rem; font: inherit; background: var(--bg); color: var(--text);
+      border: 1px solid var(--field-outline); border-radius: var(--r-sm);
+    }
+    .expiry-warn { color: var(--warn); }
     .alerts p { margin-top: .4rem; }
     mat-dialog-actions { gap: .5rem; flex-wrap: wrap; }
-    mat-dialog-actions button { min-block-size: 44px; border-radius: 12px; }
-    .danger { background: var(--bad); border-color: var(--bad); color: var(--bg); font-weight: 600; }`,
+    mat-dialog-actions button { min-block-size: 44px; border-radius: var(--r-md); }
+    @media (pointer: fine) and (not (any-pointer: coarse)) {
+      summary { min-block-size: 32px; padding-block: .35rem; }
+      input { min-block-size: 32px; }
+    }
+    .danger { background: var(--bad); border-color: var(--bad); color: var(--bg); font-weight: 600; }
+    .danger:hover:not(:disabled) { box-shadow: 0 0 0 4px var(--danger-glow); }`,
   template: `
     <h2 mat-dialog-title id="rm-title">{{ locale.format('remove.title', { name: p().name }) }}</h2>
     <form novalidate (submit)="onSubmit($event)">
-      <mat-dialog-content>
+      <mat-dialog-content [attr.aria-busy]="pending()">
         <div id="rm-summary">
           <p>{{ locale.t('remove.summary') }}</p>
           <p class="keep-note" data-keep-note>{{ locale.t('remove.keepNote') }}</p>
@@ -128,9 +150,12 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
         </dl>
 
         @if (warningTexts().length) {
-          <ul class="warnings" data-warnings [attr.aria-label]="locale.t('remove.warningsLabel')">
-            @for (text of warningTexts(); track $index) { <li>{{ text }}</li> }
-          </ul>
+          <section class="warnings" id="rm-warnings" aria-labelledby="rm-warnings-title" data-warnings>
+            <h3 id="rm-warnings-title">{{ locale.t('remove.warningsLabel') }}</h3>
+            <ul>
+              @for (text of warningTexts(); track $index) { <li>{{ text }}</li> }
+            </ul>
+          </section>
         }
 
         <h3>{{ locale.t('remove.kept') }}</h3>
@@ -157,7 +182,6 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
           @empty { <dd class="muted">{{ locale.t('remove.none') }}</dd> }
           @if (p().impact.networksTruncated) { <dd class="muted" data-truncated>{{ truncatedText(p().impact.networks.length) }}</dd> }
 
-          <dt>{{ locale.t('remove.image') }}</dt><dd>{{ p().image || locale.t('common.noValue') }}</dd>
         </dl>
 
         <h3>{{ locale.t('remove.lost') }}</h3>
@@ -174,10 +198,13 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
 
         <p class="muted">{{ locale.t('confirm.audit') }}</p>
         @if (!needsReload()) {
-          <p class="muted" aria-live="off" data-expiry>{{ locale.format('remove.expiresIn', { seconds: expiry.seconds() }) }}</p>
+          <p class="muted" aria-live="off" data-expiry [class.expiry-warn]="expiry.seconds() <= 30">
+            {{ locale.format('remove.expiresInTime', { time: expiryTime() }) }}</p>
         }
+        <!-- Einmalige, höfliche Ansage kurz vor Ablauf (D-7); der Countdown selbst bleibt stumm. -->
+        <p class="visually-hidden" aria-live="polite" data-expires-soon>@if (expiresSoon()) { {{ locale.t('remove.expiresSoon') }} }</p>
 
-        <label class="confirm" for="rm-name">{{ locale.t('remove.typeName') }} <strong>{{ p().confirmName }}</strong></label>
+        <label class="confirm" for="rm-name">{{ locale.t('remove.typeName') }} <strong class="confirm-name">{{ p().confirmName }}</strong></label>
         <input #nameInput id="rm-name" type="text" [formField]="f.typed" autocomplete="off" autocapitalize="off" spellcheck="false"
           [attr.aria-describedby]="message() ? 'rm-message' : null" />
 
@@ -214,6 +241,7 @@ export class RemoveDialog {
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private readonly nameInput = viewChild<ElementRef<HTMLInputElement>>('nameInput');
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   protected readonly p = signal(this.data.preview);
   private readonly model = signal({ typed: '' });
@@ -229,6 +257,19 @@ export class RemoveDialog {
   private keepTyped = false;
 
   protected readonly expired = computed(() => this.expiry.seconds() === 0);
+  /** Restzeit als m:ss (D-17). */
+  protected readonly expiryTime = computed(() => {
+    const s = this.expiry.seconds();
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  });
+  /**
+   * Wird genau einmal je Nonce wahr (Text bleibt dann gleich, die Live-Region sagt ihn nicht erneut an);
+   * eine neue Vorschau setzt die Restzeit zurück und damit auch die Ansage.
+   */
+  protected readonly expiresSoon = computed(() => {
+    const s = this.expiry.seconds();
+    return !this.stale() && s > 0 && s <= REMOVE_EXPIRES_SOON_SECONDS;
+  });
   protected readonly needsReload = computed(() => this.stale() || this.expired());
   /** Byte-genau: kein Trimmen, keine Toleranz bei Groß-/Kleinschreibung (Spec §12). */
   protected readonly matches = computed(() => this.model().typed === this.p().confirmName);
@@ -287,7 +328,12 @@ export class RemoveDialog {
       this.action.set(info.action);
       this.keepTyped = info.action === 'retry';
       if (info.action === 'retry') this.retry.start(info.retryAfter ?? 0);
-      if (info.action === 'reload') await this.reload(info.text);
+      if (info.action === 'reload') {
+        await this.reload(info.text);
+        return;
+      }
+      // Der Absenden-Knopf ist jetzt gesperrt: Fokus nicht im Dokument verlieren (D-6).
+      this.focusAfterRender(info.action === 'stop' && this.data.target.canStop ? 'button[data-action="stop"]' : '#rm-name');
     }
   }
 
@@ -298,7 +344,8 @@ export class RemoveDialog {
   protected async reload(hint = '') {
     if (this.pending()) return;
     const before = this.p().confirmName;
-    const keep = this.keepTyped && !hint;
+    // Nach `busy` oder abgelaufener Nonce darf der getippte Name stehen bleiben (D-7), nicht nach denied/conflict.
+    const keep = (this.keepTyped || (this.expired() && !this.stale())) && !hint;
     this.busy(true);
     if (!hint) this.message.set('');
     try {
@@ -313,7 +360,7 @@ export class RemoveDialog {
       this.expiry.start(nonceSeconds(next.expiresAt));
       if (!keep || next.confirmName !== before) this.model.set({ typed: '' });
       this.message.set(hint ? `${hint} ${this.locale.t('remove.reloaded')}` : '');
-      afterNextRender(() => this.nameInput()?.nativeElement.focus(), { injector: this.injector });
+      this.focusAfterRender('#rm-name');
     } catch (error) {
       this.busy(false);
       if (this.destroyRef.destroyed) return;
@@ -327,6 +374,13 @@ export class RemoveDialog {
       this.action.set(info.action === 'reload' ? 'none' : info.action);
       if (info.action === 'retry') this.retry.start(info.retryAfter ?? 0);
     }
+  }
+
+  private focusAfterRender(selector: string) {
+    afterNextRender(() => {
+      const el = selector === '#rm-name' ? this.nameInput()?.nativeElement : this.host.nativeElement.querySelector<HTMLElement>(selector);
+      el?.focus();
+    }, { injector: this.injector });
   }
 
   private busy(on: boolean) {

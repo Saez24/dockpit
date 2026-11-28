@@ -804,7 +804,6 @@
   "remove.layerUnknown": "Dateien außerhalb von Volumes: Größe unbekannt",
   "remove.commandPreview": "Befehlsvorschau",
   "remove.commandNote": "Dockpit sendet diese Anfrage an die Docker Engine. Sie entspricht „docker rm“ ohne „--force“ und „--volumes“.",
-  "remove.expiresIn": "Die Bestätigung gilt noch {seconds} s.",
   "remove.expired": "Die Bestätigung ist abgelaufen. Lade die Vorschau neu.",
   "remove.typeName": "Tippe zum Bestätigen den Namen ein:",
   "remove.submit": "Endgültig entfernen",
@@ -849,5 +848,8 @@
   "errors.remove_unsupported": "Entfernen ist mit dieser Docker-Version nicht möglich.",
   "errors.remove_unavailable": "Entfernen ist derzeit nicht verfügbar. Versuche es später erneut.",
   "errors.remove_timeout": "Docker braucht länger als erwartet. Lade die Liste neu, um das Ergebnis zu sehen.",
-  "edit.danger.removeLabel": "Entfernen"
+  "edit.danger.removeLabel": "Entfernen",
+  "remove.expiresInTime": "Die Bestätigung gilt noch {time} min.",
+  "remove.expiresSoon": "Die Bestätigung läuft in 20 Sekunden ab.",
+  "edit.danger.dirty": "Ungespeicherte Änderungen gehen verloren."
 }

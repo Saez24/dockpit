@@ -128,7 +128,10 @@ describe('RemoveDialog', () => {
     await openWith(removePreview());
     const c = dialog()!;
     expect(c.getAttribute('role')).toBe('alertdialog');
-    expect(c.getAttribute('aria-describedby')).toBe('rm-summary');
+    expect(c.getAttribute('aria-describedby')).toBe('rm-summary rm-warnings');
+    const warnings = c.querySelector('section#rm-warnings')!;
+    expect(warnings.getAttribute('aria-labelledby')).toBe('rm-warnings-title');
+    expect(c.querySelector('#rm-warnings-title')!.textContent!.trim()).toBe(de['remove.warningsLabel']);
     expect(c.querySelector('#rm-summary')!.textContent).toContain(de['remove.keepNote']);
     expect(c.querySelector('h2')!.textContent).toContain('jellyfin entfernen?');
     const facts = c.querySelector('[data-facts]')!.textContent!;
@@ -148,8 +151,12 @@ describe('RemoveDialog', () => {
     expect(call.textContent).toBe(`DELETE /v1.44/containers/${ID}?force=false&v=false`);
     expect(call.closest('details')!.open).toBe(false);
     expect(c.querySelector('[data-truncated]')).toBeNull();
-    expect(c.querySelector('[data-expiry]')!.textContent).toMatch(/\d+ s/);
-    expect(document.activeElement).toBe(input());
+    expect(c.querySelector('[data-expiry]')!.textContent).toMatch(/[12]:\d\d min/);
+    expect(c.querySelector('[data-facts]')!.textContent!.match(/jellyfin\/jellyfin:10\.10/g)!.length).toBe(1);
+    expect(c.querySelector('[data-kept]')!.textContent).not.toContain('jellyfin/jellyfin');
+    expect(c.querySelector('.confirm-name')!.textContent).toBe('jellyfin');
+    // D-3: Fokus auf dem Titel; das Namensfeld folgt per Tab.
+    expect(document.activeElement).toBe(c.querySelector('h2'));
   });
 
   it('Warnungen: feste Texte mit Größe, Namen und Sicherungen als Platzhalter', async () => {
@@ -272,7 +279,9 @@ describe('RemoveDialog', () => {
     ctrl.expectOne({ method: 'POST', url: PREVIEW_URL }).flush(removePreview({ confirmNonce: 'nonce-4' }));
     await stable();
     await vi.waitFor(() => expect(reloadButton()).toBeNull());
-    expect(input().value).toBe('');
+    // D-7: gleicher Name nach Ablauf → Eingabe bleibt, sofort bestätigbar.
+    expect(input().value).toBe('jellyfin');
+    expect(submitButton().disabled).toBe(false);
     dialog()!.querySelector<HTMLButtonElement>('button[type=button]')!.click();
     await result;
   });
@@ -344,5 +353,78 @@ describe('RemoveDialog', () => {
     open();
     await vi.waitFor(() => fail(PREVIEW_URL, 404, { error: 'not_found' }));
     await expect(result).resolves.toEqual({ kind: 'gone', text: de['remove.error.not_found'] });
+  });
+
+  it('ohne Warnungen beschreibt nur die Zusammenfassung den Dialog', async () => {
+    await openWith(removePreview({ warnings: [] }));
+    expect(dialog()!.getAttribute('aria-describedby')).toBe('rm-summary');
+    expect(dialog()!.querySelector('#rm-warnings')).toBeNull();
+  });
+
+  it('Countdown m:ss, ab 30 s in Warnfarbe; einmalige Ansage 20 s vor Ablauf', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    await openWith(removePreview({ expiresAt: new Date(Date.now() + 65_500).toISOString() }));
+    const expiry = () => dialog()!.querySelector('[data-expiry]')!;
+    const soon = () => dialog()!.querySelector('[data-expires-soon]')!;
+    expect(expiry().textContent).toContain('1:05');
+    expect(expiry().classList).not.toContain('expiry-warn');
+    expect(soon().getAttribute('aria-live')).toBe('polite');
+    expect(soon().textContent!.trim()).toBe('');
+    vi.advanceTimersByTime(36_000);
+    await stable();
+    expect(expiry().textContent).toContain('0:29');
+    expect(expiry().classList).toContain('expiry-warn');
+    expect(soon().textContent!.trim()).toBe('');
+    vi.advanceTimersByTime(10_000);
+    await stable();
+    expect(soon().textContent!.trim()).toBe(de['remove.expiresSoon']);
+    vi.advanceTimersByTime(5_000);
+    await stable();
+    expect(soon().textContent!.trim()).toBe(de['remove.expiresSoon']);
+    dialog()!.querySelector<HTMLButtonElement>('button[type=button]')!.click();
+    await result;
+  });
+
+  it('Nonce-Ablauf mit anderem Namen in der neuen Vorschau: Eingabe wird geleert', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    await openWith(removePreview({ expiresAt: new Date(Date.now() + 2000).toISOString() }));
+    await type('jellyfin');
+    vi.advanceTimersByTime(2500);
+    await stable();
+    reloadButton()!.click();
+    await stable();
+    ctrl.expectOne({ method: 'POST', url: PREVIEW_URL }).flush(removePreview({ name: 'jf2', confirmName: 'jf2' }));
+    await vi.waitFor(async () => { await stable(); expect(reloadButton()).toBeNull(); });
+    expect(input().value).toBe('');
+    dialog()!.querySelector<HTMLButtonElement>('button[type=button]')!.click();
+    await result;
+  });
+
+  it('aria-busy während der Anfrage; nach Fehler Fokus zurück aufs Namensfeld', async () => {
+    await openWith(removePreview());
+    await type('jellyfin');
+    const content = () => dialog()!.querySelector('mat-dialog-content')!;
+    expect(content().getAttribute('aria-busy')).toBe('false');
+    submitButton().focus();
+    await submit();
+    expect(content().getAttribute('aria-busy')).toBe('true');
+    fail(REMOVE_URL, 409, { error: 'edit_in_progress' });
+    await vi.waitFor(async () => { await stable(); expect(document.activeElement).toBe(input()); });
+    expect(content().getAttribute('aria-busy')).toBe('false');
+    dialog()!.querySelector<HTMLButtonElement>('button[type=button]')!.click();
+    await result;
+  });
+
+  it('container_not_stopped: Fokus auf „Container stoppen“', async () => {
+    await openWith(removePreview());
+    await type('jellyfin');
+    await submit();
+    fail(REMOVE_URL, 409, { error: 'container_not_stopped', state: 'running' });
+    await vi.waitFor(async () => {
+      await stable();
+      expect(document.activeElement).toBe(dialog()!.querySelector('button[data-action=stop]'));
+    });
+    dialog()!.querySelector<HTMLButtonElement>('button[data-action=stop]')!.click();
+    await result;
   });
 });
