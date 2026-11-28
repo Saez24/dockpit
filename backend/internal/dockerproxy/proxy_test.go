@@ -26,6 +26,7 @@ func TestBrokerOperations(t *testing.T) {
 		status int
 	}{
 		{http.MethodGet, "/containers/json?all=true", http.StatusOK},
+		{http.MethodGet, "/networks", http.StatusOK},
 		{http.MethodGet, "/containers/my_app.1/stats?stream=false&one-shot=false", http.StatusOK},
 		{http.MethodPost, "/containers/" + hexID + "/start", http.StatusNoContent},
 		{http.MethodPost, "/containers/" + hexID + "/stop", http.StatusNoContent},
@@ -82,6 +83,12 @@ func TestBrokerRejectsOutsideAllowlist(t *testing.T) {
 		status int
 	}{
 		{"create", http.MethodPost, "/containers/create", "", http.StatusNotFound},
+		{"network create", http.MethodPost, "/networks/create", "", http.StatusNotFound},
+		{"network list by post", http.MethodPost, "/networks", "", http.StatusNotFound},
+		{"network filters", http.MethodGet, "/networks?filters=%7B%7D", "", http.StatusNotFound},
+		{"network inspect", http.MethodGet, "/networks/bridge", "", http.StatusNotFound},
+		{"network trailing slash", http.MethodGet, "/networks/", "", http.StatusNotFound},
+		{"network version prefix", http.MethodGet, "/v1.44/networks", "", http.StatusNotFound},
 		{"inspect", http.MethodGet, "/containers/app/json", "", http.StatusNotFound},
 		{"version prefix", http.MethodGet, "/v1.45/containers/json?all=true", "", http.StatusNotFound},
 		{"wrong method", http.MethodGet, "/containers/app/start", "", http.StatusNotFound},
@@ -166,6 +173,7 @@ func TestBrokerRejectsSaturation(t *testing.T) {
 
 func FuzzAllowed(f *testing.F) {
 	f.Add(http.MethodGet, listTarget)
+	f.Add(http.MethodGet, networksTarget)
 	f.Add(http.MethodGet, "/containers/web/stats"+statsQuery)
 	f.Add(http.MethodPost, "/containers/web/restart")
 	f.Add(http.MethodPost, "/containers/"+hexID+"/restart")

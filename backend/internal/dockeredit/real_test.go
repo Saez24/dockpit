@@ -251,6 +251,7 @@ func TestCheckNetworkAttachmentMacvlan(t *testing.T) {
 		func(n *NetworkInfo) { n.Scope = "swarm" },
 		func(n *NetworkInfo) { n.Scope = "global" },
 		func(n *NetworkInfo) { n.ID = "short" },
+		func(n *NetworkInfo) { n.Name, n.Driver = "bridge", "bridge" }, // predefined, addressed by ID
 	} {
 		bad := *n
 		mod(&bad)
@@ -267,5 +268,70 @@ func TestCheckNetworkAttachmentMacvlan(t *testing.T) {
 	gw.IPAM = []IPAMPool{{Subnet: "192.0.2.0/24", Gateway: "not-an-ip"}}
 	if vs := CheckNetworkAttachment(NetworkAttachment{Name: "x", IPv4Address: "192.0.2.49"}, &gw, nil); len(vs) != 1 || vs[0].Code != CodeIPConflict {
 		t.Errorf("unparsable gateway: %v, want fail closed", vs)
+	}
+}
+
+func TestCheckNetworkAttachmentRequiresSubnet(t *testing.T) {
+	n, err := ParseNetwork([]byte(lanNet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Driver = "bridge"
+	v6 := IPAMPool{Subnet: "2001:db8:1::/64", Gateway: "2001:db8:1::1"}
+	tests := []struct {
+		name  string
+		pools []IPAMPool
+		a     NetworkAttachment
+		want  []Violation
+	}{
+		{"no pools ipv4", nil, NetworkAttachment{Name: "x", IPv4Address: "192.0.2.5"},
+			[]Violation{{Code: CodeIPRequiresSubnet, Path: "network.networks[x].ipv4Address"}}},
+		{"no pools without address", nil, NetworkAttachment{Name: "x"}, nil},
+		{"only ipv6 pool, ipv4 address", []IPAMPool{v6}, NetworkAttachment{Name: "x", IPv4Address: "192.0.2.5"},
+			[]Violation{{Code: CodeIPRequiresSubnet, Path: "network.networks[x].ipv4Address"}}},
+		{"only ipv4 pool, ipv6 address", n.IPAM, NetworkAttachment{Name: "x", IPv6Address: "2001:db8:1::5"},
+			[]Violation{{Code: CodeIPRequiresSubnet, Path: "network.networks[x].ipv6Address"}}},
+		{"unparsable subnet counts as missing", []IPAMPool{{Subnet: "bogus"}}, NetworkAttachment{Name: "x", IPv4Address: "192.0.2.5"},
+			[]Violation{{Code: CodeIPRequiresSubnet, Path: "network.networks[x].ipv4Address"}}},
+		{"dual stack inside", append([]IPAMPool{v6}, n.IPAM...), NetworkAttachment{Name: "x", IPv4Address: "192.0.2.5", IPv6Address: "2001:db8:1::5"}, nil},
+		{"family present, outside", []IPAMPool{v6}, NetworkAttachment{Name: "x", IPv6Address: "2001:db8:2::5"},
+			[]Violation{{Code: CodeIPOutsideSubnet, Path: "network.networks[x].ipv6Address"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			nw := *n
+			nw.IPAM = tc.pools
+			got := CheckNetworkAttachment(tc.a, &nw, nil)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("CheckNetworkAttachment(%+v) = %v, want %v", tc.a, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNetworkEditable(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	tests := []struct {
+		name, id, driver, scope string
+		attachable              bool
+		want                    bool
+	}{
+		{"app-net", id, "bridge", "local", false, true},
+		{"lan", id, "macvlan", "local", false, true},
+		{"lan6", id, "ipvlan", "local", false, true},
+		{"ov", id, "overlay", "swarm", true, true},
+		{"ov", id, "overlay", "swarm", false, false},
+		{"ingress", id, "overlay", "swarm", false, false},
+		{"bridge", id, "bridge", "local", false, false},
+		{"host", id, "host", "local", false, false},
+		{"none", id, "null", "local", false, false},
+		{"app-net", "short", "bridge", "local", false, false},
+		{"app-net", id, "weave", "local", false, false},
+		{"app-net", id, "bridge", "global", false, false},
+	}
+	for _, tc := range tests {
+		if got := NetworkEditable(tc.name, tc.id, tc.driver, tc.scope, tc.attachable); got != tc.want {
+			t.Errorf("NetworkEditable(%q, %q, %q, %q, %v) = %v, want %v", tc.name, tc.id, tc.driver, tc.scope, tc.attachable, got, tc.want)
+		}
 	}
 }
