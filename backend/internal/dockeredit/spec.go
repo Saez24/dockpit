@@ -341,7 +341,8 @@ type ValidateContext struct {
 	Policy *Policy
 	// OldLabels are the labels of the normalised existing container. Keys
 	// with reserved or privileged prefixes may stay if unchanged; adding,
-	// changing or removing them is a violation (M1).
+	// changing or removing them is a violation (M1). It only feeds the
+	// baseline filter [exempt] and the removal check, never the field rules.
 	OldLabels map[string]string
 	// NumCPU bounds nanoCpus; 0 disables the upper bound check.
 	NumCPU int
@@ -350,11 +351,33 @@ type ValidateContext struct {
 // Validate checks every field of s against spec §4 and the field rules of
 // §5.1. It is pure: bind sources, devices and ports are checked against the
 // host separately ([CheckBind], [CheckDevices], [CheckPorts]).
+//
+// It is the composition of the baseline-free field checks ([checkFields]),
+// the removal check for protected labels and the subtractive baseline filter
+// [exempt] with a baseline that only carries OldLabels (container-create
+// spec §4.2, M-3).
 func Validate(s *EditSpec, vc ValidateContext) []Violation {
-	pol := vc.Policy
+	pol := policyOrNone(vc.Policy)
+	fs := checkFields(s, pol, hostState{NumCPU: vc.NumCPU})
+	fs = append(fs, removedLabels(vc.OldLabels, s.Labels, pol)...)
+	return exempt(&baseline{OldLabels: vc.OldLabels}, fs)
+}
+
+// policyOrNone returns pol or, for nil, a policy without any release.
+func policyOrNone(pol *Policy) *Policy {
 	if pol == nil {
-		pol = &Policy{}
+		return &Policy{}
 	}
+	return pol
+}
+
+// checkFields runs every field rule of spec §4 and §5.1 on s: name form,
+// image grammar, size limits, labels (in full, as if no container existed),
+// caps, securityOpt, devices, network mode and mounts. It is a forbidden
+// check in the sense of container-create spec §4.2: its only inputs are the
+// spec, the policy and the host state; no baseline, container ID or old
+// labels reach it.
+func checkFields(s *EditSpec, pol *Policy, h hostState) []finding {
 	v := &validator{}
 
 	v.name(s.Name)
@@ -375,13 +398,13 @@ func Validate(s *EditSpec, vc ValidateContext) []Violation {
 		}
 	}
 	v.env(s.Env)
-	v.labels(s.Labels, vc.OldLabels, pol)
+	v.labels(s.Labels, pol)
 	v.ports(s.Ports)
 	v.network(s.Network, pol)
 	v.mounts(s.Mounts)
 	v.devices(s.Devices, pol)
 	v.restart(s.RestartPolicy)
-	v.resources(s.Resources, vc.NumCPU)
+	v.resources(s.Resources, h.NumCPU)
 	v.logging(s.Logging)
 	v.healthcheck(s.Healthcheck)
 	if s.StopSignal != nil && !reStopSignal.MatchString(*s.StopSignal) {
@@ -403,9 +426,11 @@ func Validate(s *EditSpec, vc ValidateContext) []Violation {
 	return v.out
 }
 
-type validator struct{ out []Violation }
+type validator struct{ out []finding }
 
-func (v *validator) add(code, p string) { v.out = append(v.out, violation(code, p)) }
+func (v *validator) add(code, p string) {
+	v.out = append(v.out, finding{Violation: violation(code, p)})
+}
 
 // text reports whether s is acceptable free text: valid UTF-8 without NUL or
 // control characters except tab (and newline when allowNL).
@@ -527,7 +552,10 @@ func PrivilegedLabelKey(key string) (string, bool) {
 	return "", false
 }
 
-func (v *validator) labels(labels, old map[string]string, pol *Policy) {
+// labels checks every label in full: each key with a reserved or
+// privileged prefix is a finding carrying its value, so the baseline filter
+// can drop it when the existing container has the same key and value.
+func (v *validator) labels(labels map[string]string, pol *Policy) {
 	if len(labels) > maxLabels {
 		v.add(CodeTooMany, "labels")
 		return
@@ -544,34 +572,23 @@ func (v *validator) labels(labels, old map[string]string, pol *Policy) {
 		} else if !text(val, true) {
 			v.add(CodeInvalidValue, p)
 		}
-		oldVal, had := old[k]
-		unchanged := had && oldVal == val
-		if unchanged {
-			continue
-		}
-		v.protectedLabel(k, pol)
-	}
-	// Removing a protected label changes the container as much as adding
-	// it (e.g. dropping traefik.enable=false exposes a router). Sorted so
-	// the violations are deterministic.
-	for _, k := range slices.Sorted(maps.Keys(old)) {
-		if _, kept := labels[k]; kept { // exact key: Docker label keys are case-sensitive
-			continue
-		}
-		v.protectedLabel(k, pol)
+		v.out = append(v.out, protectedLabel(k, val, false, pol)...)
 	}
 }
 
-// protectedLabel records a violation if the added, changed or removed label
-// key k has a reserved prefix or a privileged prefix pol does not release.
-func (v *validator) protectedLabel(k string, pol *Policy) {
+// protectedLabel returns the findings for the label key k with value val if
+// k has a reserved prefix or a privileged prefix pol does not release.
+// removed marks a label of the existing container the new spec drops.
+func protectedLabel(k, val string, removed bool, pol *Policy) []finding {
+	var out []finding
 	p := "labels." + k
 	if reservedLabelKey(k) {
-		v.add(CodeLabelReserved, p)
+		out = append(out, finding{Violation: violation(CodeLabelReserved, p), value: val, removed: removed})
 	}
 	if prefix, ok := PrivilegedLabelKey(k); ok && !pol.allowsLabelPrefix(prefix) {
-		v.add(CodeLabelPrivileged, p)
+		out = append(out, finding{Violation: violation(CodeLabelPrivileged, p), value: val, removed: removed})
 	}
+	return out
 }
 
 // PortKey identifies a host port by number and protocol.
