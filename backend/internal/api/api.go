@@ -230,8 +230,13 @@ func (s *Server) containerAction(a docker.Action) http.Handler {
 			return
 		}
 		id = full
-		if err := s.docker.Do(r.Context(), id, a, auth.ElevationTokenFrom(r.Context())); err != nil {
+		result, err := s.docker.Do(r.Context(), id, a, auth.ElevationTokenFrom(r.Context()))
+		if err != nil {
 			s.audit.Event(r, user, event+"_failed", id)
+			if ce, ok := errors.AsType[*docker.CheckError](err); ok {
+				s.checkedStartRefused(w, r, user, id, string(a), ce)
+				return
+			}
 			if errors.Is(err, docker.ErrEditInProgress) {
 				s.audit.Edit(r, dockeredit.AuditEvent{Operation: "locked", Outcome: "locked", User: user, ContainerID: id})
 				httpjson.Error(w, http.StatusConflict, "edit_in_progress")
@@ -243,9 +248,36 @@ func (s *Server) containerAction(a docker.Action) http.Handler {
 			s.dockerError(w, r, err)
 			return
 		}
+		if result == docker.Unverified {
+			// Started, but it exited before the helper could check its
+			// mounts (image-pull spec §10.2 step 10, IP-7).
+			s.audit.Event(r, user, event+"_unverified", id)
+			httpjson.Write(w, http.StatusOK, map[string]string{"result": string(docker.Unverified)})
+			return
+		}
 		s.audit.Event(r, user, event, id)
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+// checkedStartBody is the client body of a refused checked start.
+type checkedStartBody struct {
+	httpjson.Body
+	Violations []docker.Violation `json:"violations"`
+}
+
+// checkedStartRefused answers a refused checked start of a Dockpit
+// container with its fixed code and findings (image-pull spec §10.2).
+func (s *Server) checkedStartRefused(w http.ResponseWriter, r *http.Request, user, id, action string, ce *docker.CheckError) {
+	ev := dockeredit.AuditEvent{Operation: "checked_start", Outcome: ce.Code, User: user, ContainerID: id, Action: action}
+	for _, v := range ce.Violations {
+		ev.Codes = append(ev.Codes, v.Code)
+	}
+	s.audit.Edit(r, ev)
+	if ce.Code == "busy" {
+		w.Header().Set("Retry-After", "2")
+	}
+	httpjson.Write(w, ce.Status, checkedStartBody{Body: httpjson.Body{Error: httpjson.Code(ce.Code)}, Violations: ce.Violations})
 }
 
 // ---- Setup (public while no administrator exists) ----

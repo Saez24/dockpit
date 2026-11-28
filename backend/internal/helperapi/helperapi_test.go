@@ -125,20 +125,20 @@ func TestDockerMutationRequiresPAMGrant(t *testing.T) {
 	socket := startServer(t, s)
 	helper, engine := NewClient(socket), docker.New(socket)
 	ctx := t.Context()
-	if err := engine.Do(ctx, exampleID, docker.Stop, ""); !errors.Is(err, docker.ErrElevationRequired) {
+	if _, err := engine.Do(ctx, exampleID, docker.Stop, ""); !errors.Is(err, docker.ErrElevationRequired) {
 		t.Fatalf("missing grant: %v", err)
 	}
 	token, err := helper.Elevate(ctx, "admin", "pw")
 	if err != nil || token == "" {
 		t.Fatalf("issue grant: %v", err)
 	}
-	if err := engine.Do(ctx, exampleID, docker.Stop, token); err != nil {
+	if _, err := engine.Do(ctx, exampleID, docker.Stop, token); err != nil {
 		t.Fatalf("valid grant: %v", err)
 	}
 	if err := helper.DropElevation(ctx, token); err != nil {
 		t.Fatalf("revoke grant: %v", err)
 	}
-	if err := engine.Do(ctx, exampleID, docker.Stop, token); !errors.Is(err, docker.ErrElevationRequired) {
+	if _, err := engine.Do(ctx, exampleID, docker.Stop, token); !errors.Is(err, docker.ErrElevationRequired) {
 		t.Fatalf("revoked grant: %v", err)
 	}
 	for _, want := range []event{{"docker", "denied", "", ""}, {"elevate", "success", "admin", ""},
