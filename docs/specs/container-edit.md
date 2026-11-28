@@ -826,6 +826,7 @@ Die bestehende Signatur `DockerAudit(action, outcome, user, container)` reicht n
   - `API.md`: Lifecycle-Aufrufe zwischen Helper und `dockpitd` nur noch mit voller ID, neue Edit-Routen
   - `INSTALL.md`: Debian 12 mit `docker.io`, Regeln zum vertrauenswürdigen Pfad mit Beispiel (`chmod 1777`/`0755`), Beispiel-Policy, `DOCKPIT_HELPER_ARGS` und `-reserved-ports` bei geändertem `-listen` anpassen
 - Elena: Abnahme der Implementierung gegen diese Spezifikation, insbesondere B1–B4 und Abschnitt 9.
+- Max/Elena (INFO-1 aus dem Review `GET /networks`, 2026-11-28): Soll `docker_gwbridge` (Swarm-Gateway-Bridge, Treiber `bridge`, Scope `local`) wie `bridge`/`host`/`none`/`default` als vordefiniertes Netzwerk gelten (`network_unsupported`, `editable: false`)? Heute ist es zulässig. Spec-Entscheidung, noch nicht umgesetzt.
 
 ## 13. Abgleich mit der Implementierung Phase 1 (Gregor, 2026-11-27)
 
