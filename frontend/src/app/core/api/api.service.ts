@@ -18,9 +18,14 @@ export class ApiService {
   private http = inject(HttpClient);
   containers = () => this.http.get<ContainerInfo[]>('/api/docker/containers');
   containerStats = (id: string) => this.http.get<ContainerStats>(`/api/docker/containers/${encodeURIComponent(id)}/stats`);
-  /** Start/Stopp/Neustart; Fehler kommen als HttpErrorResponse (Erhöhung erledigt der Interceptor). */
-  containerAction = async (id: string, action: ContainerAction): Promise<void> => {
-    await firstValueFrom(this.http.post<void>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, null));
+  /**
+   * Start/Stopp/Neustart; Fehler kommen als HttpErrorResponse (Erhöhung erledigt der Interceptor).
+   * `'unverified'`: geprüfter Start eines Dockpit-Containers (image-pull §10.2 Schritt 10) – gestartet,
+   * aber sofort beendet, Mounts ungeprüft. Sonst `null` (`204`/`304`).
+   */
+  containerAction = async (id: string, action: ContainerAction): Promise<'unverified' | null> => {
+    const body = await firstValueFrom(this.http.post<unknown>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, null));
+    return (body as Record<string, unknown> | null)?.['result'] === 'unverified' ? 'unverified' : null;
   };
   /** Liefert jede erfolgreiche Messung, sobald sie verfügbar ist. */
   containerStatsFor(ids: readonly string[]) {

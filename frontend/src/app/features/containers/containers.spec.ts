@@ -145,6 +145,50 @@ describe('Containers', () => {
     await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([]); });
   });
 
+  describe('geprüfter Start (image-pull §10)', () => {
+    const statusRegion = () => el.querySelectorAll('[role="status"]')[0];
+    const flushRefresh = async () => {
+      await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers').flush([running, stopped]); });
+      await vi.waitFor(() => { TestBed.tick(); ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 }); });
+    };
+
+    it('200 unverified: Warnhinweis in der Statusregion, schließbar', async () => {
+      menuAction('Start', 'db');
+      ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' }).flush({ result: 'unverified' });
+      const notice = de['containers.startUnverified'].replace('{name}', 'db');
+      await vi.waitFor(() => { fixture.detectChanges(); expect(statusRegion().textContent).toContain(notice); });
+      expect(alertRegion().textContent?.trim()).toBe('');
+      await flushRefresh();
+      statusRegion().querySelector<HTMLButtonElement>('[data-unverified] button')!.click();
+      fixture.detectChanges();
+      expect(statusRegion().textContent).not.toContain(notice);
+    });
+
+    it('422 policy_violation: „Start verweigert“ mit Befunden, unbekannte Codes generisch', async () => {
+      menuAction('Start', 'db');
+      ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' }).flush({
+        error: 'policy_violation',
+        violations: [{ code: 'bind_identity_mismatch', path: 'mounts[0].source' }, { code: '<script>', path: 'x' }, { code: 'neu_unbekannt' }],
+      }, { status: 422, statusText: 'Unprocessable' });
+      await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['containers.startRefused']); });
+      const items = [...alertRegion().querySelectorAll('[data-violations] li')].map((li) => li.textContent);
+      expect(items).toEqual([de['edit.validation.mount.bind.identityMismatch'], de['form.invalid']]);
+      expect(alertRegion().textContent).not.toContain('bind_identity_mismatch');
+    });
+
+    it.each([
+      [422, 'edit_unsupported', 'containers.startUnsupported'],
+      [503, 'start_check_unavailable', 'errors.start_check_unavailable'],
+      [409, 'busy', 'errors.busy'],
+      [409, 'edit_in_progress', 'errors.edit_in_progress'],
+    ])('%i %s → eigener Text', async (status, error, key) => {
+      menuAction('Start', 'db');
+      ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/def456/start' }).flush({ error }, { status, statusText: 'x' });
+      await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de[key as keyof typeof de]); });
+      expect(alertRegion().querySelector('[data-violations]')).toBeNull();
+    });
+  });
+
   it('zeigt einen laufenden Container mit null für Namen und Ports und verwendet seine ID für Aktionen', async () => {
     fixture.destroy();
     fixture = TestBed.createComponent(Containers);
