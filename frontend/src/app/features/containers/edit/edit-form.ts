@@ -221,7 +221,15 @@ export interface EditFormOptions {
    * gesperrt oder ausgenommen; der Helper prüft gegen die leere Baseline.
    */
   create?: boolean;
+  /** Anlegen aus einer Vorlage (Duplizieren): „Auf Vorlage zurücksetzen“ statt Ausblenden. */
+  template?: boolean;
 }
+
+/**
+ * Abschnittskopf: `marks` = „n Änderungen“ + „Zurücksetzen“ (Bearbeiten), `template` = nur
+ * „Auf Vorlage zurücksetzen“ (Duplizieren), `none` = nichts (leerer Entwurf).
+ */
+export type ResetMode = 'marks' | 'template' | 'none';
 
 /**
  * Muss im Injection-Kontext erzeugt werden (`form()`).
@@ -242,6 +250,12 @@ export class EditFormContext {
    * (jedes reservierte Label ist ein Fehler, keines gesperrt).
    */
   readonly labelBaseline: Record<string, string> | null;
+  /**
+   * Änderungsmarken (Rand, „… geändert“, Zeilenzustände) nur beim Bearbeiten; beim Anlegen gibt
+   * es keinen Bestand. `changes()` und damit die Verlassen-Rückfrage gelten weiter.
+   */
+  readonly marks: boolean;
+  readonly resetMode: ResetMode;
   /** Ein Vorschau-Versuch fand statt: Fehler sichtbar, Übersicht aktiv. */
   readonly submitted = signal(false);
   /** „Erweitert“ aufgeklappt (Inhalt wird erst dann geladen und gerendert). */
@@ -340,6 +354,8 @@ export class EditFormContext {
     this.readOnly = options.readOnly;
     this.create = options.create ?? false;
     this.labelBaseline = this.create ? null : this.original.labels;
+    this.marks = !this.create;
+    this.resetMode = !this.create ? 'marks' : options.template ? 'template' : 'none';
 
     // Neue Bind-Mounts unter /home/: standardmäßig nur lesend (Spec container-edit.md §5.2 Regel 9).
     if (!options.readOnly) {

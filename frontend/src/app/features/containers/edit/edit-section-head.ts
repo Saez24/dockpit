@@ -1,9 +1,11 @@
 import { Component, inject, input, output } from '@angular/core';
 import { MatButton } from '@angular/material/button';
 import { LocaleService } from '../../../core/i18n/locale.service';
+import type { ResetMode } from './edit-form';
 
 /**
- * Abschnittskopf: Überschrift, „n Änderungen“ und „Zurücksetzen“ (Spec §3, §7).
+ * Abschnittskopf: Überschrift, „n Änderungen“ und „Zurücksetzen“ (Spec §3, §7); beim Anlegen
+ * je nach `resetMode` ohne Zähler bzw. ganz ohne.
  * Mit `expanded` wird die Überschrift zum Auf-/Zuklapp-Button (`aria-expanded`,
  * `aria-controls`), z. B. für „Erweitert“; `errors` zeigt dann die Fehleranzahl (§6).
  */
@@ -35,10 +37,14 @@ import { LocaleService } from '../../../core/i18n/locale.service';
       }
     }
     @if (changes() > 0) {
-      <span class="muted changes">{{ locale.format(changes() === 1 ? 'edit.form.changes.one' : 'edit.form.changes.other', { n: changes() }) }}</span>
-      @if (!readOnly()) {
-        <button matButton type="button" class="reset" [attr.aria-label]="locale.format('edit.form.section.resetAria', { section: title() })"
-          (click)="reset.emit()">{{ locale.t('edit.form.section.reset') }}</button>
+      @if (resetMode() === 'marks') {
+        <span class="muted changes">{{ locale.format(changes() === 1 ? 'edit.form.changes.one' : 'edit.form.changes.other', { n: changes() }) }}</span>
+      }
+      @if (!readOnly() && resetMode() !== 'none') {
+        @let tpl = resetMode() === 'template';
+        <button matButton type="button" class="reset"
+          [attr.aria-label]="locale.format(tpl ? 'create.form.section.resetAria' : 'edit.form.section.resetAria', { section: title() })"
+          (click)="reset.emit()">{{ locale.t(tpl ? 'create.form.section.reset' : 'edit.form.section.reset') }}</button>
       }
     }
   `,
@@ -49,6 +55,8 @@ export class EditSectionHead {
   readonly headingId = input.required<string>();
   readonly changes = input(0);
   readonly readOnly = input(false);
+  /** Siehe `ResetMode` (edit-form.ts). */
+  readonly resetMode = input<ResetMode>('marks');
   /** `null` = feste Überschrift; sonst Auf-/Zuklapp-Zustand. */
   readonly expanded = input<boolean | null>(null);
   /** Id des aufklappbaren Inhalts. */

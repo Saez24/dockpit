@@ -26,11 +26,11 @@ import { EditSectionHead } from '../edit-section-head';
     @let ro = ctx().readOnly;
     @let shown = ctx().revealed();
     <section aria-labelledby="es-env">
-      <app-edit-section-head headingId="es-env" [title]="locale.t('edit.form.section.env')"
+      <app-edit-section-head [resetMode]="ctx().resetMode" headingId="es-env" [title]="locale.t('edit.form.section.env')"
         [changes]="ctx().changes().env" [readOnly]="ro" (reset)="ctx().reset('env')" />
       <span id="el-env" tabindex="-1"></span>
       <app-row-list labelledBy="es-env" columnTemplate="minmax(8rem, 2fr) minmax(10rem, 3fr)"
-        [columns]="columns()" [items]="f.env" [original]="ctx().initial.env" [equals]="sameRow" [keyOf]="keyOfEnv"
+        [columns]="columns()" [items]="f.env" [original]="ctx().marks ? ctx().initial.env : null" [equals]="sameRow" [keyOf]="keyOfEnv"
         [newRow]="newEnvRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel" [max]="max" [readOnly]="ro"
         [rowError]="rowError()" [addLabel]="locale.t('edit.form.env.add')" [emptyText]="locale.t('edit.form.env.empty')">
         <ng-template [appRowEditor]="f.env" let-row let-v="value" let-label="label" let-describedBy="describedBy">

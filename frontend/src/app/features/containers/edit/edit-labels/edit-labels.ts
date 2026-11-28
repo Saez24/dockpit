@@ -26,11 +26,11 @@ import { EditSectionHead } from '../edit-section-head';
     @let sub = ctx().submitted();
     @let ro = ctx().readOnly;
     <section aria-labelledby="es-labels">
-      <app-edit-section-head headingId="es-labels" [title]="locale.t('edit.form.section.labels')"
+      <app-edit-section-head [resetMode]="ctx().resetMode" headingId="es-labels" [title]="locale.t('edit.form.section.labels')"
         [changes]="ctx().changes().labels" [readOnly]="ro" (reset)="ctx().reset('labels')" />
       <span id="el-labels" tabindex="-1"></span>
       <app-row-list labelledBy="es-labels" columnTemplate="minmax(8rem, 2fr) minmax(10rem, 3fr)"
-        [columns]="columns()" [items]="f.labels" [original]="ctx().initial.labels" [equals]="sameRow" [keyOf]="keyOfLabel"
+        [columns]="columns()" [items]="f.labels" [original]="ctx().marks ? ctx().initial.labels : null" [equals]="sameRow" [keyOf]="keyOfLabel"
         [newRow]="newLabelRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel" [max]="max" [readOnly]="ro"
         [isLocked]="isLocked()" [lockedHint]="lockedHint" [rowError]="rowError()"
         [addLabel]="locale.t('edit.form.labels.add')" [emptyText]="locale.t('edit.form.labels.empty')">

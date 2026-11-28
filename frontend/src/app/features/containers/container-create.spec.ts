@@ -195,7 +195,7 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
       await vi.waitFor(() => http.expectOne('/api/docker/edit-jobs/job').flush({
         jobId: 'job', kind: 'create', containerId: '', name: 'neu', outcome: 'applied', message: 'Container wurde angelegt.',
       }));
-      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/containers'));
+      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/containers', { state: { created: 'neu' } }));
     });
 
     it('„Nach dem Anlegen starten“ aus: start=false; Vorschau-Hinweise passen', async () => {
@@ -275,7 +275,8 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
         message: 'Neuer Container läuft nicht stabil und wurde entfernt.', exitCode: 1, lastState: 'exited',
       }));
       await render();
-      expect(element.textContent).toContain(t('create.rolled_back'));
+      // Servermeldung nennt den Ausgang: kein zusätzlicher eigener Text (keine Doppelung).
+      expect(element.textContent).not.toContain(t('create.rolled_back'));
       expect(element.textContent).toContain('Neuer Container läuft nicht stabil und wurde entfernt.');
       expect(element.textContent).toContain(fmt('create.lastStateExit', { state: t('create.lastState.exited'), code: 1 }));
       expect(navigate).not.toHaveBeenCalled();
@@ -291,6 +292,8 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
       }));
       await render();
       expect(element.textContent).toContain(fmt('create.lastState', { state: t('create.lastState.unhealthy') }));
+      // Ohne Servermeldung: eigener Text als Ersatz.
+      expect(element.textContent).toContain(t('create.rolled_back'));
       expect(element.textContent).not.toContain('Exit-Code');
     });
 
@@ -301,6 +304,69 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
         .mockImplementation(() => ({ afterClosed: () => of(false) }) as never);
       await expect(fixture.componentInstance.canLeave('/containers')).resolves.toBe(false);
       expect(dialog.mock.calls[0][1]).toMatchObject({ data: { title: t('edit.leave.title'), body: t('create.leave.body') } });
+    });
+
+    it('keine Änderungsmarken und kein Zurücksetzen im leeren Entwurf; Verlassen fragt trotzdem', async () => {
+      fillRequired();
+      element.querySelector<HTMLInputElement>('[data-option="start"] input')!.click();
+      fixture.detectChanges();
+      expect(element.querySelector('.is-changed')).toBeNull();
+      expect(element.textContent).not.toContain(fmt('edit.form.changes.one', { n: 1 }));
+      expect(element.querySelector('button.reset')).toBeNull();
+      expect(Array.from(element.querySelectorAll('.visually-hidden')).some((e) => e.textContent!.includes(t('edit.form.changed.aria').replace('{field}: ', '')))).toBe(false);
+      vi.spyOn(TestBed.inject(MatDialog), 'open').mockImplementation(() => ({ afterClosed: () => of(false) }) as never);
+      await expect(fixture.componentInstance.canLeave('/containers')).resolves.toBe(false);
+    });
+
+    it('„Starten“ aus blendet die Wartezeit aus; ungültiger Wert wird dabei ersetzt', async () => {
+      const wait = element.querySelector<HTMLInputElement>('#edit-wait')!;
+      input(wait, '5');
+      element.querySelector<HTMLInputElement>('[data-option="start"] input')!.click();
+      fixture.detectChanges();
+      expect(wait.closest('.field-row')!.hasAttribute('hidden')).toBe(true);
+      fillRequired();
+      const preview = previewRequest();
+      expect(previewBody(preview)).toMatchObject({ start: false, waitSeconds: 30 });
+      preview.flush(PLAN());
+      await render();
+    });
+
+    it('Wartezeit außerhalb 10–120: kein Request, Feld aria-invalid und fokussiert', async () => {
+      fillRequired();
+      const wait = element.querySelector<HTMLInputElement>('#edit-wait')!;
+      input(wait, '500');
+      button(t('edit.preview'))!.click();
+      await render();
+      http.expectNone(PREVIEW_URL);
+      expect(wait.getAttribute('aria-invalid')).toBe('true');
+      expect(document.activeElement).toBe(wait);
+      input(wait, '40');
+      expect(wait.getAttribute('aria-invalid')).not.toBe('true');
+    });
+
+    it('nach dem Apply: Fokus auf den Jobstatus', async () => {
+      fillRequired();
+      previewRequest().flush(PLAN());
+      await render();
+      (await confirmAndApply()).flush({ jobId: 'job' });
+      const job = await vi.waitFor(() => http.expectOne('/api/docker/edit-jobs/job'));
+      await render();
+      expect(document.activeElement?.id).toBe('edit-job-status');
+      expect(document.activeElement?.getAttribute('role')).toBe('status');
+      job.flush({ jobId: 'job', outcome: 'rolled_back', message: '' });
+      await render();
+    });
+
+    it('abgelaufene Vorschau: Fokus auf die Meldung', async () => {
+      fillRequired();
+      previewRequest().flush(PLAN({ expiresAt: new Date(Date.now() - 1000).toISOString() }));
+      await render();
+      input(element.querySelector<HTMLInputElement>('input[data-confirm-name]')!, 'neu');
+      button(t('create.apply'))!.click();
+      await render();
+      http.expectNone(APPLY_URL);
+      expect(document.activeElement?.id).toBe('edit-error');
+      expect(document.activeElement!.textContent).toContain(t('edit.expired'));
     });
 
     it('Verlust des Verwaltungszugriffs nach dem Erteilen verwirft den Entwurf', () => {
@@ -349,7 +415,27 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
       expect(apply.request.body).toEqual({ confirmNonce: 'nonce', confirmName: 'web-3', duplicateOf: FULL_ID });
       apply.flush({ jobId: 'job' });
       await vi.waitFor(() => http.expectOne('/api/docker/edit-jobs/job').flush({ jobId: 'job', outcome: 'applied', message: '' }));
-      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/containers'));
+      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/containers', { state: { created: 'web-3' } }));
+    });
+
+    it('Vorschlag übernehmen setzt den Fokus ins Namensfeld; Zurücksetzen heißt „Auf Vorlage zurücksetzen“, ohne Zähler', async () => {
+      await open('web', inspect(), ['web']);
+      element.querySelector<HTMLButtonElement>('[data-action="suggest-name"]')!.click();
+      await render();
+      expect(document.activeElement?.id).toBe('ef-name');
+      expect(element.querySelector('#ef-name-help [data-action="suggest-name"]')).toBeNull();
+      // Ohne Änderung gegenüber der Vorlage kein Zurücksetzen; danach ohne Zähler und ohne Marken.
+      expect(element.querySelector('#es-ports')?.parentElement?.querySelector('button.reset')).toBeFalsy();
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      const reset = element.querySelector<HTMLButtonElement>('app-edit-basics button.reset')!;
+      expect(reset.textContent!.trim()).toBe(t('create.form.section.reset'));
+      expect(reset.getAttribute('aria-label')).toBe(fmt('create.form.section.resetAria', { section: t('edit.form.section.basics') }));
+      expect(element.querySelector('app-edit-basics .changes')).toBeNull();
+      expect(element.querySelector('.is-changed')).toBeNull();
+      reset.click();
+      fixture.detectChanges();
+      expect(element.querySelector<HTMLInputElement>('#ef-image')!.value).toBe('nginx:1');
+      expect(element.querySelector<HTMLInputElement>('#ef-name')!.value).toBe('');
     });
 
     it('Zustand und laufende Bearbeitung der Vorlage blockieren nicht', async () => {

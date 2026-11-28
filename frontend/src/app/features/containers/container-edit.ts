@@ -142,7 +142,7 @@ class EditLiveRegion {
       </div>
     </header>
     <div class="edit-body" [attr.aria-busy]="pending()">
-      @if (error()) { <p class="err" role="alert">{{ error() }}</p> }
+      @if (error()) { <p class="err" role="alert" id="edit-error" tabindex="-1">{{ error() }}</p> }
       @if (loadFailed()) {
         <p class="load-failed"><a routerLink="/containers">{{ locale.t('edit.page.back') }}</a></p>
       }
@@ -172,10 +172,10 @@ class EditLiveRegion {
         </div>
       }
       @if (jobId(); as id) {
-        <div role="status">
+        <div role="status" id="edit-job-status" tabindex="-1">
           <p>{{ locale.format('edit.job', { id }) }}</p>
           @if (status(); as job) {
-            <p>{{ job.outcome ? locale.t(outcomeLabel(job.outcome)) : locale.t(runningKey) }}</p>
+            @if (statusText(job); as text) { <p>{{ text }}</p> }
             @if (job.message) { <p>{{ job.message }}</p> }
             @if (lastStateText(job); as state) { <p>{{ state }}</p> }
           } @else if (pending()) { <p>{{ locale.t(runningKey) }}</p> }
@@ -253,7 +253,7 @@ class EditLiveRegion {
               <app-edit-labels [ctx]="form" />
               <app-edit-devices [ctx]="form" />
               <section class="advanced" aria-labelledby="es-advanced">
-                <app-edit-section-head headingId="es-advanced" controls="edit-advanced-body" [title]="locale.t('edit.form.section.advanced')"
+                <app-edit-section-head [resetMode]="form.resetMode" headingId="es-advanced" controls="edit-advanced-body" [title]="locale.t('edit.form.section.advanced')"
                   [expanded]="form.advancedOpen()" [errors]="form.submitted() ? form.advancedErrors() : 0"
                   [changes]="form.changes().advanced" [readOnly]="form.readOnly"
                   (toggled)="form.advancedOpen.set(!form.advancedOpen())" (reset)="form.reset('advanced')" />
@@ -269,12 +269,12 @@ class EditLiveRegion {
             }
             @if (editable()) {
               <section class="apply-options" aria-labelledby="edit-apply-options">
-                <h3 id="edit-apply-options" class="visually-hidden">{{ locale.t('edit.preview') }}</h3>
+                <h3 id="edit-apply-options" class="visually-hidden">{{ locale.t(create ? 'create.form.apply.group' : 'edit.form.apply.group') }}</h3>
                 <div class="field-row">
                   <span class="label" id="edit-apply-group">{{ locale.t(create ? 'create.form.apply.group' : 'edit.form.apply.group') }}</span>
                   <div class="field" role="group" aria-labelledby="edit-apply-group">
                     @if (create) {
-                      <mat-checkbox data-option="start" [checked]="startAfter()" [disabled]="pending()" (change)="startAfter.set($event.checked)">
+                      <mat-checkbox data-option="start" [checked]="startAfter()" [disabled]="pending()" (change)="setStart($event.checked)">
                         {{ locale.t('create.start') }}
                       </mat-checkbox>
                     } @else {
@@ -284,12 +284,14 @@ class EditLiveRegion {
                     }
                   </div>
                 </div>
-                <div class="field-row">
+                <!-- Anlegen ohne Start: keine Prüfung nach dem Start, Wartezeit ausgeblendet (Wert geht weiter mit). -->
+                <div class="field-row" [hidden]="create && !startAfter()">
                   <label for="edit-wait">{{ locale.t('edit.form.apply.wait.label') }}</label>
                   <div class="field">
                     <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
                       <input matInput id="edit-wait" type="number" min="10" max="120" step="1" inputmode="numeric" aria-describedby="edit-wait-help"
-                        [value]="waitSeconds()" [disabled]="pending()" (input)="waitSeconds.set($event.target.valueAsNumber)" />
+                        [attr.aria-invalid]="waitInvalid()" [value]="waitSeconds()" [disabled]="pending()"
+                        (input)="waitSeconds.set($event.target.valueAsNumber); waitInvalid.set(false)" />
                       <span matTextSuffix aria-hidden="true">s</span>
                     </mat-form-field>
                     <p class="hint" id="edit-wait-help">{{ locale.t('edit.help.apply.wait') }}</p>
@@ -401,6 +403,8 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   /** Anlegen: Verwaltungszugriff war schon da (nur dann führt sein Verlust zurück zur Liste). */
   private hadElevation = false;
   protected readonly waitSeconds = signal(30);
+  /** Vorschau-Versuch mit Wartezeit außerhalb 10–120: Feld markieren, bis wieder getippt wird. */
+  protected readonly waitInvalid = signal(false);
   protected readonly jobId = signal('');
   protected readonly status = signal<EditJobStatus | null>(null);
   protected readonly error = signal('');
@@ -544,7 +548,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   /** Entwurf für „Anlegen“; beim Duplizieren Hinweise der Vorlage (z. B. `com.docker.*`) sofort zeigen. */
   private setForm(spec: EditSpec, showIssues: boolean) {
     const form = runInInjectionContext(this.injector, () =>
-      new EditFormContext(spec, { pending: this.pending, readOnly: false, create: true }));
+      new EditFormContext(spec, { pending: this.pending, readOnly: false, create: true, template: showIssues }));
     if (showIssues && untracked(() => form.hasClientErrors())) {
       // Nur echte Vorlagen-Befunde (reservierte Labels …), nicht der leere Pflichtname.
       const onlyName = untracked(() => form.errors().every((i) => i.target.field === 'name'));
@@ -682,10 +686,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         this.focusAfterRender('edit-summary');
         return;
       }
-      if (!waitOk) {
-        this.error.set(this.locale.t('edit.invalid'));
-        return;
-      }
+      if (!waitOk) return this.rejectWait();
     } else {
       if (form.submit()) {
         this.error.set('');
@@ -693,10 +694,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         this.focusAfterRender('edit-summary');
         return;
       }
-      if (!waitOk) {
-        this.error.set(this.locale.t('edit.invalid'));
-        return;
-      }
+      if (!waitOk) return this.rejectWait();
       rawSpec = JSON.stringify(form.spec());
     }
     await this.run(async () => {
@@ -713,6 +711,23 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     else if (this.preview()) this.focusAfterRender('edit-preview-title');
   }
 
+  /** Wartezeit ungültig: Hinweis, Feld markieren und fokussieren. */
+  private rejectWait() {
+    this.error.set(this.locale.t('edit.invalid'));
+    this.waitInvalid.set(true);
+    this.focusAfterRender('edit-wait');
+  }
+
+  /** „Nach dem Anlegen starten“; beim Ausblenden der Wartezeit bleibt ein gültiger Wert. */
+  protected setStart(start: boolean) {
+    this.startAfter.set(start);
+    const wait = this.waitSeconds();
+    if (!start && !(Number.isInteger(wait) && wait >= 10 && wait <= 120)) {
+      this.waitSeconds.set(30);
+      this.waitInvalid.set(false);
+    }
+  }
+
   protected back() {
     this.preview.set(null);
     this.focusAfterRender(null, '[data-action="preview"]');
@@ -726,6 +741,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     this.typed.set('');
     if (Date.now() >= Date.parse(plan.expiresAt)) {
       this.error.set(this.locale.t('edit.expired'));
+      this.focusAfterRender('edit-error');
       return;
     }
     this.applying.set(true);
@@ -750,6 +766,10 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
       }
     });
     this.applying.set(false);
+    // Vorschau ist weg: Fokus auf den Jobstatus bzw. die Meldung, sonst landet er im Dokument.
+    if (this.jobId()) this.focusAfterRender('edit-job-status');
+    else if (this.summary().length) this.focusAfterRender('edit-summary');
+    else if (this.error()) this.focusAfterRender('edit-error');
     if (this.jobId()) await this.poll();
   }
 
@@ -765,11 +785,21 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
       });
     });
     // Anlegen erfolgreich: zur Liste, dort steht der neue Container.
-    if (this.create && this.status()?.outcome === 'applied' && !this.destroyRef.destroyed) this.leave();
+    if (this.create && this.status()?.outcome === 'applied' && !this.destroyRef.destroyed) {
+      // Erfolgsmeldung in der Liste (Router-State, containers.ts).
+      void this.router.navigateByUrl('/containers', { state: { created: this.name() } });
+    }
   }
 
-  protected outcomeLabel(outcome: EditOutcome): string {
-    return (this.create ? CREATE_OUTCOME_LABELS : OUTCOME_LABELS)[outcome];
+  /**
+   * Zeile über der Servermeldung. Bearbeiten: Ausgang immer (die Meldung nennt die
+   * Wiederherstellung nicht immer). Anlegen: die Servermeldung nennt den Ausgang selbst,
+   * der eigene Text ist nur Ersatz, wenn sie fehlt (keine Doppelung).
+   */
+  protected statusText(job: EditJobStatus): string {
+    if (!job.outcome) return this.locale.t(this.runningKey);
+    if (this.create) return job.message ? '' : this.locale.t(CREATE_OUTCOME_LABELS[job.outcome]);
+    return this.locale.t(OUTCOME_LABELS[job.outcome]);
   }
 
   /** Anlegen fehlgeschlagen: letzter Zustand und Exit-Code des entfernten Containers (fehlend = unbekannt). */

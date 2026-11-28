@@ -305,7 +305,10 @@ describe('Containers', () => {
       fixture.detectChanges();
       const item = editItem('web');
       expect(item.textContent!.trim()).toBe(de['containers.editUnavailable']);
-      expect(item.disabled).toBe(true);
+      // disabledInteractive: fokussierbar, als gesperrt angesagt, Klick ohne Wirkung.
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      expect(item.disabled).toBe(false);
+      item.click();
       expect(navigate).not.toHaveBeenCalled();
     });
   });
@@ -322,7 +325,7 @@ describe('Containers', () => {
       expect(link.textContent!.trim()).toBe(de['containers.new']);
       expect(link.getAttribute('aria-label')).toBe(de['containers.newAria']);
       expect(link.getAttribute('href')).toBe('/containers/new');
-      expect(el.querySelector('.page-head button[disabled]')).toBeNull();
+      expect(el.querySelector('.page-head button')).toBeNull();
     });
 
     it('„Duplizieren“ öffnet die Anlegen-Seite mit der Vorlage', async () => {
@@ -345,7 +348,8 @@ describe('Containers', () => {
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
       const item = duplicateItem('web');
       expect(item.textContent!.trim()).toBe(de['containers.duplicateCompose']);
-      expect(item.disabled).toBe(true);
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      item.click();
       expect(navigate).not.toHaveBeenCalled();
     });
 
@@ -354,7 +358,42 @@ describe('Containers', () => {
       fixture.detectChanges();
       const item = duplicateItem('web');
       expect(item.textContent!.trim()).toBe(de['containers.duplicateUnavailable']);
-      expect(item.disabled).toBe(true);
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('Bearbeitung fehlt (503): „Neu“ gesperrt, aber fokussierbar, mit sichtbarem Grund', () => {
+      TestBed.inject(EditAvailability).unavailable.set(true);
+      fixture.detectChanges();
+      expect(el.querySelector('.page-head a[data-action="create"]')).toBeNull();
+      const btn = el.querySelector<HTMLButtonElement>('.page-head button[data-action="create"]')!;
+      expect(btn.getAttribute('aria-disabled')).toBe('true');
+      expect(btn.getAttribute('aria-label')).toBe(de['containers.newAria']);
+      expect(btn.getAttribute('aria-describedby')).toBe('container-create-hint');
+      expect(el.querySelector('#container-create-hint')!.textContent!.trim()).toBe(de['containers.newUnavailable']);
+    });
+
+    it('nach dem Anlegen: Erfolgsmeldung aus dem Router-State in der Statusregion', async () => {
+      const router = TestBed.inject(Router);
+      vi.spyOn(router, 'currentNavigation').mockReturnValue({ extras: { state: { created: 'neu-2' } } } as never);
+      fixture.destroy();
+      fixture = TestBed.createComponent(Containers);
+      el = fixture.nativeElement;
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush([stopped]);
+      await settle();
+      expect(el.querySelector('[role="status"] [data-created]')!.textContent!.trim())
+        .toBe(de['containers.createdNotice'].replace('{name}', 'neu-2'));
+    });
+
+    it('Router-State mit ungültigem Namen: keine Meldung', async () => {
+      vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue({ extras: { state: { created: '<b>x</b>' } } } as never);
+      fixture.destroy();
+      fixture = TestBed.createComponent(Containers);
+      el = fixture.nativeElement;
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush([stopped]);
+      await settle();
+      expect(el.querySelector('[data-created]')).toBeNull();
     });
   });
 });

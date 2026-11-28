@@ -33,14 +33,14 @@ const PERMISSIONS = [
     @let sub = ctx().submitted();
     @let ro = ctx().readOnly;
     <section aria-labelledby="es-devices">
-      <app-edit-section-head headingId="es-devices" [title]="locale.t('edit.form.section.devices')"
+      <app-edit-section-head [resetMode]="ctx().resetMode" headingId="es-devices" [title]="locale.t('edit.form.section.devices')"
         [changes]="ctx().changes().devices" [readOnly]="ro" (reset)="ctx().reset('devices')" />
       <datalist id="edit-device-options">
         @for (d of suggestions; track d) { <option [value]="d"></option> }
       </datalist>
       <span id="el-devices" tabindex="-1"></span>
       <app-row-list labelledBy="es-devices" columnTemplate="minmax(10rem, 2fr) minmax(9rem, 1fr)"
-        [columns]="columns()" [items]="f.devices" [original]="ctx().initial.devices" [equals]="sameRow" [keyOf]="keyOfDevice"
+        [columns]="columns()" [items]="f.devices" [original]="ctx().marks ? ctx().initial.devices : null" [equals]="sameRow" [keyOf]="keyOfDevice"
         [newRow]="newDeviceRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel" [max]="max" [readOnly]="ro"
         [rowError]="rowError()" [addLabel]="locale.t('edit.form.devices.add')" [emptyText]="locale.t('edit.form.devices.empty')">
         <ng-template [appRowEditor]="f.devices" let-row let-v="value" let-label="label" let-describedBy="describedBy">
