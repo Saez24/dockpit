@@ -1,3 +1,5 @@
+@use '@angular/material' as mat;
+
 // Formularraster der Bearbeiten-Seite (Spec §13.2): Feldzeilen, Feldbreiten, Zellen, Netzwerk-Block.
 // Drittes Stylesheet von ContainerEdit wegen des 6-kB-Budgets je Datei (ViewEncapsulation.None,
 // alle Regeln unter .edit-body gebunden).
@@ -177,8 +179,20 @@
     margin: 0 0 var(--space-2);
     font-size: 0.95rem;
   }
-  .remove-button:not(.mat-mdc-button-disabled) {
-    color: var(--bad);
-    border-color: var(--bad);
+  // Material-Tokens statt color/border-color: Zustandsebene und Ripple folgen der Warnfarbe (D-11).
+  // Der Mixin prüft die Token-Namen beim Build; Sperrzustand behält die disabled-Tokens.
+  .remove-button {
+    @include mat.button-overrides(
+      (
+        outlined-label-text-color: var(--bad),
+        outlined-outline-color: var(--bad),
+        outlined-state-layer-color: var(--bad),
+        outlined-ripple-color: color-mix(in srgb, var(--bad) 12%, transparent),
+      )
+    );
   }
+}
+// Unklarer Ausgang einer Entfernung: Warnfarbe statt Fehlerrot (D-12).
+.edit-body .edit-warn {
+  color: var(--warn);
 }

@@ -1,4 +1,4 @@
-import { afterNextRender, Component, computed, DestroyRef, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, linkedSignal, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
@@ -45,6 +45,9 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     ul.err { margin: 0; padding-inline-start: 1.25rem; }
     .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
     .page-head h2 { margin: 0; }
+    .page-head h2:focus { outline: none; }
+    .menu-divider { margin: .25rem 0; border-top: 1px solid var(--border); }
+    .remove-item:not([aria-disabled='true']) { color: var(--bad); }
     .create-action { display: grid; justify-items: end; gap: .25rem; }
     .create-action a, .create-action button { min-block-size: 44px; border-radius: 12px; }
     .create-action svg { inline-size: 1.1rem; block-size: 1.1rem; margin-inline-end: .35rem; }
@@ -96,7 +99,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
   `,
   template: `
     <header class="page-head">
-      <h2>{{ locale.t('containers.title') }}</h2>
+      <h2 id="containers-title" tabindex="-1">{{ locale.t('containers.title') }}</h2>
       <!-- Nur Container-Aktionen; Stacks werden ein eigener Hauptmenüpunkt, kein Button in dieser Leiste. -->
       <div class="create-action">
         @if (availability.unavailable()) {
@@ -260,7 +263,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                       {{ locale.t(c.composeProject ? 'containers.duplicateCompose' : editBlocked(c) ? 'containers.duplicateUnavailable' : 'containers.duplicate') }}
                     </button>
                     <!-- Nur gestoppte Container ohne Stack; Swarm und alles Weitere prüft der Helper (remove_refused). -->
-                    <button type="button" mat-menu-item data-action="remove" disabledInteractive
+                    <div class="menu-divider" role="separator"></div>
+                    <button type="button" mat-menu-item class="remove-item" data-action="remove" disabledInteractive
                       [disabled]="busy() || !!c.composeProject || !removable(c)" (click)="remove(c)">
                       <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -325,6 +329,8 @@ export class Containers {
   private readonly destroyRef = inject(DestroyRef);
   private readonly confirm = inject(ConfirmService);
   private readonly remover = inject(RemoveLauncher);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly locale = inject(LocaleService);
 
   private readonly list = containersResource();
@@ -383,7 +389,10 @@ export class Containers {
     }
     const removed = state?.['removed'];
     if (typeof removed === 'string' && REMOVED_NAME.test(removed)) {
-      afterNextRender(() => this.removedName.set(removed));
+      afterNextRender(() => {
+        this.removedName.set(removed);
+        this.focusTitle();
+      });
     }
     reloadEvery(CONTAINERS_REFRESH_MS, this.list);
     toObservable(this.rows).pipe(
@@ -472,6 +481,8 @@ export class Containers {
         this.actionWarning.set('');
         this.removedName.set(outcome.name);
         this.list.reload();
+        // Die Zeile (und ihr Menü-Auslöser) verschwindet: Fokus auf die Seitenüberschrift (D-13).
+        afterNextRender(() => this.focusTitle(), { injector: this.injector });
         break;
       case 'uncertain':
         this.actionWarning.set(outcome.text);
@@ -488,6 +499,10 @@ export class Containers {
         await this.act(c, 'stop');
         break;
     }
+  }
+
+  private focusTitle() {
+    (this.host.nativeElement.querySelector('#containers-title') as HTMLElement | null)?.focus();
   }
 
   private showRemoveError(text: string) {

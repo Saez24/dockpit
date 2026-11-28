@@ -1449,6 +1449,33 @@ describe('ContainerEdit', () => {
       expect(navigate).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['gone', 'remove.error.not_found', false],
+      ['uncertain', 'remove.error.remove_timeout', true],
+    ] as const)('%s: Entwurf verworfen, Fehlerzustand mit Zurück-Link und Fokus', async (kind, key, warn) => {
+      await reopen({ state: 'exited' });
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      vi.spyOn(TestBed.inject(RemoveLauncher), 'open').mockResolvedValue({ kind, text: de[key] });
+      removeButton().click();
+      await vi.waitFor(() => { fixture.detectChanges(); expect(document.activeElement?.id).toBe('edit-error'); });
+      const error = element.querySelector('#edit-error')!;
+      expect(error.textContent).toContain(de[key]);
+      expect(error.classList.contains('edit-warn')).toBe(warn);
+      expect(error.classList.contains('err')).toBe(!warn);
+      expect(element.querySelector('.load-failed a')!.getAttribute('href')).toBe('/containers');
+      expect(element.querySelector('.danger-zone')).toBeNull();
+      expect(element.querySelector('#ef-image')).toBeNull();
+      expect(fixture.componentInstance.canLeave('/containers')).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('ungespeicherte Änderungen: zusätzlicher Satz im Hinweis', async () => {
+      await reopen({ state: 'exited' });
+      expect(element.querySelector('#edit-danger-hint [data-dirty]')).toBeNull();
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      expect(element.querySelector('#edit-danger-hint [data-dirty]')!.textContent).toBe(de['edit.danger.dirty']);
+    });
+
     it('während der Vorschau ausgeblendet', async () => {
       await reopen({ state: 'exited' });
       previewRequest().flush(PLAN());

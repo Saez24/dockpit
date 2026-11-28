@@ -498,6 +498,16 @@ describe('Containers', () => {
       await reloadList([running]);
       expect(statusRegion().querySelector('[data-removed]')!.textContent).toContain(
         de['containers.removedNotice'].replace('{name}', 'db'));
+      // D-13: Zeile weg, Fokus auf der Seitenüberschrift.
+      await vi.waitFor(() => expect(document.activeElement).toBe(el.querySelector('h2#containers-title')));
+      expect(el.querySelector('h2#containers-title')!.getAttribute('tabindex')).toBe('-1');
+    });
+
+    it('aktiver Eintrag: Trennlinie davor und Warnfarbe-Klasse', () => {
+      const item = removeItem('db');
+      expect(item.previousElementSibling?.getAttribute('role')).toBe('separator');
+      expect(item.classList).toContain('remove-item');
+      expect(item.getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it('Vorschau verweigert (remove_refused): Text in der Fehlerregion, kein Neuladen', async () => {
@@ -543,6 +553,7 @@ describe('Containers', () => {
       el = fixture.nativeElement;
       await reloadList([running]);
       expect(el.querySelector('[data-removed]')!.textContent).toContain(de['containers.removedNotice'].replace('{name}', 'db'));
+      expect(document.activeElement).toBe(el.querySelector('h2#containers-title'));
     });
   });
 });

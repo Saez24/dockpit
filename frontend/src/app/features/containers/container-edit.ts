@@ -146,7 +146,9 @@ class EditLiveRegion {
       </div>
     </header>
     <div class="edit-body" [attr.aria-busy]="pending()">
-      @if (error()) { <p class="err" role="alert" id="edit-error" tabindex="-1">{{ error() }}</p> }
+      @if (error()) {
+        <p role="alert" id="edit-error" tabindex="-1" [class.err]="!errorWarn()" [class.edit-warn]="errorWarn()">{{ error() }}</p>
+      }
       @if (loadFailed()) {
         <p class="load-failed"><a routerLink="/containers">{{ locale.t('edit.page.back') }}</a></p>
       }
@@ -318,7 +320,8 @@ class EditLiveRegion {
                 aria-describedby="edit-danger-hint" [disabled]="pending() || removing() || !!removeBlock()" (click)="removeContainer()">
                 {{ locale.t('edit.danger.remove') }}
               </button>
-              <p class="hint" id="edit-danger-hint">{{ removeBlock() ? locale.t(removeBlock()) : locale.t('edit.danger.removeHint') }}</p>
+              <p class="hint" id="edit-danger-hint">{{ removeBlock() ? locale.t(removeBlock()) : locale.t('edit.danger.removeHint') }}
+                @if (!removeBlock() && dirty()) { <span data-dirty>{{ locale.t('edit.danger.dirty') }}</span> }</p>
             </div>
           </div>
         </section>
@@ -433,6 +436,10 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly violations = signal<EditViolation[]>([]);
   protected readonly pending = signal(false);
   protected readonly applyUncertain = signal(false);
+  /** Meldung in Warnfarbe statt rot (Ausgang einer Entfernung unklar, D-12). */
+  protected readonly errorWarn = signal(false);
+  /** Für den Hinweis der Gefahrenzone: ungespeicherte Änderungen gehen beim Entfernen verloren (D-19). */
+  protected readonly dirty = computed(() => this.isDirty());
   /** Entfernen-Dialog offen bzw. Vorschau läuft. */
   protected readonly removing = signal(false);
   /** Grund, warum Entfernen gesperrt ist (Katalogschlüssel), sonst leer. Maßgeblich bleibt der Helper. */
@@ -660,8 +667,15 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     if (outcome.kind === 'removed') {
       this.clearDraft();
       void this.router.navigateByUrl('/containers', { state: { removed: outcome.name } });
-    } else if (outcome.kind === 'failed' || outcome.kind === 'gone' || outcome.kind === 'uncertain') {
+    } else if (outcome.kind === 'gone' || outcome.kind === 'uncertain') {
+      // Container weg bzw. womöglich weg: Entwurf verwerfen, Fehlerzustand mit Zurück-Link (D-12).
+      this.clearDraft();
       this.error.set(outcome.text);
+      this.errorWarn.set(outcome.kind === 'uncertain');
+      this.focusAfterRender('edit-error');
+    } else if (outcome.kind === 'failed') {
+      this.error.set(outcome.text);
+      this.errorWarn.set(false);
       this.focusAfterRender('edit-error');
     }
   }
@@ -958,6 +972,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   private async run(action: () => Promise<void>) {
     this.pending.set(true);
     this.error.set('');
+    this.errorWarn.set(false);
     try {
       await action();
     } catch (error) {
