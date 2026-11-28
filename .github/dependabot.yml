@@ -1,0 +1,31 @@
+# Dependabot (devteam:devops-standards, section 8).
+# Package maintenance happens in the dev environment (/devteam:deps-update).
+# Packages: security updates only (open-pull-requests-limit: 0 disables
+# version-update PRs; security updates still arrive). GitHub Actions: weekly
+# version updates so SHA pins stay current.
+# Enable Dependabot alerts and security updates in Settings > Advanced Security.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: gomod
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
