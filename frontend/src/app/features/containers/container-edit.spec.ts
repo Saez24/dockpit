@@ -34,6 +34,17 @@ function inspectedSpec(): EditSpec {
   return s;
 }
 
+const NETWORKS_URL = '/api/docker/networks';
+
+/** Antwort von GET /api/docker/networks: proxy (v4+v6), media (nur v6), backup (ohne Subnetz), bridge (nicht wählbar). */
+const NETWORKS = () => [
+  { id: 'a'.repeat(64), name: 'backup', driver: 'bridge', scope: 'local', internal: false, attachable: false, ipam: [], editable: true, fixedIpPossible: false },
+  { id: 'b'.repeat(64), name: 'bridge', driver: 'bridge', scope: 'local', internal: false, attachable: false, ipam: [{ subnet: '172.17.0.0/16', gateway: '172.17.0.1' }], editable: false, fixedIpPossible: false },
+  { id: 'c'.repeat(64), name: 'media', driver: 'bridge', scope: 'local', internal: false, attachable: false, ipam: [{ subnet: 'fd00::/64' }], editable: true, fixedIpPossible: true },
+  { id: 'd'.repeat(64), name: 'proxy', driver: 'bridge', scope: 'local', internal: false, attachable: false,
+    ipam: [{ subnet: '172.20.0.0/16', gateway: '172.20.0.1' }, { subnet: 'fd00:1::/64' }], editable: true, fixedIpPossible: true },
+];
+
 const PLAN = () => ({
   confirmName: 'web', confirmNonce: 'test-nonce', expiresAt: new Date(Date.now() + 60_000).toISOString(),
   impact: { downtime: true, willStart: true, anonymousVolumesKept: [], anonymousVolumesDetached: [], namedVolumesCreated: [] },
@@ -115,6 +126,17 @@ describe('ContainerEdit', () => {
     fixture.detectChanges();
   }
 
+  /**
+   * GET /api/docker/networks abwarten (startet, sobald das bearbeitbare Formular steht) und beantworten.
+   * Vor `render()`: `whenStable` wartet sonst auf die offene httpResource-Anfrage.
+   */
+  async function networksRequest(): Promise<TestRequest> {
+    return vi.waitFor(() => {
+      fixture.detectChanges();
+      return http.expectOne(NETWORKS_URL);
+    });
+  }
+
   function previewRequest(): TestRequest {
     button(de['edit.preview']).click();
     return http.expectOne({ method: 'POST', url: url + '/preview' });
@@ -148,6 +170,7 @@ describe('ContainerEdit', () => {
     http.expectOne('/api/docker/containers/short-id/edit').flush({
       id: 'full-id', name: 'web', revision: 'rev', editable: true, violations: [], spec: inspectedSpec(),
     });
+    (await networksRequest()).flush(NETWORKS());
     await render();
   });
 
@@ -831,6 +854,86 @@ describe('ContainerEdit', () => {
       expect(net().querySelector('[data-action="use-custom"]')).toBeNull();
     });
 
+    /** Seite neu öffnen und GET /api/docker/networks selbst beantworten. */
+    async function reopen(respond: (req: TestRequest) => void, spec = inspectedSpec()) {
+      fixture.destroy();
+      fixture = TestBed.createComponent(ContainerEdit);
+      element = fixture.nativeElement;
+      fixture.detectChanges();
+      http.expectOne('/api/docker/containers/short-id/edit').flush({ id: 'full-id', name: 'web', revision: 'rev', editable: true, violations: [], spec });
+      respond(await networksRequest());
+      await render();
+    }
+    const nameEl = (i = 0) => element.querySelector<HTMLElement>(`[id="${formContext().model().network.networks[i].rowId}-name"]`)!;
+    const help = (i: number, key: string) =>
+      element.querySelector(`[id="${formContext().model().network.networks[i].rowId}-${key}-help"]`)?.textContent?.trim();
+
+    it('Netzwerk als Auswahl: nur wählbare Netzwerke, Label und Fehlerbezug', async () => {
+      const select = nameEl(0);
+      expect(select.tagName).toBe('MAT-SELECT');
+      expect(select.getAttribute('aria-labelledby')!.trim()).toBe(`${formContext().model().network.networks[0].rowId}-name-label`);
+      expect(select.getAttribute('aria-describedby')).toContain(`${formContext().model().network.networks[0].rowId}-name-err`);
+      expect(select.textContent).toContain('proxy');
+      select.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const options = Array.from(document.querySelectorAll('.edit-select-panel mat-option')).map((o) => o.textContent!.trim());
+      expect(options).toEqual(['backup', 'media', 'proxy']);
+      expect(help(0, 'name')).toBeUndefined();
+    });
+
+    it('Subnetz-Hinweis aus IPAM: IPv4 und IPv6; ohne Subnetz der Familie Vorwarnung', () => {
+      expect(help(0, 'ipv4Address')).toBe(fmt('edit.help.network.ipv4.subnet', { subnet: '172.20.0.0/16' }));
+      expect(help(0, 'ipv6Address')).toBe(fmt('edit.help.network.ipv6.subnet', { subnet: 'fd00:1::/64' }));
+      expect(help(1, 'ipv4Address')).toBe(de['edit.validation.network.noSubnet']);
+      expect(help(1, 'ipv6Address')).toBe(fmt('edit.help.network.ipv6.subnet', { subnet: 'fd00::/64' }));
+      expect(help(2, 'ipv4Address')).toBe(de['edit.validation.network.noSubnet']);
+      expect(help(2, 'ipv6Address')).toBe(de['edit.validation.network.noSubnet']);
+    });
+
+    it('unbekannter Name bleibt als Option mit Hinweis', async () => {
+      const spec = inspectedSpec();
+      spec.network!.networks![2].name = 'gone';
+      await reopen((req) => req.flush(NETWORKS()), spec);
+      expect(nameEl(2).textContent).toContain('gone');
+      expect(help(2, 'name')).toBe(de['edit.help.network.unknown']);
+      expect(nameEl(2).getAttribute('aria-describedby')).toContain(`${formContext().model().network.networks[2].rowId}-name-help`);
+      expect(help(2, 'ipv4Address')).toBe(de['edit.help.network.ipv4']);
+    });
+
+    it('Endpunkt fällt aus: Freitext wie bisher mit dezentem Hinweis, kein Fehlerzustand', async () => {
+      await reopen((req) => req.flush({ error: 'docker_unavailable' }, { status: 503, statusText: 'Service Unavailable' }));
+      const name = nameEl(0) as HTMLInputElement;
+      expect(name.tagName).toBe('INPUT');
+      expect(name.value).toBe('proxy');
+      expect(help(0, 'name')).toBe(de['edit.help.network.listUnavailable']);
+      expect(name.getAttribute('aria-describedby')).toContain(`${formContext().model().network.networks[0].rowId}-name-help`);
+      expect(help(0, 'ipv4Address')).toBe(de['edit.help.network.ipv4']);
+      expect(element.querySelector('.edit-body > [role="alert"]')).toBeNull();
+      expect(element.querySelector('.error-summary')).toBeNull();
+    });
+
+    it('keine wählbaren Netzwerke: Hinweis, zuerst ein Docker-Netzwerk anzulegen', async () => {
+      await reopen((req) => req.flush(NETWORKS().filter((n) => !n.editable)));
+      expect(nameEl(0).tagName).toBe('INPUT');
+      expect(help(0, 'name')).toBe(de['edit.form.network.noneAvailable']);
+    });
+
+    it('Fehlerübersicht: ip_requires_subnet (Pfad mit Namen) landet am IPv4-Feld der Zeile', async () => {
+      const backup = formContext().model().network.networks[2];
+      previewRequest().flush(
+        { error: 'policy_violation', violations: [{ code: 'ip_requires_subnet', path: 'network.networks[backup].ipv4Address' }] },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+      await render();
+      const field = element.querySelector<HTMLInputElement>(`[id="${backup.rowId}-ipv4Address"]`)!;
+      expect(element.querySelector(`[id="${backup.rowId}-ipv4Address-err"]`)!.textContent).toContain(de['edit.validation.network.noSubnet']);
+      const link = Array.from(element.querySelectorAll<HTMLButtonElement>('.error-summary button'))
+        .find((b) => b.textContent!.includes(de['edit.validation.network.noSubnet']))!;
+      link.click();
+      await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    });
+
     it('Fehlerübersicht: Server-Fehler an IPv4 fokussiert das sichtbare Feld', async () => {
       const proxy = formContext().model().network.networks[0];
       previewRequest().flush(
@@ -969,6 +1072,12 @@ describe('ContainerEdit', () => {
       element = fixture.nativeElement;
       fixture.detectChanges();
       respond(http.expectOne('/api/docker/containers/short-id/edit'));
+      // Netzwerkliste nur bei bearbeitbarem Formular; sonst kommt keine Anfrage.
+      await Promise.resolve();
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+      http.match(NETWORKS_URL).forEach((req) => req.flush(NETWORKS()));
       await render();
     }
 

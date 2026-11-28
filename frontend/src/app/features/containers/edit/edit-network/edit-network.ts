@@ -5,6 +5,8 @@ import { MatButton } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
+import type { DockerNetwork } from '../../../../core/api/types';
 import { LocaleService } from '../../../../core/i18n/locale.service';
 import { ROW_LIST_ANNOUNCER, RowEditor, RowList } from '../../../../shared/row-list/row-list';
 import { EditFieldErrors, errorsVisible, rowLevelError } from '../edit-field-errors';
@@ -22,14 +24,20 @@ const FIXED_IP = {
   none: { value: 'edit.form.network.fixedIp.value.none', help: 'edit.help.network.fixedIp.none' },
 } as const;
 
-/**
- * Bekanntes Docker-Netzwerk (Vorbereitung für `GET /api/docker/networks`, Spec §13.4).
- * Ist `networks` gesetzt, nennt der Hinweis unter IPv4/IPv6 das Subnetz; später auch Auswahl statt Freitext.
- */
+/** Wählbares Docker-Netzwerk mit Subnetz je Adressfamilie (aus `GET /api/docker/networks`, Spec §13.4). */
 export interface NetworkChoice {
   name: string;
   ipv4Subnet?: string;
   ipv6Subnet?: string;
+}
+
+/** Nur bearbeitbare Netzwerke werden angeboten; Subnetz je Familie aus dem ersten passenden IPAM-Eintrag. */
+export function networkChoices(list: readonly DockerNetwork[]): NetworkChoice[] {
+  return list.filter((n) => n.editable).map((n) => ({
+    name: n.name,
+    ipv4Subnet: n.ipam.find((i) => !i.subnet.includes(':'))?.subnet,
+    ipv6Subnet: n.ipam.find((i) => i.subnet.includes(':'))?.subnet,
+  }));
 }
 
 /**
@@ -39,7 +47,7 @@ export interface NetworkChoice {
  */
 @Component({
   selector: 'app-edit-network',
-  imports: [FormField, MatButton, MatButtonToggleModule, MatFormFieldModule, MatInputModule, RowList, RowEditor, EditFieldErrors, EditSectionHead],
+  imports: [FormField, MatButton, MatButtonToggleModule, MatFormFieldModule, MatInputModule, MatSelectModule, RowList, RowEditor, EditFieldErrors, EditSectionHead],
   template: `
     @let f = ctx().form;
     @let m = ctx().model();
@@ -74,16 +82,30 @@ export interface NetworkChoice {
             [emptyText]="locale.t('edit.form.network.empty')">
             <ng-template [appRowEditor]="f.network.networks" let-row let-v="value" let-state="state" let-describedBy="describedBy">
               @let id = v.rowId;
+              @let nets = networks();
+              @let nameHelp = nameHint(v.name);
               <div class="field-row">
                 <span class="label">
-                  <label [for]="id + '-name'">{{ locale.t('edit.form.network.name.label') }}</label>
+                  <label [id]="id + '-name-label'" [attr.for]="nets?.length ? null : id + '-name'">{{ locale.t('edit.form.network.name.label') }}</label>
                   @if (state === 'new' || state === 'removed') { <span class="badge">{{ locale.t(state === 'new' ? 'edit.row.state.new' : 'edit.row.state.removed') }}</span> }
                 </span>
                 <div class="field">
-                  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-mid">
-                    <input matInput class="mono" [id]="id + '-name'" [formField]="row.name" autocomplete="off" spellcheck="false"
-                      [attr.aria-invalid]="errorsVisible(row.name, sub)" [attr.aria-describedby]="ids(id + '-name-err', describedBy)" />
-                  </mat-form-field>
+                  @if (nets?.length) {
+                    <!-- Auswahl aus GET /api/docker/networks; ein unbekannter Name bleibt als Option erhalten. -->
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
+                      <mat-select class="mono" [id]="id + '-name'" [formField]="row.name" [aria-labelledby]="id + '-name-label'"
+                        [aria-describedby]="ids(nameHelp ? id + '-name-help' : '', id + '-name-err', describedBy) ?? ''">
+                        @for (n of nameOptions(v.name); track n) { <mat-option [value]="n">{{ n }}</mat-option> }
+                      </mat-select>
+                    </mat-form-field>
+                  } @else {
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-mid">
+                      <input matInput class="mono" [id]="id + '-name'" [formField]="row.name" autocomplete="off" spellcheck="false"
+                        [attr.aria-invalid]="errorsVisible(row.name, sub)"
+                        [attr.aria-describedby]="ids(nameHelp ? id + '-name-help' : '', id + '-name-err', describedBy)" />
+                    </mat-form-field>
+                  }
+                  @if (nameHelp) { <p class="hint" [id]="id + '-name-help'">{{ nameHelp }}</p> }
                   <app-edit-field-errors [field]="row.name" [errorId]="id + '-name-err'" [submitted]="sub" />
                 </div>
               </div>
@@ -159,8 +181,10 @@ export class EditNetwork {
     { key: 'macAddress', label: 'edit.form.network.mac.label', width: 'w-addr', placeholder: '02:42:ac:14:00:0a', inputmode: null },
   ] as const;
 
-  /** Bekannte Netzwerke samt Subnetz (später aus `GET /api/docker/networks`); `null` = unbekannt. */
+  /** Wählbare Netzwerke samt Subnetz; `null` = (noch) unbekannt → Freitext wie bisher. */
   readonly networks = input<readonly NetworkChoice[] | null>(null);
+  /** Netzwerkliste konnte nicht geladen werden: Freitext mit dezentem Hinweis. */
+  readonly networksFailed = input(false);
 
   /** Netzwerke, die beim Wechsel weg von „custom“ ausgeblendet wurden (bis zum Schließen gemerkt). */
   private stash: NetworkRow[] = [];
@@ -200,15 +224,33 @@ export class EditNetwork {
     return Object.hasOwn(FIXED_IP, mode) ? FIXED_IP[mode as keyof typeof FIXED_IP] : null;
   });
 
-  /** Hinweis unter IPv4/IPv6/MAC; mit bekanntem Subnetz (Endpunkt Netzwerkliste) nennt er es. */
+  /** Optionen der Auswahl: wählbare Netzwerke plus ein unbekannter aktueller Name. */
+  protected nameOptions(current: string): string[] {
+    const names = (this.networks() ?? []).map((n) => n.name);
+    return current && !names.includes(current) ? [current, ...names] : names;
+  }
+
+  /** Hinweis unter „Netzwerk“: Liste fehlt, ist leer oder kennt den Namen nicht; sonst `''`. */
+  protected nameHint(name: string): string {
+    if (this.networksFailed()) return this.locale.t('edit.help.network.listUnavailable');
+    const nets = this.networks();
+    if (!nets) return '';
+    if (!nets.length) return this.locale.t('edit.form.network.noneAvailable');
+    return name && !nets.some((n) => n.name === name) ? this.locale.t('edit.help.network.unknown') : '';
+  }
+
+  /**
+   * Hinweis unter IPv4/IPv6/MAC. Mit bekanntem Netzwerk nennt er das Subnetz der Familie bzw. warnt,
+   * dass ohne Subnetz keine feste Adresse möglich ist (Vorprüfung; der Server entscheidet).
+   */
   protected addressHelp(key: 'ipv4Address' | 'ipv6Address' | 'macAddress', name: string): string {
     if (key === 'macAddress') return this.locale.t('edit.help.network.mac');
+    const v4 = key === 'ipv4Address';
     const net = this.networks()?.find((n) => n.name === name);
-    const subnet = key === 'ipv4Address' ? net?.ipv4Subnet : net?.ipv6Subnet;
-    if (key === 'ipv4Address') {
-      return subnet ? this.locale.format('edit.help.network.ipv4.subnet', { subnet }) : this.locale.t('edit.help.network.ipv4');
-    }
-    return subnet ? this.locale.format('edit.help.network.ipv6.subnet', { subnet }) : this.locale.t('edit.help.network.ipv6');
+    if (!net) return this.locale.t(v4 ? 'edit.help.network.ipv4' : 'edit.help.network.ipv6');
+    const subnet = v4 ? net.ipv4Subnet : net.ipv6Subnet;
+    if (!subnet) return this.locale.t('edit.validation.network.noSubnet');
+    return this.locale.format(v4 ? 'edit.help.network.ipv4.subnet' : 'edit.help.network.ipv6.subnet', { subnet });
   }
 
   /** „Eigenes Netzwerk verwenden“ (nur bei Bridge): Modus auf „Eigene Netzwerke“, Fokus in den Block. */
