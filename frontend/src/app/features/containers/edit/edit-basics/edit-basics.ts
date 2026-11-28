@@ -1,5 +1,6 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
+import { MatButton } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
@@ -18,7 +19,7 @@ export const RESTART_POLICIES = [
 /** Grunddaten: Name, Image, Neustart-Richtlinie (Spec §4.1). */
 @Component({
   selector: 'app-edit-basics',
-  imports: [FormField, MatFormFieldModule, MatInputModule, MatSelectModule, EditFieldErrors, EditSectionHead],
+  imports: [FormField, MatButton, MatFormFieldModule, MatInputModule, MatSelectModule, EditFieldErrors, EditSectionHead],
   template: `
     @let f = ctx().form;
     @let o = ctx().initial;
@@ -28,7 +29,7 @@ export const RESTART_POLICIES = [
       <app-edit-section-head headingId="es-basics" [title]="locale.t('edit.form.section.basics')"
         [changes]="ctx().changes().basics" [readOnly]="ctx().readOnly" (reset)="ctx().reset('basics')" />
 
-      <div class="field-row" [class.is-changed]="m.name !== o.name">
+      <div class="field-row" [class.is-changed]="m.name !== o.name && !ctx().create">
         <label for="ef-name">{{ locale.t('edit.form.name.label') }}</label>
         <div class="field">
           <mat-form-field appearance="outline" subscriptSizing="dynamic">
@@ -36,12 +37,22 @@ export const RESTART_POLICIES = [
               [attr.aria-invalid]="errorsVisible(f.name, sub)" aria-describedby="ef-name-help ef-name-err" />
           </mat-form-field>
           <p class="hint" id="ef-name-help">
-            {{ locale.t('edit.help.name') }}
-            @if (m.name !== o.name) { <strong>{{ locale.t('edit.form.name.renamed') }}</strong> }
+            @if (ctx().create) {
+              {{ locale.t('create.help.name') }}
+              @if (suggestion() && !m.name && !ctx().readOnly) {
+                <!-- Nur Vorschlag (Duplizieren): übernimmt der Nutzer ausdrücklich. -->
+                <button matButton type="button" class="name-suggest" data-action="suggest-name" (click)="useSuggestion()">
+                  {{ locale.format('create.name.suggest', { name: suggestion() }) }}
+                </button>
+              }
+            } @else {
+              {{ locale.t('edit.help.name') }}
+              @if (m.name !== o.name) { <strong>{{ locale.t('edit.form.name.renamed') }}</strong> }
+            }
           </p>
           <app-edit-field-errors [field]="f.name" errorId="ef-name-err" [submitted]="sub" />
         </div>
-        @if (m.name !== o.name) { <span class="visually-hidden">{{ changedText('edit.form.name.label') }}</span> }
+        @if (m.name !== o.name && !ctx().create) { <span class="visually-hidden">{{ changedText('edit.form.name.label') }}</span> }
       </div>
 
       <div class="field-row" [class.is-changed]="m.image !== o.image">
@@ -97,6 +108,8 @@ export const RESTART_POLICIES = [
 export class EditBasics {
   protected readonly locale = inject(LocaleService);
   readonly ctx = input.required<EditFormContext>();
+  /** Namensvorschlag beim Duplizieren (`''` = keiner). */
+  readonly suggestion = input('');
   protected readonly errorsVisible = errorsVisible;
 
   /** Bekannte Richtlinien plus ein unbekannter Wert des Originals (bleibt auswählbar). */
@@ -105,6 +118,10 @@ export class EditBasics {
     const known = RESTART_POLICIES.map((p) => ({ value: p.value as string, label: this.locale.t(p.key) }));
     return known.some((p) => p.value === current) ? known : [...known, { value: current, label: current }];
   });
+
+  protected useSuggestion(): void {
+    this.ctx().form.name().value.set(this.suggestion());
+  }
 
   protected changedText(labelKey: string): string {
     return this.locale.format('edit.form.changed.aria', { field: this.locale.t(labelKey) });

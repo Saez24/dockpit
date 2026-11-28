@@ -19,4 +19,14 @@ describe('app.routes', () => {
     const { ContainerEdit } = await import('./features/containers/container-edit');
     expect(await route.loadComponent!()).toBe(ContainerEdit);
   });
+
+  it('Anlegen (/containers/new): hinter dem Auth-Guard, lazy, gleiche Seite im Modus create, fragt beim Verlassen', async () => {
+    const route = shell.children!.find((r) => r.path === 'containers/new')!;
+    expect(route).toBeDefined();
+    expect(route.component).toBeUndefined();
+    expect(route.data).toEqual({ mode: 'create' });
+    expect(route.canDeactivate).toEqual([confirmLeave]);
+    const { ContainerEdit } = await import('./features/containers/container-edit');
+    expect(await route.loadComponent!()).toBe(ContainerEdit);
+  });
 });

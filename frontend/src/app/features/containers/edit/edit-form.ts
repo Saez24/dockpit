@@ -216,6 +216,11 @@ export function focusId(t: IssueTarget): string | null {
 export interface EditFormOptions {
   pending: Signal<boolean>;
   readOnly: boolean;
+  /**
+   * Modus „Anlegen“ (container-create.md): es gibt keinen Bestand. Reservierte Labels sind nie
+   * gesperrt oder ausgenommen; der Helper prüft gegen die leere Baseline.
+   */
+  create?: boolean;
 }
 
 /**
@@ -230,6 +235,13 @@ export class EditFormContext {
   readonly model: WritableSignal<EditFormModel>;
   readonly form: FieldTree<EditFormModel>;
   readonly readOnly: boolean;
+  /** Modus „Anlegen“: Original ist der Entwurf, nicht ein bestehender Container. */
+  readonly create: boolean;
+  /**
+   * Bestandslabels für Sperre und Ausnahme reservierter Labels; beim Anlegen `null`
+   * (jedes reservierte Label ist ein Fehler, keines gesperrt).
+   */
+  readonly labelBaseline: Record<string, string> | null;
   /** Ein Vorschau-Versuch fand statt: Fehler sichtbar, Übersicht aktiv. */
   readonly submitted = signal(false);
   /** „Erweitert“ aufgeklappt (Inhalt wird erst dann geladen und gerendert). */
@@ -243,7 +255,7 @@ export class EditFormContext {
 
   readonly clientIssues = computed<FormIssue[]>(() => {
     const model = this.model();
-    return validateEditModel(model, this.base(), { originalLabels: this.original.labels }).map((i) => this.fromClient(i, model));
+    return validateEditModel(model, this.base(), { originalLabels: this.labelBaseline }).map((i) => this.fromClient(i, model));
   });
 
   readonly issues = computed<FormIssue[]>(() => {
@@ -326,6 +338,8 @@ export class EditFormContext {
     this.model = signal(structuredClone(this.initial));
     this.originalSpec = toSpec(this.initial, this.original);
     this.readOnly = options.readOnly;
+    this.create = options.create ?? false;
+    this.labelBaseline = this.create ? null : this.original.labels;
 
     // Neue Bind-Mounts unter /home/: standardmäßig nur lesend (Spec container-edit.md §5.2 Regel 9).
     if (!options.readOnly) {
@@ -339,7 +353,7 @@ export class EditFormContext {
     const rowAt = (field: string) =>
       ({ valueOf }: { valueOf: (p: SchemaPath<string>) => string }, rowId: SchemaPath<string>) =>
         this.index().get(`row:${valueOf(rowId)}:${field}`) ?? [];
-    const originalLabels = this.original.labels;
+    const originalLabels = this.labelBaseline;
 
     this.form = form(this.model, (p) => {
       disabled(p, () => options.pending());
@@ -523,7 +537,7 @@ export class EditFormContext {
 
   /** Reserviertes Label des Originals: nur lesend, kein Entfernen (liest das aktuelle Modell). */
   labelLocked(row: LabelRow): boolean {
-    return isLabelLocked(row, this.model().labels, this.original.labels);
+    return isLabelLocked(row, this.model().labels, this.labelBaseline);
   }
 
   toggleReveal(rowId: string): void {

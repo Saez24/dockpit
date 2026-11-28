@@ -97,7 +97,8 @@ const HOUR = 3600 * SECOND;
 
 const RE = {
   name: /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$/,
-  backupName: /-dockpit-bak-[0-9a-f]{8}$/,
+  // Server (K-1, S-2): an beliebiger Stelle, ohne Groß-/Kleinschreibung.
+  backupName: /-dockpit-bak-/i,
   user: /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31})?$/,
   hostLabel: /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/,
   envName: /^[A-Za-z_][A-Za-z0-9_.-]{0,254}$/,
@@ -1101,6 +1102,9 @@ const CODE_KEYS: Readonly<Record<string, string>> = {
   ip_requires_subnet: 'edit.validation.network.noSubnet',
   ip_conflict: 'edit.validation.network.ipConflict',
   name_in_use: 'edit.validation.name.inUse',
+  name_reserved: 'edit.validation.name.backup',
+  // Synthetisch: `422 image_missing` (ohne Befund) wird beim Anlegen am Feld „Image“ gezeigt.
+  image_missing: 'edit.validation.image.missing',
   namespace_forbidden: 'edit.validation.namespace',
   privileged: 'edit.validation.privileged',
   sysctls_forbidden: 'edit.validation.sysctls',

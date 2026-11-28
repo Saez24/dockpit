@@ -309,4 +309,52 @@ describe('Containers', () => {
       expect(navigate).not.toHaveBeenCalled();
     });
   });
+
+  describe('Anlegen und Duplizieren', () => {
+    function duplicateItem(name: string): HTMLButtonElement {
+      menuTrigger(name).click();
+      fixture.detectChanges();
+      return document.querySelector<HTMLButtonElement>('[role="menuitem"][data-action="duplicate"]')!;
+    }
+
+    it('„Neu“ ist ein Link auf /containers/new mit zugänglichem Namen (kein gesperrter Button mehr)', () => {
+      const link = el.querySelector<HTMLAnchorElement>('.page-head a[data-action="create"]')!;
+      expect(link.textContent!.trim()).toBe(de['containers.new']);
+      expect(link.getAttribute('aria-label')).toBe(de['containers.newAria']);
+      expect(link.getAttribute('href')).toBe('/containers/new');
+      expect(el.querySelector('.page-head button[disabled]')).toBeNull();
+    });
+
+    it('„Duplizieren“ öffnet die Anlegen-Seite mit der Vorlage', async () => {
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const item = duplicateItem('web');
+      expect(item.textContent!.trim()).toBe(de['containers.duplicate']);
+      expect(item.disabled).toBe(false);
+      item.click();
+      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(['/containers/new'], { queryParams: { from: 'abc123' } }));
+    });
+
+    it('Compose-Container: Duplizieren gesperrt mit Begründung', async () => {
+      const list = (fixture.componentInstance as unknown as { list: { reload(): boolean } }).list;
+      list.reload();
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush([{ ...running, composeProject: 'proxy' }, stopped]);
+      await settle();
+      ctrl.match('/api/docker/containers/abc123/stats').forEach((r) => r.flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 }));
+      await settle();
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+      const item = duplicateItem('web');
+      expect(item.textContent!.trim()).toBe(de['containers.duplicateCompose']);
+      expect(item.disabled).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('Bearbeitung nicht verfügbar: Duplizieren ebenfalls gesperrt', () => {
+      TestBed.inject(EditAvailability).markUnsupported('abc123');
+      fixture.detectChanges();
+      const item = duplicateItem('web');
+      expect(item.textContent!.trim()).toBe(de['containers.duplicateUnavailable']);
+      expect(item.disabled).toBe(true);
+    });
+  });
 });

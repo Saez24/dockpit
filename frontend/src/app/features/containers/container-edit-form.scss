@@ -152,3 +152,12 @@
     border-inline-start-color: Highlight;
   }
 }
+// Namensvorschlag beim Duplizieren: Text-Button in der Hinweiszeile, darf umbrechen.
+.edit-body .name-suggest {
+  display: flex;
+  height: auto;
+  min-height: var(--ed-ctl);
+  margin-inline-start: calc(-1 * var(--ed-btn-px));
+  white-space: normal;
+  text-align: start;
+}

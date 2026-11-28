@@ -145,15 +145,21 @@ export interface EditPreviewOptions {
 /** POST …/edit/preview — Body-Form (service.go PreviewRequest). */
 export interface EditPreviewRequest extends EditPreviewOptions { spec: EditSpec }
 
+/**
+ * Bei create (container-create.md §4.1) fehlen `downtime`, `writableLayer*`,
+ * `anonymousVolumes*` und `backupName`; dafür gibt es `imageVolumesCreated`.
+ */
 export interface EditPreviewImpact {
-  downtime: boolean;
+  downtime?: boolean;
   willStart: boolean;
-  writableLayerBytes: number | null;
-  writableLayerLost: boolean;
-  anonymousVolumesKept: AnonymousVolume[];
-  anonymousVolumesDetached: AnonymousVolume[];
-  namedVolumesCreated: string[];
-  backupName: string;
+  writableLayerBytes?: number | null;
+  writableLayerLost?: boolean;
+  anonymousVolumesKept?: AnonymousVolume[] | null;
+  anonymousVolumesDetached?: AnonymousVolume[] | null;
+  namedVolumesCreated: string[] | null;
+  backupName?: string;
+  /** Nur create: Ziele aus `VOLUME` des Images, für die Docker anonyme Volumes anlegt. */
+  imageVolumesCreated?: string[] | null;
 }
 
 /** POST …/edit/preview — service.go PreviewResult. */
@@ -173,6 +179,25 @@ export interface EditPreview {
 
 /** POST …/edit/apply */
 export interface EditApplyRequest { confirmNonce: string; confirmName: string }
+
+/** POST /api/docker/containers/create/preview — Optionen ohne `spec` (Rohtext). */
+export interface CreatePreviewOptions {
+  /** Standard des Servers: `true`. */
+  start: boolean;
+  waitSeconds: number;
+}
+
+/**
+ * POST /api/docker/containers/create/apply. `duplicateOf` (64 hex) nur beim Duplizieren;
+ * dockpitd protokolliert es, der Helper sieht es nie (container-create.md §6.2).
+ */
+export interface CreateApplyRequest extends EditApplyRequest { duplicateOf?: string }
+
+/** Job-Art im Status (container-create.md §5.4). */
+export type EditJobKind = 'edit' | 'create';
+
+/** Letzter Zustand eines entfernten neuen Containers (create, Laufzeitfehler). */
+export type EditJobLastState = 'created' | 'exited' | 'restarting' | 'unhealthy';
 export interface EditApplyResponse { jobId: string }
 
 /** journal.go Outcome*. */
@@ -190,4 +215,9 @@ export interface EditJobStatus {
   newId: string | null;
   steps: EditJobStep[];
   message: string;
+  /** Fehlt bei älteren Servern: dann wie `edit`. Bei create ist `containerId` leer, `name` der Zielname. */
+  kind?: EditJobKind | null;
+  /** Nur create nach einem Laufzeitfehler; fehlt bzw. `null` = unbekannt. */
+  exitCode?: number | null;
+  lastState?: EditJobLastState | null;
 }
