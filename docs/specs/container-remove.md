@@ -1,6 +1,6 @@
 # Spezifikation: Einzelcontainer entfernen (Meilenstein 0.5, Phase C)
 
-Status: **freigegeben mit Auflagen (Elena, 2026-11-28), Auflagen RM-1–RM-17 eingearbeitet, RM-18 als späterer Edit-PR vermerkt.** Verfasst von Lars, Umsetzung: Gregor (Go), Kilian (Angular), Texte: Jelena. Benutzer-Eckpunkte in Abschnitt 16, Elenas Entscheidungen RM-E1–RM-E11 in Abschnitt 17, Freigabevermerk und Auflagen in Abschnitt 18.
+Status: **freigegeben mit Auflagen (Elena, 2026-11-28), Auflagen RM-1–RM-17 eingearbeitet, RM-18 als späterer Edit-PR vermerkt. Code-Review (Elena, 2026-11-28) freigegeben mit Auflagen RC-1–RC-8; RC-1 bis RC-7 erledigt (Commits `45e49cc`, `16f025f`, `42b13a4`), RC-8 mit RM-18 verschoben (§18).** Verfasst von Lars, Umsetzung: Gregor (Go), Kilian (Angular), Texte: Jelena. Benutzer-Eckpunkte in Abschnitt 16, Elenas Entscheidungen RM-E1–RM-E11 in Abschnitt 17, Freigabevermerk und Auflagen in Abschnitt 18.
 
 Diese Spezifikation beschreibt die neuen Helper-Operationen `docker.container.remove.preview` und `docker.container.remove`, mit denen `dockpitd` einen einzelnen, **gestoppten** Container nach Vorschau und Namensbestätigung entfernen lässt. Volumes, Bind-Quellen, Images und Netzwerke bleiben immer erhalten.
 
@@ -52,12 +52,17 @@ Verwendete Endpunkte (abschließend):
 
 **Nicht** gesendet: `v=true`, `force=true`, `link`. Kein `stop`, `kill`, `/volumes/*`, `/images/*`, `/networks/*`.
 
-**Eine Quelle für Aufruf und Vorschau (RM-3):** Eine Funktion `removeCall(id) (method, path string, query url.Values)` liefert `DELETE`, `/containers/<id>` und `url.Values{"force": {"false"}, "v": {"false"}}`. Daraus entstehen **beide**:
+**Eine Quelle für Aufruf und Vorschau (RM-3):** Eine Funktion `removeCall(id) (call, error)` liefert `DELETE`, `/containers/<id>` und `url.Values{"force": {"false"}, "v": {"false"}}`. Bei ungültiger ID gibt sie den Sentinel `ErrInvalidID` zurück (immer zusammen mit `ErrEngine`), und es findet **kein** Docker-Aufruf statt (Programmfehler → Helper `500 internal` ohne Nachprüfung, RC-7). Aus dem `call` entstehen **beide**:
 
 - der Engine-Aufruf der neuen Methode `ContainerRemoveKeepVolumes(ctx, id)` (keine weiteren Parameter), und
 - `calls[0]` der Vorschau als `DELETE ` + `APIPrefix` + Pfad + `?` + `query.Encode()`, also byte-genau `DELETE /v1.44/containers/<id>?force=false&v=false`.
 
 Ein Golden-Test vergleicht `calls[0]` byte-genau mit der Roh-URL, die die Fake-Engine empfängt (RT-23). Die bestehende `ContainerRemove(ctx, id, force bool)` bleibt dem Edit-Rollback vorbehalten und wird von dieser Operation **nicht** aufgerufen.
+
+**Weitere Engine-Änderungen (Abweichung Gregor, von Elena akzeptiert):**
+
+- `ContainerListMax(ctx, maxBytes)`: liest `GET /containers/json?all=true` mit Lesegrenze `min(maxBytes, 16 MiB)`. Die Abhängigkeitsprüfung (§5.4) ruft sie mit 8 MiB auf.
+- `ErrStatus`: trägt den HTTP-Status einer Docker-Antwort ungleich Erfolg, damit `404`/`409` beim `DELETE` unterscheidbar sind. `ErrStatus` wird **immer zusammen mit** `ErrEngine` gemeldet (`errors.Is` auf beide wahr), bestehende Prüfungen auf `ErrEngine` bleiben gültig.
 
 **Ausnahme zu IP-4 (Pull-Spec §3), ausdrücklich:** Das Pfadsegment `<id>` wird per String-Verkettung eingesetzt, nicht über `url.PathEscape`. Zulässig, weil `removeCall` und `ContainerRemoveKeepVolumes` die ID unmittelbar vorher mit `checkID` gegen `^[a-f0-9]{64}$` prüfen; ein Verstoß ist ein Programmfehler und führt zu keinem Aufruf. Die Query entsteht ausschließlich über `url.Values`. Transport wie `HTTPEngine.write`: Redirects aus, Unix-Dialer, `Proxy: nil`.
 
@@ -113,6 +118,7 @@ Folge: Selbst wenn ein Container zwischen der letzten Prüfung und dem `DELETE` 
   "finishedAt": "2026-11-28T09:58:12Z",
   "dockpitManaged": true,
   "backup": null,
+  "orphanedBackup": "",
   "impact": {
     "writableLayerBytes": 1843200,
     "bindMounts": [{ "source": "/srv/media", "target": "/media", "readOnly": true }],
@@ -130,9 +136,15 @@ Folge: Selbst wenn ein Container zwischen der letzten Prüfung und dem `DELETE` 
 - `exitCode` nur bei `exited`, sonst weggelassen. `finishedAt` weggelassen, wenn Docker `0001-01-01T00:00:00Z` meldet.
 - `dockpitManaged`: Label `io.dockpit.edit.job` vorhanden (nur Information; der Labelwert wird nicht ausgegeben).
 - `backup`: gesetzt, wenn die ID als `backupId` in `backups.json` steht: `{"originalName": "…", "keepUntil": "…"}` (§5.3).
+- `orphanedBackup`: Name der Sicherung, deren `newId` dieser Container ist (für die Warnung `backup_becomes_orphan`), sonst leer. Höchstens 84 Zeichen, muss `dockerNameRe` erfüllen, sonst leer. `dockpitd` prüft dieselbe Regel erneut; die Oberfläche bindet ihn nur als Text.
 - `impact.bindMounts` / `namedVolumes` / `anonymousVolumes` aus `Mounts[]` des Inspects. Anonym = `Type=volume` mit 64-stelligem Hex-Namen, der nicht ausdrücklich in `HostConfig.Mounts`/`Binds` genannt ist (Logik aus Edit-Spec §6.5). Das Label `com.docker.volume.anonymous` wird nicht geprüft, weil dafür je Volume ein `/volumes/{name}`-Aufruf nötig wäre; die Einordnung ist reine Anzeige. Pfade werden **nie geöffnet und nie aufgelöst** (RM-E7), sie stammen unverändert aus dem Inspect.
-- `impact.networks`: Name und ID aus `NetworkSettings.Networks`. Die Netzwerke bleiben bestehen; Docker trennt nur den Endpunkt.
-- `impact.dependents`: Namen (ohne `/`) aller Container, deren `HostConfig.NetworkMode` `container:<id>` oder `container:<name>` ist (§5.4). Höchstens 32 Einträge, danach `dependentsTruncated: true`.
+- `impact.networks`: Name und ID aus `NetworkSettings.Networks`. Die Netzwerke bleiben bestehen; Docker trennt nur den Endpunkt. Netzwerke mit ungültigem Namen oder ungültiger ID werden weggelassen; der Helper schreibt ein Warn-Log mit der Anzahl (RC-5; optional zusätzlich Vorschaufeld `networksOmitted`).
+- `impact.dependents`: Namen (ohne `/`) aller Container, deren `HostConfig.NetworkMode` `container:<id>` oder `container:<name>` ist (§5.4). Höchstens 32 Einträge (`MaxRemoveDependents`), Kürzung über `impact.dependentsTruncated`.
+- **Listengrenzen (RC-6):** Im Objekt `impact` gibt es je Liste ein Boolean-Flag: `bindMountsTruncated`, `namedVolumesTruncated`, `anonymousVolumesTruncated`, `networksTruncated`, `dependentsTruncated`.
+  - Das Flag erscheint **nur, wenn es `true` ist**; fehlt es, ist die Liste vollständig.
+  - Gesetzt heißt: Die Liste wurde auf die Grenze gekürzt und hat **genau** so viele Einträge, nämlich 256 für `bindMounts`, `namedVolumes`, `anonymousVolumes` und `networks` (`MaxRemoveImpactList`) und 32 für `dependents` (`MaxRemoveDependents`).
+  - Listen sind nie `null`, höchstens `[]`.
+  - `dockpitd` antwortet `502 docker_error`, wenn ein Flag bei einer kürzeren Liste gesetzt ist oder eine Liste über ihrer Grenze liegt.
 - `writableLayerBytes` aus `SizeRw` von `?size=true`; `null`, wenn nicht ermittelbar (Timeout, Aussetzung nach RM-15, §8).
 - `calls`: genau ein Eintrag aus `removeCall(id)` (RM-3). Die Oberfläche zeigt ihn als Befehlsvorschau (`linux-standards` §9).
 - **Keine** Env-Werte, Labelwerte, `Cmd`, `Entrypoint` in der Antwort.
@@ -170,7 +182,7 @@ Alle Schritte laufen unter einem Gesamtkontext `RemovePreviewBudget = 13 s` (RM-
 | 3 | `removeGate` | `429 rate_limited`, Audit `rate_limited` |
 | 4 | Zustandsverzeichnis/Journal lesbar (`!stateBroken()`) | `409 busy` |
 | 5 | `supported()`: API ≥ 1.44 | `422 remove_unsupported`, Audit `unsupported` |
-| 6 | `GET /containers/{id}/json` (eigene schmale Struktur `RemoveInspect`, §6.1), `Id` == `{id}`, `Name` erfüllt `^/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` | `404 not_found` · `422 remove_unsupported` (Dokument unbrauchbar) · `503 docker_unavailable` |
+| 6 | `GET /containers/{id}/json` (eigene schmale Struktur `RemoveInspect`, §6.1), `Id` == `{id}`, `Name` erfüllt `^/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` | `404 not_found` · `422 remove_unsupported` (Dokument unbrauchbar) · `503 docker_unavailable`, Audit `failed` |
 | 7 | Sperre: `Locked(id)` oder `LockedContainer(ctx, id)` (ID in der Sperrmenge, Job-Label eines laufenden Jobs oder offenen Journal-Eintrags, bei kaputtem Journal jedes gelabelte; Inspect-Fehler zählt als gesperrt) | `409 edit_in_progress`, Audit `locked` |
 | 8 | Zustand `State.Status` ∈ {`exited`, `created`, `dead`} **und** `Running=false`, `Paused=false`, `Restarting=false` | `409 container_not_stopped` mit `state`, Audit `not_stopped` |
 | 9 | Stack-Erkennung nach §5.2 (`StackManaged`) | `422 remove_refused` mit `violations`, Audit `refused` |
@@ -224,7 +236,9 @@ Container mit `NetworkMode=container:<dieser>` teilen den Netzwerk-Namespace. Do
 
 `RemoveInspect` liest nur:
 
-`Id`, `Name`, `Created`, `Image`, `Config.Image`, `Config.Labels` (nur zur Prüfung, nicht ausgegeben), `State.{Status, Running, Paused, Restarting, Dead, Pid, ExitCode, StartedAt, FinishedAt}`, `RestartCount`, `HostConfig.{NetworkMode, RestartPolicy.Name}`, `Mounts[].{Type, Name, Source, Destination, RW}`, `NetworkSettings.Networks{<name>: {NetworkID}}`.
+`Id`, `Name`, `Created`, `Image`, `Config.Image`, `Config.Labels` (nur zur Prüfung, nicht ausgegeben), `State.{Status, Running, Paused, Restarting, Dead, Pid, ExitCode, StartedAt, FinishedAt}`, `RestartCount`, `HostConfig.{NetworkMode, RestartPolicy.Name, Binds, Mounts[].Source}`, `Mounts[].{Type, Name, Source, Destination, RW}`, `NetworkSettings.Networks{<name>: {NetworkID}}`.
+
+`HostConfig.Binds` und `HostConfig.Mounts[].Source` dienen **nur** der Unterscheidung benannt/anonym (§4.1) und gehen **nicht** in den Fingerabdruck ein: Sie ändern sich nicht ohne neue Container-ID, und die wirksamen `Mounts` sind bereits Teil des Fingerabdrucks (Abweichung Gregor, von Elena akzeptiert).
 
 Fingerabdruck = SHA-256 über die kanonische JSON-Serialisierung von:
 
@@ -267,6 +281,8 @@ Damit erkennt `remove`:
 | 13 | Bei `removed`/`already_gone` und `backupId` in `backups.json`: Bereinigung nach RM-9 (§5.3) | Hinweis `backup_list_stale` |
 | 14 | Eigene ID-Sperre frei, Job-Sperre frei (beides `defer`), Audit `remove` mit Ergebnis, Antwort | – |
 
+**Programmfehler vor dem Aufruf (RC-7):** Liefert `removeCall` `ErrInvalidID` (mit `ErrEngine`; ungültige ID trotz vorheriger Prüfung), antwortet der Helper `500 internal` **ohne** Nachprüfung per Inspect; es hat kein Docker-Aufruf stattgefunden. `dockpitd` bildet das über die Whitelist (§9) auf `502 docker_error` ab.
+
 **Restfenster (RM-E6, akzeptiert):** Zwischen Schritt 9 und 11 kann nur ein Start **außerhalb** von Dockpit (CLI, dockerd-Restart-Policy) den Container verändern. Ein dazwischen gestarteter Container wird wegen `force=false` nicht entfernt (Docker `409`). Ein in diesem Fenster gestarteter **und wieder gestoppter** Container würde entfernt; er ist dann wieder in einem erlaubten Zustand, und der Nutzer hat genau diese ID bestätigt.
 
 **Absturz:** Stirbt der Helper nach `remove_start`, fehlt das End-Ereignis. Ein `remove_start` ohne `remove` im Audit zeigt den Absturz an; der Ist-Zustand steht in Docker.
@@ -306,7 +322,7 @@ Alle ändernden Schritte laufen unter `jobs.run` (RM-E3).
 | remove: Nachprüfung bei Timeout | 5 s, entkoppelt |
 | remove: Sicherungsliste lesen/schreiben | ≤ 1 s (lokal) |
 | **remove gesamt** (`RemoveBudget`) | **≤ 49 s** |
-| `dockpitd` Remove-Handler | Gesamtfrist **58 s ab Request**; darin `ResolveID` ≤ 5 s |
+| `dockpitd` Remove-Handler | Gesamtfrist **58 s ab Request** (Server-Feld `removeWait`); darin `ResolveID` ≤ 5 s |
 
 Konstanten in `dockeredit` analog `CheckedStartBudget`. Tests (RT-25):
 
@@ -376,8 +392,15 @@ Warnungstexte (§4.1):
   - Pfade (`bindMounts[].source/target`, Volume-Ziele): gültiges UTF-8, ≤ 4096 Byte, keine Steuerzeichen;
   - `project` (in `violations`): Regel aus RM-4, sonst Feld weglassen;
   - Listen ≤ 256 Einträge, `Cache-Control: no-store`, Body nie geloggt.
+  - `orphanedBackup`: ≤ 84 Zeichen und `dockerNameRe`, sonst leer.
 - Ein `403` vom Helper mit `elevation_required` ruft `RejectElevation` (wie `containerAction`).
 - Fehler laufen durch die Whitelist aus §9 (RM-6).
+- **Mux-`404` vom Helper** (Route fehlt, z. B. älterer Helper) → `503 remove_unavailable`.
+- **Frist abgelaufen (RC-4):** Die Frist ist das Server-Feld `removeWait` (Standard 58 s). Läuft sie ab, antwortet `dockpitd` `504 remove_timeout`, Audit `timeout` mit Note `outcome_unknown`.
+- **Erfolgs-Audit bei `204` (Abweichung Gregor, von Elena akzeptiert):** Weil `204` keinen Body hat, liefert der Helper das Audit-Ereignis im Header `X-Dockpit-Edit-Audit-Event`, und zwar nur, wenn die Anfrage `X-Dockpit-Edit-Audit: 1` trägt.
+  - Kodierung base64url **ohne Padding** über das JSON-Ereignis; Ereignis ≤ 32 KiB (`MaxAuditEventBytes`), Header ≤ 64 KiB.
+  - `dockpitd` prüft die Headerlänge **vor** dem Dekodieren, übernimmt `User`, `Operation` und `ContainerID` **nicht** aus dem Ereignis (die kommen aus Sitzung, Route und aufgelöster ID), wendet `Bound()` erneut an und reicht den Header **nie** an den Browser weiter.
+  - Helper-Client: `MaxResponseHeaderBytes` 128 KiB (RC-2).
 
 `API.md` (Lukas): Abschnitt „Einzelcontainer entfernen“ mit Routen, Antwortschema, Warnungen, Fehlertabelle; Übersichtstabelle ergänzen.
 
@@ -475,7 +498,7 @@ Unit-Tests mit Fake-Engine, ohne Docker, ohne root, tabellengetrieben. Erwartung
 | RT-21 | Pfad-ID: Name, Kurz-ID, Großbuchstaben, 65 Zeichen | Helper `404` ohne Docker-Aufruf; `dockpitd` löst Namen/Präfix auf |
 | RT-22 | Während `remove` (Fake blockiert in `DELETE`): Proxy-`start` derselben ID | `409 edit in progress` |
 | RT-23 | Golden (RM-3): `calls[0]` aus preview byte-genau gleich der Roh-URL, die die Fake-Engine bei remove empfängt (mit Methode); kein Pfad dieser Operation ruft `ContainerRemove(…, true)` | – |
-| RT-24 | `dockpitd`: Mux-Registrierung ohne Konflikt; Projektion (RM-10) mit manipulierter Helper-Antwort je Feld (falsche ID, `calls` mit `v=true`, unbekannte Warnung, Name mit `/`, Pfad mit NUL, 5000-Byte-Pfad, `project` mit Großbuchstaben) → `502 docker_error`; Whitelist (RM-6): unbekannter Code, `state=exited`, `violations` bei `409` → `502` bzw. Feld entfernt; `Cache-Control: no-store`; Body nicht im Log | – |
+| RT-24 | `dockpitd`: `204`-Antwort ohne `X-Dockpit-Edit-Audit-Event` und `X-Dockpit-Edit-Audit` (RC-3, `TestRemoveRoutesFlow`); Mux-Registrierung ohne Konflikt; Projektion (RM-10) mit manipulierter Helper-Antwort je Feld (falsche ID, `calls` mit `v=true`, unbekannte Warnung, Name mit `/`, Pfad mit NUL, 5000-Byte-Pfad, `project` mit Großbuchstaben) → `502 docker_error`; Whitelist (RM-6): unbekannter Code, `state=exited`, `violations` bei `409` → `502` bzw. Feld entfernt; `Cache-Control: no-store`; Body nicht im Log | – |
 | RT-25 | Budget-Konstanten (RM-5): `RemovePreviewBudget` < 15 s; `5 s + RemoveBudget + 2 s` ≤ 58 s < 60 s; `RemoveBudget` < 55 s | – |
 | RT-26 | Crash-Seam nach `remove_start` (RM-2): Test-Hook beendet die Operation vor `DELETE` | Audit enthält `remove_start` ohne `remove`; kein `DELETE`; Sperren nach Neustart des Services frei |
 | RT-27 | Audit-Namen (RM-13): `remove_preview`, `remove_start`, `remove` → `helper_docker_remove_*`, `docker_remove_*`, `kind=remove`; Regression aller bestehenden Namen; `dockpitd` schreibt kein `docker_remove_start` | – |
@@ -551,6 +574,19 @@ Alle Fragen RM-E1 bis RM-E11 sind **entschieden**.
 | RM-17 | KANN | Mounts im Audit strukturiert `{kind, source, target}` | §11, RT-29 | eingearbeitet |
 | RM-18 | KANN | Edit-Erkennung in `normalize.go:157` an `StackManaged` angleichen | – | **später, eigener Edit-PR** |
 | – | – | Ausnahme zu IP-4: Pfadsegment per Verkettung, da ID vorher gegen `^[a-f0-9]{64}$` geprüft | §3 | benannt |
+
+**Code-Review (Elena, 2026-11-28): freigegeben mit Auflagen RC-1 bis RC-8.**
+
+| # | Stufe | Auflage | Fundstelle | Status |
+|---|---|---|---|---|
+| RC-1 | MUSS | Akzeptierte Abweichungen Gregors in der Spec nachtragen: `HostConfig.Binds`/`Mounts[].Source` nur zur Unterscheidung, nicht im Fingerabdruck; Vorschaufeld `orphanedBackup`; `removeCall` mit `(call, error)`; `ContainerListMax`, `ErrStatus` mit `ErrEngine`; Erfolgs-Audit im Header `X-Dockpit-Edit-Audit-Event`; Mux-`404` → `503`; ungültige Netzwerke weglassen; Docker nicht erreichbar → Audit `failed` | §3, §4.1, §5.1, §6.1, §10 | erledigt (diese Spec-Änderung) |
+| RC-2 | SOLL vor Release | Helper-Client `MaxResponseHeaderBytes` 128 KiB für den Audit-Header | §10 | erledigt (`16f025f`) |
+| RC-3 | SOLL vor Release | Regressionstest `TestRemoveRoutesFlow` in `backend/internal/api/remove_test.go`: Die `204`-Antwort von `dockpitd` enthält weder `X-Dockpit-Edit-Audit-Event` noch `X-Dockpit-Edit-Audit` (Header nie an den Browser) | §10, §15 | erledigt (`42b13a4`) |
+| RC-4 | KANN | `dockpitd`-Frist (Server-Feld `removeWait`, Standard 58 s) abgelaufen → `504 remove_timeout`, Audit `timeout`, Note `outcome_unknown` | §8, §10 | erledigt (`42b13a4`) |
+| RC-5 | KANN | `backend/internal/dockeredit/remove.go:644–649`: Netzwerke mit ungültigem Namen oder ungültiger ID fallen heute ohne Spur weg. Änderung: `s.log().Warn` mit der Anzahl, optional Vorschaufeld `networksOmitted` | §4.1 | erledigt (`45e49cc`) |
+| RC-6 | KANN | Impact-Listen begrenzt (256 `MaxRemoveImpactList`, `dependents` 32 `MaxRemoveDependents`), Flags `…Truncated` je Liste in `impact` nur bei `true`; `dockpitd` prüft Flag und Grenze (sonst `502`) | §4.1 | erledigt (`45e49cc`, `42b13a4`) |
+| RC-7 | KANN | Programmfehler vor dem Aufruf: Sentinel `ErrInvalidID` (mit `ErrEngine`) → Helper `500 internal` ohne Nachprüfung, `dockpitd` über Whitelist `502 docker_error` | §3, §6.3 | erledigt (`45e49cc`) |
+| RC-8 | KANN | zusammen mit RM-18 (Angleichung der Edit-Erkennung) | §5.2 | verschoben |
 
 **Restpunkte:** VM-Messungen (§15: Dauer von `DELETE` nach RM-12, Verhalten bei `NetworkMode=container:`, `dead`), Texte durch Jelena, Darstellung durch Isabel, RM-18 als eigener Edit-PR, Regel für ein künftiges Container-Deployment von Dockpit selbst (§5.3).
 
