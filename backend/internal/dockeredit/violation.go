@@ -39,6 +39,9 @@ const (
 	CodePortInUse        = "port_in_use"
 	CodeEditUnsupported  = "edit_unsupported"
 	CodeEditInProgress   = "edit_in_progress"
+	// CodeNameReserved marks a name containing "-dockpit-bak-" anywhere,
+	// in any case: such names belong to edit backups (S-2, K-1).
+	CodeNameReserved = "name_reserved"
 
 	CodeBindSourceMissing    = "bind_source_missing"
 	CodeBindSourceType       = "bind_source_type"

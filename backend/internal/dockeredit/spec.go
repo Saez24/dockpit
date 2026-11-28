@@ -450,9 +450,22 @@ func text(s string, allowNL bool) bool {
 }
 
 func (v *validator) name(n string) {
-	if !reName.MatchString(n) || reBackupName.MatchString(n) {
+	switch {
+	case ReservedName(n):
+		v.add(CodeNameReserved, "name")
+	case !reName.MatchString(n):
 		v.add(CodeInvalidValue, "name")
 	}
+}
+
+// backupMarker is the part of a name reserved for edit backups.
+const backupMarker = "-dockpit-bak-"
+
+// ReservedName reports whether name contains "-dockpit-bak-" anywhere,
+// ignoring case. Such names are refused for new and renamed containers so
+// nobody can occupy the name of a backup and disturb a rollback (S-2, K-1).
+func ReservedName(name string) bool {
+	return strings.Contains(strings.ToLower(name), backupMarker)
 }
 
 func (v *validator) imageRef(p, ref string) {

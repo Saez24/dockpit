@@ -603,3 +603,25 @@ func TestServicePreviewDeviceAdjustment(t *testing.T) {
 		t.Errorf("preview audit AdjustmentPaths = %q (dropped %d), want [devices[/dev/dri]]", ev.AdjustmentPaths, ev.AdjustmentsDropped)
 	}
 }
+
+// TestServicePreviewRenameReserved covers N10a: renaming a container in
+// edit to a reserved name is 422 invalid_input with name_reserved (S-2).
+func TestServicePreviewRenameReserved(t *testing.T) {
+	for _, name := range []string{"foo-dockpit-bak-1a2b3c4d", "foo-dockpit-bak-x", "a-dockpit-bak-b", "a-DockPit-BAK-b"} {
+		t.Run(name, func(t *testing.T) {
+			s, e := newTestService(t)
+			req := previewReq(t, s, func(sp *EditSpec) { sp.Name = name })
+			_, ev, err := s.Preview(t.Context(), "anna", testGrant, jfID, req)
+			var ee *Error
+			if !errors.As(err, &ee) || ee.Code != ErrCodeInvalid || !slices.Contains(ee.Violations, Violation{Code: CodeNameReserved, Path: "name"}) {
+				t.Fatalf("Preview(name=%q) err = %v, want %s with %s", name, err, ErrCodeInvalid, CodeNameReserved)
+			}
+			if ev == nil || ev.Outcome != "invalid" || !slices.Contains(ev.Codes, CodeNameReserved) {
+				t.Errorf("audit = %+v", ev)
+			}
+			if slices.ContainsFunc(e.callLog(), func(c string) bool { return strings.HasPrefix(c, "create") }) {
+				t.Error("create called")
+			}
+		})
+	}
+}

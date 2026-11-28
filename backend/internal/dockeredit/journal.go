@@ -119,7 +119,7 @@ func (r *JournalRecord) validate() error {
 		return bad("outcome")
 	case !reHex64.MatchString(r.OldID):
 		return bad("oldId")
-	case !reName.MatchString(r.OldName) || reBackupName.MatchString(r.OldName):
+	case !reName.MatchString(r.OldName) || ReservedName(r.OldName):
 		return bad("oldName")
 	case !strings.HasPrefix(r.BackupName, r.OldName+"-dockpit-bak-") || len(r.BackupName) != len(r.OldName)+len("-dockpit-bak-")+8 ||
 		!reBackupName.MatchString(r.BackupName):
@@ -182,7 +182,7 @@ type backupFile struct {
 func (b *BackupEntry) validate() error {
 	switch {
 	case !reHex64.MatchString(b.BackupID), !reHex64.MatchString(b.NewID), b.BackupID == b.NewID,
-		!reName.MatchString(b.OriginalName), reBackupName.MatchString(b.OriginalName),
+		!reName.MatchString(b.OriginalName), ReservedName(b.OriginalName),
 		!strings.HasPrefix(b.BackupName, b.OriginalName+"-dockpit-bak-"), !reBackupName.MatchString(b.BackupName),
 		len(b.BackupName) != len(b.OriginalName)+len("-dockpit-bak-")+8,
 		!reJobID.MatchString(b.JobID), !reActor.MatchString(b.User),

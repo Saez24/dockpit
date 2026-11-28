@@ -83,7 +83,7 @@ func TestValidateFields(t *testing.T) {
 		{"name too short", func(s *EditSpec) { s.Name = "a" }, CodeInvalidValue},
 		{"name 63 chars", func(s *EditSpec) { s.Name = "a" + strings.Repeat("b", 62) }, ""},
 		{"name 64 chars", func(s *EditSpec) { s.Name = "a" + strings.Repeat("b", 63) }, CodeInvalidValue},
-		{"name backup suffix", func(s *EditSpec) { s.Name = "jf-dockpit-bak-1a2b3c4d" }, CodeInvalidValue},
+		{"name backup suffix", func(s *EditSpec) { s.Name = "jf-dockpit-bak-1a2b3c4d" }, CodeNameReserved}, // S-2: name_reserved instead of invalid_value
 		{"name with slash", func(s *EditSpec) { s.Name = "/jf" }, CodeInvalidValue},
 		{"image bad", func(s *EditSpec) { s.Image = "Nginx:latest" }, CodeInvalidValue},
 		{"image id", func(s *EditSpec) { s.Image = "sha256:" + strings.Repeat("a", 64) }, ""},
@@ -292,6 +292,26 @@ func TestSensitive(t *testing.T) {
 	for p, want := range tests {
 		if got := Sensitive(p); got != want {
 			t.Errorf("Sensitive(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+// TestNameReserved covers N10: "-dockpit-bak-" anywhere in the name, in any
+// case, is name_reserved (S-2, K-1).
+func TestNameReserved(t *testing.T) {
+	for _, name := range []string{"foo-dockpit-bak-1a2b3c4d", "foo-dockpit-bak-x", "a-dockpit-bak-b", "a-DockPit-BAK-b", "x-DOCKPIT-BAK-"} {
+		s := validSpec()
+		s.Name = name
+		vs := Validate(s, ValidateContext{NumCPU: 4})
+		if !slices.Contains(vs, Violation{Code: CodeNameReserved, Path: "name"}) {
+			t.Errorf("Validate(name=%q) = %v, want %s at name", name, vs, CodeNameReserved)
+		}
+	}
+	for _, name := range []string{"dockpit-bak", "a-dockpit-bakery", "a-dockpitbak-b"} {
+		s := validSpec()
+		s.Name = name
+		if vs := Validate(s, ValidateContext{NumCPU: 4}); hasCode(vs, CodeNameReserved) {
+			t.Errorf("Validate(name=%q) = %v, want no %s", name, vs, CodeNameReserved)
 		}
 	}
 }
