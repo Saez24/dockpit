@@ -2,7 +2,7 @@
 
 Stand: umgesetzt (Isabel, Kilian) · Seit `cc055df` (Branch `feature/container-edit-page`) ist die Bearbeitung eine eigene Seite und kein Dialog mehr. Ersetzt das JSON-Textfeld in `frontend/src/app/features/containers/container-edit.ts` durch ein Formular über `EditSpec` (`backend/internal/dockeredit/spec.go`). Ablauf bleibt: Vorschau → Auswirkungen/maskierte Änderungen → Namen eintippen → Apply-Job → Ergebnis/Rollback. Diese Spec betrifft **nur Phase „Bearbeiten“** der Seite. Der Abschnitt „Abnahme (Isabel)“ beschreibt den früheren Dialog-Stand.
 
-**Neu 2026-11-28:** §13 „Kompaktes Layout“ (Nutzerfeedback „alles zu groß, Felder zu breit, zu wenig Rand, feste IP nicht auffindbar“). Die Umsetzung ist offen (Kilian). Bei Widerspruch gilt §13. Die betroffenen Stellen in §3, §4, §5 und §9 verweisen darauf.
+**Neu 2026-11-28:** §13 „Kompaktes Layout“ (Nutzerfeedback „alles zu groß, Felder zu breit, zu wenig Rand, feste IP nicht auffindbar“). Umgesetzt bis auf §13.7 Schritt 6 (Kilian, `b5471bd` bis `2e88aca`). Bei Widerspruch gilt §13. Die betroffenen Stellen in §3, §4, §5 und §9 verweisen darauf.
 
 Vorbild ist Unraids „Container aktualisieren“ (Beschriftung links, Feld rechts, Hilfetext darunter, Listenzeilen mit Bearbeiten/Entfernen). Übernommen wird nur der Aufbau, nicht das Aussehen.
 
@@ -229,7 +229,7 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 
 - **Max/Elena:** Darf man gesperrte Labels (`com.docker.`/`io.dockpit.`) entfernen? `validator.labels` prüft nur vorhandene Schlüssel. Bis zur Klärung gibt es keinen Entfernen-Button.
 - **Elena:** Labels, Command/Entrypoint und `healthcheck.test` gelten im Backend als sensibel (`Sensitive()`), werden im Formular laut Freigabe aber nicht maskiert. Das bitte bestätigen.
-- **Gregor (aufgewertet durch §13.4):** Endpunkt mit den vorhandenen Docker-Netzwerken, einschließlich IPAM-Subnetz und Gateway. Er liefert das Select statt Freitext und den Subnetz-Hinweis an den Adressfeldern. Heute liefert `GET …/edit` (`EditInspection`, `frontend/src/app/core/api/edit-spec.ts`) für Netzwerke nur `name`, `aliases`, `ipv4Address`, `ipv6Address` und `macAddress`, also **weder Subnetz noch Gateway**.
+- ✅ **Gregor (aufgewertet durch §13.4):** Endpunkt mit den vorhandenen Docker-Netzwerken, einschließlich IPAM-Subnetz und Gateway. Er liefert das Select statt Freitext und den Subnetz-Hinweis an den Adressfeldern. `GET …/edit` (`EditInspection`, `frontend/src/app/core/api/edit-spec.ts`) liefert für Netzwerke nur `name`, `aliases`, `ipv4Address`, `ipv6Address` und `macAddress`, also **weder Subnetz noch Gateway**. **Erledigt:** `GET /api/docker/networks` im Backend-Branch `feature/docker-networks-endpoint` (`f753f06`, Grenzen `45d2cdc`, dazu Befund `ip_requires_subnet` aus `c78c279`; Vertrag in `API.md`). Das Frontend nutzt ihn seit `2e88aca` (`FRONTEND.md` §11 „Kompaktes Layout“).
 - **Kilian:** Komponente `shared/row-list/` mit eigener Spec (Hinzufügen/Entfernen/Wiederherstellen, Fokus, Live-Region, Zähler).
 
 ## 13. Kompaktes Layout (2026-11-28)

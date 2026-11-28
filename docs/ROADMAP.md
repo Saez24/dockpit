@@ -272,6 +272,18 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Sichtprüfung im Browser (Isabel): „Verwerfen“ in `--bad`, `forced-colors`, JSON-Schalter mobil.
     - Produktfrage an den Nutzer: eigene Protokoll-/Audit-Seite in der Oberfläche? Die Begriffe „Protokoll“ und „Audit-Log“ sind uneinheitlich (z. B. `confirm.audit`).
     - Optional: globale Gewichtung der `h2`, Radius `.card` auf `--r-lg`, `scroll-state` der Aktionsleiste, Sonderfall iOS-Tastatur, Umbau von `row-list` (Editor über die volle Breite).
+  - ✅ Kompaktes Layout der Bearbeitungsseite (Frontend, Branch `feature/container-edit-compact`, Spezifikation Isabel, Umsetzung Kilian, Texte Jelena; Details `FRONTEND.md` §11, Spec `docs/specs/container-edit-form.md` §13). Nutzerfeedback: „alles zu groß, Felder zu breit, zu wenig Rand; wie lege ich eine eigene IP fest?“ (Referenz Unraid).
+    - `d3386ed` Spec §13 (Isabel), `287efa1` und `322f8de` Texte (Jelena, `322f8de` final).
+    - `b5471bd` Tokens, Dichte und Raster: Spalte 880 px, Kartenpolster `--ed-card-pb`/`--ed-card-px`, Label-Spalte 12rem rechtsbündig, Feldbreiten `.w-*`. Drei Dichtestufen: Handy 16 px Feldtext, Touch-Laptop 44 px / 14 px, Maus 32 px / 13 px. Drittes Stylesheet `container-edit-form.scss` wegen des 6-kB-Budgets.
+    - `3081f53` `row-list`: Haarlinien, kompakte Zeilen, kein „0 / n“ mehr, neuer Modus `block`.
+    - `b17f197` Ports: verwaister Hinweis und leeres Label behoben, Zeilen „Image-Ports“ und „Veröffentlichte Ports“.
+    - `0d0930e` Netzwerk: offener Block je Netzwerk mit Name, IPv4, IPv6, MAC und Aliasen, Auto-Block bei `custom`, Hinweise zu `bridge`/`host`/`none`, „Eigenes Netzwerk verwenden“.
+    - `2e88aca` Netzwerk-Auswahl über `GET /api/docker/networks` (Backend-Branch `feature/docker-networks-endpoint`): nur bearbeitbare Netze, ein unbekannter Name bleibt mit Hinweis erhalten, bei Ladefehler Freitext. Subnetz-Hinweis aus `ipam`. `ip_requires_subnet` → `edit.validation.network.noSubnet`.
+    - Gate: `ng build` ohne Budget-Warnung, initial 93,88 kB übertragen, `ng test` 600/600.
+  - ⏳ Offen aus dem kompakten Layout:
+    - Sichtprüfung im Browser durch den Nutzer (im Container fehlt Chrome). Der Browser des Nutzers meldet vermutlich `any-pointer: coarse` und zeigt dann die Touch-Laptop-Stufe mit 44 px.
+    - Optional: Vorprüfung „Adresse im Subnetz“ im Client.
+    - Spec §13.7 Schritt 6: Labels und Geräte nach „Weitere Einstellungen“ verschieben.
   - Geplant: P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
