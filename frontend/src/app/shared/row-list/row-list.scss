@@ -161,3 +161,13 @@
     margin-right: auto;
   }
 }
+// Hoher Kontrast: Änderungsmarke ohne Änderung unsichtbar (Canvas), neu/geändert als Highlight.
+@media (forced-colors: active) {
+  .row {
+    border-left-color: Canvas;
+  }
+  .row.is-new,
+  .row.is-changed {
+    border-left-color: Highlight;
+  }
+}
