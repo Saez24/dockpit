@@ -2,7 +2,7 @@ import { HttpResourceRef, httpResource } from '@angular/common/http';
 import { DestroyRef, inject } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { ContainerInfo } from './api.service';
-import { DiskInfo, DockerSummary, DriveInfo } from './types';
+import { DiskInfo, DockerNetwork, DockerSummary, DriveInfo } from './types';
 
 /*
  * Lesende Abfragen als `httpResource` (Injection-Kontext nötig). Die URLs stehen nur hier,
@@ -19,6 +19,13 @@ export const drivesResource = (): HttpResourceRef<DriveInfo[] | undefined> =>
 /** `GET /api/docker/summary` – höchstens alle 30 s neu laden. */
 export const dockerSummaryResource = (): HttpResourceRef<DockerSummary | undefined> =>
   httpResource<DockerSummary>(() => '/api/docker/summary');
+
+/**
+ * `GET /api/docker/networks` (Session, ohne Erhöhung): Netzwerke samt IPAM, nach Name sortiert.
+ * `enabled` steuert, ob überhaupt geladen wird (z. B. erst mit bearbeitbarem Formular); einmalig.
+ */
+export const dockerNetworksResource = (enabled: () => boolean): HttpResourceRef<DockerNetwork[] | undefined> =>
+  httpResource<DockerNetwork[]>(() => (enabled() ? '/api/docker/networks' : undefined));
 
 /** `GET /api/docker/containers`. */
 export const containersResource = (): HttpResourceRef<ContainerInfo[] | undefined> =>

@@ -46,15 +46,19 @@
     <div class="field-row" [class.is-changed]="ch.has(s.key)">
       <label [for]="'ef-' + s.key">{{ locale.t(s.label) }}</label>
       <div class="field">
-        <mat-checkbox [formField]="fld.fromImage" [aria-label]="inheritLabel(s.label)"
-          (change)="inheritChanged($event.checked, 'ef-' + s.key)">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+        <div class="inline">
+          @if (!m[s.key].fromImage) {
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="grow" [class.w-mid]="s.key === 'user'">
+              <input matInput class="mono" [id]="'ef-' + s.key" [formField]="fld.value" autocomplete="off" autocapitalize="off" spellcheck="false"
+                [attr.aria-invalid]="errorsVisible(fld.value, sub)" [attr.aria-describedby]="'ef-' + s.key + '-help ef-' + s.key + '-err'" />
+            </mat-form-field>
+          }
+          <mat-checkbox [formField]="fld.fromImage" [aria-label]="inheritLabel(s.label)"
+            (change)="inheritChanged($event.checked, 'ef-' + s.key)">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+        </div>
         @if (m[s.key].fromImage) {
           <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
         } @else {
-          <mat-form-field appearance="outline" subscriptSizing="dynamic">
-            <input matInput class="mono" [id]="'ef-' + s.key" [formField]="fld.value" autocomplete="off" autocapitalize="off" spellcheck="false"
-              [attr.aria-invalid]="errorsVisible(fld.value, sub)" [attr.aria-describedby]="'ef-' + s.key + '-help ef-' + s.key + '-err'" />
-          </mat-form-field>
           <p class="hint" [id]="'ef-' + s.key + '-help'">{{ locale.t(s.help) }}</p>
           <app-edit-field-errors [field]="fld.value" [errorId]="'ef-' + s.key + '-err'" [submitted]="sub" />
         }
@@ -66,16 +70,20 @@
   <div class="field-row" [class.is-changed]="ch.has('hostname')">
     <label for="ef-hostname">{{ locale.t('edit.form.advanced.hostname.label') }}</label>
     <div class="field">
-      <mat-checkbox [formField]="f.hostname.fromImage" [aria-label]="inheritLabel('edit.form.advanced.hostname.label')"
-        (change)="inheritChanged($event.checked, 'ef-hostname')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      <div class="inline">
+        @if (!m.hostname.fromImage) {
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="grow w-mid">
+            <input matInput class="mono" id="ef-hostname" [formField]="f.hostname.value" autocomplete="off" autocapitalize="off" spellcheck="false"
+              [attr.aria-invalid]="errorsVisible(f.hostname.value, sub)"
+              [attr.aria-describedby]="m.network.mode === 'host' ? 'ef-hostname-help ef-hostname-err' : 'ef-hostname-err'" />
+          </mat-form-field>
+        }
+        <mat-checkbox [formField]="f.hostname.fromImage" [aria-label]="inheritLabel('edit.form.advanced.hostname.label')"
+          (change)="inheritChanged($event.checked, 'ef-hostname')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      </div>
       @if (m.hostname.fromImage) {
         <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
       } @else {
-        <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <input matInput class="mono" id="ef-hostname" [formField]="f.hostname.value" autocomplete="off" autocapitalize="off" spellcheck="false"
-            [attr.aria-invalid]="errorsVisible(f.hostname.value, sub)"
-            [attr.aria-describedby]="m.network.mode === 'host' ? 'ef-hostname-help ef-hostname-err' : 'ef-hostname-err'" />
-        </mat-form-field>
         @if (m.network.mode === 'host') { <p class="hint" id="ef-hostname-help">{{ locale.t('edit.help.hostname') }}</p> }
         <app-edit-field-errors [field]="f.hostname.value" errorId="ef-hostname-err" [submitted]="sub" />
       }
@@ -96,7 +104,7 @@
       <label [for]="id">{{ locale.t(r.label) }}</label>
       <div class="field">
         <div class="inline">
-          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
             <input matInput [id]="id" type="number" step="any" [formField]="size.value" [placeholder]="locale.t('edit.form.resources.noLimit')"
               [attr.aria-invalid]="errorsVisible(size.value, sub)" [attr.aria-describedby]="id + '-help ' + id + '-err'" />
           </mat-form-field>
@@ -116,7 +124,7 @@
   <div class="field-row" [class.is-changed]="ch.has('resources.memorySwapBytes')">
     <span class="label" id="ef-resources-swap-label">{{ locale.t('edit.form.resources.swap.label') }}</span>
     <div class="field">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
         <mat-select id="ef-resources-swap" aria-labelledby="ef-resources-swap-label" aria-describedby="ef-resources-swap-help"
           [value]="swapMode()" [disabled]="locked()" (selectionChange)="setSwapMode($event.value)">
           <mat-option value="default">{{ locale.t('edit.form.resources.swap.default') }}</mat-option>
@@ -126,7 +134,7 @@
       </mat-form-field>
       @if (swapMode() === 'custom') {
         <div class="inline">
-          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
             <input matInput id="ef-resources-memorySwap" type="number" step="any" [formField]="f.resources.memorySwap.value"
               [attr.aria-label]="locale.t('edit.form.resources.swap.custom') + ' · ' + locale.t('edit.form.resources.swap.label')"
               [attr.aria-invalid]="errorsVisible(f.resources.memorySwap.value, sub)" aria-describedby="ef-resources-swap-help ef-resources-memorySwap-err" />
@@ -147,7 +155,7 @@
   <div class="field-row" [class.is-changed]="ch.has('resources.nanoCpus')">
     <label for="ef-resources-cpus">{{ locale.t('edit.form.resources.cpus.label') }}</label>
     <div class="field">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
         <input matInput id="ef-resources-cpus" type="number" step="0.01" inputmode="decimal" [formField]="f.resources.cpus"
           [placeholder]="locale.t('edit.form.resources.noLimit')"
           [attr.aria-invalid]="errorsVisible(f.resources.cpus, sub)" aria-describedby="ef-resources-cpus-help ef-resources-cpus-err" />
@@ -161,7 +169,7 @@
   <div class="field-row" [class.is-changed]="ch.has('resources.cpuShares')">
     <label for="ef-resources-cpuShares">{{ locale.t('edit.form.resources.cpuShares.label') }}</label>
     <div class="field">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
         <input matInput id="ef-resources-cpuShares" type="number" step="1" inputmode="numeric" [formField]="f.resources.cpuShares"
           [attr.aria-invalid]="errorsVisible(f.resources.cpuShares, sub)" aria-describedby="ef-resources-cpuShares-help ef-resources-cpuShares-err" />
       </mat-form-field>
@@ -174,7 +182,7 @@
   <div class="field-row" [class.is-changed]="ch.has('resources.cpusetCpus')">
     <label for="ef-resources-cpusetCpus">{{ locale.t('edit.form.resources.cpuset.label') }}</label>
     <div class="field">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-mid">
         <input matInput id="ef-resources-cpusetCpus" class="mono" [formField]="f.resources.cpusetCpus" autocomplete="off" spellcheck="false"
           [attr.aria-invalid]="errorsVisible(f.resources.cpusetCpus, sub)" aria-describedby="ef-resources-cpusetCpus-help ef-resources-cpusetCpus-err" />
       </mat-form-field>
@@ -187,7 +195,7 @@
   <div class="field-row" [class.is-changed]="ch.has('resources.pidsLimit')">
     <label for="ef-resources-pidsLimit">{{ locale.t('edit.form.resources.pids.label') }}</label>
     <div class="field">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
         <input matInput id="ef-resources-pidsLimit" type="number" step="1" inputmode="numeric" [formField]="f.resources.pidsLimit"
           [placeholder]="locale.t('edit.form.resources.noLimit')"
           [attr.aria-invalid]="errorsVisible(f.resources.pidsLimit, sub)" aria-describedby="ef-resources-pidsLimit-help ef-resources-pidsLimit-err" />
@@ -205,7 +213,7 @@
   <div class="field-row" [class.is-changed]="ch.has('logging')">
     <span class="label" id="ef-logging-driver-label">{{ locale.t('edit.form.logging.driver.label') }}</span>
     <div class="field">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
         <mat-select id="ef-logging-driver" [formField]="f.logging.driver" aria-labelledby="ef-logging-driver-label"
           [aria-describedby]="m.logging.driver === 'none' ? 'ef-logging-driver-help ef-logging-driver-err' : 'ef-logging-driver-err'"
           (selectionChange)="logDriverChanged($event.value)">
@@ -221,7 +229,7 @@
     <div class="field-row">
       <label for="ef-logging-maxSize">{{ locale.t('edit.form.logging.maxSize.label') }}</label>
       <div class="field">
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
           <input matInput id="ef-logging-maxSize" class="mono" [formField]="f.logging.maxSize" autocomplete="off" spellcheck="false"
             [attr.aria-invalid]="errorsVisible(f.logging.maxSize, sub)" aria-describedby="ef-logging-maxSize-help ef-logging-maxSize-err" />
         </mat-form-field>
@@ -232,7 +240,7 @@
     <div class="field-row">
       <label for="ef-logging-maxFile">{{ locale.t('edit.form.logging.maxFile.label') }}</label>
       <div class="field">
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
           <input matInput id="ef-logging-maxFile" type="number" step="1" inputmode="numeric" [formField]="f.logging.maxFile"
             [attr.aria-invalid]="errorsVisible(f.logging.maxFile, sub)" aria-describedby="ef-logging-maxFile-help ef-logging-maxFile-err" />
         </mat-form-field>
@@ -249,7 +257,7 @@
   <div class="field-row" [class.is-changed]="ch.has('healthcheck')">
     <span class="label" id="ef-healthcheck-label">{{ locale.t('edit.form.healthcheck.label') }}</span>
     <div class="field">
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
         <mat-select id="ef-healthcheck" aria-labelledby="ef-healthcheck-label" aria-describedby="ef-healthcheck-err"
           [value]="healthMode()" [disabled]="locked()" (selectionChange)="setHealthMode($event.value)">
           <mat-option value="inherit">{{ locale.t('edit.form.inherit') }}</mat-option>
@@ -267,7 +275,7 @@
     <div class="field-row">
       <span class="label" id="ef-healthcheck-kind-label">{{ locale.t('edit.form.healthcheck.type.label') }}</span>
       <div class="field">
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
           <mat-select id="ef-healthcheck-kind" [formField]="f.healthcheck.kind" aria-labelledby="ef-healthcheck-kind-label"
             aria-describedby="ef-healthcheck-kind-err">
             @for (k of healthKindOptions(m.healthcheck.kind); track k.value) { <mat-option [value]="k.value">{{ k.label }}</mat-option> }
@@ -318,7 +326,7 @@
       <div class="field-row">
         <label [for]="id">{{ locale.t(d.label) }}</label>
         <div class="field">
-          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
             <input matInput [id]="id" type="number" step="any" inputmode="decimal" [formField]="f.healthcheck[d.key]"
               [attr.aria-invalid]="errorsVisible(f.healthcheck[d.key], sub)" [attr.aria-describedby]="id + '-help ' + id + '-err'" />
           </mat-form-field>
@@ -330,7 +338,7 @@
     <div class="field-row">
       <label for="ef-healthcheck-retries">{{ locale.t('edit.form.healthcheck.retries.label') }}</label>
       <div class="field">
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
           <input matInput id="ef-healthcheck-retries" type="number" step="1" inputmode="numeric" [formField]="f.healthcheck.retries"
             [attr.aria-invalid]="errorsVisible(f.healthcheck.retries, sub)" aria-describedby="ef-healthcheck-retries-err" />
         </mat-form-field>
@@ -346,15 +354,19 @@
   <div class="field-row" [class.is-changed]="ch.has('stopSignal')">
     <label for="ef-stopSignal">{{ locale.t('edit.form.stop.signal.label') }}</label>
     <div class="field">
-      <mat-checkbox [formField]="f.stopSignal.fromImage" [aria-label]="inheritLabel('edit.form.stop.signal.label')"
-        (change)="inheritChanged($event.checked, 'ef-stopSignal')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      <div class="inline">
+        @if (!m.stopSignal.fromImage) {
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="grow w-num">
+            <input matInput id="ef-stopSignal" class="mono" [formField]="f.stopSignal.value" autocomplete="off" autocapitalize="characters" spellcheck="false"
+              [attr.aria-invalid]="errorsVisible(f.stopSignal.value, sub)" aria-describedby="ef-stopSignal-help ef-stopSignal-err" />
+          </mat-form-field>
+        }
+        <mat-checkbox [formField]="f.stopSignal.fromImage" [aria-label]="inheritLabel('edit.form.stop.signal.label')"
+          (change)="inheritChanged($event.checked, 'ef-stopSignal')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      </div>
       @if (m.stopSignal.fromImage) {
         <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
       } @else {
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
-          <input matInput id="ef-stopSignal" class="mono" [formField]="f.stopSignal.value" autocomplete="off" autocapitalize="characters" spellcheck="false"
-            [attr.aria-invalid]="errorsVisible(f.stopSignal.value, sub)" aria-describedby="ef-stopSignal-help ef-stopSignal-err" />
-        </mat-form-field>
         <p class="hint" id="ef-stopSignal-help">{{ locale.t('edit.help.stop.signal') }}</p>
         <app-edit-field-errors [field]="f.stopSignal.value" errorId="ef-stopSignal-err" [submitted]="sub" />
       }
@@ -364,15 +376,19 @@
   <div class="field-row" [class.is-changed]="ch.has('stopTimeoutSeconds')">
     <label for="ef-stopTimeoutSeconds">{{ locale.t('edit.form.stop.timeout.label') }}</label>
     <div class="field">
-      <mat-checkbox [formField]="f.stopTimeoutSeconds.fromImage" [aria-label]="inheritLabel('edit.form.stop.timeout.label')"
-        (change)="inheritChanged($event.checked, 'ef-stopTimeoutSeconds')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      <div class="inline">
+        @if (!m.stopTimeoutSeconds.fromImage) {
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="grow w-num">
+            <input matInput id="ef-stopTimeoutSeconds" type="number" step="1" inputmode="numeric" [formField]="f.stopTimeoutSeconds.value"
+              [attr.aria-invalid]="errorsVisible(f.stopTimeoutSeconds.value, sub)" aria-describedby="ef-stopTimeoutSeconds-help ef-stopTimeoutSeconds-err" />
+          </mat-form-field>
+        }
+        <mat-checkbox [formField]="f.stopTimeoutSeconds.fromImage" [aria-label]="inheritLabel('edit.form.stop.timeout.label')"
+          (change)="inheritChanged($event.checked, 'ef-stopTimeoutSeconds')">{{ locale.t('edit.form.inherit') }}</mat-checkbox>
+      </div>
       @if (m.stopTimeoutSeconds.fromImage) {
         <p class="hint">{{ locale.t('edit.help.inherit') }}</p>
       } @else {
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
-          <input matInput id="ef-stopTimeoutSeconds" type="number" step="1" inputmode="numeric" [formField]="f.stopTimeoutSeconds.value"
-            [attr.aria-invalid]="errorsVisible(f.stopTimeoutSeconds.value, sub)" aria-describedby="ef-stopTimeoutSeconds-help ef-stopTimeoutSeconds-err" />
-        </mat-form-field>
         <p class="hint" id="ef-stopTimeoutSeconds-help">{{ locale.t('edit.help.stop.timeout') }}</p>
         <app-edit-field-errors [field]="f.stopTimeoutSeconds.value" errorId="ef-stopTimeoutSeconds-err" [submitted]="sub" />
       }
@@ -401,7 +417,7 @@
     <label for="ef-shmSize">{{ locale.t('edit.form.limits.shm.label') }}</label>
     <div class="field">
       <div class="inline">
-        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
           <input matInput id="ef-shmSize" type="number" step="any" [formField]="f.shmSize.value"
             [attr.aria-invalid]="errorsVisible(f.shmSize.value, sub)" aria-describedby="ef-shmSize-help ef-shmSize-err" />
         </mat-form-field>
@@ -443,7 +459,7 @@
           [rowError]="rowError()" [addLabel]="locale.t('edit.form.args.add')">
           <ng-template [appRowEditor]="list" let-row let-v="value" let-label="label" let-describedBy="describedBy">
             <div class="cell">
-              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
                 <mat-select [id]="v.rowId + '-value'" class="mono" [formField]="row.value" [aria-label]="label"
                   [aria-describedby]="ids(v.rowId + '-value-err', describedBy) ?? ''">
                   @for (o of withCurrent(cap.options, v.value); track o) { <mat-option [value]="o">{{ o }}</mat-option> }
@@ -468,7 +484,7 @@
         [addLabel]="locale.t('edit.form.args.add')">
         <ng-template [appRowEditor]="f.groupAdd" let-row let-v="value" let-label="label" let-describedBy="describedBy">
           <div class="cell">
-            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-mid">
               <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
                 [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
                 [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />
@@ -531,7 +547,7 @@
           [newRow]="newValueRow" [itemLabel]="listItemLabel(d.label)" [max]="d.max" [readOnly]="ro" [addLabel]="locale.t('edit.form.args.add')">
           <ng-template [appRowEditor]="list" let-row let-v="value" let-label="label" let-describedBy="describedBy">
             <div class="cell">
-              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" [class.w-addr]="d.key === 'dns'" [class.w-mid]="d.key !== 'dns'">
                 <input matInput class="mono" [id]="v.rowId + '-value'" [formField]="row.value" autocomplete="off" spellcheck="false"
                   [attr.aria-label]="label" [attr.aria-invalid]="errorsVisible(row.value, sub)"
                   [attr.aria-describedby]="ids(v.rowId + '-value-err', describedBy)" />

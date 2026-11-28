@@ -1097,6 +1097,8 @@ const CODE_KEYS: Readonly<Record<string, string>> = {
   network_unsupported: 'edit.validation.network.unsupported',
   // network.go CheckNetworkAttachment; Pfad network.networks[<Name>].ipv4Address/.ipv6Address.
   ip_outside_subnet: 'edit.validation.network.ipOutsideSubnet',
+  // Feste Adresse in einem Netzwerk ohne festgelegtes Subnetz der Adressfamilie.
+  ip_requires_subnet: 'edit.validation.network.noSubnet',
   ip_conflict: 'edit.validation.network.ipConflict',
   name_in_use: 'edit.validation.name.inUse',
   namespace_forbidden: 'edit.validation.namespace',

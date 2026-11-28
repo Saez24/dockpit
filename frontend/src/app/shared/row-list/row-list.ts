@@ -26,8 +26,12 @@ import { showFieldErrors } from '../field-errors/field-errors';
  */
 export const ROW_LIST_ANNOUNCER = new InjectionToken<(text: string) => void>('ROW_LIST_ANNOUNCER');
 
-/** `compact`: Felder direkt in der Zeile. `expandable`: Zusammenfassung, Editor aufklappbar. */
-export type RowListMode = 'compact' | 'expandable';
+/**
+ * `compact`: Felder direkt in der Zeile. `expandable`: Zusammenfassung, Editor aufklappbar.
+ * `block`: offener Block aus Feldzeilen je Eintrag (z. B. Netzwerk), ohne Fläche und Zusammenfassung;
+ * Zustandsmarken („neu“, „entfernt“) zeigt das Editor-Template selbst (Kontext `state`), Spec §13.4.
+ */
+export type RowListMode = 'compact' | 'expandable' | 'block';
 
 /** Zustand einer Zeile gegenüber `original` (Vergleich über `keyOf`). */
 export type RowState = 'unchanged' | 'new' | 'changed' | 'removed';
@@ -122,7 +126,7 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 @Component({
   selector: 'app-row-list',
   imports: [NgTemplateOutlet, MatButton],
-  host: { '[class.rl-compact]': "mode() === 'compact'" },
+  host: { '[class.rl-compact]': "mode() === 'compact'", '[class.rl-block]': "mode() === 'block'" },
   templateUrl: './row-list.html',
   styleUrl: './row-list.scss',
 })
@@ -162,6 +166,8 @@ export class RowList<T> {
   readonly rowError = input<(row: T, index: number) => string | null>(() => null);
   /** Eigenes Label für „Entfernen“, z. B. `edit.row.env.remove`; sonst `edit.row.listItem.remove`. */
   readonly removeLabel = input<((row: T, index: number) => string) | null>(null);
+  /** Sichtbarer Text des Entfernen-Buttons (übersetzt), z. B. „Trennen“; sonst „Entfernen“. */
+  readonly removeText = input('');
   /** Sichtbare Spaltenköpfe (nur `compact`, `aria-hidden`). */
   readonly columns = input<readonly string[]>([]);
   /** `grid-template-columns` für Spaltenkopf und Editor (als `--row-cols`). */

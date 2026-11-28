@@ -441,6 +441,10 @@ describe('issueTarget (server and client paths → section/row/field)', () => {
     expect(issueTarget({ code: 'ip_outside_subnet', path: 'network.networks[media].ipv6Address' }, model)).toEqual(
       expect.objectContaining({ section: 'network', rowIds: [model.network.networks[1].rowId], field: 'ipv6Address' }),
     );
+    // Neuer Prüfcode: Name in Klammern, nicht Index – löst auf die Zeile mit diesem Namen auf.
+    expect(issueTarget({ code: 'ip_requires_subnet', path: 'network.networks[media].ipv4Address' }, model)).toEqual(
+      expect.objectContaining({ section: 'network', rowIds: [model.network.networks[1].rowId], field: 'ipv4Address' }),
+    );
     expect(issueTarget({ path: 'devices[/dev/dri/renderD128].permissions' }, model).field).toBe('permissions');
     expect(issueTarget({ path: 'capAdd[CHOWN]' }, model)).toEqual(
       expect.objectContaining({ section: 'advanced', group: 'security', rowIds: [model.capAdd[1].rowId] }),
@@ -545,6 +549,7 @@ describe('violationMessage (server code → i18n key)', () => {
     [{ code: 'state_frozen' }, 'edit.validation.state.generic'],
     [{ code: 'ip_conflict', path: 'network.networks[x].ipv4Address' }, 'edit.validation.network.ipConflict'],
     [{ code: 'ip_outside_subnet', path: 'network.networks[x].ipv6Address' }, 'edit.validation.network.ipOutsideSubnet'],
+    [{ code: 'ip_requires_subnet', path: 'network.networks[x].ipv4Address' }, 'edit.validation.network.noSubnet'],
   ])('%o → %s', (v, key) => {
     expect(violationMessage(v).key).toBe(key);
   });

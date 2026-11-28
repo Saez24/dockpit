@@ -1,16 +1,22 @@
 <div class="rl" [style.--row-cols]="columnTemplate() || null">
-  @if (max() !== null) {
-    <p class="count muted">
-      <span aria-hidden="true">{{ liveCount() }} / {{ max() }}</span>
-      <span class="visually-hidden">{{ locale.format('edit.row.count', { n: liveCount(), max: max() ?? 0 }) }}</span>
-    </p>
-  }
-
   @if (rows().length) {
-    @if (mode() === 'compact' && columns().length) {
-      <div class="head" aria-hidden="true">
-        @for (c of columns(); track c) {
-          <span>{{ c }}</span>
+    <!-- Spaltenkopf und Zähler in einer Zeile (Spec §13.5); kein Zähler bei leerer Liste. -->
+    @if (mode() !== 'block' && ((mode() === 'compact' && columns().length) || max() !== null)) {
+      <div class="top">
+        @if (mode() === 'compact' && columns().length) {
+          <div class="head" aria-hidden="true">
+            @for (c of columns(); track c) {
+              <span>{{ c }}</span>
+            }
+          </div>
+        }
+        @if (max() !== null) {
+          <p class="count muted">
+            <span aria-hidden="true">{{ liveCount() }} / {{ max() }}</span>
+            <span class="visually-hidden">{{ locale.format('edit.row.count', { n: liveCount(), max: max() ?? 0 }) }}</span>
+          </p>
+        } @else {
+          <span class="count" aria-hidden="true"></span>
         }
       </div>
     }
@@ -25,13 +31,14 @@
           [class.is-error]="r.hasError"
           [class.is-locked]="r.ctx.locked"
           [class.is-collapsed]="mode() === 'expandable' && !r.expanded"
+          [class.is-open]="mode() === 'expandable' && r.expanded"
         >
           <div class="main">
-            <div class="body">
+            <div class="body" [attr.role]="mode() === 'block' ? 'group' : null" [attr.aria-label]="mode() === 'block' ? r.ctx.label : null">
               @switch (r.ctx.state) {
-                @case ('new') { <span class="badge">{{ locale.t('edit.row.state.new') }}</span> }
+                @case ('new') { @if (mode() !== 'block') { <span class="badge">{{ locale.t('edit.row.state.new') }}</span> } }
                 @case ('changed') { <span class="visually-hidden">{{ locale.t('edit.row.state.changed') }}</span> }
-                @case ('removed') { <span class="badge">{{ locale.t('edit.row.state.removed') }}</span> }
+                @case ('removed') { @if (mode() !== 'block') { <span class="badge">{{ locale.t('edit.row.state.removed') }}</span> } }
               }
               @if (r.ctx.locked) {
                 <span class="badge">{{ locale.t('edit.row.state.locked') }}</span>
@@ -87,7 +94,7 @@
                   </button>
                 } @else {
                   <button matButton type="button" data-action="remove" [attr.aria-label]="r.aria.remove" (click)="remove(r.id)">
-                    {{ locale.t('edit.row.remove') }}
+                    {{ removeText() || locale.t('edit.row.remove') }}
                   </button>
                 }
               }
@@ -102,24 +109,30 @@
         </li>
       }
     </ul>
-  } @else if (emptyText()) {
-    <p class="empty muted">{{ emptyText() }}</p>
   }
 
-  @if (!readOnly()) {
-    <button
-      matButton="tonal"
-      type="button"
-      class="add"
-      data-action="add"
-      [disabled]="atMax()"
-      [disabledInteractive]="true"
-      [attr.aria-describedby]="atMax() ? maxHintId : null"
-      (click)="add()"
-    >
-      <span aria-hidden="true">+ </span>{{ addLabel() }}
-    </button>
-    @if (atMax()) {
+  <!-- Leerzustand kompakt: Leertext und „+ … hinzufügen“ in einer Zeile. -->
+  @if (!readOnly() || (!rows().length && emptyText())) {
+    <div class="foot" [class.is-empty]="!rows().length">
+      @if (!rows().length && emptyText()) {
+        <p class="empty muted">{{ emptyText() }}</p>
+      }
+      @if (!readOnly()) {
+        <button
+          matButton="tonal"
+          type="button"
+          class="add"
+          data-action="add"
+          [disabled]="atMax()"
+          [disabledInteractive]="true"
+          [attr.aria-describedby]="atMax() ? maxHintId : null"
+          (click)="add()"
+        >
+          <span aria-hidden="true">+ </span>{{ addLabel() }}
+        </button>
+      }
+    </div>
+    @if (!readOnly() && atMax()) {
       <p class="hint muted" [id]="maxHintId">{{ locale.format('edit.validation.tooMany', { max: max() ?? 0 }) }}</p>
     }
   }

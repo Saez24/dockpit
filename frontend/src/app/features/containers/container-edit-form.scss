@@ -1,0 +1,154 @@
+// Formularraster der Bearbeiten-Seite (Spec §13.2): Feldzeilen, Feldbreiten, Zellen, Netzwerk-Block.
+// Drittes Stylesheet von ContainerEdit wegen des 6-kB-Budgets je Datei (ViewEncapsulation.None,
+// alle Regeln unter .edit-body gebunden).
+.edit-body {
+  // Feldzeile (§13.2): Label rechtsbündig in fester Spalte, Feld rechts; Änderungsmarke als 3px-Balken.
+  .field-row {
+    --ed-label-w: 12rem;
+    display: grid;
+    grid-template-columns: var(--ed-label-w) minmax(0, 1fr);
+    column-gap: var(--space-5);
+    margin-bottom: var(--ed-gap);
+    padding-inline-start: var(--space-2);
+    border-inline-start: 3px solid transparent;
+
+    &.is-changed {
+      border-inline-start-color: var(--accent);
+    }
+    > label,
+    > .label {
+      // Auf der Textlinie des Felds: gleiches Polster und gleiche Zeilenhöhe.
+      padding-top: var(--ed-pad);
+      line-height: var(--ed-lh);
+      text-align: end;
+      text-wrap: balance;
+    }
+  }
+  .field {
+    min-width: 0;
+    max-inline-size: 36rem;
+  }
+  // Wert statt Feld (z. B. „IP-Adresse: Automatisch“), auf der Linie des Labels.
+  .value {
+    margin: 0;
+    padding-block: var(--ed-pad);
+    line-height: var(--ed-lh);
+  }
+
+  // Feldbreiten nach Feldtyp (§13.2): schrumpfen auf schmalen Spalten mit.
+  mat-form-field {
+    inline-size: 100%;
+    max-inline-size: 36rem;
+  }
+  mat-form-field:is(.w-select, .w-addr) {
+    max-inline-size: 16rem;
+  }
+  mat-form-field.w-mid {
+    max-inline-size: 20rem;
+  }
+  mat-form-field.w-addr6 {
+    max-inline-size: 24rem;
+  }
+  mat-form-field.w-num {
+    max-inline-size: 8rem;
+  }
+  mat-form-field.unit {
+    inline-size: 7rem;
+  }
+
+  .row-fields.stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: var(--space-3);
+    grid-column: 1 / -1;
+  }
+  // Mounts: Art/Modus 7rem, Quelle/Ziel je minmax(10rem, 1fr). Erst ab 720px Listenbreite (Container
+  // app-row-list), weil die Zeilenaktionen daneben stehen; darunter greift das Auto-Raster bzw. die Karte.
+  @container (min-width: 720px) {
+    .row-fields.stack.mount-cols {
+      grid-template-columns: 7rem minmax(10rem, 1fr) minmax(10rem, 1fr) 7rem;
+    }
+  }
+  .cell {
+    min-width: 0;
+  }
+  .field-row > :is(label, .label),
+  .cell-label,
+  .json-label {
+    font-size: var(--ed-text);
+    font-weight: 500;
+    color: var(--text);
+  }
+  .cell-label {
+    display: block;
+    margin-bottom: var(--space-1);
+  }
+  .card-only {
+    display: none;
+  }
+  .inline {
+    display: flex;
+    gap: var(--space-2);
+    align-items: flex-start;
+
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    mat-checkbox {
+      flex: none;
+    }
+  }
+  // Feld und Button sind gleich hoch (--ed-ctl): kein Versatz nötig.
+  .reveal {
+    margin-top: 0;
+  }
+
+  // Netzwerk-Block (row-list mode="block"): Marke steht am Block, nicht an den Feldzeilen darin.
+  .rl-block .field-row {
+    border-inline-start: 0;
+    padding-inline-start: var(--space-2);
+  }
+  // Zustand „neu“/„entfernt“ im Block: unter dem Label in der Label-Spalte.
+  .field-row > .label .badge {
+    display: block;
+    color: var(--muted);
+    font-size: var(--ed-hint);
+    font-weight: 400;
+    line-height: var(--ed-hint-lh);
+  }
+  // „Eigenes Netzwerk verwenden“: Textbutton bündig mit dem Wert darüber.
+  .use-custom {
+    margin-inline-start: calc(-1 * var(--ed-btn-px));
+  }
+
+  @container (min-width: 600px) and (max-width: 719px) {
+    .field-row {
+      --ed-label-w: 9rem;
+    }
+  }
+  @container (max-width: 599px) {
+    .field-row {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--space-1);
+
+      > label,
+      > .label {
+        padding-top: 0;
+        text-align: start;
+      }
+    }
+    .card-only {
+      display: block;
+    }
+  }
+}
+// Hoher Kontrast: Änderungsmarke ohne Änderung unsichtbar (Canvas), mit Änderung als Highlight.
+@media (forced-colors: active) {
+  .edit-body .field-row {
+    border-inline-start-color: Canvas;
+  }
+  .edit-body .field-row.is-changed {
+    border-inline-start-color: Highlight;
+  }
+}

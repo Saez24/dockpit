@@ -14,6 +14,7 @@ import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
+import { dockerNetworksResource } from '../../core/api/resources';
 import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditViolation } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -29,7 +30,7 @@ import { EditFormContext, focusId, FormIssue } from './edit/edit-form';
 import { parseSpecJson, SpecJsonResult } from './edit/edit-json';
 import { EditLabels } from './edit/edit-labels/edit-labels';
 import { EditMounts } from './edit/edit-mounts/edit-mounts';
-import { EditNetwork } from './edit/edit-network/edit-network';
+import { EditNetwork, networkChoices } from './edit/edit-network/edit-network';
 import { EditPorts } from './edit/edit-ports/edit-ports';
 import { EditSectionHead } from './edit/edit-section-head';
 import { type EditIssue, issueTarget, validateEditSpec, violationMessage } from './edit/edit-spec.validators';
@@ -93,8 +94,8 @@ class EditLiveRegion {
   ],
   // Zentrierte Spalte: Kopf, Inhalt (Karte), Aktionsleiste (sticky) – container-edit.scss.
   host: { class: 'edit-page', '(window:beforeunload)': 'onBeforeUnload($event)' },
-  // Zwei Dateien wegen des 6-kB-Budgets je Stylesheet: Layout/Typo und Modus/Material-Overrides.
-  styleUrls: ['./container-edit.scss', './container-edit-theme.scss'],
+  // Drei Dateien wegen des 6-kB-Budgets je Stylesheet: Layout/Typo, Formularraster, Modus/Material-Overrides.
+  styleUrls: ['./container-edit.scss', './container-edit-form.scss', './container-edit-theme.scss'],
   // Formular-Stile gelten für die Abschnittskomponenten (alle unter `.edit-body`).
   encapsulation: ViewEncapsulation.None,
   template: `
@@ -208,7 +209,7 @@ class EditLiveRegion {
                 [value]="jsonText()" [disabled]="pending()" [readOnly]="form.readOnly" (input)="changeJson(json.value)"></textarea>
             } @else {
               <app-edit-basics [ctx]="form" />
-              <app-edit-network [ctx]="form" />
+              <app-edit-network [ctx]="form" [networks]="networks()" [networksFailed]="networksFailed()" />
               <app-edit-mounts [ctx]="form" />
               <app-edit-ports [ctx]="form" />
               <app-edit-env [ctx]="form" />
@@ -232,16 +233,23 @@ class EditLiveRegion {
             @if (inspection()?.editable) {
               <section class="apply-options" aria-labelledby="edit-apply-options">
                 <h3 id="edit-apply-options" class="visually-hidden">{{ locale.t('edit.preview') }}</h3>
-                <mat-checkbox [checked]="keepBackup()" [disabled]="pending()" (change)="keepBackup.set($event.checked)">
-                  {{ locale.t('edit.keepBackup') }}
-                </mat-checkbox>
                 <div class="field-row">
-                  <label for="edit-wait">{{ locale.t('edit.wait') }}</label>
+                  <span class="label" id="edit-apply-group">{{ locale.t('edit.form.apply.group') }}</span>
+                  <div class="field" role="group" aria-labelledby="edit-apply-group">
+                    <mat-checkbox [checked]="keepBackup()" [disabled]="pending()" (change)="keepBackup.set($event.checked)">
+                      {{ locale.t('edit.keepBackup') }}
+                    </mat-checkbox>
+                  </div>
+                </div>
+                <div class="field-row">
+                  <label for="edit-wait">{{ locale.t('edit.form.apply.wait.label') }}</label>
                   <div class="field">
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
-                      <input matInput id="edit-wait" type="number" min="10" max="120" step="1" inputmode="numeric"
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
+                      <input matInput id="edit-wait" type="number" min="10" max="120" step="1" inputmode="numeric" aria-describedby="edit-wait-help"
                         [value]="waitSeconds()" [disabled]="pending()" (input)="waitSeconds.set($event.target.valueAsNumber)" />
+                      <span matTextSuffix aria-hidden="true">s</span>
                     </mat-form-field>
+                    <p class="hint" id="edit-wait-help">{{ locale.t('edit.help.apply.wait') }}</p>
                   </div>
                 </div>
               </section>
@@ -299,6 +307,14 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   });
   /** Entwurf: Formularmodell samt Original (Schritt 6a). */
   protected readonly editForm = signal<EditFormContext | null>(null);
+  /** Netzwerkliste einmalig, sobald ein bearbeitbares Formular steht (Spec §13.4). */
+  private readonly networkList = dockerNetworksResource(() => {
+    const form = this.editForm();
+    return !!form && !form.readOnly;
+  });
+  /** Wählbare Netzwerke; `null` solange unbekannt oder bei Fehler (Freitext). */
+  protected readonly networks = computed(() => (this.networkList.hasValue() ? networkChoices(this.networkList.value()) : null));
+  protected readonly networksFailed = computed(() => this.networkList.status() === 'error');
   /** JSON-Expertenmodus (Spec §8): Text wird roh gesendet, das Formular ruht. */
   protected readonly jsonMode = signal(false);
   protected readonly jsonText = signal('');

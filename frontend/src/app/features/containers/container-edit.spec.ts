@@ -34,6 +34,17 @@ function inspectedSpec(): EditSpec {
   return s;
 }
 
+const NETWORKS_URL = '/api/docker/networks';
+
+/** Antwort von GET /api/docker/networks: proxy (v4+v6), media (nur v6), backup (ohne Subnetz), bridge (nicht wählbar). */
+const NETWORKS = () => [
+  { id: 'a'.repeat(64), name: 'backup', driver: 'bridge', scope: 'local', internal: false, attachable: false, ipam: [], editable: true, fixedIpPossible: false },
+  { id: 'b'.repeat(64), name: 'bridge', driver: 'bridge', scope: 'local', internal: false, attachable: false, ipam: [{ subnet: '172.17.0.0/16', gateway: '172.17.0.1' }], editable: false, fixedIpPossible: false },
+  { id: 'c'.repeat(64), name: 'media', driver: 'bridge', scope: 'local', internal: false, attachable: false, ipam: [{ subnet: 'fd00::/64' }], editable: true, fixedIpPossible: true },
+  { id: 'd'.repeat(64), name: 'proxy', driver: 'bridge', scope: 'local', internal: false, attachable: false,
+    ipam: [{ subnet: '172.20.0.0/16', gateway: '172.20.0.1' }, { subnet: 'fd00:1::/64' }], editable: true, fixedIpPossible: true },
+];
+
 const PLAN = () => ({
   confirmName: 'web', confirmNonce: 'test-nonce', expiresAt: new Date(Date.now() + 60_000).toISOString(),
   impact: { downtime: true, willStart: true, anonymousVolumesKept: [], anonymousVolumesDetached: [], namedVolumesCreated: [] },
@@ -115,6 +126,17 @@ describe('ContainerEdit', () => {
     fixture.detectChanges();
   }
 
+  /**
+   * GET /api/docker/networks abwarten (startet, sobald das bearbeitbare Formular steht) und beantworten.
+   * Vor `render()`: `whenStable` wartet sonst auf die offene httpResource-Anfrage.
+   */
+  async function networksRequest(): Promise<TestRequest> {
+    return vi.waitFor(() => {
+      fixture.detectChanges();
+      return http.expectOne(NETWORKS_URL);
+    });
+  }
+
   function previewRequest(): TestRequest {
     button(de['edit.preview']).click();
     return http.expectOne({ method: 'POST', url: url + '/preview' });
@@ -148,6 +170,7 @@ describe('ContainerEdit', () => {
     http.expectOne('/api/docker/containers/short-id/edit').flush({
       id: 'full-id', name: 'web', revision: 'rev', editable: true, violations: [], spec: inspectedSpec(),
     });
+    (await networksRequest()).flush(NETWORKS());
     await render();
   });
 
@@ -705,7 +728,7 @@ describe('ContainerEdit', () => {
   it('sr-Text „geändert“ an Neustart, Wiederholungen und „Alle Ports veröffentlichen“', async () => {
     const changed = (key: string) => de['edit.form.changed.aria'].replace('{field}', de[key as keyof typeof de]);
     const hidden = () => Array.from(element.querySelectorAll('.visually-hidden')).map((e) => e.textContent!.trim());
-    expect(hidden()).not.toContain(changed('edit.form.port.publishAll.label'));
+    expect(hidden()).not.toContain(changed('edit.form.port.publishAll.group'));
     expect(hidden()).not.toContain(changed('edit.form.restart.label'));
     formContext().model.update((m) => ({ ...m, restartPolicy: { name: 'always', maximumRetryCount: null } }));
     await render();
@@ -719,7 +742,226 @@ describe('ContainerEdit', () => {
     await render();
     expect(hidden()).not.toContain(changed('edit.form.restart.label'));
     expect(hidden()).toContain(changed('edit.form.restart.retries.label'));
-    expect(hidden()).toContain(changed('edit.form.port.publishAll.label'));
+    expect(hidden()).toContain(changed('edit.form.port.publishAll.group'));
+  });
+
+  it('Ports: Listenhinweis nur bei Zeilen, per aria-describedby an Host-IP und Host-Port', async () => {
+    const port = formContext().model().ports[0];
+    const help = element.querySelector('#el-ports-help')!;
+    expect(help.textContent!.trim()).toBe(de['edit.help.ports.list']);
+    for (const field of ['hostIp', 'hostPort']) {
+      expect(element.querySelector(`[id="${port.rowId}-${field}"]`)!.getAttribute('aria-describedby')).toContain('el-ports-help');
+    }
+    expect(element.querySelector('app-edit-ports ul')!.getAttribute('aria-labelledby')).toBe('el-ports-label');
+    expect(element.querySelector('#el-ports-label')!.textContent!.trim()).toBe(de['edit.form.ports.list.label']);
+
+    formContext().model.update((m) => ({ ...m, ports: [] }));
+    await render();
+    expect(element.querySelector('#el-ports-help')).toBeNull();
+    const ports = element.querySelector('app-edit-ports')!;
+    expect(ports.textContent).toContain(de['edit.form.ports.empty']);
+    expect(ports.textContent).not.toContain(de['edit.help.ports.list']);
+  });
+
+  it('Schalter „Image-Ports“ steht mit Label in der Label-Spalte', () => {
+    const toggle = element.querySelector<HTMLButtonElement>('#ef-publishAllPorts button[role="switch"]')!;
+    expect(toggle.getAttribute('aria-labelledby')).toBe('ef-publishAllPorts-label ef-publishAllPorts-text');
+    expect(toggle.getAttribute('aria-describedby')).toContain('ef-publishAllPorts-help');
+    const row = toggle.closest('.field-row')!;
+    expect(row.querySelector(':scope > .label')!.textContent!.trim()).toBe(de['edit.form.port.publishAll.group']);
+    expect(element.querySelector('#ef-publishAllPorts-text')!.textContent!.trim()).toBe(de['edit.form.port.publishAll.label']);
+    // Erst die Einstellung für den Abschnitt, dann die Liste.
+    const list = element.querySelector('#el-ports')!;
+    expect(row.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  describe('Netzwerk (Spec §13.4)', () => {
+    const net = () => element.querySelector('app-edit-network')!;
+    const modeButton = (mode: string) => Array.from(net().querySelectorAll<HTMLButtonElement>('#ef-network-mode button'))
+      .find((b) => b.textContent!.trim() === de[`edit.form.network.mode.${mode}` as keyof typeof de])!;
+    async function setMode(mode: string, networks: [] | null = null) {
+      formContext().model.update((m) => ({ ...m, network: { mode, networks: networks ?? m.network.networks } }));
+      await render();
+    }
+
+    it('eigene Netzwerke: Name, IPv4, IPv6, MAC und Aliase ohne Klick sichtbar', () => {
+      const rows = formContext().model().network.networks;
+      expect(rows.map((r) => r.name)).toEqual(['proxy', 'media', 'backup']);
+      for (const row of rows) {
+        for (const key of ['name', 'ipv4Address', 'ipv6Address', 'macAddress']) {
+          expect(element.querySelector(`[id="${row.rowId}-${key}"]`), `${row.name} ${key}`).not.toBeNull();
+        }
+        expect(element.querySelector(`[id="${row.rowId}-aliases"]`)).not.toBeNull();
+      }
+      expect(element.querySelector<HTMLInputElement>(`[id="${rows[0].rowId}-ipv4Address"]`)!.value).toBe('172.20.0.10');
+      expect(element.querySelector(`label[for="${rows[0].rowId}-ipv4Address"]`)!.textContent!.trim()).toBe(de['edit.form.network.ipv4.label']);
+      expect(net().querySelector('[data-action="edit"]')).toBeNull();
+      const group = net().querySelector('li.row .body')!;
+      expect(group.getAttribute('role')).toBe('group');
+      expect(group.getAttribute('aria-label')).toBe(fmt('edit.form.item.network', { name: 'proxy' }));
+      const detach = net().querySelector('li.row')!.querySelector<HTMLButtonElement>(':scope > .main > .actions [data-action="remove"]')!;
+      expect(detach.textContent!.trim()).toBe(de['edit.form.network.detach']);
+      expect(detach.getAttribute('aria-label')).toBe(fmt('edit.row.network.remove', { name: 'proxy' }));
+      expect(net().querySelector('#el-network-networks > app-row-list > .rl > .foot [data-action="add"]')!.textContent)
+        .toContain(de['edit.form.network.addMore']);
+      expect(net().querySelector('#ef-network-ip-label')).toBeNull();
+    });
+
+    it('Wechsel auf „Eigene Netzwerke“ ohne gemerkte Netzwerke legt einen leeren Block an und fokussiert ihn', async () => {
+      await setMode('bridge', []);
+      modeButton('custom').click();
+      await render();
+      const rows = formContext().model().network.networks;
+      expect(formContext().model().network.mode).toBe('custom');
+      expect(rows.length).toBe(1);
+      expect(rows[0].name).toBe('');
+      const name = element.querySelector<HTMLInputElement>(`[id="${rows[0].rowId}-name"]`)!;
+      expect(document.activeElement).toBe(name);
+      expect(element.querySelector(`[id="${rows[0].rowId}-ipv4Address"]`)).not.toBeNull();
+      expect(element.querySelector('[data-live]')!.textContent).toContain(fmt('edit.form.status.added', { item: fmt('edit.form.item.network', { name: '1' }) }));
+    });
+
+    it('Wechsel weg und zurück stellt die gemerkten Netzwerke wieder her', async () => {
+      modeButton('bridge').click();
+      await render();
+      expect(formContext().model().network.networks).toEqual([]);
+      modeButton('custom').click();
+      await render();
+      expect(formContext().model().network.networks.map((r) => r.name)).toEqual(['proxy', 'media', 'backup']);
+    });
+
+    it('Bridge, Host, Kein Netzwerk: Zeile „IP-Adresse“ mit Wert und Begründung', async () => {
+      for (const mode of ['bridge', 'host', 'none'] as const) {
+        await setMode(mode, []);
+        expect(net().querySelector('#ef-network-ip-label')!.textContent!.trim()).toBe(de['edit.form.network.fixedIp.label']);
+        expect(net().querySelector('.value')!.textContent!.trim()).toBe(de[`edit.form.network.fixedIp.value.${mode}`]);
+        expect(net().querySelector('#ef-network-ip-help')!.textContent!.trim()).toBe(de[`edit.help.network.fixedIp.${mode}`]);
+        expect(!!net().querySelector('[data-action="use-custom"]'), mode).toBe(mode === 'bridge');
+        expect(net().querySelector('app-row-list')).toBeNull();
+      }
+    });
+
+    it('„Eigenes Netzwerk verwenden“ schaltet auf „Eigene Netzwerke“ mit offenem Block', async () => {
+      await setMode('bridge', []);
+      const useCustom = net().querySelector<HTMLButtonElement>('[data-action="use-custom"]')!;
+      expect(useCustom.textContent!.trim()).toBe(de['edit.form.network.fixedIp.useCustom']);
+      useCustom.click();
+      await render();
+      const rows = formContext().model().network.networks;
+      expect(formContext().model().network.mode).toBe('custom');
+      expect(rows.length).toBe(1);
+      expect(document.activeElement).toBe(element.querySelector(`[id="${rows[0].rowId}-name"]`));
+      expect(net().querySelector('[data-action="use-custom"]')).toBeNull();
+    });
+
+    /** Seite neu öffnen und GET /api/docker/networks selbst beantworten. */
+    async function reopen(respond: (req: TestRequest) => void, spec = inspectedSpec()) {
+      fixture.destroy();
+      fixture = TestBed.createComponent(ContainerEdit);
+      element = fixture.nativeElement;
+      fixture.detectChanges();
+      http.expectOne('/api/docker/containers/short-id/edit').flush({ id: 'full-id', name: 'web', revision: 'rev', editable: true, violations: [], spec });
+      respond(await networksRequest());
+      await render();
+    }
+    const nameEl = (i = 0) => element.querySelector<HTMLElement>(`[id="${formContext().model().network.networks[i].rowId}-name"]`)!;
+    const help = (i: number, key: string) =>
+      element.querySelector(`[id="${formContext().model().network.networks[i].rowId}-${key}-help"]`)?.textContent?.trim();
+
+    it('Netzwerk als Auswahl: nur wählbare Netzwerke, Label und Fehlerbezug', async () => {
+      const select = nameEl(0);
+      expect(select.tagName).toBe('MAT-SELECT');
+      expect(select.getAttribute('aria-labelledby')!.trim()).toBe(`${formContext().model().network.networks[0].rowId}-name-label`);
+      expect(select.getAttribute('aria-describedby')).toContain(`${formContext().model().network.networks[0].rowId}-name-err`);
+      expect(select.textContent).toContain('proxy');
+      select.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const options = Array.from(document.querySelectorAll('.edit-select-panel mat-option')).map((o) => o.textContent!.trim());
+      expect(options).toEqual(['backup', 'media', 'proxy']);
+      expect(help(0, 'name')).toBeUndefined();
+    });
+
+    it('Subnetz-Hinweis aus IPAM: IPv4 und IPv6; ohne Subnetz der Familie Vorwarnung', () => {
+      expect(help(0, 'ipv4Address')).toBe(fmt('edit.help.network.ipv4.subnet', { subnet: '172.20.0.0/16' }));
+      expect(help(0, 'ipv6Address')).toBe(fmt('edit.help.network.ipv6.subnet', { subnet: 'fd00:1::/64' }));
+      expect(help(1, 'ipv4Address')).toBe(de['edit.validation.network.noSubnet']);
+      expect(help(1, 'ipv6Address')).toBe(fmt('edit.help.network.ipv6.subnet', { subnet: 'fd00::/64' }));
+      expect(help(2, 'ipv4Address')).toBe(de['edit.validation.network.noSubnet']);
+      expect(help(2, 'ipv6Address')).toBe(de['edit.validation.network.noSubnet']);
+    });
+
+    it('unbekannter Name bleibt als Option mit Hinweis', async () => {
+      const spec = inspectedSpec();
+      spec.network!.networks![2].name = 'gone';
+      await reopen((req) => req.flush(NETWORKS()), spec);
+      expect(nameEl(2).textContent).toContain('gone');
+      expect(help(2, 'name')).toBe(de['edit.help.network.unknown']);
+      expect(nameEl(2).getAttribute('aria-describedby')).toContain(`${formContext().model().network.networks[2].rowId}-name-help`);
+      expect(help(2, 'ipv4Address')).toBe(de['edit.help.network.ipv4']);
+    });
+
+    it('Endpunkt fällt aus: Freitext wie bisher mit dezentem Hinweis, kein Fehlerzustand', async () => {
+      await reopen((req) => req.flush({ error: 'docker_unavailable' }, { status: 503, statusText: 'Service Unavailable' }));
+      const name = nameEl(0) as HTMLInputElement;
+      expect(name.tagName).toBe('INPUT');
+      expect(name.value).toBe('proxy');
+      expect(help(0, 'name')).toBe(de['edit.help.network.listUnavailable']);
+      expect(name.getAttribute('aria-describedby')).toContain(`${formContext().model().network.networks[0].rowId}-name-help`);
+      expect(help(0, 'ipv4Address')).toBe(de['edit.help.network.ipv4']);
+      expect(element.querySelector('.edit-body > [role="alert"]')).toBeNull();
+      expect(element.querySelector('.error-summary')).toBeNull();
+    });
+
+    it('keine wählbaren Netzwerke: Hinweis, zuerst ein Docker-Netzwerk anzulegen', async () => {
+      await reopen((req) => req.flush(NETWORKS().filter((n) => !n.editable)));
+      expect(nameEl(0).tagName).toBe('INPUT');
+      expect(help(0, 'name')).toBe(de['edit.form.network.noneAvailable']);
+    });
+
+    it('Fehlerübersicht: ip_requires_subnet (Pfad mit Namen) landet am IPv4-Feld der Zeile', async () => {
+      const backup = formContext().model().network.networks[2];
+      previewRequest().flush(
+        { error: 'policy_violation', violations: [{ code: 'ip_requires_subnet', path: 'network.networks[backup].ipv4Address' }] },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+      await render();
+      const field = element.querySelector<HTMLInputElement>(`[id="${backup.rowId}-ipv4Address"]`)!;
+      expect(element.querySelector(`[id="${backup.rowId}-ipv4Address-err"]`)!.textContent).toContain(de['edit.validation.network.noSubnet']);
+      const link = Array.from(element.querySelectorAll<HTMLButtonElement>('.error-summary button'))
+        .find((b) => b.textContent!.includes(de['edit.validation.network.noSubnet']))!;
+      link.click();
+      await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    });
+
+    it('Fehlerübersicht: Server-Fehler an IPv4 fokussiert das sichtbare Feld', async () => {
+      const proxy = formContext().model().network.networks[0];
+      previewRequest().flush(
+        { error: 'policy_violation', violations: [{ code: 'invalid_value', path: 'network.networks[proxy].ipv4Address' }] },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+      await render();
+      const field = element.querySelector<HTMLInputElement>(`[id="${proxy.rowId}-ipv4Address"]`)!;
+      expect(field.getAttribute('aria-describedby')).toContain(`${proxy.rowId}-ipv4Address-err`);
+      const link = Array.from(element.querySelectorAll<HTMLButtonElement>('.error-summary button'))
+        .find((b) => b.textContent!.includes(de['edit.validation.ipv4']))!;
+      link.click();
+      await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    });
+
+    it('Client-Fehler an IPv4: aria-invalid am Feld, Link fokussiert es', async () => {
+      const proxy = formContext().model().network.networks[0];
+      const field = element.querySelector<HTMLInputElement>(`[id="${proxy.rowId}-ipv4Address"]`)!;
+      input(field, '172.20.0.300');
+      button(de['edit.preview']).click();
+      await render();
+      http.expectNone({ method: 'POST', url: url + '/preview' });
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      const link = Array.from(element.querySelectorAll<HTMLButtonElement>('.error-summary button'))
+        .find((b) => b.textContent!.includes(de['edit.validation.ipv4']))!;
+      link.click();
+      await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    });
   });
 
   it('Healthcheck-Argument mit ungültigem Text: aria-invalid und Fehler an der Zeile', async () => {
@@ -830,6 +1072,12 @@ describe('ContainerEdit', () => {
       element = fixture.nativeElement;
       fixture.detectChanges();
       respond(http.expectOne('/api/docker/containers/short-id/edit'));
+      // Netzwerkliste nur bei bearbeitbarem Formular; sonst kommt keine Anfrage.
+      await Promise.resolve();
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+      http.match(NETWORKS_URL).forEach((req) => req.flush(NETWORKS()));
       await render();
     }
 

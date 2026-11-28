@@ -50,3 +50,25 @@ export interface DriveInfo {
 }
 
 export interface DockerSummary { running: number; paused: number; stopped: number; unhealthy: number; total: number }
+
+/** IPAM-Eintrag eines Docker-Netzwerks (`GET /api/docker/networks`); `gateway` optional. */
+export interface DockerNetworkIpam {
+  subnet: string;
+  gateway?: string;
+}
+
+/** Docker-Netzwerk aus `GET /api/docker/networks` (docs/API.md). */
+export interface DockerNetwork {
+  id: string;
+  name: string;
+  driver: string;
+  scope: string;
+  internal: boolean;
+  attachable: boolean;
+  /** Immer ein Array, je Adressfamilie höchstens ein Eintrag üblich. */
+  ipam: DockerNetworkIpam[];
+  /** `false` für bridge/host/none/default und nicht zulässige Treiber/Scopes: nicht anbieten. */
+  editable: boolean;
+  /** `editable` und mindestens ein Subnetz: feste Adressen möglich. */
+  fixedIpPossible: boolean;
+}
