@@ -60,7 +60,7 @@ export const RESTART_POLICIES = [
       <div class="field-row" [class.is-changed]="m.restartPolicy.name !== o.restartPolicy.name">
         <label id="ef-restartPolicy-name-label" for="ef-restartPolicy-name">{{ locale.t('edit.form.restart.label') }}</label>
         <div class="field">
-          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
             <mat-select id="ef-restartPolicy-name" [formField]="f.restartPolicy.name" aria-labelledby="ef-restartPolicy-name-label"
               aria-describedby="ef-restartPolicy-name-help ef-restartPolicy-name-err" (selectionChange)="policyChanged($event.value)">
               @for (p of policies(); track p.value) { <mat-option [value]="p.value">{{ p.label }}</mat-option> }
@@ -77,7 +77,7 @@ export const RESTART_POLICIES = [
         <div class="field-row" [class.is-changed]="retriesChanged">
           <label for="ef-restartPolicy-maximumRetryCount">{{ locale.t('edit.form.restart.retries.label') }}</label>
           <div class="field">
-            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
               <input matInput id="ef-restartPolicy-maximumRetryCount" type="number" step="1" inputmode="numeric"
                 [formField]="f.restartPolicy.maximumRetryCount" [attr.aria-invalid]="errorsVisible(f.restartPolicy.maximumRetryCount, sub)"
                 aria-describedby="ef-retries-help ef-retries-err" />

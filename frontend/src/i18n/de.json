@@ -111,7 +111,6 @@
   "edit.expires": "Vorschau gültig bis",
   "edit.image": "Image",
   "edit.keepBackup": "Alten Container als gestoppte Sicherung behalten",
-  "edit.wait": "Prüfdauer nach dem Start (10–120 Sekunden)",
   "edit.form.apply.group": "Beim Anwenden",
   "edit.form.apply.wait.label": "Wartezeit",
   "edit.help.apply.wait": "Dockpit prüft den neuen Container so lange nach dem Start. Erlaubt sind 10 bis 120 Sekunden.",

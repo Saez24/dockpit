@@ -37,7 +37,7 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
           <div class="row-fields stack" [class.mount-cols]="v.type !== 'tmpfs'">
             <div class="cell">
               <label class="cell-label" [id]="id + '-type-label'">{{ locale.t('edit.form.mount.type.label') }}</label>
-              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short-wide">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-select">
                 <mat-select [id]="id + '-type'" [formField]="row.type" [aria-labelledby]="id + '-type-label'"
                   [aria-describedby]="ids(id + '-type-err', describedBy) ?? ''">
                   @for (t of typeOptions(v); track t.value) { <mat-option [value]="t.value">{{ t.label }}</mat-option> }
@@ -86,7 +86,7 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
               <div class="cell">
                 <label class="cell-label" [for]="id + '-tmpfsSize'">{{ locale.t('edit.form.mount.tmpfsSize.label') }}</label>
                 <div class="inline">
-                  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
                     <input matInput [id]="id + '-tmpfsSize'" type="number" step="any" [formField]="row.tmpfsSize.value"
                       [attr.aria-invalid]="errorsVisible(row.tmpfsSize.value, sub)" [attr.aria-describedby]="id + '-tmpfsSize-help ' + id + '-tmpfsSize-err'" />
                   </mat-form-field>
@@ -101,7 +101,7 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
               </div>
               <div class="cell">
                 <label class="cell-label" [for]="id + '-tmpfsMode'">{{ locale.t('edit.form.mount.tmpfsMode.label') }}</label>
-                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="short">
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
                   <input matInput class="mono" [id]="id + '-tmpfsMode'" inputmode="numeric" [formField]="row.tmpfsMode" autocomplete="off"
                     [attr.aria-invalid]="errorsVisible(row.tmpfsMode, sub)" [attr.aria-describedby]="id + '-tmpfsMode-help ' + id + '-tmpfsMode-err'" />
                 </mat-form-field>
