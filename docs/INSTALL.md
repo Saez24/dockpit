@@ -160,6 +160,10 @@ reservierter Name, zweite Einrichtung abgewiesen), Login über PAM, Verwaltungsz
 mit Rechten ok, Abgabe), Benutzer ohne `sudo` kann nicht erhöhen, TLS, Container-Liste/Statistiken/Start/Stop/Neustart gegen einen
 echten Docker-Daemon, Betrieb als unprivilegierter Benutzer, Unit-Tests mit Race-Detector, Dashboard und Container-Seite im Browser
 (Produktions-Build über `dockpitd`).
-**Nicht geprüft:** Debian 12, gehärtete systemd-Units (`systemd-analyze security`, siehe Meilenstein „Packaging/Helper-Härtung“),
-arm64 und andere Distributionen.
+**Teilweise geprüft (Debian 13, VM-Abnahme 2026-11-28):** Die gehärtete Helper-Unit mit `/home`-Zugriff startet, Vorschau,
+Bearbeitung und erzwungener Rollback eines Einzelcontainers funktionieren. Ein Protokoll der Einzelprüfungen fehlt noch: `/home`
+mit Untermount sichtbar, `/root` leer, Schreiben unter `/home` scheitert mit `EROFS`, Laufzeitwert von `systemd-analyze security`.
+Die Standard-Policy mit `/home` ist auf der VM noch nicht geprüft.
+**Nicht geprüft:** Debian 12, Härtung der `dockpitd`-Unit zur Laufzeit, `systemd-analyze security` auf einem laufenden System
+(bisher nur offline, siehe Meilenstein „Packaging/Helper-Härtung“), arm64 und andere Distributionen.
 Falls ein Dienst nicht startet: `journalctl -u dockpitd -u dockpit-helper`.

@@ -283,7 +283,12 @@ Ausgelieferte Standardwerte:
 }
 ```
 
-- `/home` ist **freigegeben mit Auflagen (Elena, 2026-11-27)**. Es steht nur in derselben Paketversion in den Standardwerten, mit der auch die Unit-Änderung aus Abschnitt 8 ausgeliefert wird, und erst nach der VM-Prüfung. Bis dahin enthält die Standarddatei nur `/srv`, `/mnt` und `/media`. Auch wenn ein Admin `/home` vorher von Hand einträgt, bleibt der Zugriff gesperrt: Unter `ProtectHome=yes` sieht der Helper `/home` leer, deshalb meldet jede Quelle dort `bind_source_missing`.
+- `/home` ist **freigegeben mit Auflagen (Elena, 2026-11-27)**. Stand 2026-11-28:
+  - Die Unit-Änderung aus Abschnitt 8 ist seit `2b50020` ausgeliefert. Seit Branch `feature/policy-home-default` (`1ee7fa5`) steht `/home` in den Standardwerten und in der Beispieldatei. Zwischen beiden Änderungen liegt kein Release-Tag (Auflage 6).
+  - Die Debian-13-VM-Abnahme vom 2026-11-28 hat die Aktivierung freigegeben. Das Protokoll der Prüfpunkte aus Abschnitt 8 steht noch aus und ist vor dem Release-Tag nachzutragen (R2).
+  - Pakete vor `2b50020` laufen mit `ProtectHome=yes`. Dort sieht der Helper `/home` leer, jede Quelle meldet `bind_source_missing`, auch wenn ein Admin `/home` von Hand einträgt.
+  - Hat ein Admin die Policy-Datei geändert und behält sie beim Upgrade, fehlt `/home` in `bindRoots`, bis er es selbst einträgt (Conffile, siehe `INSTALL.md`).
+  - `DefaultPolicy` im Go-Code ist nur Testbasis und kein Fallback (`8cedc0a`). Ohne gültige Policy-Datei bleibt das Edit-Modul aus.
 - Host-Netz, `/dev/dri` und `NET_ADMIN` sind ab Werk aus (Entscheidung 2026-11-27). Das Paket liefert nur eine Beispieldatei `/usr/share/doc/dockpit/examples/container-policy.json` mit, in der diese Werte gesetzt sind. Wer sie braucht, übernimmt die Einträge als root in `/etc/dockpit/container-policy.json`. Danach muss der Helper neu gestartet werden.
 - `allowLabelPrefixes`: nur Werte aus der festen Menge in Abschnitt 4 (`traefik.`, `caddy`, `ofelia.`, `com.centurylinklabs.watchtower.`, `diun.`, `docker-volume-backup.`). Standard: leer.
 - Die Policy-Datei wird geladen wie in Abschnitt 9 beschrieben: kein Symlink, Besitzer `root:root`, nicht für Gruppe oder andere beschreibbar, jeder Wert bereichsgeprüft.
@@ -651,7 +656,9 @@ Die bestehende Signatur `DockerAudit(action, outcome, user, container)` reicht n
     - Schreiben unter `/home` schlägt mit `EROFS` fehl.
     - Das Lesen von `/proc/1/mountinfo` gelingt.
     - `systemd-analyze security dockpit-helper` vorher und nachher ausführen und beide Werte festhalten. Ausgangswert: 4,5.
-  - Die Unit-Änderung und `/home` in den Standard-`bindRoots` werden zusammen in **derselben** Paketversion ausgeliefert (Auflage 6).
+    - **Status (2026-11-28):** Debian 13 hat der Nutzer in der VM-Abnahme bestätigt, die einzelnen Prüfpunkte und der Laufzeitwert sind aber nicht protokolliert. Debian 12 ist nicht geprüft. Beides ist vor dem Release-Tag nachzutragen oder in `INSTALL.md` als „nicht geprüft“ zu führen (R2).
+  - Die Unit-Änderung und `/home` in den Standard-`bindRoots` werden zusammen in **derselben** Paketversion ausgeliefert (Auflage 6). Erfüllt: Unit in `2b50020`, Policy in `1ee7fa5`, kein Tag dazwischen.
+  - Die Unit setzt bewusst kein `PrivatePIDs=` und kein `ProtectProc=`, weil C2 `/proc/1/mountinfo` liest. `ProcSubset=pid` fehlt ebenfalls, weil es `/proc/net` verdecken würde. Ein Kommentar in der Unit hält das fest (H1-2, `91315ee`).
 - `PrivateTmp=yes` bleibt, deshalb stehen `/tmp` und `/var/tmp` auf der Denylist.
 - Das Conffile `/etc/dockpit/container-policy.json` wird mit den Standardwerten ausgeliefert, `root:root` mit `0644`. Die Maintainer-Skripte verändern es nicht.
 - Nach der Unit-Änderung `systemd-analyze security dockpit-helper` erneut ausführen und das Ergebnis festhalten. Der bisherige Wert ist 4,5.
