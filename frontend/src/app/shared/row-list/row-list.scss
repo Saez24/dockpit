@@ -1,51 +1,70 @@
-// Zeilenliste (Spec §5). Abstands-Tokens mit Fallback, bis --space-*/--r-md in styles.scss stehen.
-// Größen folgen dem Dialog-Modus (--ed-*, container-edit-theme.scss): 32 px Maus, 44 px Touch.
+// Zeilenliste (Spec §5, kompakt nach §13.5): Haarlinien statt Kacheln, Zeile = Steuerhöhe + 8px.
+// Größen folgen dem Seitenmodus (--ed-*, container-edit-theme.scss): 32 px Maus, 44 px Touch.
 @use '@angular/material' as mat;
 
 :host {
   display: block;
   container-type: inline-size;
 }
+// Spaltenkopf links, Zähler rechts (Platzhalter in Breite der Zeilenaktionen, damit die Spalten fluchten).
+.top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-1);
+  padding-inline-start: calc(3px + var(--space-2));
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
 .count {
-  margin-bottom: var(--space-2, 8px);
+  flex: none;
+  min-inline-size: 5.5rem;
+  margin: 0 0 0 auto;
+  text-align: end;
+  font-size: inherit;
   font-variant-numeric: tabular-nums;
+}
+.head {
+  flex: 1;
+  min-width: 0;
 }
 .head,
 .editor {
   display: grid;
   grid-template-columns: var(--row-cols, repeat(auto-fit, minmax(10rem, 1fr)));
-  gap: var(--space-2, 8px) var(--space-3, 12px);
+  gap: var(--space-2) var(--space-3);
   align-items: start;
-}
-.head {
-  // Linke Marke (3px) + Zeilenpolster, rechte Aktionen bleiben frei.
-  padding: 0 calc(var(--space-3, 12px) + 3px);
-  margin-bottom: var(--space-1, 4px);
-  color: var(--muted);
-  font-size: var(--ed-hint, 13px);
-  font-weight: 500;
 }
 .list {
   display: grid;
-  gap: var(--space-2, 8px);
-  margin: 0 0 var(--space-3, 12px);
+  margin: 0 0 var(--space-3);
   padding: 0;
   list-style: none;
 }
 .row {
-  background: var(--hover);
-  border: 1px solid var(--border);
-  border-left: 3px solid transparent;
-  border-radius: var(--r-md, 12px);
-  padding: var(--ed-row-pad, 8px 12px);
+  border-block-end: 1px solid var(--border);
+  border-inline-start: 3px solid transparent;
+  padding: var(--space-1) 0 var(--space-1) var(--space-2);
   overflow-wrap: anywhere;
+
+  &:first-child {
+    border-block-start: 1px solid var(--border);
+  }
 }
 .row.is-new,
 .row.is-changed {
-  border-left-color: var(--accent);
+  border-inline-start-color: var(--accent);
 }
+// Fehler schlägt Änderung: Marke links in --bad, Text unter dem Feld.
 .row.is-error {
-  border-color: var(--bad);
+  border-inline-start-color: var(--bad);
+}
+// Aufgeklappte `expandable`-Zeile als ruhige Fläche.
+.row.is-open {
+  background: var(--hover);
+  border-radius: var(--r-sm);
+  padding: var(--space-3);
 }
 .row.is-removed .body {
   color: var(--muted);
@@ -59,7 +78,7 @@
 // Aktionen oben rechts (§5.1), auch in aufgeklappten `expandable`-Zeilen.
 .main {
   display: flex;
-  gap: var(--space-3, 12px);
+  gap: var(--space-3);
   align-items: flex-start;
 }
 .body {
@@ -71,18 +90,18 @@
   font-size: 12px;
 }
 .summary + .editor {
-  margin-top: var(--space-3, 12px);
+  margin-top: var(--space-3);
 }
 .badge {
   display: inline-block;
-  margin-bottom: var(--space-1, 4px);
+  margin-bottom: var(--space-1);
   color: var(--muted);
   font-size: 12px;
 }
 .actions,
 .move {
   display: flex;
-  gap: var(--space-1, 4px);
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 .actions {
@@ -98,15 +117,14 @@
 }
 .actions button:hover:not(:disabled, [aria-disabled='true']) {
   --mat-button-text-label-text-color: var(--text);
-  // Zeile selbst ist --hover; eine Stufe heller, damit der Hover sichtbar bleibt.
-  background: var(--border);
+  background: var(--hover);
 }
 // ↑↓: quadratisch, so groß wie die Feldhöhe.
 .move button {
   inline-size: var(--ed-ctl, 44px);
   padding: 0;
 }
-// „+ hinzufügen“: Pille mit Akzentfläche.
+// „+ hinzufügen“: Pille mit Akzentfläche, linksbündig mit den Feldern.
 .add {
   @include mat.button-overrides(
     (
@@ -115,36 +133,70 @@
     )
   );
 }
-// Zugeklappte Zeile: Zusammenfassung und Aktionen auf einer Mittellinie, Zeile = Steuerhöhe + Polster.
-// Nur ab 600px; darunter bleibt die Karte (Aktionen in der Fußleiste).
+// Leerzustand: Text und Hinzufügen in einer Zeile.
+.foot.is-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+.empty {
+  margin: 0;
+}
+// Zugeklappte Zeile: Zusammenfassung und Aktionen auf einer Mittellinie.
 @container (min-width: 600px) {
   .row.is-collapsed .main {
     align-items: center;
   }
   .row.is-collapsed .badge {
     margin-bottom: 0;
-    margin-inline-end: var(--space-2, 8px);
+    margin-inline-end: var(--space-2);
   }
   .row.is-collapsed .summary {
     display: inline;
   }
 }
-// Kompakt: Feld und Button sind gleich hoch (--ed-ctl), also bündig ohne Versatz.
 :host(.rl-compact) .actions {
   margin-top: 0;
 }
 .hint,
-.err,
-.empty {
-  margin-top: var(--space-2, 8px);
-}
-.empty {
-  margin-bottom: var(--space-3, 12px);
+.err {
+  margin-top: var(--space-2);
 }
 
-// Unter 600px: Karten, Aktionen in einer Fußleiste (Hoch/Runter links).
+// Block (Netzwerk, §13.4): offene Feldzeilen ohne Fläche; Trenner erst ab zwei Blöcken.
+:host(.rl-block) {
+  .row,
+  .row:first-child {
+    padding: 0;
+    border-block: 0;
+  }
+  .row + .row {
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-block-start: 1px solid var(--border);
+  }
+}
+
+// Unter 600px: Karten (§5.3), Aktionen in einer Fußleiste (Hoch/Runter links).
 @container (max-width: 599px) {
-  .head {
+  :host(:not(.rl-block)) {
+    .list {
+      gap: var(--space-2);
+    }
+    .row,
+    .row:first-child {
+      background: var(--hover);
+      border: 1px solid var(--border);
+      border-inline-start-width: 3px;
+      border-radius: var(--r-md);
+      padding: var(--space-2) var(--space-3);
+    }
+    .row:not(.is-new, .is-changed, .is-error) {
+      border-inline-start-color: var(--border);
+    }
+  }
+  .top {
     display: none;
   }
   .editor {
@@ -164,10 +216,10 @@
 // Hoher Kontrast: Änderungsmarke ohne Änderung unsichtbar (Canvas), neu/geändert als Highlight.
 @media (forced-colors: active) {
   .row {
-    border-left-color: Canvas;
+    border-inline-start-color: Canvas;
   }
   .row.is-new,
   .row.is-changed {
-    border-left-color: Highlight;
+    border-inline-start-color: Highlight;
   }
 }

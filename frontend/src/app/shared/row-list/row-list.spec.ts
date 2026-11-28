@@ -280,6 +280,42 @@ describe('RowList', () => {
     expect(list.classList).not.toContain('rl-compact');
   });
 
+  it('Leerzustand kompakt: kein Zähler, Leertext und Hinzufügen in einer Zeile', async () => {
+    host.model.set({ env: [] });
+    await render();
+    expect(el().querySelector('.count')).toBeNull();
+    expect(el().querySelector('.head')).toBeNull();
+    const foot = el().querySelector('.foot.is-empty')!;
+    expect(foot.querySelector('.empty')!.textContent!.trim()).toBe('Keine Variablen gesetzt.');
+    expect(foot.contains(addBtn())).toBe(true);
+    await click(addBtn());
+    // Ab einer Zeile steht der Zähler im Kopf neben den Spalten.
+    const top = el().querySelector('.top')!;
+    expect(top.querySelector('.head')).not.toBeNull();
+    expect(top.querySelector('.count [aria-hidden="true"]')!.textContent!.trim()).toBe('1 / 256');
+    expect(el().querySelector('.foot')!.classList).not.toContain('is-empty');
+  });
+
+  it('block: offene Gruppe je Eintrag mit Kontextlabel, ohne Kopf und Zusammenfassung', async () => {
+    host.mode.set('block');
+    await render();
+    const list = el().querySelector('app-row-list')!;
+    expect(list.classList).toContain('rl-block');
+    expect(list.classList).not.toContain('rl-compact');
+    expect(el().querySelector('.top')).toBeNull();
+    expect(el().querySelector('.summary')).toBeNull();
+    expect(el().querySelector('[data-action="edit"]')).toBeNull();
+    const group = rows()[0].querySelector('.body')!;
+    expect(group.getAttribute('role')).toBe('group');
+    expect(group.getAttribute('aria-label')).toBe('Variable TZ');
+    // Felder ohne Klick sichtbar; Hinzufügen fokussiert das erste Feld des neuen Blocks.
+    expect(rows()[0].querySelector<HTMLInputElement>('input.name')!.value).toBe('TZ');
+    await click(addBtn());
+    expect(document.activeElement).toBe(rows()[3].querySelector('input.name'));
+    // Marken „neu“ rendert im Block das Editor-Template (Label-Spalte), nicht die Liste.
+    expect(rows()[3].querySelector('.badge')).toBeNull();
+  });
+
   it('readOnly: keine Hinzufügen-/Entfernen-Buttons', async () => {
     host.readOnlyList.set(true);
     await render();
