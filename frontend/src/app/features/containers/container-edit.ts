@@ -426,7 +426,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
           ? {
             title: this.locale.t('edit.leave.runningTitle'),
             body: this.locale.format('edit.leave.runningBody', { name }),
-            stayLabel: this.locale.t('edit.leave.stay'),
+            stayLabel: this.locale.t('edit.leave.runningStay'),
             leaveLabel: this.locale.t('edit.leave.runningLeave'),
           }
           : {

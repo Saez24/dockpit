@@ -1111,7 +1111,10 @@ describe('ContainerEdit', () => {
         const job = await vi.waitFor(() => http.expectOne(jobUrl));
         await expect(leaveGuard()).resolves.toBe(false);
         expect(open.mock.calls[0][1]).toMatchObject({
-          data: { title: de['edit.leave.runningTitle'], leaveLabel: de['edit.leave.runningLeave'] },
+          data: {
+            title: de['edit.leave.runningTitle'], body: fmt('edit.leave.runningBody', { name: 'web' }),
+            stayLabel: de['edit.leave.runningStay'], leaveLabel: de['edit.leave.runningLeave'],
+          },
         });
         job.flush({ outcome: 'applied', message: '' });
         await render();
