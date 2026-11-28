@@ -47,7 +47,7 @@
     <dd>{{ temperature == null ? locale.t('common.unavailable') : (temperature | celsius) }}</dd>
   </div>
   <div>
-    <dt>{{ locale.t('tiles.cpu.packagePower') }}</dt>
+    <dt>{{ locale.t(estimated() ? 'tiles.cpu.estimatedPower' : 'tiles.cpu.packagePower') }}</dt>
     <dd>{{ watts === null ? locale.t('common.unavailable') : (watts | watt) }}</dd>
   </div>
   @if (packageSources().length > 1) {

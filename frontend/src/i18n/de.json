@@ -571,6 +571,7 @@
   "tiles.cpu.title": "CPU",
   "tiles.cpu.total": "Gesamtlast",
   "tiles.cpu.packagePower": "CPU-Paketleistung (RAPL)",
+  "tiles.cpu.estimatedPower": "CPU-Leistung (geschätzt)",
   "tiles.cpu.loadBreakdown": "Lastaufschlüsselung",
   "tiles.cpu.user": "Benutzer",
   "tiles.cpu.system": "System",
