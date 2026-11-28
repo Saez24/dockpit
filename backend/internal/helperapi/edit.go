@@ -21,6 +21,8 @@ const maxEditResponse = 1 << 20
 type editErrorBody struct {
 	Error      string                 `json:"error"`
 	Violations []dockeredit.Violation `json:"violations,omitempty"`
+	// State is the blocking state of container_not_stopped (remove only).
+	State string `json:"state,omitempty"`
 }
 
 // elevated returns the actor and the grant hash of a valid elevation grant,
@@ -38,10 +40,14 @@ func (s *Server) elevated(w http.ResponseWriter, r *http.Request, op string) (st
 }
 
 // opKind is the audit kind of an operation: create for the create
-// operations, empty for edit.
+// operations, remove for remove_preview, remove_start and remove, empty for
+// edit (RM-13).
 func opKind(op string) string {
-	if strings.HasPrefix(op, "create_") {
+	switch {
+	case strings.HasPrefix(op, "create_"):
 		return dockeredit.KindCreate
+	case op == "remove", strings.HasPrefix(op, "remove_"):
+		return dockeredit.KindRemove
 	}
 	return ""
 }

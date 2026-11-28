@@ -89,6 +89,12 @@ func (e *editEngine) VolumeInspect(_ context.Context, name string) ([]byte, erro
 func (e *editEngine) ContainerList(context.Context) ([]dockeredit.ContainerSummary, error) {
 	return []dockeredit.ContainerSummary{{ID: jfID, Names: []string{"/jellyfin"}, State: "running"}}, nil
 }
+func (e *editEngine) ContainerListMax(ctx context.Context, _ int64) ([]dockeredit.ContainerSummary, error) {
+	return e.ContainerList(ctx)
+}
+func (e *editEngine) ContainerRemoveKeepVolumes(ctx context.Context, _ string) error {
+	return e.write(ctx)
+}
 
 // editHost is a hermetic host: one root file system plus /srv.
 type editHost struct{ table *dockeredit.MountTable }
