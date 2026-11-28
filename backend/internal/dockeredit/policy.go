@@ -32,7 +32,10 @@ type Policy struct {
 	BackupRetentionDays int      `json:"backupRetentionDays"`
 }
 
-// DefaultPolicy returns the shipped defaults (without /home, see spec §5).
+// DefaultPolicy returns a conservative baseline without /home for tests.
+// It is never a runtime fallback: the helper only uses [LoadPolicy], and a
+// missing or invalid policy file keeps the edit module off (fail closed). The
+// shipped conffile additionally lists /home (spec §5, §5.2.1).
 func DefaultPolicy() *Policy {
 	return &Policy{BindRoots: []string{"/srv", "/mnt", "/media"}, BackupRetentionDays: 7}
 }

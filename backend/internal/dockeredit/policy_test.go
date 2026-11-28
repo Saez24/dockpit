@@ -33,7 +33,8 @@ func writePolicy(t *testing.T, content string, mode os.FileMode) string {
 	return p
 }
 
-const shippedPolicy = `{"bindRoots":["/srv","/mnt","/media"],"allowHostNetwork":false,"allowCapAdd":[],"allowDevices":[],"allowLabelPrefixes":[],"backupRetentionDays":7}`
+// shippedPolicy mirrors packaging/container-policy.json.
+const shippedPolicy = `{"bindRoots":["/srv","/mnt","/media","/home"],"allowHostNetwork":false,"allowCapAdd":[],"allowDevices":[],"allowLabelPrefixes":[],"backupRetentionDays":7}`
 
 func TestLoadPolicy(t *testing.T) {
 	tests := []struct {
