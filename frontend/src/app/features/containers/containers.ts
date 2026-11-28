@@ -1,9 +1,10 @@
-import { Component, computed, DestroyRef, inject, linkedSignal, signal } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { exhaustMap } from 'rxjs';
+import { MatButton } from '@angular/material/button';
 import { MatMenuModule } from '@angular/material/menu';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { containersResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -11,6 +12,9 @@ import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { EditAvailability } from './edit-availability';
 import { Bar } from '../../shared/bar/bar';
 import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
+
+/** Name aus dem Router-State nach dem Anlegen (Docker-Namensform), sonst keine Meldung. */
+const CREATED_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$/;
 
 /** Container-Liste und Stats alle 5 s, nur bei sichtbarem Tab. */
 export const CONTAINERS_REFRESH_MS = 5000;
@@ -24,13 +28,15 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 }
 
 @Component({
-  imports: [Bar, BytesPipe, DatePipe, MatMenuModule, PctPipe],
+  imports: [Bar, BytesPipe, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink],
   styles: `
     .scroll-x { overflow-x: auto; padding: 0; }
     .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
     .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
     .page-head h2 { margin: 0; }
     .create-action { display: grid; justify-items: end; gap: .25rem; }
+    .create-action a, .create-action button { min-block-size: 44px; border-radius: 12px; }
+    .create-action svg { inline-size: 1.1rem; block-size: 1.1rem; margin-inline-end: .35rem; }
     table { inline-size: 100%; min-inline-size: 86rem; table-layout: fixed; margin: 0; }
     .col-version { width: 15rem; }
     .col-stack { width: 10rem; }
@@ -80,11 +86,26 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
   template: `
     <header class="page-head">
       <h2>{{ locale.t('containers.title') }}</h2>
+      <!-- Nur Container-Aktionen; Stacks werden ein eigener Hauptmenüpunkt, kein Button in dieser Leiste. -->
       <div class="create-action">
-        <button type="button" disabled aria-describedby="container-create-hint">
-          {{ locale.t('containers.create') }}
-        </button>
-        <small id="container-create-hint" class="muted">{{ locale.t('containers.createUnavailable') }}</small>
+        @if (availability.unavailable()) {
+          <!-- Fokussierbar gesperrt, damit der Grund per Tastatur und Screenreader erreichbar ist. -->
+          <button matButton="filled" type="button" data-action="create" disabled disabledInteractive
+            [attr.aria-label]="locale.t('containers.newAria')" aria-describedby="container-create-hint">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            {{ locale.t('containers.new') }}
+          </button>
+          <small id="container-create-hint" class="muted">{{ locale.t('containers.newUnavailable') }}</small>
+        } @else {
+          <a matButton="filled" routerLink="/containers/new" data-action="create" [attr.aria-label]="locale.t('containers.newAria')">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            {{ locale.t('containers.new') }}
+          </a>
+        }
       </div>
     </header>
     <!-- Region bleibt immer im DOM, damit Screenreader neue Meldungen zuverlässig ansagen. -->
@@ -97,6 +118,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     </div>
     <div role="status">
       @if (initialLoading()) { <p class="muted">{{ locale.t('common.loading') }}</p> }
+      @if (createdName()) { <p data-created>{{ locale.format('containers.createdNotice', { name: createdName() }) }}</p> }
     </div>
     <div class="card scroll-x" tabindex="0" role="region" [attr.aria-label]="locale.t('containers.title')">
       <table>
@@ -195,13 +217,23 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                         {{ locale.t('containers.actionStart') }}
                       </button>
                     }
-                    <button type="button" mat-menu-item [disabled]="busy() || !!c.composeProject || editBlocked(c)"
-                      (click)="edit(c)">
+                    <!-- Gesperrt, aber fokussierbar (disabledInteractive): der Grund steht im Text. -->
+                    <button type="button" mat-menu-item data-action="edit" disabledInteractive
+                      [disabled]="busy() || !!c.composeProject || editBlocked(c)" (click)="edit(c)">
                       <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                         <path d="m3 21 4-.9L20 7l-3-3L4 17zM14.5 6.5l3 3" />
                       </svg>
                       {{ locale.t(c.composeProject ? 'containers.editCompose' : editBlocked(c) ? 'containers.editUnavailable' : 'containers.edit') }}
+                    </button>
+                    <!-- Swarm und Policy-Befunde kennt erst die Inspektion: die Seite nennt dann die Gründe. -->
+                    <button type="button" mat-menu-item data-action="duplicate" disabledInteractive
+                      [disabled]="busy() || !!c.composeProject || editBlocked(c)" (click)="duplicate(c)">
+                      <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" />
+                      </svg>
+                      {{ locale.t(c.composeProject ? 'containers.duplicateCompose' : editBlocked(c) ? 'containers.duplicateUnavailable' : 'containers.duplicate') }}
                     </button>
                   </ng-template>
                 </mat-menu>
@@ -256,7 +288,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 export class Containers {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
-  private readonly availability = inject(EditAvailability);
+  protected readonly availability = inject(EditAvailability);
   private readonly destroyRef = inject(DestroyRef);
   private readonly confirm = inject(ConfirmService);
   protected readonly locale = inject(LocaleService);
@@ -293,6 +325,8 @@ export class Containers {
    * Refresh gelöscht – nur durch eine erfolgreiche Folgeaktion oder „Meldung schließen“.
    */
   protected readonly actionError = signal('');
+  /** Erfolgsmeldung nach dem Anlegen (Router-State `created` der Anlegen-Seite). */
+  protected readonly createdName = signal('');
   protected readonly busy = signal(false);
 
   /** Von der Bearbeitungsseite gemeldet (`edit_unsupported`): Menüeintrag gesperrt. */
@@ -301,6 +335,12 @@ export class Containers {
   }
 
   constructor() {
+    const state = untracked(() => this.router.currentNavigation())?.extras.state;
+    const created = state?.['created'];
+    if (typeof created === 'string' && CREATED_NAME.test(created)) {
+      // Erst nach dem ersten Rendern setzen: die Statusregion steht dann schon und sagt die Meldung an.
+      afterNextRender(() => this.createdName.set(created));
+    }
     reloadEvery(CONTAINERS_REFRESH_MS, this.list);
     toObservable(this.rows).pipe(
       // A list refresh must not supersede a batch that is still sampling Docker.
@@ -345,6 +385,16 @@ export class Containers {
       await this.router.navigate(['/containers', c.id, 'edit']);
     } catch (error) {
       // Chunk nicht ladbar (Netz, neue Version): Meldung in der Liste.
+      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
+    }
+  }
+
+  /** Duplizieren: Anlegen-Seite mit der Vorlage (`/containers/new?from=<id>`). */
+  protected async duplicate(c: ContainerInfo) {
+    if (this.busy() || c.composeProject || this.editBlocked(c)) return;
+    try {
+      await this.router.navigate(['/containers/new'], { queryParams: { from: c.id } });
+    } catch (error) {
       if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
     }
   }

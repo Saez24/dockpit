@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,8 @@ var (
 type editEngine struct {
 	container, image []byte
 	gate             chan struct{}
+	// others holds further inspect documents by full ID (string -> []byte).
+	others sync.Map
 }
 
 func (e *editEngine) write(ctx context.Context) error {
@@ -63,6 +66,9 @@ func (e *editEngine) Info(context.Context) (dockeredit.EngineInfo, error) {
 func (e *editEngine) ContainerInspect(_ context.Context, id string, _ bool) ([]byte, error) {
 	if id == jfID {
 		return e.container, nil
+	}
+	if b, ok := e.others.Load(id); ok {
+		return b.([]byte), nil
 	}
 	return nil, dockeredit.ErrNotFound
 }
@@ -229,7 +235,7 @@ func TestEditRoutes(t *testing.T) {
 	if err := helper.DropElevation(t.Context(), token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := edit.Nonces.Take(pv.ConfirmNonce, "admin", sha256Of(token), jfID, time.Now()); err == nil {
+	if _, err := edit.Nonces.Take(pv.ConfirmNonce, "admin", sha256Of(token), dockeredit.KindEdit, jfID, time.Now()); err == nil {
 		t.Error("nonce still valid after elevate/drop")
 	}
 	if r := do("GET", base, token, "", ""); r.StatusCode != 403 {

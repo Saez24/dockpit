@@ -24,6 +24,7 @@ func worstEditEvent() dockeredit.AuditEvent {
 		Operation: big, Outcome: big, User: big, ContainerID: big, NewID: big, JobID: big,
 		BackupName: big, TriggerUser: big, Step: big, Note: big, DurationMS: -1 << 63,
 		Name: big, ImageOld: big, ImageNew: big, ImageIDOld: big, ImageIDNew: big,
+		Kind: big, DuplicateOfClaimed: big,
 		Values:       map[string][2]string{},
 		PathsDropped: 1 << 62, CodesDropped: 1 << 62, AdjustmentsDropped: 1 << 62,
 		ValuesDropped: 1 << 62,
@@ -180,6 +181,38 @@ func TestEditValuesDropped(t *testing.T) {
 					t.Errorf("values_dropped = %v, want %d", n, tt.want)
 				}
 			})
+		}
+	}
+}
+
+// TestEditCreateEvent checks the create naming of both sinks, the kind
+// attribute and the unverified duplicate claim (container-create spec §4,
+// §6.2, S-1), and that edit lines carry neither.
+func TestEditCreateEvent(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	ev := dockeredit.AuditEvent{Operation: "create_apply_start", Kind: dockeredit.KindCreate, Outcome: "success", User: "admin",
+		Name: "web-2", DuplicateOfClaimed: id}
+	for name, line := range sinks(t, ev) {
+		var got map[string]any
+		if err := json.Unmarshal(line, &got); err != nil {
+			t.Fatalf("%s: line is not JSON: %v", name, err)
+		}
+		want := map[string]string{"Edit": "docker_create_apply_start", "HelperEdit": "helper_docker_create_apply_start"}[name]
+		if got["audit"] != want || got["kind"] != "create" || got["duplicate_of_claimed"] != id || got["duplicate_of_verified"] != false {
+			t.Errorf("%s: line = %s", name, line)
+		}
+	}
+	ev = dockeredit.AuditEvent{Operation: "recover", Kind: dockeredit.KindCreate, Outcome: "applied", User: "system"}
+	for name, line := range sinks(t, ev) {
+		var got map[string]any
+		json.Unmarshal(line, &got)
+		if want := map[string]string{"Edit": "docker_edit_recover", "HelperEdit": "helper_docker_edit_recover"}[name]; got["audit"] != want || got["kind"] != "create" {
+			t.Errorf("%s: line = %s", name, line)
+		}
+	}
+	for name, line := range sinks(t, dockeredit.AuditEvent{Operation: "preview", Outcome: "success"}) {
+		if strings.Contains(string(line), `"kind"`) || strings.Contains(string(line), "duplicate_of") {
+			t.Errorf("%s: edit line carries create fields: %s", name, line)
 		}
 	}
 }

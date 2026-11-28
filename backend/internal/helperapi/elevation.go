@@ -133,8 +133,9 @@ func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A container in an edit job or open journal entry is locked by its
-	// full ID (M5, F-2b).
-	if s.Edit != nil && s.Edit.Locked(id) {
+	// full ID (M5, F-2b) and by the job label of a running job or open
+	// journal entry, before the journal knows its ID (S-3).
+	if s.Edit != nil && s.Edit.LockedContainer(r.Context(), id) {
 		if s.DockerAudit != nil {
 			s.DockerAudit(action, "locked", user, id)
 		}

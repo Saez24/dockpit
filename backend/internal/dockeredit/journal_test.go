@@ -119,10 +119,10 @@ func TestStateStore(t *testing.T) {
 		t.Error("journal under a foreign file name accepted")
 	}
 	os.Remove(filepath.Join(dir, journalDirName, strings.Repeat("d", 64)+".json"))
-	if err := st.dropJournal(jfID); err != nil {
+	if err := st.dropJournal(rec); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.dropJournal(jfID); err != nil {
+	if err := st.dropJournal(rec); err != nil {
 		t.Errorf("drop of a missing journal: %v", err)
 	}
 
@@ -166,6 +166,10 @@ func FuzzParseJournal(f *testing.F) {
 	f.Add(good)
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"version":1,"jobId":"AAAAAAAAAAAAAAAAAAAAAA","phase":"prepared"}`))
+	create, _ := json.Marshal(validCreateRecord())
+	f.Add(create)
+	f.Add([]byte(`{"version":2,"kind":"create","jobId":"AAAAAAAAAAAAAAAAAAAAAA","oldId":"` + jfID + `"}`))
+	f.Add([]byte(`{"version":1,"kind":"edit"}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := ParseJournal(data)
 		if err != nil {
@@ -182,8 +186,20 @@ func FuzzParseJournal(f *testing.F) {
 		if _, err := ParseJournal(b); err != nil {
 			t.Fatalf("round trip rejected: %v", err)
 		}
-		if !reHex64.MatchString(r.OldID) || strings.ContainsAny(r.OldID, "./") {
-			t.Fatalf("old id %q could escape the journal dir", r.OldID)
+		// The file name derived from an accepted record never escapes the
+		// journal dir and matches exactly one pattern by kind (M-1, M-2).
+		name := r.fileName()
+		switch {
+		case r.Kind == KindCreate:
+			if r.Version != journalVersionCreate || !reCreateJournalFile.MatchString(name) || r.OldID != "" || ReservedName(r.Name) {
+				t.Fatalf("create record %+v under %q", r, name)
+			}
+		case r.Kind == "":
+			if r.Version != journalVersion || !reJournalFile.MatchString(name) || strings.ContainsAny(r.OldID, "./") {
+				t.Fatalf("edit record %+v under %q", r, name)
+			}
+		default:
+			t.Fatalf("accepted kind %q", r.Kind)
 		}
 	})
 }

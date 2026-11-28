@@ -194,9 +194,11 @@ describe('ContainerEdit', () => {
     const apply = http.expectOne({ method: 'POST', url: url + '/apply' });
     expect(apply.request.body).toEqual({ confirmName: 'web', confirmNonce: 'test-nonce' });
     apply.flush({ jobId: 'job' });
-    await vi.waitFor(() => http.expectOne('/api/docker/edit-jobs/job').flush({ outcome, message: '' }));
+    // Bearbeiten: Ausgang immer, auch neben einer Servermeldung.
+    await vi.waitFor(() => http.expectOne('/api/docker/edit-jobs/job').flush({ outcome, message: 'Neuer Container ist nicht rechtzeitig bereit.' }));
     await render();
     expect(element.textContent).toContain(de[`edit.${outcome}`]);
+    expect(element.textContent).toContain('Neuer Container ist nicht rechtzeitig bereit.');
 
     user.set('other');
     fixture.detectChanges();
@@ -1121,6 +1123,21 @@ describe('ContainerEdit', () => {
       expect(closeButton().textContent!.trim()).toBe(de['common.cancel']);
       closeButton().click();
       expect(navigate).toHaveBeenCalledWith('/containers');
+    });
+
+    it('Fokus nach dem Apply auf den Jobstatus, bei abgelaufener Vorschau auf die Meldung', async () => {
+      await toConfirm({ ...PLAN(), expiresAt: new Date(Date.now() - 1000).toISOString() });
+      button(de['edit.apply']).click();
+      await render();
+      expect(document.activeElement?.id).toBe('edit-error');
+      await toConfirm();
+      button(de['edit.apply']).click();
+      http.expectOne({ method: 'POST', url: url + '/apply' }).flush({ jobId: 'job' });
+      const job = await vi.waitFor(() => http.expectOne(jobUrl));
+      await render();
+      expect(document.activeElement?.id).toBe('edit-job-status');
+      job.flush({ outcome: 'applied', message: '' });
+      await render();
     });
 
     it('abgelaufene Vorschau: kein Apply-Request, Hinweis, neue Vorschau möglich', async () => {

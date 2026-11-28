@@ -21,13 +21,13 @@ import { EditSectionHead } from '../edit-section-head';
     @let sub = ctx().submitted();
     @let ro = ctx().readOnly;
     <section aria-labelledby="es-ports">
-      <app-edit-section-head headingId="es-ports" [title]="locale.t('edit.form.section.ports')"
+      <app-edit-section-head [resetMode]="ctx().resetMode" headingId="es-ports" [title]="locale.t('edit.form.section.ports')"
         [changes]="ctx().changes().ports" [readOnly]="ro" (reset)="ctx().reset('ports')" />
       @for (hint of hints(); track $index) { <p class="hint notice" role="note">{{ hint }}</p> }
 
       <!-- Einstellung für den ganzen Abschnitt vorn, Einzelheiten danach (Spec §13.5). -->
       @let publishChanged = ctx().model().publishAllPorts !== ctx().initial.publishAllPorts;
-      <div class="field-row" [class.is-changed]="publishChanged">
+      <div class="field-row" [class.is-changed]="ctx().marks && (publishChanged)">
         <span class="label" id="ef-publishAllPorts-label">{{ locale.t('edit.form.port.publishAll.group') }}</span>
         <div class="field">
           <mat-slide-toggle id="ef-publishAllPorts" [formField]="f.publishAllPorts"
@@ -36,7 +36,7 @@ import { EditSectionHead } from '../edit-section-head';
           </mat-slide-toggle>
           <p class="hint" id="ef-publishAllPorts-help">{{ locale.t('edit.help.port.publishAll') }}</p>
         </div>
-        @if (publishChanged) { <span class="visually-hidden">{{ changedText('edit.form.port.publishAll.group') }}</span> }
+        @if (ctx().marks && (publishChanged)) { <span class="visually-hidden">{{ changedText('edit.form.port.publishAll.group') }}</span> }
       </div>
 
       <div class="field-row">
@@ -44,7 +44,7 @@ import { EditSectionHead } from '../edit-section-head';
         <!-- Fokusziel der Fehlerübersicht (Liste): erstes Feld bzw. „Port hinzufügen“. -->
         <div class="field" id="el-ports">
           <app-row-list labelledBy="el-ports-label" columnTemplate="6rem 7rem minmax(8rem, 1fr) 6rem"
-            [columns]="columns()" [items]="f.ports" [original]="ctx().initial.ports" [equals]="sameRow" [keyOf]="keyOfPort"
+            [columns]="columns()" [items]="f.ports" [original]="ctx().marks ? ctx().initial.ports : null" [equals]="sameRow" [keyOf]="keyOfPort"
             [newRow]="newPortRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel" [max]="max" [readOnly]="ro"
             [rowError]="rowError()" [addLabel]="locale.t('edit.form.ports.add')" [emptyText]="locale.t('edit.form.ports.empty')">
             <ng-template [appRowEditor]="f.ports" let-row let-v="value" let-label="label" let-describedBy="describedBy">

@@ -23,11 +23,11 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
     @let sub = ctx().submitted();
     @let ro = ctx().readOnly;
     <section aria-labelledby="es-mounts">
-      <app-edit-section-head headingId="es-mounts" [title]="locale.t('edit.form.section.mounts')"
+      <app-edit-section-head [resetMode]="ctx().resetMode" headingId="es-mounts" [title]="locale.t('edit.form.section.mounts')"
         [changes]="ctx().changes().mounts" [readOnly]="ro" (reset)="ctx().reset('mounts')" />
       <span id="el-mounts" tabindex="-1"></span>
       <app-row-list mode="expandable" labelledBy="es-mounts"
-        [items]="f.mounts" [original]="ctx().initial.mounts" [equals]="sameRow" [keyOf]="keyOfMount"
+        [items]="f.mounts" [original]="ctx().marks ? ctx().initial.mounts : null" [equals]="sameRow" [keyOf]="keyOfMount"
         [newRow]="newMountRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel" [max]="max" [readOnly]="ro"
         [rowError]="rowError()" [addLabel]="locale.t('edit.form.mounts.add')" [emptyText]="locale.t('edit.form.mounts.empty')">
         <ng-template [appRowSummary]="f.mounts" let-v="value">{{ summary(v) }}</ng-template>

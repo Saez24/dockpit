@@ -213,6 +213,62 @@ describe('EditFormContext', () => {
     expect(ctx.form.env[0].value().readonly()).toBe(false);
   });
 
+  describe('Modus „Anlegen“ (container-create.md)', () => {
+    function createMode(spec: EditSpec = validSpec()): EditFormContext {
+      return TestBed.runInInjectionContext(() => new EditFormContext(spec, { pending, readOnly: false, create: true }));
+    }
+
+    it('reservierte Labels sind weder gesperrt noch ausgenommen: Client-Fehler am Schlüssel', () => {
+      const edit = create();
+      const ctx = createMode();
+      expect(ctx.create).toBe(true);
+      expect(ctx.labelBaseline).toBeNull();
+      expect(edit.labelBaseline).toEqual(validSpec().labels);
+      const labels = ctx.model().labels;
+      const reserved = labels.findIndex((l) => l.key === 'com.docker.compose.x');
+      expect(labels.some((l) => ctx.labelLocked(l))).toBe(false);
+      expect(ctx.form.labels[reserved].value().readonly()).toBe(false);
+      expect(ctx.form.labels[reserved].key().errors().map((e) => e.message)).toEqual(['edit.validation.label.reserved']);
+      // Bearbeiten: dasselbe Bestandslabel ist ausgenommen.
+      expect(edit.errors().filter((i) => i.code === 'label_reserved')).toEqual([]);
+    });
+
+    it.each([
+      ['name_in_use', 'edit.validation.name.inUse'],
+      ['name_reserved', 'edit.validation.name.backup'],
+    ])('Server-Befund %s landet am Feld „Name“ (Grunddaten)', (code, key) => {
+      const ctx = createMode();
+      ctx.setServerViolations([{ code, path: 'name' }]);
+      expect(ctx.form.name().errors().map((e) => e.message)).toEqual([key]);
+      const [issue] = ctx.errors().filter((i) => i.source === 'server');
+      expect(issue.target).toEqual({ section: 'basics', field: 'name' });
+      expect(focusId(issue.target)).toBe('ef-name');
+      ctx.model.update((m) => ({ ...m, name: 'anders' }));
+      expect(ctx.form.name().errors()).toEqual([]);
+    });
+
+    it('image_missing (synthetisch) landet am Feld „Image“', () => {
+      const ctx = createMode();
+      ctx.setServerViolations([{ code: 'image_missing', path: 'image' }]);
+      expect(ctx.form.image().errors().map((e) => e.message)).toEqual(['edit.validation.image.missing']);
+    });
+
+    it('Policy-Befunde an Zeilen: Port und Mount', () => {
+      const ctx = createMode();
+      const port = ctx.model().ports[0];
+      const mount = ctx.model().mounts[0];
+      ctx.setServerViolations([
+        { code: 'port_in_use', path: `ports[${port.containerPort}/${port.protocol}]` },
+        { code: 'bind_denied', path: `mounts[${mount.target}]` },
+      ]);
+      const targets = ctx.errors().filter((i) => i.source === 'server').map((i) => ({ section: i.target.section, rowIds: i.target.rowIds }));
+      expect(targets).toEqual([
+        { section: 'ports', rowIds: [port.rowId] },
+        { section: 'mounts', rowIds: [mount.rowId] },
+      ]);
+    });
+  });
+
   it('Sperren folgen dem Inhalt und überstehen replaceSpec (JSON → Formular, neue Zeilen-Ids)', () => {
     const ctx = create();
     const before = ctx.model().labels.find((l) => l.key === 'com.docker.compose.x')!.rowId;

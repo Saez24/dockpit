@@ -478,6 +478,16 @@ Spalten der Port-Zeile in der Feldspalte: `columnTemplate="6rem 7rem minmax(8rem
 
 **Abnahme (Finn/Isabel):** Screenshots bei 1440 × 900 in beiden Zeigermodi (DevTools: Emulation `pointer: coarse`) und bei 390px. Die Feldspalte misst ≈ 566px, das Feld „Name“ ist ≤ 576px breit, Felder sind 32 bzw. 44px hoch (nicht 48). Kein verwaister Hinweis bei leeren Ports. Der Schalter „Image-Ports“ hat ein Label in der Label-Spalte. Die Felder IPv4, IPv6 und MAC sind bei `custom` ohne Klick sichtbar. Kein horizontaler Scroll bei 320px bzw. 200 % Zoom.
 
+### 13.8 Anlegen-Modus (2026-11-28, Branch `feature/container-create`)
+
+Dasselbe Formular dient für `/containers/new` (Anlegen und Duplizieren, `docs/specs/container-create.md` §7). Abweichungen zum Bearbeiten:
+
+- **Änderungsmarken aus** (Isabel), auch beim Duplizieren: Es gibt kein Original, gegen das „geändert“ oder „neu“ sinnvoll wäre. Abschnittsköpfe zeigen keine „n Änderungen“.
+- **Zurücksetzen-Modi:** `marks` (Bearbeiten, „Zurücksetzen“ nur bei Änderungen, wie §7), `template` (Duplizieren, setzt den Abschnitt auf den aufbereiteten Vorlagen-Entwurf zurück), `none` (leeres Anlegen, kein Zurücksetzen-Button).
+- **Name beim Duplizieren:** leer; der Vorschlag `<name>-2`, `-3` … wird per Button übernommen, nie automatisch.
+- **Optionen für das Anwenden:** statt „Sicherung behalten“ die Checkbox „Nach dem Anlegen starten“ (Standard an). Ist sie aus, ist die Feldzeile „Wartezeit“ ausgeblendet (der Wert wird weiter gesendet und vom Server validiert).
+- **Fokus nach Apply:** auf den Jobstatus `#edit-job-status` (`tabindex="-1"`), wie beim Bearbeiten nach dem Start des Jobs.
+
 ## Texte (Jelena)
 
 **Stand Jelena (2026-11-28).** Status: **neu** = Schlüssel fehlt in `de.json`. **geändert** = Wert ändert sich. **ersetzt** = Schlüssel entfällt. `de.json` bleibt unverändert, Kilian übernimmt die Werte.

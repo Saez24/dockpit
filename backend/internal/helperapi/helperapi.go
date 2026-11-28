@@ -309,6 +309,10 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /v1/docker/containers/{id}/edit/preview", s.handleEditPreview)
 		mux.HandleFunc("POST /v1/docker/containers/{id}/edit/apply", s.handleEditApply)
 		mux.HandleFunc("GET /v1/docker/edit-jobs/{jobId}", s.handleEditStatus)
+		// "create" is a fixed segment; the edit routes take full IDs only
+		// and differ in segment count (container-create spec §4).
+		mux.HandleFunc("POST /v1/docker/containers/create/preview", s.handleCreatePreview)
+		mux.HandleFunc("POST /v1/docker/containers/create/apply", s.handleCreateApply)
 	}
 	return s.peerCheck(mux)
 }

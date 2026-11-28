@@ -27,6 +27,9 @@ var (
 // Plan is the checked result of a preview, stored under its nonce. apply
 // (phase 2b) works only from the plan, never from new client input.
 type Plan struct {
+	// Kind is KindEdit or KindCreate; a nonce of one kind is never valid
+	// for the apply of the other (container-create spec §4.3).
+	Kind        string
 	User        string
 	GrantHash   [sha256.Size]byte
 	ContainerID string
@@ -34,6 +37,8 @@ type Plan struct {
 	Revision    string
 	PlanHash    [sha256.Size]byte
 	KeepBackup  bool
+	// Start is the create option "start after create" (create only).
+	Start       bool
 	WaitSeconds int
 	JobID       string
 	BackupName  string
@@ -101,9 +106,10 @@ func (s *NonceStore) Issue(plan *Plan, now time.Time) (string, time.Time, error)
 	return nonce, exp, nil
 }
 
-// Take consumes the nonce first and only then compares the bound values, so
-// every attempt uses it up, even a failing one (§6.1, §9.4).
-func (s *NonceStore) Take(nonce, user string, grantHash [sha256.Size]byte, containerID string, now time.Time) (*Plan, error) {
+// Take consumes the nonce first and only then compares the bound values
+// (user, grant, kind and container ID, "" for create), so every attempt
+// uses it up, even a failing one (§6.1, §9.4; create spec §4.3).
+func (s *NonceStore) Take(nonce, user string, grantHash [sha256.Size]byte, kind, containerID string, now time.Time) (*Plan, error) {
 	key := sha256.Sum256([]byte(nonce))
 	s.mu.Lock()
 	e, ok := s.entries[key]
@@ -113,7 +119,7 @@ func (s *NonceStore) Take(nonce, user string, grantHash [sha256.Size]byte, conta
 		return nil, ErrNonceInvalid
 	}
 	p := e.plan
-	if subtle.ConstantTimeCompare(p.GrantHash[:], grantHash[:]) != 1 || p.User != user || p.ContainerID != containerID {
+	if subtle.ConstantTimeCompare(p.GrantHash[:], grantHash[:]) != 1 || p.User != user || p.Kind != kind || p.ContainerID != containerID {
 		return nil, ErrNonceInvalid
 	}
 	return p, nil

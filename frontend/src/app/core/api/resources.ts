@@ -27,9 +27,9 @@ export const dockerSummaryResource = (): HttpResourceRef<DockerSummary | undefin
 export const dockerNetworksResource = (enabled: () => boolean): HttpResourceRef<DockerNetwork[] | undefined> =>
   httpResource<DockerNetwork[]>(() => (enabled() ? '/api/docker/networks' : undefined));
 
-/** `GET /api/docker/containers`. */
-export const containersResource = (): HttpResourceRef<ContainerInfo[] | undefined> =>
-  httpResource<ContainerInfo[]>(() => '/api/docker/containers');
+/** `GET /api/docker/containers`; `enabled` wie bei den Netzwerken (Standard: immer). */
+export const containersResource = (enabled: () => boolean = () => true): HttpResourceRef<ContainerInfo[] | undefined> =>
+  httpResource<ContainerInfo[]>(() => (enabled() ? '/api/docker/containers' : undefined));
 
 /**
  * Lädt Ressourcen alle `ms` Millisekunden neu – aber nur, solange der Tab sichtbar ist.

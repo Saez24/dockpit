@@ -52,24 +52,32 @@ const (
 var (
 	journalPhases  = []string{PhasePrepared, PhaseRestartDisabled, PhaseOldStopped, PhaseOldRenamed, PhaseNewCreated, PhaseNewStarted, PhaseVerified, PhaseCommitted, PhaseRollingBack}
 	journalIntents = []string{"", intentRestart, intentStop, intentRename, intentCreate, intentStart, intentVerify, intentCommit, intentRollback}
+	// createPhases and createIntents are the only ones a create journal
+	// may carry (container-create spec §5.2).
+	createPhases  = []string{PhasePrepared, PhaseNewCreated, PhaseNewStarted, PhaseVerified, PhaseCommitted, PhaseRollingBack}
+	createIntents = []string{"", intentCreate, intentStart, intentVerify, intentCommit, intentRollback}
 )
 
 // State file limits.
 const (
-	journalVersion  = 1
-	maxJournalSize  = 64 << 10
-	maxJournalFiles = 64
-	backupsVersion  = 1
-	maxBackupsSize  = 1 << 20
-	maxBackups      = 1024
-	journalDirName  = "edit-journal"
-	backupsFileName = "backups.json"
-	maxStopTimeout  = 300
+	journalVersion = 1 // edit: no kind (M-2)
+	// journalVersionCreate is written by create only, always with
+	// kind="create" (M-2).
+	journalVersionCreate = 2
+	maxJournalSize       = 64 << 10
+	maxJournalFiles      = 64
+	backupsVersion       = 1
+	maxBackupsSize       = 1 << 20
+	maxBackups           = 1024
+	journalDirName       = "edit-journal"
+	backupsFileName      = "backups.json"
+	maxStopTimeout       = 300
 )
 
 var (
-	reJournalFile = regexp.MustCompile(`^[a-f0-9]{64}\.json$`)
-	reTempFile    = regexp.MustCompile(`^\.tmp-[a-f0-9]{16}$`)
+	reJournalFile       = regexp.MustCompile(`^[a-f0-9]{64}\.json$`)
+	reCreateJournalFile = regexp.MustCompile(`^create-[A-Za-z0-9_-]{22}\.json$`)
+	reTempFile          = regexp.MustCompile(`^\.tmp-[a-f0-9]{16}$`)
 	// reActor is an authenticated Unix user name (or "system").
 	reActor = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}\$?$`)
 )
@@ -80,8 +88,16 @@ var ErrJournal = errors.New("invalid edit state file")
 // JournalRecord is one open replacement job on disk (spec §6.3). It holds
 // IDs, names and hashes only — never env or label values, tokens or
 // grant hashes.
+//
+// Edit writes version 1 without kind under <oldId>.json. Create writes
+// version 2 with kind="create", name and start under create-<jobId>.json;
+// all old* fields, backupName, stopTimeout and keepBackup stay zero then
+// (container-create spec §5.2, M-1, M-2).
 type JournalRecord struct {
 	Version          int                 `json:"version"`
+	Kind             string              `json:"kind,omitempty"`
+	Name             string              `json:"name,omitempty"`
+	Start            bool                `json:"start,omitempty"`
 	JobID            string              `json:"jobId"`
 	User             string              `json:"user"`
 	Phase            string              `json:"phase"`
@@ -101,12 +117,54 @@ type JournalRecord struct {
 	StartedAt        time.Time           `json:"startedAt"`
 }
 
-// validate checks every field against its whitelist.
+func badJournal(f string) error { return fmt.Errorf("%w: journal field %s", ErrJournal, f) }
+
+// validate checks every field against its whitelist; which one depends on
+// the version (M-2).
 func (r *JournalRecord) validate() error {
-	bad := func(f string) error { return fmt.Errorf("%w: journal field %s", ErrJournal, f) }
+	switch r.Version {
+	case journalVersion:
+		return r.validateEdit()
+	case journalVersionCreate:
+		return r.validateCreate()
+	}
+	return badJournal("version")
+}
+
+// validateCreate checks a version 2 record: kind="create", the create
+// fields valid, every edit-only field zero.
+func (r *JournalRecord) validateCreate() error {
+	bad := badJournal
 	switch {
-	case r.Version != journalVersion:
-		return bad("version")
+	case r.Kind != KindCreate:
+		return bad("kind")
+	case !reJobID.MatchString(r.JobID):
+		return bad("jobId")
+	case !reActor.MatchString(r.User):
+		return bad("user")
+	case !slices.Contains(createPhases, r.Phase):
+		return bad("phase")
+	case !slices.Contains(createIntents, r.Intent):
+		return bad("intent")
+	case r.Outcome != "" && r.Outcome != OutcomeRollbackFailed:
+		return bad("outcome")
+	case !reName.MatchString(r.Name) || ReservedName(r.Name):
+		return bad("name")
+	case r.OldID != "", r.OldName != "", r.BackupName != "", r.OldWasRunning,
+		r.OldRestartPolicy != (DockerRestartPolicy{}), r.StopTimeout != 0, r.KeepBackup:
+		return bad("old fields")
+	case r.NewID != "" && !reHex64.MatchString(r.NewID):
+		return bad("newId")
+	}
+	return r.validateCommon()
+}
+
+// validateEdit checks a version 1 record of an edit job (no kind).
+func (r *JournalRecord) validateEdit() error {
+	bad := badJournal
+	switch {
+	case r.Kind != "" || r.Name != "" || r.Start:
+		return bad("kind")
 	case !reJobID.MatchString(r.JobID):
 		return bad("jobId")
 	case !reActor.MatchString(r.User):
@@ -119,7 +177,7 @@ func (r *JournalRecord) validate() error {
 		return bad("outcome")
 	case !reHex64.MatchString(r.OldID):
 		return bad("oldId")
-	case !reName.MatchString(r.OldName) || reBackupName.MatchString(r.OldName):
+	case !reName.MatchString(r.OldName) || ReservedName(r.OldName):
 		return bad("oldName")
 	case !strings.HasPrefix(r.BackupName, r.OldName+"-dockpit-bak-") || len(r.BackupName) != len(r.OldName)+len("-dockpit-bak-")+8 ||
 		!reBackupName.MatchString(r.BackupName):
@@ -130,6 +188,14 @@ func (r *JournalRecord) validate() error {
 		return bad("stopTimeout")
 	case r.NewID != "" && (!reHex64.MatchString(r.NewID) || r.NewID == r.OldID):
 		return bad("newId")
+	}
+	return r.validateCommon()
+}
+
+// validateCommon checks the fields edit and create records share.
+func (r *JournalRecord) validateCommon() error {
+	bad := badJournal
+	switch {
 	case !reImageID.MatchString(r.ImageID):
 		return bad("imageId")
 	case len(r.NetworkIDs) > maxNetworks:
@@ -182,7 +248,7 @@ type backupFile struct {
 func (b *BackupEntry) validate() error {
 	switch {
 	case !reHex64.MatchString(b.BackupID), !reHex64.MatchString(b.NewID), b.BackupID == b.NewID,
-		!reName.MatchString(b.OriginalName), reBackupName.MatchString(b.OriginalName),
+		!reName.MatchString(b.OriginalName), ReservedName(b.OriginalName),
 		!strings.HasPrefix(b.BackupName, b.OriginalName+"-dockpit-bak-"), !reBackupName.MatchString(b.BackupName),
 		len(b.BackupName) != len(b.OriginalName)+len("-dockpit-bak-")+8,
 		!reJobID.MatchString(b.JobID), !reActor.MatchString(b.User),
@@ -353,7 +419,21 @@ func (st *stateStore) readFile(name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// putJournal writes rec atomically to edit-journal/<oldId>.json.
+// fileName is the only file name rec may be stored under (M-1):
+// <oldId>.json for edit (version 1), create-<jobId>.json for create
+// (version 2). It is "" for a record of an unknown version.
+func (r *JournalRecord) fileName() string {
+	switch {
+	case r.Version == journalVersion && r.Kind == "" && reHex64.MatchString(r.OldID):
+		return r.OldID + ".json"
+	case r.Version == journalVersionCreate && r.Kind == KindCreate && reJobID.MatchString(r.JobID):
+		return "create-" + r.JobID + ".json"
+	}
+	return ""
+}
+
+// putJournal writes rec atomically to edit-journal/<oldId>.json (edit) or
+// edit-journal/create-<jobId>.json (create).
 func (st *stateStore) putJournal(rec *JournalRecord) error {
 	if err := rec.validate(); err != nil {
 		return err
@@ -362,15 +442,16 @@ func (st *stateStore) putJournal(rec *JournalRecord) error {
 	if err != nil {
 		return fmt.Errorf("encode journal: %w", err)
 	}
-	return st.writeAtomic(journalDirName, rec.OldID+".json", data)
+	return st.writeAtomic(journalDirName, rec.fileName(), data)
 }
 
-// dropJournal removes the journal of oldID; a missing file is no error.
-func (st *stateStore) dropJournal(oldID string) error {
-	if !reHex64.MatchString(oldID) {
+// dropJournal removes the journal file of rec; a missing file is no error.
+func (st *stateStore) dropJournal(rec *JournalRecord) error {
+	name := rec.fileName()
+	if !reJournalFile.MatchString(name) && !reCreateJournalFile.MatchString(name) {
 		return fmt.Errorf("%w: journal id", ErrJournal)
 	}
-	if err := st.root.Remove(journalDirName + "/" + oldID + ".json"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := st.root.Remove(journalDirName + "/" + name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove journal: %w", err)
 	}
 	return st.syncDir(journalDirName)
@@ -401,7 +482,7 @@ func (st *stateStore) journals() ([]*JournalRecord, error) {
 			}
 			continue
 		}
-		if !reJournalFile.MatchString(name) {
+		if !reJournalFile.MatchString(name) && !reCreateJournalFile.MatchString(name) {
 			return nil, fmt.Errorf("%w: unexpected file %q in journal dir", ErrJournal, name)
 		}
 		data, err := st.readFile(journalDirName+"/"+name, maxJournalSize)
@@ -412,8 +493,11 @@ func (st *stateStore) journals() ([]*JournalRecord, error) {
 		if err != nil {
 			return nil, fmt.Errorf("journal %s: %w", name, err)
 		}
-		if rec.OldID+".json" != name {
-			return nil, fmt.Errorf("%w: journal %s names another container", ErrJournal, name)
+		// M-1: file name and content must belong together; every cross
+		// combination (v2 under a hex name, v1 under create-*, another
+		// oldId or jobId) is an invalid entry.
+		if rec.fileName() != name {
+			return nil, fmt.Errorf("%w: journal %s names another job", ErrJournal, name)
 		}
 		out = append(out, rec)
 	}

@@ -62,6 +62,11 @@ describe('edit-spec.validators basics', () => {
     bad((s) => (s.name = '-web'), 'invalid_value@name');
     const backup = vs({ ...validSpec(), name: 'web-dockpit-bak-0123abcd' });
     expect(backup[0].messageKey).toBe('edit.validation.name.backup');
+    // Wie der Server (K-1): an beliebiger Stelle, ohne Groß-/Kleinschreibung.
+    for (const name of ['a-dockpit-bak-b', 'web-DOCKPIT-BAK-x', 'x-Dockpit-Bak-']) {
+      expect(vs({ ...validSpec(), name })[0]?.messageKey, name).toBe('edit.validation.name.backup');
+    }
+    ok((s) => (s.name = 'dockpit-bak'));
   });
 
   it('image: reference grammar and 255-byte limit', () => {
@@ -540,6 +545,8 @@ describe('violationMessage (server code → i18n key)', () => {
     [{ code: 'bind_denied', path: 'mounts[/a]' }, 'edit.validation.mount.bind.denied'],
     [{ code: 'bind_home_dotfile', path: 'mounts[/a]' }, 'edit.validation.mount.bind.homeDotfile'],
     [{ code: 'name_in_use', path: 'name' }, 'edit.validation.name.inUse'],
+    [{ code: 'name_reserved', path: 'name' }, 'edit.validation.name.backup'],
+    [{ code: 'image_missing', path: 'image' }, 'edit.validation.image.missing'],
     [{ code: 'network_unsupported', path: 'network.networks[x]' }, 'edit.validation.network.unsupported'],
     [{ code: 'mount_type_forbidden', path: 'mounts[/a]' }, 'edit.validation.mount.type'],
     [{ code: 'security_opt_forbidden', path: 'securityOpt' }, 'edit.validation.securityOpt'],

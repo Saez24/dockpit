@@ -38,6 +38,9 @@ type fakeEngine struct {
 	startExit bool           // a started new container exits with code 1
 	down      bool           // docker unreachable
 	created   int
+	// createImage, if set, is the image ID of every created container
+	// regardless of the reference (M-4 test seam).
+	createImage string
 }
 
 func (e *fakeEngine) Version(context.Context) (VersionInfo, error) {
@@ -320,10 +323,10 @@ func TestServicePreview(t *testing.T) {
 	}
 
 	// The plan is stored under the nonce and bound to grant and container.
-	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", sha256.Sum256([]byte("other")), jfID, time.Now()); err == nil {
+	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", sha256.Sum256([]byte("other")), KindEdit, jfID, time.Now()); err == nil {
 		t.Error("nonce accepted with a foreign grant")
 	}
-	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", testGrant, jfID, time.Now()); err == nil {
+	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", testGrant, KindEdit, jfID, time.Now()); err == nil {
 		t.Error("nonce reusable after a failed attempt")
 	}
 }
@@ -441,34 +444,36 @@ func TestPreviewGate(t *testing.T) {
 func TestNonceStore(t *testing.T) {
 	var s NonceStore
 	now := time.Unix(1000, 0)
-	plan := func(user string, grant [32]byte) *Plan { return &Plan{User: user, GrantHash: grant, ContainerID: jfID} }
+	plan := func(user string, grant [32]byte) *Plan {
+		return &Plan{Kind: KindEdit, User: user, GrantHash: grant, ContainerID: jfID}
+	}
 
 	n, exp, err := s.Issue(plan("anna", testGrant), now)
 	if err != nil || len(n) != 22 || !exp.Equal(now.Add(NonceTTL)) {
 		t.Fatalf("Issue = %q, %v, %v", n, exp, err)
 	}
-	if _, err := s.Take(n, "anna", testGrant, strings.Repeat("f", 64), now); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, strings.Repeat("f", 64), now); err == nil {
 		t.Error("nonce accepted for another container")
 	}
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
-	if _, err := s.Take(n, "ben", testGrant, jfID, now); err == nil {
+	if _, err := s.Take(n, "ben", testGrant, KindEdit, jfID, now); err == nil {
 		t.Error("nonce accepted for another user")
 	}
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
-	if _, err := s.Take(n, "anna", testGrant, jfID, now.Add(NonceTTL)); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now.Add(NonceTTL)); err == nil {
 		t.Error("expired nonce accepted")
 	}
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
-	if p, err := s.Take(n, "anna", testGrant, jfID, now); err != nil || p == nil {
+	if p, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now); err != nil || p == nil {
 		t.Errorf("valid nonce: %v", err)
 	}
-	if _, err := s.Take(n, "anna", testGrant, jfID, now); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now); err == nil {
 		t.Error("nonce used twice")
 	}
 
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
 	s.DropGrant(testGrant)
-	if _, err := s.Take(n, "anna", testGrant, jfID, now); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now); err == nil {
 		t.Error("nonce valid after elevate/drop")
 	}
 
@@ -598,5 +603,27 @@ func TestServicePreviewDeviceAdjustment(t *testing.T) {
 	// S-2: the audit event names the adjustment path, never its values.
 	if !slices.Equal(ev.AdjustmentPaths, []string{"devices[/dev/dri]"}) || ev.AdjustmentsDropped != 0 {
 		t.Errorf("preview audit AdjustmentPaths = %q (dropped %d), want [devices[/dev/dri]]", ev.AdjustmentPaths, ev.AdjustmentsDropped)
+	}
+}
+
+// TestServicePreviewRenameReserved covers N10a: renaming a container in
+// edit to a reserved name is 422 invalid_input with name_reserved (S-2).
+func TestServicePreviewRenameReserved(t *testing.T) {
+	for _, name := range []string{"foo-dockpit-bak-1a2b3c4d", "foo-dockpit-bak-x", "a-dockpit-bak-b", "a-DockPit-BAK-b"} {
+		t.Run(name, func(t *testing.T) {
+			s, e := newTestService(t)
+			req := previewReq(t, s, func(sp *EditSpec) { sp.Name = name })
+			_, ev, err := s.Preview(t.Context(), "anna", testGrant, jfID, req)
+			var ee *Error
+			if !errors.As(err, &ee) || ee.Code != ErrCodeInvalid || !slices.Contains(ee.Violations, Violation{Code: CodeNameReserved, Path: "name"}) {
+				t.Fatalf("Preview(name=%q) err = %v, want %s with %s", name, err, ErrCodeInvalid, CodeNameReserved)
+			}
+			if ev == nil || ev.Outcome != "invalid" || !slices.Contains(ev.Codes, CodeNameReserved) {
+				t.Errorf("audit = %+v", ev)
+			}
+			if slices.ContainsFunc(e.callLog(), func(c string) bool { return strings.HasPrefix(c, "create") }) {
+				t.Error("create called")
+			}
+		})
 	}
 }

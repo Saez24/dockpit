@@ -44,6 +44,8 @@ type HealthMode = 'inherit' | 'none' | 'custom';
  * Wird als eigener Chunk erst beim Aufklappen geladen (`@defer` in `container-edit.ts`).
  * Nullable Felder bieten „Wert aus dem Image“ (`fromImage` im Modell, Spec `null`).
  */
+const NO_CHANGES: ReadonlySet<string> = new Set();
+
 @Component({
   selector: 'app-edit-advanced',
   imports: [FormField, MatCheckboxModule, MatFormFieldModule, MatInputModule, MatSelectModule, RowList, RowEditor, EditFieldErrors],
@@ -114,7 +116,8 @@ export class EditAdvanced {
   ] as const satisfies readonly { key: ValueList; label: string; help: string; max: number; options: string[] }[];
 
   /** Geänderte Spec-Pfade (Änderungsmarke je Feldzeile). */
-  protected readonly changed = computed(() => this.ctx().advancedChanged());
+  /** Geänderte Felder; beim Anlegen leer (keine Änderungsmarken, `ctx.marks`). */
+  protected readonly changed = computed<ReadonlySet<string>>(() => (this.ctx().marks ? this.ctx().advancedChanged() : NO_CHANGES));
 
   /** „Eigener Wert“ beim Swap gewählt, obwohl noch keine Größe eingetragen ist. */
   private readonly swapCustom = signal(false);

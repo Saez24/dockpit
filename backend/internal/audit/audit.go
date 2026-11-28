@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/reqinfo"
@@ -57,7 +58,7 @@ func (a *Logger) Attrs(user, event string, attrs ...any) {
 // log keeps its own limits, whatever the helper or a handler put in.
 func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 	ev.Bound() // ev is a copy; Bound never touches the caller's slices or maps
-	a.Attrs(ev.User, "docker_edit_"+ev.Operation, append([]any{"request_id", reqinfo.ID(r.Context()),
+	a.Attrs(ev.User, "docker_"+editEventName(ev), append([]any{"request_id", reqinfo.ID(r.Context()),
 		"outcome", ev.Outcome, "container", ev.ContainerID, "name", ev.Name,
 		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
@@ -65,12 +66,31 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 		editTail(ev)...)...)
 }
 
+// editEventName is the event name after the "docker_" prefix: the create
+// operations (create_preview, create_apply_start, create_apply_end) keep
+// their own name, every other operation is "edit_<operation>"
+// (container-create spec §4).
+func editEventName(ev dockeredit.AuditEvent) string {
+	if strings.HasPrefix(ev.Operation, "create_") {
+		return ev.Operation
+	}
+	return "edit_" + ev.Operation
+}
+
 // editTail returns the attributes from values_dropped to truncated shared
-// by both edit sinks. values_dropped is left out when zero (A3-2).
+// by both edit sinks. values_dropped is left out when zero (A3-2); kind and
+// the claimed duplicate template only when set, so edit lines stay as they
+// were. A claimed template is never verified (S-1).
 func editTail(ev dockeredit.AuditEvent) []any {
 	var attrs []any
 	if ev.ValuesDropped > 0 {
 		attrs = append(attrs, "values_dropped", ev.ValuesDropped)
+	}
+	if ev.Kind != "" {
+		attrs = append(attrs, "kind", ev.Kind)
+	}
+	if ev.DuplicateOfClaimed != "" {
+		attrs = append(attrs, "duplicate_of_claimed", ev.DuplicateOfClaimed, "duplicate_of_verified", false)
 	}
 	return append(attrs, "codes", ev.Codes, "codes_dropped", ev.CodesDropped,
 		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
@@ -87,7 +107,7 @@ func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
 		"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
 		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
 		editTail(ev)...)
-	a.Attrs(ev.User, "helper_docker_edit_"+ev.Operation, append(attrs,
+	a.Attrs(ev.User, "helper_docker_"+editEventName(ev), append(attrs,
 		"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
 		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)...)
 }

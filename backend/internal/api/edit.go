@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -20,6 +21,19 @@ func (s *Server) registerEditRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/docker/containers/{id}/edit/preview", s.editRoute("preview", s.editPreview))
 	mux.Handle("POST /api/docker/containers/{id}/edit/apply", s.editRoute("apply_start", s.editApply))
 	mux.Handle("GET /api/docker/edit-jobs/{jobId}", s.editRoute("status", s.editStatus))
+	// "create" is a fixed segment; {id}/start etc. differ in the last
+	// segment, {id}/edit/... in the segment count (container-create spec §6.1).
+	mux.Handle("POST /api/docker/containers/create/preview", s.editRoute("create_preview", s.createPreview))
+	mux.Handle("POST /api/docker/containers/create/apply", s.editRoute("create_apply_start", s.createApply))
+}
+
+// opKind is the audit kind of a web operation: create for the create
+// routes, empty for edit.
+func opKind(op string) string {
+	if strings.HasPrefix(op, "create_") {
+		return dockeredit.KindCreate
+	}
+	return ""
 }
 
 type editHandler func(http.ResponseWriter, *http.Request, *dockeredit.AuditEvent) error
@@ -27,7 +41,7 @@ type editHandler func(http.ResponseWriter, *http.Request, *dockeredit.AuditEvent
 // editRoute correlates the web audit event with the request and maps helper errors.
 func (s *Server) editRoute(op string, handle editHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ev := dockeredit.AuditEvent{Operation: op, User: auth.UserFrom(r.Context()), Outcome: "denied"}
+		ev := dockeredit.AuditEvent{Operation: op, Kind: opKind(op), User: auth.UserFrom(r.Context()), Outcome: "denied"}
 		s.auth.RequireElevated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ev.Outcome = "success"
 			if s.edit == nil {
@@ -73,6 +87,9 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.Outcome, ev.JobID, ev.NewID = details.Outcome, details.JobID, details.NewID
 	if details.Name != "" {
 		ev.Name = details.Name
+	}
+	if details.Kind != "" {
+		ev.Kind = details.Kind
 	}
 	ev.ImageOld, ev.ImageNew = details.ImageOld, details.ImageNew
 	ev.ImageIDOld, ev.ImageIDNew = details.ImageIDOld, details.ImageIDNew
@@ -162,6 +179,65 @@ func (s *Server) editApply(w http.ResponseWriter, r *http.Request, ev *dockeredi
 	return err
 }
 
+// createPreview forwards a strictly decoded create preview as a newly
+// serialised typed request. duplicateOf is not part of it (400, S-1).
+func (s *Server) createPreview(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeCreatePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxPreviewBody+1))
+	if err != nil {
+		invalidEditBody(w, ev)
+		return nil
+	}
+	ev.Name = req.Spec.Name
+	var out dockeredit.CreatePreviewResult
+	meta, err := s.edit.PreviewCreate(r.Context(), auth.ElevationTokenFrom(r.Context()), req, &out)
+	setEditAudit(ev, meta)
+	if err == nil {
+		if meta == nil {
+			// Raw lists from the result; s.audit.Edit bounds them (A2).
+			ev.Name = out.ConfirmName
+			ev.Values = make(map[string][2]string)
+			for _, change := range out.Changes {
+				ev.Paths = append(ev.Paths, change.Path)
+				if !dockeredit.Sensitive(change.Path) && dockeredit.AuditValue(change) {
+					ev.Values[change.Path] = [2]string{change.Old, change.New}
+				}
+			}
+			ev.AdjustmentPaths, ev.AdjustmentsDropped = dockeredit.AdjustmentAuditPaths(out.Adjustments)
+		}
+		httpjson.Write(w, http.StatusOK, out)
+	}
+	return err
+}
+
+// createApply forwards the confirmation only. An optional duplicateOf
+// (full container ID) is audited as an unverified claim and never sent to
+// the helper (S-1).
+func (s *Server) createApply(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeCreateApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		invalidEditBody(w, ev)
+		return nil
+	}
+	ev.DuplicateOfClaimed = req.DuplicateOf
+	var out helperapi.EditJob
+	meta, err := s.edit.ApplyCreate(r.Context(), auth.ElevationTokenFrom(r.Context()), req.Helper(), &out)
+	setEditAudit(ev, meta)
+	if err == nil {
+		if !editJobID.MatchString(out.JobID) {
+			return errors.New("invalid helper create job ID")
+		}
+		ev.JobID = out.JobID
+		httpjson.Write(w, http.StatusAccepted, out)
+	}
+	return err
+}
+
 func (s *Server) editStatus(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
 	id := r.PathValue("jobId")
 	if !editJobID.MatchString(id) {
@@ -240,7 +316,10 @@ func (s *Server) editFailure(w http.ResponseWriter, r *http.Request, ev *dockere
 		s.log.WarnContext(r.Context(), "unexpected edit helper status", "status", failure.Status)
 	}
 	body := editErrorBody{Body: httpjson.Body{Error: httpjson.Code(code), Message: message}}
-	if code == "policy_violation" || code == "invalid_input" || code == "port_in_use" || code == "compose_managed" {
+	// conflict carries findings only for create (name_in_use since the
+	// preview); edit conflicts keep their body without violations.
+	if code == "policy_violation" || code == "invalid_input" || code == "port_in_use" || code == "compose_managed" ||
+		(code == "conflict" && len(failure.Violations) > 0) {
 		violations := make([]editViolation, 0, len(failure.Violations))
 		// A3-6: a set instead of slices.Contains keeps this linear; codes
 		// are appended in first-seen order, Bound caps them as before.
@@ -274,12 +353,18 @@ func publicEditError(op string, e *helperapi.EditFailure) (int, string, string) 
 	case e.Code == "denied" && e.Status == http.StatusForbidden:
 		return e.Status, e.Code, "Die Bestätigung ist ungültig oder abgelaufen."
 	case e.Code == "invalid_input" && (e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity):
+		if opKind(op) == dockeredit.KindCreate {
+			return e.Status, e.Code, "Die Eingaben für den neuen Container sind ungültig."
+		}
 		return e.Status, e.Code, "Die Eingaben für die Container-Bearbeitung sind ungültig."
 	case e.Code == "policy_violation" && e.Status == http.StatusUnprocessableEntity:
 		for _, v := range e.Violations {
 			if v.Code == dockeredit.CodeComposeManaged {
 				return e.Status, "compose_managed", "Dieser Container wird von Docker Compose verwaltet."
 			}
+		}
+		if opKind(op) == dockeredit.KindCreate {
+			return e.Status, e.Code, "Der neue Container verstößt gegen die Container-Richtlinie."
 		}
 		return e.Status, e.Code, "Die Bearbeitung verstößt gegen die Container-Richtlinie."
 	case e.Status == http.StatusConflict && (e.Code == "conflict" || e.Code == "busy" || e.Code == "port_in_use"),

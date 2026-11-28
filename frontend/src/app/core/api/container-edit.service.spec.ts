@@ -53,6 +53,39 @@ describe('ContainerEditService', () => {
     await expect(result).resolves.toEqual({ jobId: 'job' });
   });
 
+  it('createPreview: start und waitSeconds vorn, Spec als Rohtext, ohne revision/keepBackup', async () => {
+    const rawSpec = '{"name":"neu","image":"nginx:1"}';
+    const result = firstValueFrom(api.createPreview({ start: false, waitSeconds: 20 }, rawSpec));
+    const req = ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/create/preview' });
+    expect(req.request.body).toBe(`{"start":false,"waitSeconds":20,"spec":${rawSpec}}`);
+    expect(req.request.headers.get('Content-Type')).toBe('application/json');
+    req.flush({ confirmName: 'neu' });
+    await expect(result).resolves.toMatchObject({ confirmName: 'neu' });
+  });
+
+  it('createApply ohne Vorlage: nur Nonce und Name', async () => {
+    const result = firstValueFrom(api.createApply({ confirmNonce: 'n', confirmName: 'neu' }));
+    const req = ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/create/apply' });
+    expect(req.request.body).toEqual({ confirmNonce: 'n', confirmName: 'neu' });
+    req.flush({ jobId: 'job' });
+    await expect(result).resolves.toEqual({ jobId: 'job' });
+  });
+
+  it('createApply beim Duplizieren sendet duplicateOf (volle ID)', () => {
+    const id = 'ab'.repeat(32);
+    api.createApply({ confirmNonce: 'n', confirmName: 'neu', duplicateOf: id }).subscribe();
+    const req = ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/create/apply' });
+    expect(req.request.body).toEqual({ confirmNonce: 'n', confirmName: 'neu', duplicateOf: id });
+    req.flush({ jobId: 'job' });
+  });
+
+  it.each(['web', 'AB'.repeat(32), 'ab'.repeat(31)])('createApply lässt ungültiges duplicateOf (%s) weg', (dup) => {
+    api.createApply({ confirmNonce: 'n', confirmName: 'neu', duplicateOf: dup }).subscribe();
+    const req = ctrl.expectOne({ method: 'POST', url: '/api/docker/containers/create/apply' });
+    expect(req.request.body).toEqual({ confirmNonce: 'n', confirmName: 'neu' });
+    req.flush({ jobId: 'job' });
+  });
+
   it('watchJob fragt bis zum Ergebnis ab und endet dann', () => {
     vi.useFakeTimers();
     const seen: EditJobStatus[] = [];

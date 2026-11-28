@@ -14,8 +14,10 @@ import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
-import { dockerNetworksResource } from '../../core/api/resources';
-import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditViolation } from '../../core/api/edit-spec';
+import { containersResource, dockerNetworksResource } from '../../core/api/resources';
+import {
+  EditInspection, EditJobLastState, EditJobStatus, EditOutcome, EditPreview, EditSpec, EditViolation,
+} from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
 import type { LeaveGuarded } from '../../shared/leave-dialog/leave.guard';
@@ -23,6 +25,7 @@ import { deepEqual, ROW_LIST_ANNOUNCER } from '../../shared/row-list/row-list';
 import { EditAvailability } from './edit-availability';
 import { EditAdvanced } from './edit/edit-advanced/edit-advanced';
 import { EditBasics } from './edit/edit-basics/edit-basics';
+import { duplicateBlockers, emptyCreateSpec, suggestName, toDuplicateSpec } from './edit/create-spec';
 import { EditDevices } from './edit/edit-devices/edit-devices';
 import { EditEnv } from './edit/edit-env/edit-env';
 import { messageText } from './edit/edit-field-errors';
@@ -47,11 +50,27 @@ const OUTCOME_LABELS: Readonly<Record<EditOutcome, string>> = {
   rollback_failed: 'edit.rollback_failed',
 };
 
+/** Ergebnis eines Anlege-Jobs (container-create.md §5.4); Details stehen in `message`. */
+const CREATE_OUTCOME_LABELS: Readonly<Record<EditOutcome, string>> = {
+  applied: 'create.applied',
+  rolled_back: 'create.rolled_back',
+  rollback_failed: 'create.rollback_failed',
+};
+
+const LAST_STATE_LABELS: Readonly<Record<EditJobLastState, string>> = {
+  created: 'create.lastState.created',
+  exited: 'create.lastState.exited',
+  restarting: 'create.lastState.restarting',
+  unhealthy: 'create.lastState.unhealthy',
+};
+
 const WARNING_LABELS: Readonly<Partial<Record<string, string>>> = {
   host_network: 'edit.host_network',
   writable_home_bind: 'edit.writable_home_bind',
   writable_bind_setuid: 'edit.writable_bind_setuid',
   entrypoint_drops_image_cmd: 'edit.entrypoint_drops_image_cmd',
+  shared_named_volume: 'create.shared_named_volume',
+  binds_unverified_until_start: 'create.binds_unverified_until_start',
 };
 
 interface SummaryEntry {
@@ -80,6 +99,9 @@ class EditLiveRegion {
  * Seite „Container bearbeiten“ (`/containers/:id/edit`): Inspektion → Formular (bzw. vorübergehend
  * JSON) → Vorschau → Namen eintippen → Apply-Job → Ergebnis. Die Abschnitte liegen unter `edit/`.
  * Verlassen mit Entwurf oder laufendem Vorgang fragt nach (`confirmLeave`, app.routes.ts).
+ *
+ * Dieselbe Seite legt unter `/containers/new` (Routendaten `mode: 'create'`) einen Container an
+ * (docs/specs/container-create.md): leerer Entwurf bzw. mit `?from=<id>` ein Duplikat der Vorlage.
  */
 @Component({
   imports: [
@@ -108,7 +130,7 @@ class EditLiveRegion {
       </a>
       <div class="edit-title">
         <h2 id="edit-heading" tabindex="-1">{{ heading() }}</h2>
-        @if (editForm() && inspection()?.editable && !preview() && !jobId()) {
+        @if (editForm() && editable() && !preview() && !jobId()) {
           <!-- Schalter in der Titelzeile, Hinweis darunter über die volle Breite (kompakter Kopf). -->
           <button matButton type="button" class="json-toggle" data-action="json" [attr.aria-pressed]="jsonMode()"
             aria-describedby="edit-json-help" [disabled]="pending()" (click)="toggleJson()">
@@ -120,9 +142,18 @@ class EditLiveRegion {
       </div>
     </header>
     <div class="edit-body" [attr.aria-busy]="pending()">
-      @if (error()) { <p class="err" role="alert">{{ error() }}</p> }
+      @if (error()) { <p class="err" role="alert" id="edit-error" tabindex="-1">{{ error() }}</p> }
       @if (loadFailed()) {
         <p class="load-failed"><a routerLink="/containers">{{ locale.t('edit.page.back') }}</a></p>
+      }
+      @if (blockerTexts().length) {
+        <!-- Vorlage mit Policy-Befunden (Compose, Swarm, …): kein Duplizieren, Gründe nennen (§7 Punkt 2). -->
+        <div class="error-summary" role="alert">
+          <h3>{{ locale.t('create.duplicate.blocked') }}</h3>
+          <ul>
+            @for (text of blockerTexts(); track $index) { <li>{{ text }}</li> }
+          </ul>
+        </div>
       }
       @if (summary().length && !preview() && !jobId()) {
         <div class="error-summary" role="alert">
@@ -141,31 +172,35 @@ class EditLiveRegion {
         </div>
       }
       @if (jobId(); as id) {
-        <div role="status">
+        <div role="status" id="edit-job-status" tabindex="-1">
           <p>{{ locale.format('edit.job', { id }) }}</p>
           @if (status(); as job) {
-            <p>{{ job.outcome ? locale.t(outcomeLabels[job.outcome]) : locale.t('edit.running') }}</p>
+            @if (statusText(job); as text) { <p>{{ text }}</p> }
             @if (job.message) { <p>{{ job.message }}</p> }
-          } @else if (pending()) { <p>{{ locale.t('edit.running') }}</p> }
+            @if (lastStateText(job); as state) { <p>{{ state }}</p> }
+          } @else if (pending()) { <p>{{ locale.t(runningKey) }}</p> }
         </div>
       } @else {
         @if (preview(); as plan) {
           <h3 id="edit-preview-title" tabindex="-1">{{ locale.t('confirm.previewTitle') }}</h3>
           @if (plan.impact.downtime) { <p>{{ locale.t('edit.downtime') }}</p> }
-          @if (!plan.impact.willStart) { <p>{{ locale.t('edit.staysStopped') }}</p> }
+          @if (!plan.impact.willStart) { <p>{{ locale.t(create ? 'create.staysStopped' : 'edit.staysStopped') }}</p> }
           @if (plan.impact.writableLayerLost) {
             <p class="err">{{ locale.t('edit.layerLost') }}</p>
           }
-          @for (volume of plan.impact.anonymousVolumesKept; track $index) {
+          @for (volume of plan.impact.anonymousVolumesKept ?? []; track $index) {
             <p>{{ locale.t('edit.volumeKept') }} <code>{{ volume.target }} · {{ volume.name }}</code></p>
           }
-          @for (volume of plan.impact.anonymousVolumesDetached; track $index) {
+          @for (volume of plan.impact.anonymousVolumesDetached ?? []; track $index) {
             <p>{{ locale.t('edit.volumeDetached') }} <code>{{ volume.target }} · {{ volume.name }}</code></p>
           }
-          @for (name of plan.impact.namedVolumesCreated; track name) {
+          @for (name of plan.impact.namedVolumesCreated ?? []; track name) {
             <p>{{ locale.t('edit.volumeCreated') }} <code>{{ name }}</code></p>
           }
-          @if (keepBackup()) {
+          @for (target of plan.impact.imageVolumesCreated ?? []; track $index) {
+            <p>{{ locale.t('create.imageVolume') }} <code>{{ target }}</code></p>
+          }
+          @if (keepBackup() && !create) {
             <p>{{ locale.t('edit.backupName') }} <code>{{ plan.impact.backupName }}</code></p>
           }
           @for (warning of plan.warnings; track $index) {
@@ -177,8 +212,10 @@ class EditLiveRegion {
                 @if (change.sensitive !== false) {
                   <details #sensitive (toggle)="0">
                     <summary><code>{{ change.path }}</code> · {{ locale.t('edit.reveal') }}</summary>
-                    @if (sensitive.open) { <code>{{ change.old }} → {{ change.new }}</code> }
+                    @if (sensitive.open) { <code>{{ create ? change.new : change.old + ' → ' + change.new }}</code> }
                   </details>
+                } @else if (create) {
+                  <code>{{ change.path }} · {{ change.new }}</code>
                 } @else {
                   <code>{{ change.path }} · {{ change.old }} → {{ change.new }}</code>
                 }
@@ -208,7 +245,7 @@ class EditLiveRegion {
                 [attr.aria-invalid]="!!jsonError()" [attr.aria-describedby]="jsonError() ? 'edit-json-hint edit-json-err' : 'edit-json-hint'"
                 [value]="jsonText()" [disabled]="pending()" [readOnly]="form.readOnly" (input)="changeJson(json.value)"></textarea>
             } @else {
-              <app-edit-basics [ctx]="form" />
+              <app-edit-basics [ctx]="form" [suggestion]="suggestion()" />
               <app-edit-network [ctx]="form" [networks]="networks()" [networksFailed]="networksFailed()" />
               <app-edit-mounts [ctx]="form" />
               <app-edit-ports [ctx]="form" />
@@ -216,7 +253,7 @@ class EditLiveRegion {
               <app-edit-labels [ctx]="form" />
               <app-edit-devices [ctx]="form" />
               <section class="advanced" aria-labelledby="es-advanced">
-                <app-edit-section-head headingId="es-advanced" controls="edit-advanced-body" [title]="locale.t('edit.form.section.advanced')"
+                <app-edit-section-head [resetMode]="form.resetMode" headingId="es-advanced" controls="edit-advanced-body" [title]="locale.t('edit.form.section.advanced')"
                   [expanded]="form.advancedOpen()" [errors]="form.submitted() ? form.advancedErrors() : 0"
                   [changes]="form.changes().advanced" [readOnly]="form.readOnly"
                   (toggled)="form.advancedOpen.set(!form.advancedOpen())" (reset)="form.reset('advanced')" />
@@ -230,23 +267,31 @@ class EditLiveRegion {
                 </div>
               </section>
             }
-            @if (inspection()?.editable) {
+            @if (editable()) {
               <section class="apply-options" aria-labelledby="edit-apply-options">
-                <h3 id="edit-apply-options" class="visually-hidden">{{ locale.t('edit.preview') }}</h3>
+                <h3 id="edit-apply-options" class="visually-hidden">{{ locale.t(create ? 'create.form.apply.group' : 'edit.form.apply.group') }}</h3>
                 <div class="field-row">
-                  <span class="label" id="edit-apply-group">{{ locale.t('edit.form.apply.group') }}</span>
+                  <span class="label" id="edit-apply-group">{{ locale.t(create ? 'create.form.apply.group' : 'edit.form.apply.group') }}</span>
                   <div class="field" role="group" aria-labelledby="edit-apply-group">
-                    <mat-checkbox [checked]="keepBackup()" [disabled]="pending()" (change)="keepBackup.set($event.checked)">
-                      {{ locale.t('edit.keepBackup') }}
-                    </mat-checkbox>
+                    @if (create) {
+                      <mat-checkbox data-option="start" [checked]="startAfter()" [disabled]="pending()" (change)="setStart($event.checked)">
+                        {{ locale.t('create.start') }}
+                      </mat-checkbox>
+                    } @else {
+                      <mat-checkbox [checked]="keepBackup()" [disabled]="pending()" (change)="keepBackup.set($event.checked)">
+                        {{ locale.t('edit.keepBackup') }}
+                      </mat-checkbox>
+                    }
                   </div>
                 </div>
-                <div class="field-row">
+                <!-- Anlegen ohne Start: keine Prüfung nach dem Start, Wartezeit ausgeblendet (Wert geht weiter mit). -->
+                <div class="field-row" [hidden]="create && !startAfter()">
                   <label for="edit-wait">{{ locale.t('edit.form.apply.wait.label') }}</label>
                   <div class="field">
                     <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-num">
                       <input matInput id="edit-wait" type="number" min="10" max="120" step="1" inputmode="numeric" aria-describedby="edit-wait-help"
-                        [value]="waitSeconds()" [disabled]="pending()" (input)="waitSeconds.set($event.target.valueAsNumber)" />
+                        [attr.aria-invalid]="waitInvalid()" [value]="waitSeconds()" [disabled]="pending()"
+                        (input)="waitSeconds.set($event.target.valueAsNumber); waitInvalid.set(false)" />
                       <span matTextSuffix aria-hidden="true">s</span>
                     </mat-form-field>
                     <p class="hint" id="edit-wait-help">{{ locale.t('edit.help.apply.wait') }}</p>
@@ -269,9 +314,9 @@ class EditLiveRegion {
         } @else if (preview(); as plan) {
           <button matButton="outlined" type="button" (click)="back()">{{ locale.t('edit.back') }}</button>
           <button matButton="filled" type="button" [disabled]="typed() !== plan.confirmName" (click)="apply(plan)">
-            {{ locale.t('edit.apply') }}
+            {{ locale.t(create ? 'create.apply' : 'edit.apply') }}
           </button>
-        } @else if (!jobId() && inspection()?.editable && !applyUncertain()) {
+        } @else if (!jobId() && editable() && !applyUncertain()) {
           <button matButton="filled" type="button" data-action="preview" [disabled]="pending()" (click)="makePreview()">
             {{ locale.t('edit.preview') }}
           </button>
@@ -282,12 +327,17 @@ class EditLiveRegion {
   `,
 })
 export class ContainerEdit implements OnInit, LeaveGuarded {
+  private readonly route = inject(ActivatedRoute).snapshot;
   /** Container-ID bzw. -Name aus der Route (`/containers/:id/edit`). */
-  private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id') ?? '';
+  private readonly id = this.route.paramMap.get('id') ?? '';
+  /** Modus „Anlegen“ (`/containers/new`, Routendaten `mode: 'create'`). */
+  protected readonly create = this.route.data?.['mode'] === 'create';
+  /** Vorlage beim Duplizieren (`/containers/new?from=<id>`), sonst `''`. */
+  private readonly from = this.create ? this.route.queryParamMap?.get('from') ?? '' : '';
+  protected readonly runningKey = this.create ? 'create.running' : 'edit.running';
   private readonly router = inject(Router);
   private readonly availability = inject(EditAvailability);
   protected readonly locale = inject(LocaleService);
-  protected readonly outcomeLabels = OUTCOME_LABELS;
   protected readonly warningLabels = WARNING_LABELS;
   private readonly api = inject(ContainerEditService);
   private readonly auth = inject(AuthService);
@@ -326,7 +376,35 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   private readonly jsonIssues = signal<EditIssue[]>([]);
   protected readonly typed = signal('');
   protected readonly keepBackup = signal(false);
+  /** Anlegen: „Nach dem Anlegen starten“ (Standard an, wie der Server). */
+  protected readonly startAfter = signal(true);
+  /** Duplizieren: Befunde der Vorlage, die das Duplizieren verhindern. */
+  protected readonly blockers = signal<EditViolation[]>([]);
+  protected readonly blockerTexts = computed(() => this.blockers().map((v) => {
+    const msg = violationMessage(v);
+    return messageText(this.locale, msg.key, msg.params);
+  }));
+  /** Name der Vorlage beim Duplizieren (Überschrift, Namensvorschlag). */
+  private readonly sourceName = signal('');
+  /** Belegte Namen nur beim Duplizieren laden (Vorschlag `<name>-2` …). */
+  private readonly existing = containersResource(() => this.create && !!this.from);
+  protected readonly suggestion = computed(() => {
+    const source = this.sourceName();
+    if (!source) return '';
+    const names = this.existing.hasValue() ? (this.existing.value() ?? []).flatMap((c) => c.names ?? []) : [];
+    return suggestName(source, names);
+  });
+  /** Bearbeiten: laut Inspektion bearbeitbar. Anlegen: Entwurf steht. */
+  protected readonly editable = computed(() => {
+    if (!this.create) return !!this.inspection()?.editable;
+    const form = this.editForm();
+    return !!form && !form.readOnly;
+  });
+  /** Anlegen: Verwaltungszugriff war schon da (nur dann führt sein Verlust zurück zur Liste). */
+  private hadElevation = false;
   protected readonly waitSeconds = signal(30);
+  /** Vorschau-Versuch mit Wartezeit außerhalb 10–120: Feld markieren, bis wieder getippt wird. */
+  protected readonly waitInvalid = signal(false);
   protected readonly jobId = signal('');
   protected readonly status = signal<EditJobStatus | null>(null);
   protected readonly error = signal('');
@@ -340,17 +418,22 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   private readonly name = signal('');
 
   protected readonly heading = computed(() => {
+    if (this.create) {
+      const source = this.sourceName();
+      return source ? this.locale.format('create.titleDuplicate', { name: source }) : this.locale.t('create.title');
+    }
     const name = this.name();
     return name ? this.locale.format('edit.title', { name }) : this.locale.t('edit.page.titleLoading');
   });
   /** Laden fehlgeschlagen (unbekannte ID, nicht unterstützt …): Fehlerzustand mit Zurück-Link. */
   protected readonly loadFailed = computed(() =>
-    !this.inspection() && !this.jobId() && !this.applyUncertain() && !this.pending() && !!this.error());
+    !this.inspection() && !this.editForm() && !this.jobId() && !this.applyUncertain() && !this.pending() && !!this.error());
   /** Aktionsleiste erst, wenn es etwas zu tun gibt (nicht beim Laden und im Fehlerzustand). */
-  protected readonly showActions = computed(() => !!this.inspection() || !!this.jobId() || this.applyUncertain());
+  protected readonly showActions = computed(() =>
+    !!this.inspection() || !!this.editForm() || !!this.jobId() || this.applyUncertain());
   /** Bearbeitbarer Entwurf offen: Sekundärbutton heißt „Abbrechen“, sonst „Zur Container-Liste“. */
   protected readonly draftOpen = computed(() =>
-    !!this.editForm() && !!this.inspection()?.editable && !this.jobId() && !this.applyUncertain());
+    !!this.editForm() && this.editable() && !this.jobId() && !this.applyUncertain());
   /** Apply bzw. Job läuft: Ergebnis kommt nur auf dieser Seite an. */
   private readonly running = computed(() => this.applying() || (!!this.jobId() && this.pending()));
   /** Leave-Dialog offen: zweite Navigation nicht doppelt fragen. */
@@ -360,7 +443,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly summary = computed<SummaryEntry[]>(() => {
     const form = this.editForm();
     if (form && !this.jsonMode()) {
-      if (!form.submitted() && this.inspection()?.editable) return [];
+      if (!form.submitted() && this.editable()) return [];
       return form.errors().map((issue) => ({
         text: this.issueText(issue), id: focusId(issue.target), advanced: issue.target.section === 'advanced',
       }));
@@ -386,6 +469,13 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         this.error.set('');
         this.applyUncertain.set(false);
         if (untracked(() => this.auth.user())) this.leave();
+      } else if (this.create) {
+        // Anlegen lädt ohne Erhöhung; erst ihr Verlust nach dem Erteilen verwirft den Entwurf.
+        if (this.auth.elevated()) this.hadElevation = true;
+        else if (this.hadElevation && untracked(() => !!this.editForm() || !!this.inspection())) {
+          this.clearDraft();
+          this.leave();
+        }
       } else if (this.inspection() && !this.auth.elevated()) {
         // Verwaltungszugriff abgelaufen: Entwurf verwerfen, zurück zur Liste.
         this.clearDraft();
@@ -401,6 +491,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   }
 
   async ngOnInit() {
+    if (this.create) return this.initCreate();
     if (!CONTAINER_REF.test(this.id)) {
       this.error.set(this.locale.t('edit.page.notFound'));
       return;
@@ -425,6 +516,49 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   }
 
   /**
+   * Anlegen: leerer Entwurf, oder Duplikat der Vorlage `from` (Inspektion wie beim Bearbeiten,
+   * Mapper `toDuplicateSpec`). Vorlagen mit Policy-Befunden zeigen nur die Gründe.
+   */
+  private async initCreate() {
+    if (!this.from) {
+      this.setForm(emptyCreateSpec(), false);
+      return;
+    }
+    if (!CONTAINER_REF.test(this.from)) {
+      this.error.set(this.locale.t('edit.page.notFound'));
+      return;
+    }
+    await this.run(async () => {
+      const result = await firstValueFrom(this.api.inspect(this.from).pipe(takeUntilDestroyed(this.destroyRef)));
+      if (this.destroyRef.destroyed || this.auth.user() !== this.user || !this.auth.elevated()) return;
+      this.sourceName.set(result.name || this.from);
+      this.live.announce(this.heading());
+      this.inspection.set(result);
+      const blockers = duplicateBlockers(result.violations);
+      this.blockers.set(blockers);
+      if (blockers.length) return;
+      if (!result.spec) {
+        this.error.set(this.locale.t('errors.edit_unsupported'));
+        return;
+      }
+      this.setForm(toDuplicateSpec(result.spec), true);
+    });
+  }
+
+  /** Entwurf für „Anlegen“; beim Duplizieren Hinweise der Vorlage (z. B. `com.docker.*`) sofort zeigen. */
+  private setForm(spec: EditSpec, showIssues: boolean) {
+    const form = runInInjectionContext(this.injector, () =>
+      new EditFormContext(spec, { pending: this.pending, readOnly: false, create: true, template: showIssues }));
+    if (showIssues && untracked(() => form.hasClientErrors())) {
+      // Nur echte Vorlagen-Befunde (reservierte Labels …), nicht der leere Pflichtname.
+      const onlyName = untracked(() => form.errors().every((i) => i.target.field === 'name'));
+      if (!onlyName) form.submitted.set(true);
+      this.openAdvancedOnErrors(form);
+    }
+    this.editForm.set(form);
+  }
+
+  /**
    * CanDeactivate (`confirmLeave`): Entwurf mit Änderungen bzw. laufender Vorgang → Rückfrage.
    * Ohne Rückfrage bei Benutzerwechsel/Abmeldung und Sitzungsende (Ziel `/login`): der Entwurf
    * ist dann ohnehin verworfen.
@@ -434,20 +568,21 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     const running = this.running();
     if (!running && !this.isDirty()) return true;
     if (this.asking) return false;
-    const name = this.name();
+    const name = this.name() || this.sourceName();
+    const create = this.create;
     this.asking = (async () => {
       try {
         const { openLeaveDialog } = await import('../../shared/leave-dialog/leave-dialog');
         return await openLeaveDialog(this.injector, running
           ? {
             title: this.locale.t('edit.leave.runningTitle'),
-            body: this.locale.format('edit.leave.runningBody', { name }),
+            body: this.locale.format(create ? 'create.leave.runningBody' : 'edit.leave.runningBody', { name }),
             stayLabel: this.locale.t('edit.leave.runningStay'),
             leaveLabel: this.locale.t('edit.leave.runningLeave'),
           }
           : {
             title: this.locale.t('edit.leave.title'),
-            body: this.locale.format('edit.leave.body', { name }),
+            body: create ? this.locale.t('create.leave.body') : this.locale.format('edit.leave.body', { name }),
             stayLabel: this.locale.t('edit.leave.stay'),
             leaveLabel: this.locale.t('edit.leave.discard'),
           });
@@ -528,7 +663,8 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     const inspected = this.inspection();
     const form = this.editForm();
     const waitSeconds = this.waitSeconds();
-    if (!inspected?.editable || !form || this.pending() || this.applyUncertain()) return;
+    if (!this.editable() || !form || this.pending() || this.applyUncertain()) return;
+    if (!this.create && !inspected) return;
     this.violations.set([]);
     form.clearServerViolations();
     const waitOk = Number.isInteger(waitSeconds) && waitSeconds >= 10 && waitSeconds <= 120;
@@ -542,7 +678,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         this.focusAfterRender('edit-json');
         return;
       }
-      const issues = validateEditSpec(parsed.spec, { originalLabels: form.original.labels })
+      const issues = validateEditSpec(parsed.spec, { originalLabels: form.labelBaseline })
         .filter((i) => i.severity === 'error');
       this.jsonIssues.set(issues);
       if (issues.length) {
@@ -550,10 +686,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         this.focusAfterRender('edit-summary');
         return;
       }
-      if (!waitOk) {
-        this.error.set(this.locale.t('edit.invalid'));
-        return;
-      }
+      if (!waitOk) return this.rejectWait();
     } else {
       if (form.submit()) {
         this.error.set('');
@@ -561,23 +694,38 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         this.focusAfterRender('edit-summary');
         return;
       }
-      if (!waitOk) {
-        this.error.set(this.locale.t('edit.invalid'));
-        return;
-      }
+      if (!waitOk) return this.rejectWait();
       rawSpec = JSON.stringify(form.spec());
     }
     await this.run(async () => {
-      const plan = await firstValueFrom(this.api.preview(inspected.id, {
-        revision: inspected.revision, keepBackup: this.keepBackup(), waitSeconds,
-      }, rawSpec).pipe(takeUntilDestroyed(this.destroyRef)));
-      if (!this.inspection() || this.destroyRef.destroyed) return;
+      const request = this.create || !inspected
+        ? this.api.createPreview({ start: this.startAfter(), waitSeconds }, rawSpec)
+        : this.api.preview(inspected.id, { revision: inspected.revision, keepBackup: this.keepBackup(), waitSeconds }, rawSpec);
+      const plan = await firstValueFrom(request.pipe(takeUntilDestroyed(this.destroyRef)));
+      if (!this.editForm() || this.destroyRef.destroyed) return;
       this.typed.set('');
       this.preview.set(plan);
     });
     if (this.summary().length) this.focusAfterRender('edit-summary');
     // Vorschau steht oben in der Karte: Fokus (und Scroll) dorthin, sonst bleibt er am Seitenende.
     else if (this.preview()) this.focusAfterRender('edit-preview-title');
+  }
+
+  /** Wartezeit ungültig: Hinweis, Feld markieren und fokussieren. */
+  private rejectWait() {
+    this.error.set(this.locale.t('edit.invalid'));
+    this.waitInvalid.set(true);
+    this.focusAfterRender('edit-wait');
+  }
+
+  /** „Nach dem Anlegen starten“; beim Ausblenden der Wartezeit bleibt ein gültiger Wert. */
+  protected setStart(start: boolean) {
+    this.startAfter.set(start);
+    const wait = this.waitSeconds();
+    if (!start && !(Number.isInteger(wait) && wait >= 10 && wait <= 120)) {
+      this.waitSeconds.set(30);
+      this.waitInvalid.set(false);
+    }
   }
 
   protected back() {
@@ -587,20 +735,27 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
 
   protected async apply(plan: EditPreview) {
     const inspected = this.inspection();
-    if (!inspected || this.pending() || this.preview() !== plan || this.typed() !== plan.confirmName) return;
+    if (!this.create && !inspected) return;
+    if (this.pending() || this.preview() !== plan || this.typed() !== plan.confirmName) return;
     this.preview.set(null);
     this.typed.set('');
     if (Date.now() >= Date.parse(plan.expiresAt)) {
       this.error.set(this.locale.t('edit.expired'));
+      this.focusAfterRender('edit-error');
       return;
     }
     this.applying.set(true);
     await this.run(async () => {
       try {
-        const job = await firstValueFrom(this.api.apply(inspected.id, {
-          confirmNonce: plan.confirmNonce, confirmName: plan.confirmName,
-        }).pipe(takeUntilDestroyed(this.destroyRef)));
+        const confirm = { confirmNonce: plan.confirmNonce, confirmName: plan.confirmName };
+        const request = this.create || !inspected
+          // Duplizieren: volle ID der Vorlage nur fürs Audit von dockpitd (§6.2).
+          ? this.api.createApply({ ...confirm, ...(inspected ? { duplicateOf: inspected.id } : {}) })
+          : this.api.apply(inspected.id, confirm);
+        const job = await firstValueFrom(request.pipe(takeUntilDestroyed(this.destroyRef)));
         if (this.auth.user() !== this.user) return;
+        // Anlegen: Zielname für Leave-Dialog und Titel nach dem Apply.
+        if (this.create) this.name.set(plan.confirmName);
         this.jobId.set(job.jobId);
         this.clearDraft();
       } catch (error) {
@@ -611,6 +766,10 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
       }
     });
     this.applying.set(false);
+    // Vorschau ist weg: Fokus auf den Jobstatus bzw. die Meldung, sonst landet er im Dokument.
+    if (this.jobId()) this.focusAfterRender('edit-job-status');
+    else if (this.summary().length) this.focusAfterRender('edit-summary');
+    else if (this.error()) this.focusAfterRender('edit-error');
     if (this.jobId()) await this.poll();
   }
 
@@ -625,6 +784,33 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         });
       });
     });
+    // Anlegen erfolgreich: zur Liste, dort steht der neue Container.
+    if (this.create && this.status()?.outcome === 'applied' && !this.destroyRef.destroyed) {
+      // Erfolgsmeldung in der Liste (Router-State, containers.ts).
+      void this.router.navigateByUrl('/containers', { state: { created: this.name() } });
+    }
+  }
+
+  /**
+   * Zeile über der Servermeldung. Bearbeiten: Ausgang immer (die Meldung nennt die
+   * Wiederherstellung nicht immer). Anlegen: die Servermeldung nennt den Ausgang selbst,
+   * der eigene Text ist nur Ersatz, wenn sie fehlt (keine Doppelung).
+   */
+  protected statusText(job: EditJobStatus): string {
+    if (!job.outcome) return this.locale.t(this.runningKey);
+    if (this.create) return job.message ? '' : this.locale.t(CREATE_OUTCOME_LABELS[job.outcome]);
+    return this.locale.t(OUTCOME_LABELS[job.outcome]);
+  }
+
+  /** Anlegen fehlgeschlagen: letzter Zustand und Exit-Code des entfernten Containers (fehlend = unbekannt). */
+  protected lastStateText(job: EditJobStatus): string {
+    const state = job.lastState && Object.hasOwn(LAST_STATE_LABELS, job.lastState) ? job.lastState : null;
+    const code = typeof job.exitCode === 'number' && Number.isInteger(job.exitCode) ? job.exitCode : null;
+    if (!state && code === null) return '';
+    const stateText = state ? this.locale.t(LAST_STATE_LABELS[state]) : this.locale.t('create.lastState.unknown');
+    return code === null
+      ? this.locale.format('create.lastState', { state: stateText })
+      : this.locale.format('create.lastStateExit', { state: stateText, code });
   }
 
   /**
@@ -706,6 +892,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     this.jsonError.set('');
     this.jsonIssues.set([]);
     this.violations.set([]);
+    this.blockers.set([]);
   }
 
   private async run(action: () => Promise<void>) {
@@ -716,14 +903,16 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     } catch (error) {
       if (this.destroyRef.destroyed || this.auth.user() !== this.user) return;
       const body = error instanceof HttpErrorResponse ? error.error : null;
-      const loading = !this.inspection() && !this.jobId();
+      const loading = !this.inspection() && !this.editForm() && !this.jobId();
       if (loading && error instanceof HttpErrorResponse && body?.error === 'edit_unsupported') {
         // Liste sperrt den Menüeintrag danach (global bzw. für diesen Container).
         if (error.status === 503) this.availability.unavailable.set(true);
-        else this.availability.markUnsupported(this.id);
+        else this.availability.markUnsupported(this.create ? this.from : this.id);
       }
-      if (Array.isArray(body?.violations)) {
-        const violations = body.violations as EditViolation[];
+      // `422 image_missing` hat keinen Befund: am Feld „Image“ zeigen (Pull folgt in Phase B).
+      const imageMissing = body?.error === 'image_missing' && !Array.isArray(body?.violations);
+      if (Array.isArray(body?.violations) || imageMissing) {
+        const violations: EditViolation[] = imageMissing ? [{ code: 'image_missing', path: 'image' }] : body.violations;
         this.violations.set(violations);
         const form = this.editForm();
         if (form) {

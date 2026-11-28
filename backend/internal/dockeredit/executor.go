@@ -38,11 +38,16 @@ const (
 	msgAppliedLeftover  = "Container wurde ersetzt. Der alte Container wird beim nächsten Aufräumen entfernt."
 	msgAppliedUntracked = "Container wurde ersetzt. Die Sicherung wird nicht automatisch entfernt."
 	msgExited           = "Neuer Container läuft nicht stabil (Exit-Code %d). Der alte Container wurde wiederhergestellt."
-	msgNotReady         = "Neuer Container wurde in der Wartezeit nicht bereit. Der alte Container wurde wiederhergestellt."
+	msgNotReady         = "Neuer Container ist nicht rechtzeitig bereit."
 	msgBinds            = "Prüfung der Bind-Mounts fehlgeschlagen. Der alte Container wurde wiederhergestellt."
 	msgDocker           = "Docker-Aufruf fehlgeschlagen. Der alte Container wurde wiederhergestellt."
 	msgRollbackFailed   = "Wiederherstellung fehlgeschlagen. Bitte den alten Container prüfen; der Vorgang bleibt gesperrt."
+	msgImageChanged     = "Image hat sich geändert. Der alte Container wurde wiederhergestellt."
 )
+
+// noteImageChanged is the audit note of a job that stopped because the
+// image reference no longer resolved to the planned image ID (M-4).
+const noteImageChanged = "image_changed"
 
 // errCrash is returned when the test seam simulates a helper crash.
 var errCrash = errors.New("simulated crash")
@@ -51,6 +56,7 @@ var errCrash = errors.New("simulated crash")
 type stepError struct {
 	step string
 	msg  string
+	note string // fixed audit note, e.g. image_changed
 	err  error
 }
 
@@ -85,7 +91,9 @@ type JobStep struct {
 
 // JobStatus is the status response (spec §3.4).
 type JobStatus struct {
-	JobID       string    `json:"jobId"`
+	JobID string `json:"jobId"`
+	// Kind is KindEdit or KindCreate (container-create spec §5.4).
+	Kind        string    `json:"kind"`
 	ContainerID string    `json:"containerId"`
 	Name        string    `json:"name"`
 	Phase       string    `json:"phase"`
@@ -93,6 +101,11 @@ type JobStatus struct {
 	NewID       *string   `json:"newId"`
 	Steps       []JobStep `json:"steps"`
 	Message     string    `json:"message"`
+	// ExitCode and LastState describe the removed new container of a
+	// create job after a runtime failure (start or verify); both are
+	// omitted otherwise. ExitCode is omitted when unknown (O2).
+	ExitCode  *int   `json:"exitCode,omitempty"`
+	LastState string `json:"lastState,omitempty"`
 
 	user string
 	done time.Time
@@ -106,12 +119,16 @@ type jobManager struct {
 	// Recovery and backup cleanup hold it as well.
 	run sync.Mutex
 
-	mu     sync.Mutex
-	state  *stateStore
-	ctx    context.Context
-	ids    map[string]bool // locked full container IDs (M5)
-	open   int             // journal entries on disk
-	broken bool            // journal directory unreadable: no new jobs
+	mu    sync.Mutex
+	state *stateStore
+	ctx   context.Context
+	ids   map[string]bool // locked full container IDs (M5)
+	// jobIDs are the job IDs of running jobs and open journal entries; a
+	// container carrying one of them as io.dockpit.edit.job is locked as
+	// well (S-3).
+	jobIDs map[string]bool
+	open   int  // journal entries on disk
+	broken bool // journal directory unreadable: no new jobs
 	status map[string]*JobStatus
 	wg     sync.WaitGroup
 
@@ -185,6 +202,61 @@ func (s *Service) unlockIDs(ids ...string) {
 	}
 }
 
+func (s *Service) lockJob(jobID string) {
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	if s.jobs.jobIDs == nil {
+		s.jobs.jobIDs = map[string]bool{}
+	}
+	s.jobs.jobIDs[jobID] = true
+}
+
+func (s *Service) unlockJob(jobID string) {
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	delete(s.jobs.jobIDs, jobID)
+}
+
+// lockInspectTimeout bounds the Docker inspect of [Service.LockedContainer]
+// so a hanging Docker daemon cannot stall a lifecycle request (K-a).
+const lockInspectTimeout = 5 * time.Second
+
+// LockedContainer reports whether start, stop and restart of the container
+// with the full ID id must be refused: its ID is in the lock set ([Locked]),
+// or its io.dockpit.edit.job label names a running job or an open journal
+// entry (S-3). The label check covers the window between create and the
+// journal learning the new ID. While the journal is unreadable (broken) the
+// open job IDs are unknown, so every container carrying the label counts as
+// locked. Docker is asked only while a job is open or the journal is broken;
+// an inspect error other than "not found" then counts as locked (fail
+// closed).
+func (s *Service) LockedContainer(ctx context.Context, id string) bool {
+	s.jobs.mu.Lock()
+	locked := s.jobs.ids[id]
+	open := len(s.jobs.jobIDs) > 0 || s.jobs.broken
+	s.jobs.mu.Unlock()
+	if locked || !open {
+		return locked
+	}
+	ctx, cancel := context.WithTimeout(ctx, lockInspectTimeout)
+	defer cancel()
+	st, err := s.liveState(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		s.log().Warn("edit lock: inspect failed; treating container as locked", "error", err)
+		return true
+	}
+	job, ok := st.Config.Labels[JobLabel]
+	if !ok {
+		return false
+	}
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	return s.jobs.broken || s.jobs.jobIDs[job]
+}
+
 func (s *Service) store() *stateStore {
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
@@ -232,6 +304,7 @@ func (s *Service) setJournals(recs []*JournalRecord, err error) {
 	}
 	for _, r := range recs {
 		s.lockIDs(r.OldID, r.NewID)
+		s.lockJob(r.JobID)
 	}
 	s.jobs.mu.Lock()
 	s.jobs.broken = err != nil
@@ -284,7 +357,7 @@ func (s *Service) Apply(ctx context.Context, user string, grantHash [sha256.Size
 	if !reHex64.MatchString(id) {
 		return fail("invalid", editErr(ErrCodeNotFound, errors.New("container id is not a full 64-hex id")))
 	}
-	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grantHash, id, s.now())
+	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grantHash, KindEdit, id, s.now())
 	if err != nil {
 		return fail("denied", editErr(ErrCodeDenied, err))
 	}
@@ -344,7 +417,7 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 	}
 
 	// §6.1 steps 4 and 5: all checks again, then compare by identity.
-	chk, e := s.checkSpec(ctx, user, id, cur, plan.Request)
+	chk, e := s.checkSpec(ctx, user, editBaseline(id, cur), plan.Request)
 	ev.Paths, ev.ImageNew, ev.ImageIDNew = chk.paths(), chk.imageRef, chk.imageID
 	ev.AdjustmentPaths, ev.AdjustmentsDropped = AdjustmentAuditPaths(append(slices.Clone(cur.norm.Adjustments), chk.devAdj...))
 	if e != nil {
@@ -384,8 +457,10 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 		KeepBackup: plan.KeepBackup, StartedAt: s.now().UTC(),
 	}
 	s.lockIDs(id)
+	s.lockJob(plan.JobID)
 	if err := s.store().putJournal(rec); err != nil {
 		s.unlockIDs(id)
+		s.unlockJob(plan.JobID)
 		return nil, editErr(ErrCodeUnsupported, fmt.Errorf("write journal: %w", err))
 	}
 	s.jobs.mu.Lock()
@@ -395,7 +470,7 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 	}
 	s.pruneJobs(s.now())
 	s.jobs.status[plan.JobID] = &JobStatus{
-		JobID: plan.JobID, ContainerID: id, Name: plan.Name, Phase: PhasePrepared,
+		JobID: plan.JobID, Kind: KindEdit, ContainerID: id, Name: plan.Name, Phase: PhasePrepared,
 		Steps: []JobStep{}, Message: msgRunning, user: user,
 	}
 	s.jobs.mu.Unlock()
@@ -417,6 +492,10 @@ func (s *Service) Status(user, jobID string) (*JobStatus, error) {
 	}
 	out := *st
 	out.Steps = slices.Clone(st.Steps)
+	if st.ExitCode != nil {
+		c := *st.ExitCode
+		out.ExitCode = &c
+	}
 	return &out, nil
 }
 
@@ -546,6 +625,10 @@ func (s *Service) forward(ctx context.Context, j *job) error {
 		return err
 	}
 	if err := s.step(ctx, j, intentCreate, PhaseNewCreated, 30*time.Second, msgDocker, func(c context.Context) error {
+		// M-4: the tag must still name the planned image right before create.
+		if err := s.checkImageRef(c, j.plan.Spec.Image, j.plan.ImageID, msgImageChanged); err != nil {
+			return err
+		}
 		id, err := e.ContainerCreate(c, j.plan.Spec.Name, j.plan.CreateBody)
 		if err != nil {
 			return err
@@ -555,7 +638,9 @@ func (s *Service) forward(ctx context.Context, j *job) error {
 		}
 		s.lockIDs(id) // before the journal knows it: never startable from outside
 		r.NewID = id
-		return nil
+		// The journal learns the ID with the phase; a crash before that is
+		// covered by the label search of the rollback.
+		return s.checkCreatedImage(c, id, j.plan.ImageID, msgImageChanged)
 	}); err != nil {
 		return err
 	}
@@ -601,10 +686,39 @@ func (s *Service) recheckBinds(ctx context.Context, j *job) error {
 	return nil
 }
 
+// checkImageRef resolves ref again and fails with the note image_changed if
+// it no longer names the image ID of the plan (M-4). msg is the status
+// message of the job kind.
+func (s *Service) checkImageRef(ctx context.Context, ref, want, msg string) error {
+	raw, err := s.Engine.ImageInspect(ctx, ref)
+	if err != nil {
+		return &stepError{step: intentCreate, msg: msg, note: noteImageChanged, err: fmt.Errorf("image %s: %w", ref, err)}
+	}
+	img, err := ParseImage(raw)
+	if err != nil || img.ID != want {
+		return &stepError{step: intentCreate, msg: msg, note: noteImageChanged, err: errors.Join(errors.New("image id changed since apply"), err)}
+	}
+	return nil
+}
+
+// checkCreatedImage reads the new container and fails with the note
+// image_changed if Docker created it from another image than planned (M-4).
+func (s *Service) checkCreatedImage(ctx context.Context, id, want, msg string) error {
+	st, err := s.liveState(ctx, id)
+	if err != nil {
+		return err
+	}
+	if st.Image != want {
+		return &stepError{step: intentCreate, msg: msg, note: noteImageChanged, err: errors.New("new container uses another image")}
+	}
+	return nil
+}
+
 // liveState is the runtime part of a container inspect used by the job.
 type liveState struct {
 	ID           string `json:"Id"`
 	Name         string `json:"Name"`
+	Image        string `json:"Image"`
 	RestartCount int    `json:"RestartCount"`
 	State        struct {
 		Status     string `json:"Status"`
@@ -736,7 +850,7 @@ func (s *Service) runJob(j *job) {
 		var se *stepError
 		msg, step = msgDocker, "unknown"
 		if errors.As(err, &se) {
-			msg, step = se.msg, se.step
+			msg, step, note = se.msg, se.step, se.note
 		}
 		s.log().Warn("edit job failed; rolling back", "job", j.rec.JobID, "step", step, "error", err)
 		rbErr := s.rollback(ctx, j.rec)
@@ -749,7 +863,7 @@ func (s *Service) runJob(j *job) {
 			outcome, msg = OutcomeRollbackFailed, msgRollbackFailed
 			var rb *stepError
 			if errors.As(rbErr, &rb) {
-				note = "rollback_step:" + rb.step // where the rollback stopped
+				note = joinNotes(note, "rollback_step:"+rb.step) // where the rollback stopped
 			}
 		}
 	}
@@ -783,11 +897,12 @@ func (s *Service) settle(r *JournalRecord, outcome string) {
 		_ = s.journal(r) // logged; the old record still blocks
 		return
 	}
-	if err := s.store().dropJournal(r.OldID); err != nil {
+	if err := s.store().dropJournal(r); err != nil {
 		s.log().Error("edit journal not removed; recovery will finish it", "job", r.JobID, "error", err)
 		return
 	}
 	s.unlockIDs(r.OldID, r.NewID)
+	s.unlockJob(r.JobID)
 	s.jobs.mu.Lock()
 	s.jobs.open = max(s.jobs.open-1, 0)
 	s.jobs.mu.Unlock()
@@ -855,6 +970,11 @@ func (s *Service) commit(ctx context.Context, r *JournalRecord) (string, error) 
 	r.Phase = PhaseCommitted
 	_ = s.journal(r)
 	return strings.Join(notes, ","), nil
+}
+
+// joinNotes combines audit notes with a comma, skipping empty ones.
+func joinNotes(notes ...string) string {
+	return strings.Join(slices.DeleteFunc(notes, func(n string) bool { return n == "" }), ",")
 }
 
 // appliedMessage picks the status message of an applied job from its notes.
@@ -947,10 +1067,7 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 		return errCrash
 	}
 	e := s.Engine
-	steps := []struct {
-		name string
-		fn   func(context.Context) error
-	}{
+	steps := []rollbackStep{
 		{"check_old", func(c context.Context) error {
 			_, err := s.liveState(c, r.OldID)
 			if errors.Is(err, ErrNotFound) {
@@ -991,6 +1108,19 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 			return e.ContainerStart(c, r.OldID)
 		}},
 	}
+	return s.retrySteps(ctx, r, steps)
+}
+
+// rollbackStep is one idempotent step of a rollback.
+type rollbackStep struct {
+	name string
+	fn   func(context.Context) error
+}
+
+// retrySteps runs steps in order; each is retried up to 3 times with
+// backoff unless it fails permanently. The first failing step ends the run
+// as a stepError named after it.
+func (s *Service) retrySteps(ctx context.Context, r *JournalRecord, steps []rollbackStep) error {
 	backoff := s.jobs.backoff
 	if backoff <= 0 {
 		backoff = time.Second
@@ -1082,6 +1212,9 @@ func (s *Service) recoverAll(ctx context.Context) bool {
 // recoverOne handles one journal entry; it reports whether Docker could
 // not be asked.
 func (s *Service) recoverOne(ctx context.Context, r *JournalRecord) bool {
+	if r.Kind == KindCreate {
+		return s.recoverCreate(ctx, r)
+	}
 	start := time.Now()
 	wasFailed := r.Outcome == OutcomeRollbackFailed
 	outcome, note := "", ""

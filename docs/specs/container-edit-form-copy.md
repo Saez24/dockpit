@@ -19,7 +19,7 @@ Konventionen:
 | edit.help.name | Andere Container und Verknüpfungen sprechen diesen Container über den Namen an. Zum Bestätigen zählt weiterhin der bisherige Name. | Zwei Sätze, Hinweis unter dem Feld. Bestätigung nutzt den aktuellen (alten) Namen. |
 | edit.form.name.renamed | Der Name ändert sich beim Ersetzen. | Nur sichtbar, wenn der Name geändert ist. |
 | edit.validation.name.format | Erlaubt sind Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich. Der Name hat 2 bis 63 Zeichen. | Entspricht `reName`. |
-| edit.validation.name.backup | Dieser Name ist für Sicherungscontainer reserviert. | Entspricht `reBackupName`. |
+| edit.validation.name.backup | Namen mit „-dockpit-bak-“ sind für Sicherungscontainer reserviert. | Code `name_reserved`: `-dockpit-bak-` an beliebiger Stelle, ohne Groß-/Kleinschreibung (Stand 2026-11-28, gilt für Anlegen und Bearbeiten). |
 | edit.image | Image | Bestehender Key, wiederverwenden. |
 | edit.help.image | Das Image muss lokal vorhanden sein. | Ergänzt `errors.image_missing`. |
 | edit.validation.image.format | Prüfe die Schreibweise des Image-Namens. | Client-seitige Prüfung. |
@@ -672,3 +672,9 @@ Kilian: edit.help.resources.cpus und edit.validation.cpus.range auf die Texte au
 Offen: frontend/src/i18n/en.json existiert nicht. Entscheidung, ob und wann die zweite Sprache das gleiche Key-Set bekommt.
 Regeln: keine Em-Dashes, max 15 Wörter je Satz, aktive Sprache, keine Füllwörter, de.json unverändert bis Kilian übernimmt.
 ```
+
+## M. Anlegen und Duplizieren (2026-11-28, Branch `feature/container-create`)
+
+- Neue Texte für den Anlegen-Modus stehen unter dem Präfix `create.*` direkt in `src/i18n/de.json` (Seitentitel für Anlegen und Duplizieren, Option „Nach dem Anlegen starten“, Namensvorschlag-Button, Button „Neu“ in der Liste mit Sperrgründen, Erfolgsmeldung nach dem Anlegen). Diese Datei listet sie nicht einzeln, maßgeblich ist `de.json`.
+- Geändert: `edit.validation.name.backup` (Abschnitt Grunddaten), jetzt mit dem Muster im Text.
+- Jobmeldungen (z. B. „Name ist inzwischen vergeben.“) kommen aus dem festen Katalog des Helpers, nicht aus `de.json`: `docs/specs/container-create.md` §5.4.

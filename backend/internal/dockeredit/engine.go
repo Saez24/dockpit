@@ -21,6 +21,9 @@ const APIPrefix = "/v1.44"
 var (
 	ErrNotFound = errors.New("docker object not found")
 	ErrEngine   = errors.New("docker engine error")
+	// ErrConflict reports Docker status 409, e.g. a name taken at create.
+	// It always comes together with ErrEngine.
+	ErrConflict = errors.New("docker conflict")
 )
 
 // VersionInfo is the subset of GET /version.
@@ -44,6 +47,15 @@ type ContainerSummary struct {
 		PublicPort int    `json:"PublicPort"`
 		Type       string `json:"Type"`
 	} `json:"Ports"`
+	// Mounts feeds the create warning shared_named_volume.
+	Mounts []SummaryMount `json:"Mounts"`
+}
+
+// SummaryMount is the subset of a mount in GET /containers/json.
+type SummaryMount struct {
+	Type   string `json:"Type"`
+	Name   string `json:"Name"`
+	Source string `json:"Source"`
 }
 
 // Engine is the closed set of Docker Engine API calls of the edit flow

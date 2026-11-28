@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 )
 
@@ -54,6 +55,9 @@ func (e *HTTPEngine) send(ctx context.Context, method, path string, q url.Values
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("%w: %s %s", ErrNotFound, method, path)
+	}
+	if resp.StatusCode == http.StatusConflict && !slices.Contains(ok, http.StatusConflict) {
+		return nil, fmt.Errorf("%w: %w: %s %s", ErrConflict, ErrEngine, method, path)
 	}
 	for _, s := range ok {
 		if resp.StatusCode == s {
@@ -136,7 +140,7 @@ func (e *HTTPEngine) ContainerRename(ctx context.Context, id, name string) error
 
 // ContainerCreate implements Engine. body must come from [Build].
 func (e *HTTPEngine) ContainerCreate(ctx context.Context, name string, body []byte) (string, error) {
-	if !reName.MatchString(name) || reBackupName.MatchString(name) {
+	if !reName.MatchString(name) || ReservedName(name) {
 		return "", fmt.Errorf("%w: invalid container name", ErrEngine)
 	}
 	data, err := e.send(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, http.StatusCreated)

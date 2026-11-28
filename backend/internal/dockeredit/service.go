@@ -393,7 +393,10 @@ const (
 // audited or sent to dockpitd: scalars by per-field byte limits, lists by
 // count and entry limits, the whole event by [MaxAuditEventBytes] (A2, A3).
 type AuditEvent struct {
-	Operation   string
+	Operation string
+	// Kind is "create" for create operations and recoveries of create
+	// jobs, empty for edit (container-create spec §6.2).
+	Kind        string `json:",omitempty"`
 	Outcome     string
 	User        string
 	ContainerID string
@@ -432,6 +435,10 @@ type AuditEvent struct {
 	// beyond [MaxAuditAdjustments].
 	AdjustmentPaths    []string
 	AdjustmentsDropped int
+	// DuplicateOfClaimed is the container ID a create/apply request of
+	// dockpitd named as template ("duplicateOf"). dockpitd validates only its
+	// format and never forwards it; it is always unverified (S-1).
+	DuplicateOfClaimed string `json:",omitempty"`
 	// Truncated reports that [AuditEvent.Bound] dropped values, paths or
 	// adjustment paths to keep the encoded event within
 	// [MaxAuditEventBytes] (A3). Once set it stays set, also across the
@@ -485,7 +492,7 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	}
 
 	spec := req.Spec
-	chk, e := s.checkSpec(ctx, user, id, cur, spec)
+	chk, e := s.checkSpec(ctx, user, editBaseline(id, cur), spec)
 	ev.Paths, ev.ImageNew, ev.ImageIDNew = chk.paths(), chk.imageRef, chk.imageID
 	adjustments := markSensitive(append(slices.Clone(cur.norm.Adjustments), chk.devAdj...))
 	ev.AdjustmentPaths, ev.AdjustmentsDropped = AdjustmentAuditPaths(adjustments)
@@ -525,7 +532,7 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	}
 
 	plan := &Plan{
-		User: user, GrantHash: grantHash, ContainerID: id, Name: old.Name, Revision: cur.in.Revision,
+		Kind: KindEdit, User: user, GrantHash: grantHash, ContainerID: id, Name: old.Name, Revision: cur.in.Revision,
 		KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds, JobID: jobID, BackupName: backup,
 		Request: spec, Spec: chk.built, ImageID: chk.imageID, NetworkIDs: chk.netIDs, Volumes: vols, Binds: chk.binds,
 		CreateBody: bodyRaw,
@@ -565,6 +572,10 @@ type checked struct {
 	devAdj   []Adjustment
 	netIDs   map[string]string
 	built    *EditSpec // spec with expanded devices
+	// image is the parsed image of the new spec; containers the list the
+	// name and port checks used (create: shared volume warning).
+	image      *ImageConfig
+	containers []ContainerSummary
 }
 
 func (c *checked) paths() []string {
@@ -575,30 +586,52 @@ func (c *checked) paths() []string {
 	return out
 }
 
-// checkSpec validates spec against the loaded container cur and the host:
-// field validation, diff, name collision, local image, binds with fresh
+// editBaseline builds the baseline of an edit from the loaded container
+// (container-create spec §4.2).
+func editBaseline(id string, cur *current) *baseline {
+	return &baseline{
+		Kind: KindEdit, ContainerID: id, Spec: cur.norm.Spec,
+		OldLabels: cur.norm.Spec.Labels, DockerRootDir: cur.env.DockerRootDir,
+	}
+}
+
+// checkSpec validates spec against the baseline b and the host: field
+// validation, diff, name collision, local image, binds with fresh
 // mountinfo, volumes, devices, networks by ID and port occupancy. The
-// returned checked is filled as far as the checks got, also on error.
-func (s *Service) checkSpec(ctx context.Context, user, id string, cur *current, spec *EditSpec) (*checked, *Error) {
+// forbidden checks never see b; their findings pass the subtractive filter
+// [exempt] (container-create spec §4.2, M-3). The returned checked is
+// filled as far as the checks got, also on error.
+func (s *Service) checkSpec(ctx context.Context, user string, b *baseline, spec *EditSpec) (*checked, *Error) {
 	chk := &checked{}
-	old := cur.norm.Spec
-	if vs := Validate(spec, ValidateContext{Policy: s.Policy, OldLabels: old.Labels, NumCPU: s.Host.NumCPU()}); len(vs) > 0 {
+	pol := policyOrNone(s.Policy)
+	fs := checkFields(spec, pol, hostState{NumCPU: s.Host.NumCPU()})
+	fs = append(fs, removedLabels(b.OldLabels, spec.Labels, pol)...)
+	if vs := exempt(b, fs); len(vs) > 0 {
 		return chk, editErr(ErrCodeInvalid, nil, vs...)
 	}
+	old := b.Spec
+	if old == nil {
+		old = &EditSpec{}
+	}
 	chk.changes = Diff(old, spec)
-	if len(chk.changes) == 0 {
+	if b.Kind == KindCreate {
+		// Every set field is a change from nothing (create spec §4.1);
+		// zero values of the empty spec are no old values.
+		chk.changes = slices.DeleteFunc(chk.changes, func(c Change) bool { return c.New == "" })
+		for i := range chk.changes {
+			chk.changes[i].Old = ""
+		}
+	}
+	if len(chk.changes) == 0 && b.Kind != KindCreate {
 		return chk, editErr(ErrCodeNoChanges, nil)
 	}
 	all, err := s.Engine.ContainerList(ctx)
 	if err != nil {
 		return chk, engineErr(err)
 	}
-	if spec.Name != old.Name {
-		for _, c := range all {
-			if c.ID != id && slices.Contains(c.Names, "/"+spec.Name) {
-				return chk, editErr(ErrCodeInvalid, nil, violation(CodeNameInUse, "name"))
-			}
-		}
+	host := hostState{NumCPU: s.Host.NumCPU(), Containers: all, Reserved: s.Reserved}
+	if vs := exempt(b, checkNameInUse(spec, pol, host)); len(vs) > 0 {
+		return chk, editErr(ErrCodeInvalid, nil, vs...)
 	}
 
 	chk.imageRef = spec.Image
@@ -614,9 +647,10 @@ func (s *Service) checkSpec(ctx context.Context, user, id string, cur *current, 
 		return chk, editErr(ErrCodeUnsupported, fmt.Errorf("image id: %w", err))
 	}
 	chk.imageID = newImg.ID
+	chk.image = newImg
 
 	// Host checks on the new spec with fresh mountinfo.
-	env, err := s.bindEnv(ctx, user, cur.env.DockerRootDir)
+	env, err := s.bindEnv(ctx, user, b.DockerRootDir)
 	if err != nil {
 		var e *Error
 		if !errors.As(err, &e) {
@@ -639,40 +673,17 @@ func (s *Service) checkSpec(ctx context.Context, user, id string, cur *current, 
 	if len(mv) > 0 {
 		return chk, editErr(ErrCodePolicy, nil, mv...)
 	}
-	occ, err := s.occupancy(id, all)
-	if err != nil {
+	if host.HostPorts, err = s.Host.Ports(); err != nil {
 		return chk, editErr(ErrCodeUnsupported, err)
 	}
-	if pv := CheckPorts(spec.Ports, occ); len(pv) > 0 {
+	if pv := exempt(b, checkPortsInUse(spec, pol, host)); len(pv) > 0 {
 		return chk, editErr(ErrCodePortInUse, nil, pv...)
 	}
 	built := *spec
 	built.Devices = devs
 	chk.built = &built
+	chk.containers = all
 	return chk, nil
-}
-
-// occupancy collects the port sets for CheckPorts (M2).
-func (s *Service) occupancy(id string, all []ContainerSummary) (Occupancy, error) {
-	host, err := s.Host.Ports()
-	if err != nil {
-		return Occupancy{}, err
-	}
-	occ := Occupancy{Host: host, Containers: PortSet{}, Own: PortSet{}, Reserved: s.Reserved}
-	for _, c := range all {
-		set := occ.Containers
-		if c.ID == id {
-			set = occ.Own
-		} else if c.State != "running" {
-			continue
-		}
-		for _, p := range c.Ports {
-			if p.PublicPort > 0 && p.PublicPort <= 65535 && validProto(p.Type) {
-				set.Add(PortKey{uint16(p.PublicPort), p.Type})
-			}
-		}
-	}
-	return occ, nil
 }
 
 // writableLayer reads SizeRw with ?size=true within 10 s; nil if unknown.

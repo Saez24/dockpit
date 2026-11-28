@@ -54,10 +54,10 @@ export function networkChoices(list: readonly DockerNetwork[]): NetworkChoice[] 
     @let sub = ctx().submitted();
     @let ro = ctx().readOnly;
     <section aria-labelledby="es-network">
-      <app-edit-section-head headingId="es-network" [title]="locale.t('edit.form.section.network')"
+      <app-edit-section-head [resetMode]="ctx().resetMode" headingId="es-network" [title]="locale.t('edit.form.section.network')"
         [changes]="ctx().changes().network" [readOnly]="ro" (reset)="ctx().reset('network')" />
 
-      <div class="field-row" [class.is-changed]="m.network.mode !== ctx().initial.network.mode">
+      <div class="field-row" [class.is-changed]="ctx().marks && (m.network.mode !== ctx().initial.network.mode)">
         <span class="label" id="ef-network-mode-label">{{ locale.t('edit.form.network.mode.label') }}</span>
         <div class="field">
           <mat-button-toggle-group id="ef-network-mode" [formField]="f.network.mode" aria-labelledby="ef-network-mode-label"
@@ -75,7 +75,7 @@ export function networkChoices(list: readonly DockerNetwork[]): NetworkChoice[] 
         <!-- Fokusziel der Fehlerübersicht (Liste): erstes Feld bzw. „Netzwerk verbinden“. -->
         <div id="el-network-networks">
           <app-row-list mode="block" labelledBy="es-network"
-            [items]="f.network.networks" [original]="ctx().initial.network.networks" [equals]="sameRow"
+            [items]="f.network.networks" [original]="ctx().marks ? ctx().initial.network.networks : null" [equals]="sameRow"
             [keyOf]="keyOfNetwork" [newRow]="newNetworkRow" [itemLabel]="itemLabel" [removeLabel]="removeLabel"
             [removeText]="locale.t('edit.form.network.detach')" [max]="max" [readOnly]="ro" [rowError]="rowError()"
             [addLabel]="locale.t(m.network.networks.length ? 'edit.form.network.addMore' : 'edit.form.network.add')"

@@ -152,3 +152,18 @@
     border-inline-start-color: Highlight;
   }
 }
+// Namensvorschlag beim Duplizieren: eigener Text-Button unter dem Hinweis, darf umbrechen.
+// Ziel 44 px (grober Zeiger), 32 px nur bei feinem Zeiger ohne Touch (wie --ed-ctl).
+.edit-body .name-suggest {
+  display: flex;
+  height: auto;
+  min-height: 44px;
+  margin-inline-start: calc(-1 * var(--ed-btn-px));
+  white-space: normal;
+  text-align: start;
+}
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .edit-body .name-suggest {
+    min-height: 32px;
+  }
+}
