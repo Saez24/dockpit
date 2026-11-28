@@ -74,6 +74,21 @@ func (g *elevationGrants) use(token string, now time.Time) string {
 	return grant.user
 }
 
+// peek returns the actor of a valid grant WITHOUT extending it (IP-1).
+// Polling routes (pull config and status) use it, so polling cannot keep
+// the Verwaltungszugriff open; only pull and cancel use [use].
+func (g *elevationGrants) peek(token string, now time.Time) string {
+	key := sha256.Sum256([]byte(token))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	grant, ok := g.grants[key]
+	if !ok || !now.Before(grant.expires) {
+		delete(g.grants, key)
+		return ""
+	}
+	return grant.user
+}
+
 func earlier(a, b time.Time) time.Time {
 	if a.Before(b) {
 		return a
