@@ -117,6 +117,12 @@ describe('RowList', () => {
     expect(el().querySelector('.head')!.getAttribute('aria-hidden')).toBe('true');
   });
 
+  it('Apple-Stil: Hinzufügen als Tonal-Pille, Zeilenaktionen als Text-Buttons', () => {
+    expect(addBtn().classList).toContain('mat-tonal-button');
+    expect(btn(rows()[0], 'remove')!.classList).toContain('mat-mdc-button');
+    expect(btn(rows()[0], 'remove')!.classList).not.toContain('mat-mdc-outlined-button');
+  });
+
   it('Zähler sichtbar und für Screenreader', () => {
     expect(el().querySelector('.count [aria-hidden="true"]')!.textContent!.trim()).toBe('3 / 256');
     expect(el().querySelector('.count .visually-hidden')!.textContent!.trim()).toBe('3 von 256 Einträgen');

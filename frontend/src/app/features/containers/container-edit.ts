@@ -10,6 +10,7 @@ import { MatCheckbox } from '@angular/material/checkbox';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MAT_SELECT_CONFIG, MatSelectConfig } from '@angular/material/select';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
 import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditViolation } from '../../core/api/edit-spec';
@@ -84,10 +85,13 @@ class EditLiveRegion {
   providers: [
     { provide: EditLiveRegion, useFactory: () => new EditLiveRegion() },
     { provide: ROW_LIST_ANNOUNCER, useFactory: () => inject(EditLiveRegion).announce },
+    // Select-Panels der Abschnitte liegen im Overlay außerhalb von .edit-dialog: eigene Klasse fürs Styling.
+    { provide: MAT_SELECT_CONFIG, useValue: { overlayPanelClass: 'edit-select-panel' } satisfies MatSelectConfig },
   ],
   // Flex-Spalte für Kopf / Inhalt / Fuß; nur `.edit-body` scrollt (container-edit.scss).
   host: { class: 'edit-shell' },
-  styleUrl: './container-edit.scss',
+  // Zwei Dateien wegen des 6-kB-Budgets je Stylesheet: Layout/Typo und Modus/Material-Overrides.
+  styleUrls: ['./container-edit.scss', './container-edit-theme.scss'],
   // Formular-Stile gelten für die Abschnittskomponenten (alle unter `.edit-body`).
   encapsulation: ViewEncapsulation.None,
   template: `
@@ -235,13 +239,13 @@ class EditLiveRegion {
       <p class="visually-hidden" aria-live="polite" data-live>{{ live.message() }}</p>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button matButton type="button" [disabled]="pending()" (click)="ref.close(blocked() ?? (jobId() || applyUncertain() ? 'refresh' : undefined))">
+      <button matButton="outlined" type="button" [disabled]="pending()" (click)="ref.close(blocked() ?? (jobId() || applyUncertain() ? 'refresh' : undefined))">
         {{ locale.t('common.close') }}
       </button>
       @if (!pending() && jobId() && !status()?.outcome && error()) {
         <button matButton="filled" type="button" (click)="poll()">{{ locale.t('edit.retryStatus') }}</button>
       } @else if (preview(); as plan) {
-        <button matButton type="button" (click)="back()">{{ locale.t('edit.back') }}</button>
+        <button matButton="outlined" type="button" (click)="back()">{{ locale.t('edit.back') }}</button>
         <button matButton="filled" type="button" [disabled]="typed() !== plan.confirmName" (click)="apply(plan)">
           {{ locale.t('edit.apply') }}
         </button>

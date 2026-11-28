@@ -2,7 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { MatSelect } from '@angular/material/select';
 import de from '../../../i18n/de.json';
 import type { EditSpec } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
@@ -174,6 +176,38 @@ describe('ContainerEdit', () => {
     expect(element.querySelector(':scope > mat-dialog-content.edit-body')).not.toBeNull();
     expect(element.querySelector(':scope > mat-dialog-actions')).not.toBeNull();
     expect(element.children).toHaveLength(3);
+  });
+
+  it('Apple-Stil: Primär gefüllt, Schließen/Zurück mit Kontur, Zurücksetzen und JSON als Text-Button', async () => {
+    expect(button(de['edit.preview']).classList).toContain('mat-mdc-unelevated-button');
+    expect(button(de['common.close']).classList).toContain('mat-mdc-outlined-button');
+    expect(jsonSwitch().classList).toContain('mat-mdc-button');
+    input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+    const reset = element.querySelector<HTMLButtonElement>('app-edit-basics .reset')!;
+    expect(reset.classList).toContain('mat-mdc-button');
+    expect(reset.classList).not.toContain('mat-mdc-outlined-button');
+    previewRequest().flush(PLAN());
+    await render();
+    expect(button(de['edit.back']).classList).toContain('mat-mdc-outlined-button');
+    expect(button(de['edit.apply']).classList).toContain('mat-mdc-unelevated-button');
+  });
+
+  it('Select-Panels aller Abschnitte (auch „Erweitert“) liegen im Overlay mit Klasse edit-select-panel', async () => {
+    await openAdvanced();
+    const selects = fixture.debugElement.queryAll(By.directive(MatSelect)).map((d) => d.componentInstance as MatSelect);
+    expect(selects.length).toBeGreaterThan(1);
+    // Je eine Select aus einer Abschnittskomponente, einer Zeilenliste und dem verzögert geladenen „Erweitert“.
+    const hosts = fixture.debugElement.queryAll(By.directive(MatSelect)).map((d) => d.nativeElement as HTMLElement);
+    expect(hosts.some((h) => h.closest('app-row-list'))).toBe(true);
+    expect(hosts.some((h) => h.closest('app-edit-advanced'))).toBe(true);
+    for (const select of selects.filter((x) => !x.disabled)) {
+      select.open();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(select.panel.nativeElement.closest('.cdk-overlay-pane')!.classList).toContain('edit-select-panel');
+      select.close();
+      fixture.detectChanges();
+    }
   });
 
   it('JSON-Feld ohne feste Zeilenzahl (Höhe folgt dem Inhalt)', async () => {

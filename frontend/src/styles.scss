@@ -22,6 +22,10 @@
   --space-6: 32px;
   --r-sm: 8px;
   --r-md: 12px;
+  --r-lg: 22px;
+  // Fokus-Glow (zusätzlich zu Rahmen/Outline, nie alleiniger Hinweis).
+  --accent-glow: rgba(76, 194, 255, 0.25);
+  --danger-glow: rgba(248, 81, 73, 0.25);
   --font-mono: 'DM Mono', ui-monospace, monospace;
   // Rahmen von Eingabefeldern: --muted erreicht ≥ 3:1 auf --panel (WCAG 1.4.11), --border nur dekorativ.
   --field-outline: var(--muted);

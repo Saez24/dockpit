@@ -13,7 +13,7 @@ import { LocaleService } from '../../../core/i18n/locale.service';
   host: { class: 'section-head' },
   styles: `
     .disclosure {
-      display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px;
+      display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--ed-ctl, 44px);
       padding: 0 var(--space-2); margin-inline-start: calc(-1 * var(--space-2));
       border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; cursor: pointer;
     }

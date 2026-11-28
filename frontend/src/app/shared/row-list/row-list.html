@@ -24,6 +24,7 @@
           [class.is-removed]="r.ctx.removed"
           [class.is-error]="r.hasError"
           [class.is-locked]="r.ctx.locked"
+          [class.is-collapsed]="mode() === 'expandable' && !r.expanded"
         >
           <div class="main">
             <div class="body">
@@ -107,7 +108,7 @@
 
   @if (!readOnly()) {
     <button
-      matButton="outlined"
+      matButton="tonal"
       type="button"
       class="add"
       data-action="add"

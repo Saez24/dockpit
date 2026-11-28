@@ -1,19 +1,14 @@
 // Bearbeiten-Dialog (Spec docs/specs/container-edit-form.md §3–§9).
 // ViewEncapsulation.None: alle Regeln sind unter .edit-dialog / .edit-shell / .edit-title / .edit-body
 // gebunden und erreichen so auch das Overlay (Surface, Felder der Abschnittskomponenten).
-@use '@angular/material' as mat;
+// Größen über --ed-* (Touch 44/16 px, Maus 32/13 px) und Material-Overrides: container-edit-theme.scss.
 
 // ── Scroll-Modell: genau ein Scroller (.edit-body) ──────────────────────────────
 // Material begrenzt mat-dialog-content auf 65vh und lässt die Surface selbst scrollen; der Host
 // <ng-component> ist kein Flex-Container. Ergebnis war doppeltes Scrollen. Hier: Surface fest,
 // Host als Flex-Spalte, Kopf und Fuß fix, nur der Inhalt scrollt (overscroll bleibt drin).
-.edit-dialog {
-  // Feldhöhe 56 → 44 px (je Stufe −4 px), nur im Bearbeiten-Dialog. Schrift bleibt 16 px.
-  @include mat.form-field-density(-3);
-
-  .mat-mdc-dialog-surface {
-    overflow: hidden;
-  }
+.edit-dialog .mat-mdc-dialog-surface {
+  overflow: hidden;
 }
 
 .edit-shell {
@@ -30,6 +25,7 @@
     flex: 1 1 auto;
     min-block-size: 0;
     max-block-size: none;
+    padding-inline: 20px;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
@@ -40,6 +36,7 @@
     position: relative;
   }
   > .mat-mdc-dialog-actions {
+    padding: 12px 20px;
     border-block-start: 1px solid var(--border);
   }
 }
@@ -52,7 +49,7 @@
   align-items: center;
   column-gap: var(--space-3);
   row-gap: var(--space-1);
-  padding: var(--space-4) var(--space-5) var(--space-3);
+  padding: 16px 20px 12px;
 
   // Material-Titel ohne eigenes Polster und ohne 40px-Baseline-Strebe; Zeile trägt der Kopf.
   > .mat-mdc-dialog-title {
@@ -67,7 +64,8 @@
   > .edit-title-note {
     grid-column: 1 / -1;
     margin: 0;
-    font-size: small;
+    font-size: var(--ed-hint);
+    line-height: var(--ed-hint-lh);
   }
   > .hint {
     color: var(--muted);
@@ -80,18 +78,30 @@
 }
 
 .edit-body {
+  font-size: var(--ed-text);
+  line-height: 1.45;
+
+  // Globales `p { font-size: small }` aufheben: Fließtext folgt dem Modus.
+  :is(p, dd, dt) {
+    font-size: inherit;
+  }
+  .hint,
+  .err {
+    font-size: var(--ed-hint);
+    line-height: var(--ed-hint-lh);
+  }
   // Eigene Beschriftungen als Block. Ausgenommen ist der Wrapper von mat-checkbox
   // (<label class="mdc-form-field">, inline-flex): sonst rutscht der Text unter das Kästchen.
   label:not(.mdc-form-field) {
     display: block;
   }
   // Checkbox: Kästchen an der ersten Textzeile ausgerichtet, auch wenn der Text umbricht
-  // (Kästchenfläche 40 px, Zeilenhöhe 20 px → 10 px Versatz).
+  // (Versatz = (Kästchenfläche − Zeilenhöhe 20 px) / 2: 10 px bei 40, 6 px bei 32).
   .mat-mdc-checkbox .mdc-form-field {
     align-items: flex-start;
   }
   .mat-mdc-checkbox .mdc-label {
-    padding-block-start: 10px;
+    padding-block-start: var(--ed-cb-pad);
   }
   pre {
     white-space: pre-wrap;
@@ -115,6 +125,15 @@
     color: var(--muted);
     margin-top: var(--space-1);
   }
+  // mat-dialog-content färbt Text in --muted (supporting-text-color); Überschriften in --text.
+  h3,
+  h4 {
+    color: var(--text);
+  }
+  h3 {
+    font-size: var(--ed-h3);
+    font-weight: 600;
+  }
   .notice {
     margin-bottom: var(--space-2);
   }
@@ -131,7 +150,6 @@
 
     h3 {
       margin: 0 0 var(--space-2);
-      font-size: 1rem;
       color: var(--bad);
     }
     ul {
@@ -141,7 +159,7 @@
     .summary-link {
       text-align: start;
       height: auto;
-      min-height: 44px;
+      min-height: var(--ed-ctl);
       white-space: normal;
     }
   }
@@ -151,7 +169,7 @@
   }
 
   section {
-    margin-top: var(--space-5);
+    margin-top: 20px;
     padding-top: var(--space-4);
     border-top: 1px solid var(--border);
   }
@@ -166,15 +184,13 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-3);
-    margin-bottom: var(--space-3);
+    margin-bottom: var(--space-2);
 
     h3 {
       margin: 0;
-      font-size: 1rem;
-      font-weight: 600;
     }
     .changes {
-      font-size: small;
+      font-size: var(--ed-hint);
     }
     .reset {
       margin-inline-start: auto;
@@ -183,21 +199,21 @@
   h4,
   h5 {
     margin: var(--space-4) 0 var(--space-2);
-    font-size: 0.95rem;
+    font-size: var(--ed-text);
     font-weight: 600;
   }
   h5 {
     margin-top: 0;
-    font-size: 0.9rem;
     font-weight: 500;
+    color: var(--muted);
   }
 
   // Feldzeile: Beschriftung links, Feld rechts; Änderungsmarke als 3px-Balken.
   .field-row {
     display: grid;
-    grid-template-columns: 12rem minmax(0, 1fr);
+    grid-template-columns: 11rem minmax(0, 1fr);
     column-gap: var(--space-5);
-    margin-bottom: var(--space-3);
+    margin-bottom: var(--ed-gap);
     padding-inline-start: var(--space-2);
     border-inline-start: 3px solid transparent;
 
@@ -206,9 +222,9 @@
     }
     > label,
     > .label {
-      font-weight: 500;
-      // Mittig zur ersten Zeile des 44px-Felds (Schrift 16 px, Zeilenhöhe ~24 px).
-      padding-top: 10px;
+      // Mittig zur ersten Feldzeile: gleiches Polster und gleiche Zeilenhöhe wie das Feld.
+      padding-top: var(--ed-pad);
+      line-height: var(--ed-lh);
     }
   }
   .field {
@@ -245,12 +261,16 @@
   .cell {
     min-width: 0;
   }
+  .field-row > :is(label, .label),
+  .cell-label,
+  .json-label {
+    font-size: var(--ed-text);
+    font-weight: 500;
+    color: var(--text);
+  }
   .cell-label {
     display: block;
     margin-bottom: var(--space-1);
-    font-size: small;
-    font-weight: 500;
-    color: var(--text);
   }
   .card-only {
     display: none;
@@ -265,43 +285,15 @@
       min-width: 0;
     }
   }
-  // Feld und Button sind beide 44 px hoch: kein Versatz mehr nötig.
+  // Feld und Button sind gleich hoch (--ed-ctl): kein Versatz nötig.
   .reveal {
     margin-top: 0;
-  }
-
-  .json-label {
-    font-weight: 500;
-  }
-  // JSON-Feld wächst mit dem Inhalt; gescrollt wird nur .edit-body (kein zweiter Scroller).
-  textarea.json {
-    display: block;
-    inline-size: 100%;
-    min-block-size: 12lh;
-    margin-top: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--field-outline);
-    border-radius: var(--r-sm);
-    background: var(--bg);
-    color: var(--text);
-    field-sizing: content;
-    overflow: hidden;
-    resize: none;
-  }
-  // Ohne field-sizing (ältere Browser): feste Höhe mit eigenem, abgeschlossenem Scroller.
-  @supports not (field-sizing: content) {
-    textarea.json {
-      block-size: min(60dvh, 40lh);
-      overflow: auto;
-      overscroll-behavior: contain;
-      resize: vertical;
-    }
   }
 
   .apply-options {
     mat-checkbox {
       display: block;
-      margin-bottom: var(--space-3);
+      margin-bottom: var(--ed-gap);
     }
   }
 
@@ -322,9 +314,6 @@
     }
     .card-only {
       display: block;
-    }
-    mat-button-toggle-group {
-      flex-direction: column;
     }
   }
 

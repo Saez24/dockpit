@@ -1,0 +1,224 @@
+// Bearbeiten-Dialog, Apple-Stil (Spec Isabel, Nutzerfeedback „alles kleiner“). Zweites Stylesheet von
+// ContainerEdit (ViewEncapsulation.None), lädt nur mit dem lazy Chunk. Hier: Modus-Variablen und
+// Material-Overrides, Skin der Steuerelemente; Layout und Typo stehen in container-edit.scss.
+@use 'sass:map';
+@use '@angular/material' as mat;
+
+// ── Modus: Standard = Touch-sicher (44 px / 16 px), kompakt nur mit reiner Maus/Trackpad ──
+// Die Material-Tokens unten zeigen auf diese Variablen und sind am selben Element (.edit-dialog)
+// deklariert; var() wird also dort aufgelöst, wo die Media-Query die Werte umschaltet. (Eine nur am
+// html deklarierte Token-Kette würde schon dort aufgelöst und bliebe starr.)
+.edit-dialog,
+.edit-select-panel {
+  --ed-ctl: 44px; // Feld- und Buttonhöhe (gleich, damit Zeilenaktionen und .reveal bündig bleiben)
+  --ed-pad: 10px; // vertikales Feldpolster, Versatz der Feldbeschriftung
+  --ed-fs: 16px; // Feldtext
+  --ed-lh: 24px;
+  --ed-text: 15px; // Fließtext, Beschriftungen, Buttons
+  --ed-h3: 16px;
+  --ed-hint: 13px;
+  --ed-hint-lh: 18px;
+  --ed-mono: 16px; // JSON-Textfeld
+  --ed-btn-px: 18px;
+  --ed-cb-pad: 10px; // Checkbox: (Kästchenfläche 40 − Zeile 20) / 2
+  --ed-gap: var(--space-3);
+  --ed-row-pad: 8px 12px;
+  --ed-outline: #5f6b7c; // Feldrahmen in Ruhe: 3,2:1 auf --panel, 3,4:1 auf --bg (WCAG 1.4.11)
+}
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .edit-dialog,
+  .edit-select-panel {
+    --ed-ctl: 32px;
+    --ed-pad: 6px;
+    --ed-fs: 13px;
+    --ed-lh: 20px;
+    --ed-text: 13px;
+    --ed-h3: 15px;
+    --ed-hint: 12px;
+    --ed-hint-lh: 16px;
+    --ed-mono: 12px;
+    --ed-btn-px: 14px;
+    --ed-cb-pad: 6px; // Kästchenfläche 32 (Dichte −2)
+    --ed-gap: var(--space-2);
+    --ed-row-pad: 6px 10px;
+  }
+  .edit-dialog {
+    @include mat.checkbox-density(-2);
+    // Unsichtbare 48-px-Trefferflächen würden sich bei 32-px-Buttons mit 4 px Abstand überlappen.
+    @include mat.button-overrides(
+      (
+        text-touch-target-display: none,
+        filled-touch-target-display: none,
+        outlined-touch-target-display: none,
+        tonal-touch-target-display: none,
+      )
+    );
+  }
+}
+
+.edit-dialog {
+  @include mat.dialog-overrides(
+    (
+      subhead-size: 17px,
+      subhead-weight: 600,
+      subhead-line-height: 24px,
+      subhead-tracking: -0.2px,
+    )
+  );
+  // Ersetzt form-field-density(-3): Höhe = 2 × Polster + Zeilenhöhe (32 = 2·6+20, 44 = 2·10+24).
+  @include mat.form-field-overrides(
+    (
+      container-height: var(--ed-ctl),
+      container-vertical-padding: var(--ed-pad),
+      container-text-size: var(--ed-fs),
+      container-text-line-height: var(--ed-lh),
+      outlined-container-shape: var(--r-sm),
+      outlined-outline-color: var(--ed-outline),
+      outlined-hover-outline-color: var(--muted),
+      outlined-focus-outline-color: var(--accent),
+      outlined-focus-outline-width: 2px,
+      outlined-error-outline-color: var(--bad),
+      outlined-error-hover-outline-color: var(--bad),
+      outlined-error-focus-outline-color: var(--bad),
+    )
+  );
+  @include mat.select-overrides(
+    (
+      trigger-text-size: var(--ed-fs),
+      trigger-text-line-height: var(--ed-lh),
+    )
+  );
+  @include mat.checkbox-overrides(
+    (
+      label-text-size: var(--ed-text),
+      label-text-line-height: 20px,
+    )
+  );
+  @include mat.slide-toggle-overrides(
+    (
+      label-text-size: var(--ed-text),
+    )
+  );
+  @include mat.button-toggle-overrides(
+    (
+      height: var(--ed-ctl),
+      label-text-size: var(--ed-text),
+    )
+  );
+  // Pillen-Buttons, alle Varianten gleich hoch wie die Felder.
+  $btn: ();
+  @each $v in (text, filled, outlined, tonal) {
+    $btn: map.merge(
+      $btn,
+      (
+        #{$v}-container-height: var(--ed-ctl),
+        #{$v}-container-shape: 999px,
+        #{$v}-horizontal-padding: var(--ed-btn-px),
+        #{$v}-label-text-size: var(--ed-text),
+        #{$v}-label-text-weight: 500,
+      )
+    );
+  }
+  @include mat.button-overrides($btn);
+
+  // Sekundär (Schließen, Zurück): dezente Kontur, Text in Grundfarbe.
+  .mat-mdc-dialog-actions {
+    @include mat.button-overrides(
+      (
+        outlined-outline-color: var(--border),
+        outlined-label-text-color: var(--text),
+      )
+    );
+  }
+
+  // Felder: Fläche --bg, damit der Rahmen auch in Zeilen (--hover) ≥ 3:1 bleibt; Fokus mit Glow.
+  .mat-mdc-text-field-wrapper {
+    background: var(--bg);
+    border-radius: var(--r-sm);
+  }
+  // Pfeil-Wrapper hat fest 24 px und machte Selects im kompakten Modus 36 statt 32 px hoch.
+  .mat-mdc-select-arrow-wrapper {
+    height: var(--ed-lh);
+  }
+  .mat-focused .mdc-notched-outline {
+    border-radius: var(--r-sm);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+  }
+  .mat-form-field-invalid.mat-focused .mdc-notched-outline {
+    box-shadow: 0 0 0 3px var(--danger-glow);
+  }
+}
+
+// Select-Panel liegt im Overlay (Klasse per MAT_SELECT_CONFIG in ContainerEdit).
+.edit-select-panel {
+  @include mat.option-overrides(
+    (
+      label-text-size: var(--ed-fs),
+    )
+  );
+  .mat-mdc-select-panel {
+    border-radius: var(--r-sm);
+  }
+  .mat-mdc-option {
+    min-height: var(--ed-ctl);
+  }
+}
+
+// JSON-Textfeld (nativ, gleiche Optik wie die Material-Felder).
+.edit-body {
+  // JSON-Feld wächst mit dem Inhalt; gescrollt wird nur .edit-body (kein zweiter Scroller).
+  textarea.json {
+    display: block;
+    inline-size: 100%;
+    min-block-size: 12lh;
+    margin-top: var(--space-2);
+    padding: 8px 12px;
+    border: 1px solid var(--ed-outline);
+    border-radius: var(--r-sm);
+    background: var(--bg);
+    color: var(--text);
+    font: var(--ed-mono) / 1.5 var(--font-mono);
+    field-sizing: content;
+    overflow: hidden;
+    resize: none;
+  }
+  textarea.json:focus-visible {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+    // Transparent: in forced-colors wird daraus ein sichtbarer Ring (Glow fällt dort weg).
+    outline: 2px solid transparent;
+  }
+  // Ohne field-sizing (ältere Browser): feste Höhe mit eigenem, abgeschlossenem Scroller.
+  @supports not (field-sizing: content) {
+    textarea.json {
+      block-size: min(60dvh, 40lh);
+      overflow: auto;
+      overscroll-behavior: contain;
+      resize: vertical;
+    }
+  }
+}
+
+// Netzwerkmodus unter 600px: vertikale Liste über die volle Breite (iOS-Gruppenliste) statt Segmenten.
+// Trenner oben statt links; Haken von Material zeigt die Auswahl auch ohne Farbe.
+@container (max-width: 599px) {
+  .edit-body mat-button-toggle-group {
+    display: flex;
+    flex-direction: column;
+    inline-size: 100%;
+
+    .mat-button-toggle + .mat-button-toggle {
+      border-inline: 0;
+      border-block-start: 1px solid var(--mat-button-toggle-divider-color, var(--border));
+    }
+    .mat-button-toggle-button {
+      text-align: start;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .edit-body .mat-button-toggle-checked {
+    outline: 2px solid CanvasText;
+    outline-offset: -4px;
+  }
+}
