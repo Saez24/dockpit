@@ -15,6 +15,7 @@ import { LocaleService } from '../../core/i18n/locale.service';
 import { EDIT_JOB_POLL_MS } from '../../core/api/container-edit.service';
 import { ContainerEdit } from './container-edit';
 import { EditAvailability } from './edit-availability';
+import { RemoveLauncher, RemoveOutcome } from './remove/remove-launcher';
 import type { EditFormContext } from './edit/edit-form';
 import { fullSpec, GiB } from './edit/edit-spec.fixtures';
 
@@ -1395,6 +1396,91 @@ describe('ContainerEdit', () => {
         window.dispatchEvent(dirty);
         expect(dirty.defaultPrevented).toBe(true);
       });
+    });
+  });
+
+  describe('Entfernen (Gefahrenzone, container-remove §12)', () => {
+    const removeButton = () => element.querySelector<HTMLButtonElement>('.danger-zone button[data-action="remove"]')!;
+    const hint = () => element.querySelector('#edit-danger-hint')!.textContent!.trim();
+
+    async function reopen(extra: Record<string, unknown>, networks = true) {
+      fixture.destroy();
+      fixture = TestBed.createComponent(ContainerEdit);
+      element = fixture.nativeElement;
+      fixture.detectChanges();
+      http.expectOne('/api/docker/containers/short-id/edit').flush({
+        id: 'full-id', name: 'web', revision: 'rev', editable: true, violations: [], spec: inspectedSpec(), ...extra,
+      });
+      if (networks) (await networksRequest()).flush(NETWORKS());
+      await render();
+    }
+
+    it('laufender Container: gesperrt, aber fokussierbar, mit Grund', async () => {
+      await reopen({ state: 'running' });
+      expect(removeButton().getAttribute('aria-disabled')).toBe('true');
+      expect(removeButton().getAttribute('aria-describedby')).toBe('edit-danger-hint');
+      expect(hint()).toBe(de['edit.danger.notStopped']);
+    });
+
+    it('Compose/Swarm-Befund: gesperrt mit Hinweis auf den Stack', async () => {
+      await reopen({ state: 'exited', editable: false, violations: [{ code: 'swarm_managed', path: '' }] }, false);
+      expect(removeButton().getAttribute('aria-disabled')).toBe('true');
+      expect(hint()).toBe(de['edit.danger.stack']);
+    });
+
+    it('gestoppt: Erfolg verwirft den Entwurf und geht mit Meldung zur Liste', async () => {
+      await reopen({ state: 'exited' });
+      const open = vi.spyOn(TestBed.inject(RemoveLauncher), 'open')
+        .mockResolvedValue({ kind: 'removed', name: 'web' } satisfies RemoveOutcome);
+      expect(hint()).toBe(de['edit.danger.removeHint']);
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      removeButton().click();
+      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/containers', { state: { removed: 'web' } }));
+      expect(open).toHaveBeenCalledWith({ id: 'full-id', name: 'web', canStop: false });
+      expect(fixture.componentInstance.canLeave('/containers')).toBe(true);
+    });
+
+    it('Fehler (z. B. remove_refused): Meldung auf der Seite, kein Seitenwechsel', async () => {
+      await reopen({ state: 'exited' });
+      vi.spyOn(TestBed.inject(RemoveLauncher), 'open')
+        .mockResolvedValue({ kind: 'failed', text: 'Dieser Container gehört zum Stack „media“.' });
+      removeButton().click();
+      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('#edit-error')!.textContent).toContain('„media“'); });
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['gone', 'remove.error.not_found', false],
+      ['uncertain', 'remove.error.remove_timeout', true],
+    ] as const)('%s: Entwurf verworfen, Fehlerzustand mit Zurück-Link und Fokus', async (kind, key, warn) => {
+      await reopen({ state: 'exited' });
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      vi.spyOn(TestBed.inject(RemoveLauncher), 'open').mockResolvedValue({ kind, text: de[key] });
+      removeButton().click();
+      await vi.waitFor(() => { fixture.detectChanges(); expect(document.activeElement?.id).toBe('edit-error'); });
+      const error = element.querySelector('#edit-error')!;
+      expect(error.textContent).toContain(de[key]);
+      expect(error.classList.contains('edit-warn')).toBe(warn);
+      expect(error.classList.contains('err')).toBe(!warn);
+      expect(element.querySelector('.load-failed a')!.getAttribute('href')).toBe('/containers');
+      expect(element.querySelector('.danger-zone')).toBeNull();
+      expect(element.querySelector('#ef-image')).toBeNull();
+      expect(fixture.componentInstance.canLeave('/containers')).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('ungespeicherte Änderungen: zusätzlicher Satz im Hinweis', async () => {
+      await reopen({ state: 'exited' });
+      expect(element.querySelector('#edit-danger-hint [data-dirty]')).toBeNull();
+      input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+      expect(element.querySelector('#edit-danger-hint [data-dirty]')!.textContent).toBe(de['edit.danger.dirty']);
+    });
+
+    it('während der Vorschau ausgeblendet', async () => {
+      await reopen({ state: 'exited' });
+      previewRequest().flush(PLAN());
+      await render();
+      expect(element.querySelector('.danger-zone')).toBeNull();
     });
   });
 });

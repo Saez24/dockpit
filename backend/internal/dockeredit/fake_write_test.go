@@ -220,6 +220,38 @@ func (e *fakeEngine) ContainerRemove(_ context.Context, id string, force bool) e
 	return nil
 }
 
+// ContainerRemoveKeepVolumes records the request line of removeCall and
+// removes a container that is not running (Docker answers 409 otherwise).
+func (e *fakeEngine) ContainerRemoveKeepVolumes(ctx context.Context, id string) error {
+	e.mu.Lock()
+	hook := e.onRemove
+	e.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, id); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	line, err := RemoveCallLine(id)
+	if err != nil {
+		return err
+	}
+	e.rawRemoves = append(e.rawRemoves, line)
+	if err := e.hit("remove-keep", line); err != nil {
+		return err
+	}
+	m, err := e.doc(id)
+	if err != nil {
+		return err
+	}
+	if m["State"].(map[string]any)["Running"] == true {
+		return fmt.Errorf("%w: %w: container running", ErrConflict, ErrEngine)
+	}
+	delete(e.containers, id)
+	return nil
+}
+
 // view returns a decoded live state of id (nil when gone).
 func (e *fakeEngine) view(id string) *liveState {
 	e.mu.Lock()

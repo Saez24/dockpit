@@ -67,12 +67,20 @@ type SetupBackend interface {
 
 type Client struct{ http *http.Client }
 
+// clientMaxResponseHeader bounds the response headers the client accepts
+// from the helper (RC-2). It must hold the audit header of a successful
+// remove (maxRemoveAuditHeader) plus the ordinary headers.
+const clientMaxResponseHeader = 128 << 10
+
 func NewClient(socket string) *Client {
 	return &Client{http: &http.Client{
 		Timeout: 15 * time.Second,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}},
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			},
+			MaxResponseHeaderBytes: clientMaxResponseHeader,
+		},
 	}}
 }
 
@@ -313,6 +321,11 @@ func (s *Server) Handler() http.Handler {
 	if s.DockerProxy != nil {
 		mux.HandleFunc("GET /containers/", s.handleDocker)
 		mux.HandleFunc("POST /containers/{id}/{action}", s.handleDocker)
+		// Remove routes exist with the Docker proxy even when the edit
+		// module is off; they answer 503 remove_unavailable then instead
+		// of a mux 404 (container-remove spec §4, RM-1).
+		mux.HandleFunc("POST /v1/docker/containers/{id}/remove/preview", s.handleRemovePreview)
+		mux.HandleFunc("POST /v1/docker/containers/{id}/remove", s.handleRemove)
 	}
 	if s.Pull != nil {
 		s.registerPullRoutes(mux)

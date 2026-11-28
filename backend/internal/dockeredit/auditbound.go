@@ -116,7 +116,49 @@ func (ev *AuditEvent) Bound() {
 	ev.AdjustmentPaths, dropped = AuditPaths(ev.AdjustmentPaths)
 	ev.AdjustmentsDropped = addDropped(ev.AdjustmentsDropped, dropped)
 
+	ev.Mounts, dropped = boundMounts(ev.Mounts)
+	ev.MountsDropped = addDropped(ev.MountsDropped, dropped)
+
 	ev.fit(MaxAuditEventBytes - auditLineReserve)
+}
+
+// AuditMount is one mount of a removed container in the audit
+// (container-remove spec §11, RM-17). Kind is bind, volume or anon; Source
+// is the host path of a bind or the volume name.
+type AuditMount struct {
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
+// boundMounts bounds a mount list like Paths: Kind cut to 32 bytes, Source
+// and Target to 1024 bytes of valid UTF-8, entries with an empty target and
+// duplicates skipped, at most [MaxAuditPaths] kept. dropped counts the
+// distinct entries left out. The result is a new slice; an empty result is
+// nil.
+func boundMounts(in []AuditMount) (kept []AuditMount, dropped int) {
+	seen := make(map[AuditMount]struct{}, min(len(in), MaxAuditPaths))
+	for _, m := range in {
+		m = AuditMount{Kind: clean(m.Kind, maxAuditKeywordLen), Source: clean(m.Source, maxPathLen), Target: clean(m.Target, maxPathLen)}
+		if m.Target == "" {
+			continue
+		}
+		if _, dup := seen[m]; dup {
+			continue
+		}
+		seen[m] = struct{}{}
+		if len(kept) == MaxAuditPaths {
+			dropped++
+			continue
+		}
+		kept = append(kept, m)
+	}
+	return kept, dropped
+}
+
+// mountLen bounds the encoding of one mount, `{"kind":"","source":"","target":""},`.
+func mountLen(m AuditMount) int {
+	return len(`{"kind":,"source":,"target":},`) + jsonStringLen(m.Kind) + jsonStringLen(m.Source) + jsonStringLen(m.Target)
 }
 
 // boundScalars cuts every string field except the lists to its limit.
@@ -141,7 +183,7 @@ func (ev *AuditEvent) boundScalars() {
 
 // fit trims ev until its encoded size (see [AuditEvent.encodedSize]) is at
 // most budget: Values from the end in sorted key order, then Paths from the
-// end, then AdjustmentPaths from the end. Every string is measured once. It
+// end, then Mounts from the end, then AdjustmentPaths from the end. Every string is measured once. It
 // relies on Bound having replaced Paths, Values and AdjustmentPaths by
 // fresh copies, so it never touches the caller's backing arrays or map.
 func (ev *AuditEvent) fit(budget int) {
@@ -178,6 +220,11 @@ func (ev *AuditEvent) fit(budget int) {
 		ev.Paths = ev.Paths[:n-1]
 		ev.PathsDropped = addDropped(ev.PathsDropped, 1)
 	}
+	for n := len(ev.Mounts); n > 0 && size > budget; n-- {
+		size -= mountLen(ev.Mounts[n-1])
+		ev.Mounts = ev.Mounts[:n-1]
+		ev.MountsDropped = addDropped(ev.MountsDropped, 1)
+	}
 	for n := len(ev.AdjustmentPaths); n > 0 && size > budget; n-- {
 		size -= jsonStringLen(ev.AdjustmentPaths[n-1]) + 1
 		ev.AdjustmentPaths = ev.AdjustmentPaths[:n-1]
@@ -190,6 +237,9 @@ func (ev *AuditEvent) fit(budget int) {
 	}
 	if len(ev.AdjustmentPaths) == 0 {
 		ev.AdjustmentPaths = nil
+	}
+	if len(ev.Mounts) == 0 {
+		ev.Mounts = nil
 	}
 }
 
@@ -209,6 +259,10 @@ func (ev *AuditEvent) encodedSize() int {
 		n += jsonStringLen(s)
 	}
 	n += jsonListLen(ev.Paths) + jsonListLen(ev.Codes) + jsonListLen(ev.AdjustmentPaths)
+	n += len("null")
+	for _, m := range ev.Mounts {
+		n += mountLen(m)
+	}
 	return n + len("null") // Values: "null", "{}" or the braces around the entries
 }
 

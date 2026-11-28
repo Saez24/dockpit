@@ -10,11 +10,13 @@ import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { CONTAINERS_REFRESH_MS, Containers, containerActionPreview } from './containers';
 import { EditAvailability } from './edit-availability';
+import { RemoveLauncher, RemoveOutcome } from './remove/remove-launcher';
 
 describe('Containers', () => {
   let fixture: ComponentFixture<Containers>;
   let ctrl: HttpTestingController;
   let ask: ReturnType<typeof vi.fn>;
+  let removeOpen: ReturnType<typeof vi.fn<(t: unknown) => Promise<RemoveOutcome>>>;
   let el: HTMLElement;
 
   const running: ContainerInfo = { id: 'abc123', names: ['web'], image: 'nginx:1.27', state: 'running', status: 'Up 2 hours', ports: [] };
@@ -34,6 +36,7 @@ describe('Containers', () => {
 
   beforeEach(async () => {
     ask = vi.fn(async () => false);
+    removeOpen = vi.fn(async () => ({ kind: 'cancelled' }) as RemoveOutcome);
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
@@ -42,6 +45,7 @@ describe('Containers', () => {
         provideRouter([]),
         { provide: LOCALE_LOADER, useValue: async () => de },
         { provide: ConfirmService, useValue: { ask } },
+        { provide: RemoveLauncher, useValue: { open: removeOpen } },
       ],
     });
     await TestBed.inject(LocaleService).init();
@@ -448,6 +452,108 @@ describe('Containers', () => {
       ctrl.expectOne('/api/docker/containers').flush([stopped]);
       await settle();
       expect(el.querySelector('[data-created]')).toBeNull();
+    });
+  });
+
+  describe('Entfernen', () => {
+    function removeItem(name: string): HTMLButtonElement {
+      menuTrigger(name).click();
+      fixture.detectChanges();
+      return document.querySelector<HTMLButtonElement>('[role="menuitem"][data-action="remove"]')!;
+    }
+    const statusRegion = () => el.querySelector('[role="status"]')!;
+    const reloadList = async (rows: ContainerInfo[]) => {
+      await settle();
+      ctrl.expectOne('/api/docker/containers').flush(rows);
+      await settle();
+      ctrl.match((r) => r.url.endsWith('/stats')).forEach((r) => r.flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 }));
+    };
+
+    it('laufender Container: gesperrt mit Hinweis, Klick ohne Wirkung', () => {
+      const item = removeItem('web');
+      expect(item.textContent!.trim()).toBe(de['containers.removeRunning']);
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      item.click();
+      expect(removeOpen).not.toHaveBeenCalled();
+    });
+
+    it('Compose-Container: gesperrt mit Hinweis auf den Stack', async () => {
+      const list = (fixture.componentInstance as unknown as { list: { reload(): boolean } }).list;
+      list.reload();
+      await reloadList([running, { ...stopped, composeProject: 'media' }]);
+      const item = removeItem('db');
+      expect(item.textContent!.trim()).toBe(de['containers.removeCompose']);
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      item.click();
+      expect(removeOpen).not.toHaveBeenCalled();
+    });
+
+    it('gestoppter Container: öffnet den Ablauf; Erfolg → Meldung und Liste neu laden', async () => {
+      removeOpen.mockResolvedValue({ kind: 'removed', name: 'db' });
+      const item = removeItem('db');
+      expect(item.textContent!.trim()).toBe(de['containers.remove']);
+      expect(item.disabled).toBe(false);
+      item.click();
+      await vi.waitFor(() => expect(removeOpen).toHaveBeenCalledWith({ id: 'def456', name: 'db', canStop: true }));
+      await reloadList([running]);
+      expect(statusRegion().querySelector('[data-removed]')!.textContent).toContain(
+        de['containers.removedNotice'].replace('{name}', 'db'));
+      // D-13: Zeile weg, Fokus auf der Seitenüberschrift.
+      await vi.waitFor(() => expect(document.activeElement).toBe(el.querySelector('h2#containers-title')));
+      expect(el.querySelector('h2#containers-title')!.getAttribute('tabindex')).toBe('-1');
+    });
+
+    it('aktiver Eintrag: Trennlinie davor und Warnfarbe-Klasse', () => {
+      const item = removeItem('db');
+      expect(item.previousElementSibling?.getAttribute('role')).toBe('separator');
+      expect(item.classList).toContain('remove-item');
+      expect(item.getAttribute('aria-disabled')).not.toBe('true');
+    });
+
+    it('Vorschau verweigert (remove_refused): Text in der Fehlerregion, kein Neuladen', async () => {
+      removeOpen.mockResolvedValue({ kind: 'failed', text: 'Dieser Container gehört zum Stack „media“.' });
+      removeItem('db').click();
+      await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain('Stack „media“'); });
+      ctrl.expectNone('/api/docker/containers');
+    });
+
+    it('Ausgang unklar (remove_timeout): Hinweis und Liste neu laden', async () => {
+      removeOpen.mockResolvedValue({ kind: 'uncertain', text: de['remove.error.remove_timeout'] });
+      removeItem('db').click();
+      await vi.waitFor(() => expect(removeOpen).toHaveBeenCalled());
+      await reloadList([running, stopped]);
+      expect(statusRegion().querySelector('[data-unverified]')!.textContent).toContain(de['remove.error.remove_timeout']);
+    });
+
+    it('Container schon weg: Meldung und Liste neu laden', async () => {
+      removeOpen.mockResolvedValue({ kind: 'gone', text: de['remove.error.not_found'] });
+      removeItem('db').click();
+      await vi.waitFor(() => expect(removeOpen).toHaveBeenCalled());
+      await reloadList([running]);
+      expect(alertRegion().textContent).toContain(de['remove.error.not_found']);
+    });
+
+    it('„Container stoppen“ aus dem Dialog startet die Stopp-Bestätigung (kein automatisches Stoppen)', async () => {
+      removeOpen.mockResolvedValue({ kind: 'stop' });
+      removeItem('db').click();
+      await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.objectContaining({ name: 'db' })));
+      ctrl.expectNone('/api/docker/containers/def456/stop');
+    });
+
+    it('Dialog-Chunk nicht ladbar: Meldung in der Liste', async () => {
+      removeOpen.mockRejectedValue(new Error('chunk'));
+      removeItem('db').click();
+      await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.unknown']); });
+    });
+
+    it('nach dem Entfernen auf der Bearbeiten-Seite: Meldung aus dem Router-State', async () => {
+      vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue({ extras: { state: { removed: 'db' } } } as never);
+      fixture.destroy();
+      fixture = TestBed.createComponent(Containers);
+      el = fixture.nativeElement;
+      await reloadList([running]);
+      expect(el.querySelector('[data-removed]')!.textContent).toContain(de['containers.removedNotice'].replace('{name}', 'db'));
+      expect(document.activeElement).toBe(el.querySelector('h2#containers-title'));
     });
   });
 });

@@ -40,6 +40,10 @@ func worstEditEvent() dockeredit.AuditEvent {
 	for i := range dockeredit.MaxAuditAdjustments + 10 {
 		ev.AdjustmentPaths = append(ev.AdjustmentPaths, heavy(fmt.Sprintf("devices[%d]", i), 1024))
 	}
+	for i := range dockeredit.MaxAuditPaths + 10 {
+		ev.Mounts = append(ev.Mounts, dockeredit.AuditMount{Kind: big, Source: heavy(fmt.Sprintf("/s%d", i), 1024), Target: heavy(fmt.Sprintf("/t%d", i), 1024)})
+	}
+	ev.MountsDropped = 1 << 62
 	return ev
 }
 
@@ -109,7 +113,7 @@ func TestEditWorstCaseLine(t *testing.T) {
 func TestEditLineOverhead(t *testing.T) {
 	ev := dockeredit.AuditEvent{
 		PathsDropped: 1 << 62, CodesDropped: 1 << 62, AdjustmentsDropped: 1 << 62,
-		ValuesDropped: 1 << 62, DurationMS: -1 << 63, Truncated: true,
+		ValuesDropped: 1 << 62, DurationMS: -1 << 63, Truncated: true, MountsDropped: 1 << 62,
 	}
 	for name, line := range sinks(t, ev) {
 		// Bound counts the empty strings and null lists itself; 400 bytes
@@ -213,6 +217,70 @@ func TestEditCreateEvent(t *testing.T) {
 	for name, line := range sinks(t, dockeredit.AuditEvent{Operation: "preview", Outcome: "success"}) {
 		if strings.Contains(string(line), `"kind"`) || strings.Contains(string(line), "duplicate_of") {
 			t.Errorf("%s: edit line carries create fields: %s", name, line)
+		}
+	}
+}
+
+// TestEditEventNames is the regression test of RM-13: the remove
+// operations get their own names and kind, every existing name stays.
+func TestEditEventNames(t *testing.T) {
+	tests := []struct {
+		op, kind, web, helper string
+	}{
+		{"inspect", "", "docker_edit_inspect", "helper_docker_edit_inspect"},
+		{"preview", "", "docker_edit_preview", "helper_docker_edit_preview"},
+		{"apply_start", "", "docker_edit_apply_start", "helper_docker_edit_apply_start"},
+		{"apply_end", "", "docker_edit_apply_end", "helper_docker_edit_apply_end"},
+		{"status", "", "docker_edit_status", "helper_docker_edit_status"},
+		{"recover", "", "docker_edit_recover", "helper_docker_edit_recover"},
+		{"backup_cleanup", "", "docker_edit_backup_cleanup", "helper_docker_edit_backup_cleanup"},
+		{"locked", "", "docker_edit_locked", "helper_docker_edit_locked"},
+		{"create_preview", "create", "docker_create_preview", "helper_docker_create_preview"},
+		{"create_apply_start", "create", "docker_create_apply_start", "helper_docker_create_apply_start"},
+		{"create_apply_end", "create", "docker_create_apply_end", "helper_docker_create_apply_end"},
+		{"checked_start", "", "docker_checked_start", "helper_docker_checked_start"},
+		{"remove_preview", "remove", "docker_remove_preview", "helper_docker_remove_preview"},
+		{"remove_start", "remove", "docker_remove_start", "helper_docker_remove_start"},
+		{"remove", "remove", "docker_remove", "helper_docker_remove"},
+	}
+	for _, tt := range tests {
+		lines := sinks(t, dockeredit.AuditEvent{Operation: tt.op, Kind: tt.kind, Outcome: "success"})
+		for sink, want := range map[string]string{"Edit": tt.web, "HelperEdit": tt.helper} {
+			var got struct {
+				Audit string `json:"audit"`
+				Kind  string `json:"kind"`
+			}
+			if err := json.Unmarshal(lines[sink], &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Audit != want || got.Kind != tt.kind {
+				t.Errorf("%s(%s) = %q kind %q, want %q kind %q", sink, tt.op, got.Audit, got.Kind, want, tt.kind)
+			}
+		}
+	}
+}
+
+// TestRemoveEventFields covers RM-17 and the note of the web sink: mounts
+// are structured and bounded, edit lines without mounts or note keep their
+// fields.
+func TestRemoveEventFields(t *testing.T) {
+	ev := dockeredit.AuditEvent{Operation: "remove", Kind: "remove", Outcome: "removed", Note: "verified_after_timeout",
+		Mounts: []dockeredit.AuditMount{{Kind: "bind", Source: "/srv/media", Target: "/media"}, {Kind: "anon", Source: strings.Repeat("7", 64), Target: "/cache"}}}
+	for sink, line := range sinks(t, ev) {
+		var got struct {
+			Mounts []dockeredit.AuditMount `json:"mounts"`
+			Note   string                  `json:"note"`
+		}
+		if err := json.Unmarshal(line, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.Mounts, ev.Mounts) || got.Note != ev.Note {
+			t.Errorf("%s: mounts %+v note %q", sink, got.Mounts, got.Note)
+		}
+	}
+	for sink, line := range sinks(t, dockeredit.AuditEvent{Operation: "preview", Outcome: "success"}) {
+		if strings.Contains(string(line), `"mounts"`) || (sink == "Edit" && strings.Contains(string(line), `"note"`)) {
+			t.Errorf("%s: new fields on an edit line: %s", sink, line)
 		}
 	}
 }

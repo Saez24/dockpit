@@ -29,6 +29,26 @@ func validRestart(p DockerRestartPolicy) bool {
 // to ErrNotFound, any status outside ok to ErrEngine; the response body is
 // read up to 64 KiB.
 func (e *HTTPEngine) send(ctx context.Context, method, path string, q url.Values, body []byte, ok ...int) ([]byte, error) {
+	status, data, err := e.roundTrip(ctx, method, path, q, body)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: %s %s", ErrNotFound, method, path)
+	}
+	if status == http.StatusConflict && !slices.Contains(ok, http.StatusConflict) {
+		return nil, fmt.Errorf("%w: %w: %s %s", ErrConflict, ErrEngine, method, path)
+	}
+	if slices.Contains(ok, status) {
+		return data, nil
+	}
+	return nil, fmt.Errorf("%w: %w: %s %s: status %d", ErrStatus, ErrEngine, method, path, status)
+}
+
+// roundTrip sends one mutating request and returns status and body (up to
+// 64 KiB). err is set only when no complete answer arrived (transport
+// error, timeout, unreadable body): the outcome is unknown then.
+func (e *HTTPEngine) roundTrip(ctx context.Context, method, path string, q url.Values, body []byte) (int, []byte, error) {
 	u := "http://docker" + APIPrefix + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -39,37 +59,93 @@ func (e *HTTPEngine) send(ctx context.Context, method, path string, q url.Values
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return 0, nil, fmt.Errorf("build request: %w", err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := e.write.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s %s: %w", ErrEngine, method, path, err)
+		return 0, nil, fmt.Errorf("%w: %s %s: %w", ErrEngine, method, path, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read %s: %w", ErrEngine, path, err)
+		return 0, nil, fmt.Errorf("%w: read %s: %w", ErrEngine, path, err)
 	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("%w: %s %s", ErrNotFound, method, path)
+	return resp.StatusCode, data, nil
+}
+
+// removeCall is the single source of the remove request (container-remove
+// spec §3, RM-3): [HTTPEngine.ContainerRemoveKeepVolumes] sends it and
+// [RemoveCallLine] shows it in the preview. The query is fixed; there is no
+// parameter that could set force or v. id is checked against
+// ^[a-f0-9]{64}$ right here, so the plain concatenation of the path
+// segment is safe (documented exception to IP-4); a failing check is a
+// programming error and leads to no call.
+func removeCall(id string) (method, path string, query url.Values, err error) {
+	if err := checkID(id); err != nil {
+		return "", "", nil, err
 	}
-	if resp.StatusCode == http.StatusConflict && !slices.Contains(ok, http.StatusConflict) {
-		return nil, fmt.Errorf("%w: %w: %s %s", ErrConflict, ErrEngine, method, path)
+	return http.MethodDelete, "/containers/" + id, url.Values{"force": {"false"}, "v": {"false"}}, nil
+}
+
+// RemoveCallLine returns the preview line of [removeCall], byte for byte
+// the request line Docker receives:
+// "DELETE /v1.44/containers/<id>?force=false&v=false".
+func RemoveCallLine(id string) (string, error) {
+	method, path, q, err := removeCall(id)
+	if err != nil {
+		return "", err
 	}
-	for _, s := range ok {
-		if resp.StatusCode == s {
-			return data, nil
+	return method + " " + APIPrefix + path + "?" + q.Encode(), nil
+}
+
+// ContainerRemoveKeepVolumes implements Engine. Docker's error message is
+// kept for the helper log only, cut to 512 bytes with control characters
+// and non-ASCII replaced by '?'.
+func (e *HTTPEngine) ContainerRemoveKeepVolumes(ctx context.Context, id string) error {
+	method, path, q, err := removeCall(id)
+	if err != nil {
+		return err
+	}
+	status, data, err := e.roundTrip(ctx, method, path, q, nil)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusNoContent:
+		return nil
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s %s", ErrNotFound, method, path)
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %w: %s %s: %s", ErrConflict, ErrEngine, method, path, dockerMessage(data))
+	}
+	return fmt.Errorf("%w: %w: %s %s: status %d: %s", ErrStatus, ErrEngine, method, path, status, dockerMessage(data))
+}
+
+// dockerMessage returns the message of a Docker ErrorResponse for the
+// helper log: at most 512 bytes, every byte outside printable ASCII
+// replaced by '?'.
+func dockerMessage(data []byte) string {
+	var resp struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(data, &resp) != nil {
+		return "?"
+	}
+	b := []byte(resp.Message[:min(len(resp.Message), 512)])
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '?'
 		}
 	}
-	return nil, fmt.Errorf("%w: %s %s: status %d", ErrEngine, method, path, resp.StatusCode)
+	return string(b)
 }
 
 func checkID(id string) error {
 	if !reHex64.MatchString(id) {
-		return fmt.Errorf("%w: invalid container id", ErrEngine)
+		return fmt.Errorf("%w: %w", ErrInvalidID, ErrEngine)
 	}
 	return nil
 }

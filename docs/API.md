@@ -91,6 +91,8 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
 | `POST /api/docker/containers/create/preview` | Verwaltungszugriff | Einzelcontainer anlegen: Vorschau ([Abschnitt](#einzelcontainer-anlegen)) |
 | `POST /api/docker/containers/create/apply` | Verwaltungszugriff | Einzelcontainer anlegen: als Job starten |
+| `POST /api/docker/containers/{id}/remove/preview` | Verwaltungszugriff | Einzelcontainer entfernen: Vorschau mit Nonce ([Abschnitt](#einzelcontainer-entfernen)) |
+| `POST /api/docker/containers/{id}/remove` | Verwaltungszugriff | Einzelcontainer entfernen: gestoppten Container entfernen, Volumes bleiben |
 | `GET /api/docker/images/pull/config` | Verwaltungszugriff (ohne Verlängerung) | Image laden: freigegeben? Registries ([Abschnitt](#image-laden)) |
 | `POST /api/docker/images/pull` | Verwaltungszugriff | Image laden: Job starten |
 | `GET /api/docker/images/pull/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Image laden: Jobstatus |
@@ -463,6 +465,105 @@ Bei einem Abbruch bleiben vollständig geladene Layer im Docker-Speicher; Dockpi
 
 **Audit:** `dockpitd` schreibt `docker_image_pull_*` (Start und Abbruch immer, `config`/Status nur bei `denied`; Ergebnisse u. a. `started`, `joined`, Ablehnungscode), der Helper `helper_docker_image_pull_*` (`start`, `end` mit `outcome`, `code`, `imageId`, `repoDigest`, Bytes, Layern, Dauer; `cancel`). Beim geordneten Beenden schreibt jeder laufende Pull `end` mit `code=shutdown`. Abgelehnte Eingaben erscheinen nie roh, bei `registry_not_allowed`/`ref_tag_required` nur bereinigt und gekürzt. Nie im Audit: Registry-Rohtexte, Tokens.
 
+### Einzelcontainer entfernen
+
+Entfernt einen einzelnen, **gestoppten** Container (`exited`, `created` oder `dead`) nach Vorschau und Namensbestätigung. Volumes (benannt und anonym), Bind-Quellen, Images und Netzwerke bleiben immer erhalten; die Docker-Anfrage ist fest `DELETE /v1.44/containers/<id>?force=false&v=false`. Kein Stoppen, kein `force`, keine Mehrfachauswahl. Compose- und Swarm-Container sind gesperrt (Stacks folgen mit Phase D). Spec: [container-remove.md](specs/container-remove.md). Beide Routen verlangen Verwaltungszugriff (mit Verlängerung, da ändernd), `X-CSRF-Token` und eine zulässige Origin. `{id}` wie bei [Einzelcontainer bearbeiten](#einzelcontainer-bearbeiten) (Name, volle ID oder eindeutiges Präfix ab 12 Zeichen); `dockpitd` löst sie binnen 5 s zur vollen ID auf, der Helper bekommt nur die volle ID. Alle Antworten `Cache-Control: no-store`.
+
+| Route | Request | Erfolg |
+|---|---|---|
+| `POST /api/docker/containers/{id}/remove/preview` | **kein Body** (`Content-Length: 0` oder leer); ein nicht leerer Body → `400 bad_request` | `200` Vorschau (unten) mit einmaliger Nonce |
+| `POST /api/docker/containers/{id}/remove` | `Content-Type: application/json`, ≤ 1 KiB, strikt `{"confirmNonce": "<22 Zeichen>", "confirmName": "<name>"}`. `confirmName` byte-genau der Name aus der Vorschau (kein Trimmen, Groß-/Kleinschreibung zählt) | `204` ohne Body – entfernt |
+
+**Vorschau (`200`):**
+
+```json
+{
+  "confirmNonce": "<22 Zeichen>",
+  "expiresAt": "2026-11-28T10:02:00Z",
+  "confirmName": "jellyfin",
+  "id": "<64 hex>",
+  "name": "jellyfin",
+  "image": "jellyfin/jellyfin:10.10",
+  "imageId": "sha256:<64 hex>",
+  "state": "exited",
+  "exitCode": 0,
+  "createdAt": "2026-10-01T08:00:00Z",
+  "finishedAt": "2026-11-28T09:58:12Z",
+  "dockpitManaged": true,
+  "backup": null,
+  "orphanedBackup": "",
+  "impact": {
+    "writableLayerBytes": 1843200,
+    "bindMounts": [{ "source": "/srv/media", "target": "/media", "readOnly": true }],
+    "namedVolumes": [{ "name": "jellyfin-config", "target": "/config" }],
+    "anonymousVolumes": [{ "name": "<64 hex>", "target": "/cache" }],
+    "networks": [{ "name": "media", "id": "<64 hex>" }],
+    "dependents": []
+  },
+  "warnings": ["writable_layer_lost", "anonymous_volumes_orphaned"],
+  "calls": ["DELETE /v1.44/containers/<64 hex>?force=false&v=false"]
+}
+```
+
+- `state` ∈ `exited`, `created`, `dead`. `exitCode` nur bei `exited`. `createdAt`/`finishedAt` RFC 3339 oder weggelassen. `image` ist die Referenz wie angelegt, `imageId` `sha256:<64 hex>` oder leer. `dockpitManaged`: Label `io.dockpit.edit.job` vorhanden (nur Information).
+- `backup`: `{"originalName", "keepUntil"}`, wenn der Container eine Dockpit-Sicherung ist, sonst `null`. `orphanedBackup`: Name der Sicherung, deren Ersatzcontainer dieser Container ist (≤ 84 Zeichen, Docker-Namensregel), sonst leer.
+- `impact`: Listen nie `null`, höchstens `[]`. `writableLayerBytes` ist `null`, wenn die Größe nicht ermittelbar war (Timeout; nach einem Timeout ist die Größenabfrage für dieselbe ID 60 s ausgesetzt). Netzwerke mit ungültigem Namen oder ungültiger ID fehlen. `dependents`: Namen von Containern mit `NetworkMode=container:<dieser>`.
+- **Gekürzte Listen:** Je Liste gibt es in `impact` ein Flag `bindMountsTruncated`, `namedVolumesTruncated`, `anonymousVolumesTruncated`, `networksTruncated`, `dependentsTruncated`. Es erscheint nur mit `true`; dann hat die Liste genau ihre Grenze (256 Einträge, `dependents` 32). Fehlt es, ist die Liste vollständig.
+- `calls`: genau ein Eintrag, byte-genau `DELETE /v1.44/containers/<id>?force=false&v=false` mit der aufgelösten ID. Die Oberfläche zeigt ihn als Befehlsvorschau.
+- `expiresAt`: Ablauf der Nonce (2 min, einmalig, an Benutzer, Verwaltungszugriff, ID und einen Fingerabdruck des Containerzustands gebunden). Abgabe oder Ablauf des Verwaltungszugriffs macht sie ungültig. Edit- und Create-Nonces gelten hier nicht.
+- **Nie** in der Vorschau: Env-Werte, Labelwerte, `Cmd`, `Entrypoint`.
+- **Projektion:** `dockpitd` übernimmt nur diese Felder und prüft sie (IDs, Namen, Image-ID, Warnungscodes, `calls[0]` exakt, Pfade gültiges UTF-8 ≤ 4096 Byte ohne Steuerzeichen, Listengrenzen und Flags). Jede Abweichung → `502 docker_error`, Details nur im Log.
+
+**Warnungen** (`warnings[]`, feste Menge, Texte `remove.warning.*` in `de.json`):
+
+| Code | Bedingung |
+|---|---|
+| `writable_layer_lost` | `writableLayerBytes > 0`: Dateien in der Container-Schicht gehen verloren |
+| `writable_layer_unknown` | `writableLayerBytes` ist `null` |
+| `anonymous_volumes_orphaned` | mindestens ein anonymes Volume; es bleibt verwaist stehen, `docker volume prune` bzw. `docker system prune --volumes` löschen es |
+| `network_dependents` | `dependents` nicht leer: diese Container starten danach nicht mehr |
+| `dependents_unknown` | Containerliste nicht lesbar oder über 4096 Einträge |
+| `backup_becomes_orphan` | Container ist Ersatz einer gelisteten Sicherung; die Sicherung wird danach nicht mehr automatisch entfernt |
+| `is_backup` | Container ist eine Dockpit-Sicherung; nach dem Entfernen streicht der Helper sie aus der Sicherungsliste |
+| `restart_policy_set` | Neustart-Richtlinie `always`, `unless-stopped` oder `on-failure` |
+
+**Ablauf von `remove`:** Der Helper prüft Verwaltungszugriff, verbraucht dann die Nonce, vergleicht `confirmName`, nimmt die helperweite Job-Sperre, liest den Container frisch und vergleicht den Fingerabdruck (gestartet und wieder gestoppt, umbenannt, neu angelegt → `409 conflict` bzw. `404 not_found`). Unmittelbar vor dem `DELETE` schreibt er synchron das Audit `remove_start`. Der Docker-Aufruf läuft vom Request entkoppelt (30 s), ein abbrechender Client hinterlässt nie einen Zustand ohne Audit. Startet jemand den Container auf der Konsole noch kurz vor dem `DELETE`, lehnt Docker wegen `force=false` ab (`409 conflict`). Das Entfernen ist synchron (kein Job); die Gesamtfrist in `dockpitd` beträgt 58 s ab Request.
+
+**Grenzen:**
+
+- Vorschau: je Benutzer 1 gleichzeitig, helperweit 2, 6 je Minute und Benutzer → `429 rate_limited`, `Retry-After: 2`. Eigene Zählung, getrennt vom Vorschau-Limit für Bearbeiten und Anlegen.
+- Nonces: gemeinsamer Speicher mit Bearbeiten/Anlegen, je Benutzer 4, gesamt 32 offen → `429 too_many_confirmations`, `Retry-After: 2`.
+- `remove`: kein eigenes Limit (jede Entfernung braucht eine Vorschau); helperweit eine Entfernung zugleich, gegenseitig ausgeschlossen mit Bearbeiten-/Anlegen-Jobs, Recovery, Aufräumlauf und geprüftem Start (`409 busy`, `Retry-After: 2`). Während des Entfernens ergeben Start/Stopp/Neustart derselben ID `409` (Klartext `edit in progress`).
+
+**Fehler** (feste Whitelist aus Status und Code; jede andere Helper-Antwort wird zu `502 docker_error`):
+
+| HTTP | Fehlercode | Bedeutung |
+|---|---|---|
+| 400 | `bad_request` | Ungültige `{id}`; Vorschau mit nicht leerem Body |
+| 400 | `invalid_input` | `remove`-Body ungültig, zu groß oder mit unbekannten Feldern (z. B. `force`, `v`) |
+| 401 | `unauthorized` | Keine Sitzung |
+| 403 | `forbidden` | CSRF-Token oder Origin ungültig |
+| 403 | `elevation_required` | Kein Verwaltungszugriff → Erhöhungsdialog |
+| 403 | `denied` | Nonce abgelaufen, verbraucht, fremd oder `confirmName` abweichend → neue Vorschau |
+| 404 | `not_found` | Containerreferenz unbekannt oder mehrdeutig bzw. Container inzwischen entfernt (Audit `already_gone`) |
+| 409 | `container_not_stopped` | Container läuft; zusätzlich `state` ∈ `running`, `paused`, `restarting`, `removing` (andere Werte entfallen) |
+| 409 | `edit_in_progress` | Container durch einen Bearbeiten-/Anlegen-Job oder offenen Journal-Eintrag gesperrt |
+| 409 | `busy` | Job-Sperre belegt oder Helper-Journal unlesbar, `Retry-After: 2` |
+| 409 | `conflict` | Container hat sich seit der Vorschau verändert oder Docker meldet `409` |
+| 415 | `unsupported_media_type` | `remove` ohne `application/json` |
+| 422 | `remove_refused` | Compose- oder Swarm-Container, Befunde in `violations[]` (unten) |
+| 422 | `remove_unsupported` | Docker-API < 1.44 (Debian 12 `docker.io` 20.10) oder Inspect unbrauchbar |
+| 429 | `rate_limited`, `too_many_confirmations` | Vorschau-Limit bzw. zu viele offene Bestätigungen, `Retry-After: 2` |
+| 502 | `docker_error` | Docker-Fehler (`400`/`500`), unbekannte oder ungültige Helper-Antwort, Programmfehler im Helper |
+| 502 | `helper_unavailable` | Helper nicht erreichbar |
+| 503 | `docker_unavailable` | Docker-Socket nicht erreichbar |
+| 503 | `remove_unavailable` | Edit-Modul im Helper aus (Policy ungültig, Zustandsverzeichnis fehlt) oder älterer Helper ohne Entfernen-Route |
+| 504 | `remove_timeout` | Ausgang unklar (Docker antwortet nicht rechtzeitig, Entfernung läuft noch oder 58-s-Frist von `dockpitd` abgelaufen); die Containerliste zeigt das Ergebnis |
+
+Fehler haben die Form `{"error":"<code>","message":"…"}`; `message` ist ein fester deutscher Text ohne Docker-Rohtext, das Frontend verzweigt nur über `error`. Bei `remove_refused` enthält `violations[]` Einträge `{"code":"compose_managed","project":"media"}` oder `{"code":"swarm_managed"}`. `project` erscheint nur, wenn der Labelwert die Compose-Projektnamensregel `^[a-z0-9][a-z0-9_-]{0,62}$` erfüllt; die Ablehnung bleibt auch ohne `project`.
+
+**Audit:** `dockpitd` schreibt `docker_remove_preview` und `docker_remove` (Ende), der Helper `helper_docker_remove_preview`, `helper_docker_remove_start` (synchron vor dem `DELETE`) und `helper_docker_remove`. Ein `remove_start` ohne zugehöriges `remove` zeigt einen Helper-Absturz während des Aufrufs an; der Ist-Zustand steht dann in Docker. Felder: Benutzer, Container-ID, Name, `image_old`, `image_id_old`, `mounts` (`{kind, source, target}` mit `kind` ∈ `bind`, `volume`, `anon`), `codes` (Befunde und Warnungen, nie der Compose-Projektname), `outcome` (u. a. `success`, `removed`, `already_gone`, `denied`, `not_stopped`, `refused`, `locked`, `busy`, `conflict`, `unsupported`, `unavailable`, `rate_limited`, `timeout`, `docker_error`), `note` (`name_mismatch`, `docker_conflict`, `verified_after_timeout`, `removal_in_progress`, `outcome_unknown`, `backup_list_stale`). Nie im Audit: Nonce, Token, eingetippter Name, Env-/Labelwerte, Docker-Rohtexte. Das Erfolgs-Audit des Helpers kommt bei `204` intern im Header `X-Dockpit-Edit-Audit-Event`; `dockpitd` reicht ihn nie an den Browser weiter.
+
 ---
 
 ## Helper-Operationen (Unix-Socket)
@@ -483,6 +584,8 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `POST /v1/docker/containers/{id}/edit/apply` | volle Container-ID, `confirmNonce`, `confirmName`, Bearer-Token | Bearbeiten: wiederholt alle Prüfungen und startet den Ersatz als Job, siehe unten | PAM-Verwaltungsfreigabe / `apply_start`, `apply_end` |
 | `POST /v1/docker/containers/create/preview` | `{spec, start, waitSeconds}`, Bearer-Token | Anlegen: prüft den Spec gegen die leere Baseline, liefert Einstellungen, Auswirkungen, Aufrufliste und Nonce | PAM-Verwaltungsfreigabe / `helper_docker_create_preview` |
 | `POST /v1/docker/containers/create/apply` | `confirmNonce`, `confirmName`, Bearer-Token (kein `duplicateOf`) | Anlegen: wiederholt die Prüfungen und startet das Anlegen als Job; Rollback entfernt nur den Container dieses Jobs | PAM-Verwaltungsfreigabe / `helper_docker_create_apply` (Start und Ende) |
+| `POST /v1/docker/containers/{id}/remove/preview` | volle Container-ID, leerer Body, Bearer-Token | Entfernen: prüft Zustand, Sperren und Stack-Labels, sammelt Auswirkungen, liefert Nonce und `calls[0]` (Budget 13 s) | PAM-Verwaltungsfreigabe / `helper_docker_remove_preview` |
+| `POST /v1/docker/containers/{id}/remove` | volle Container-ID, `confirmNonce`, `confirmName`, Bearer-Token | Entfernen: wiederholt die Prüfungen unter der Job-Sperre und ruft fest `DELETE /v1.44/containers/<id>?force=false&v=false` auf, synchron, `204` ohne Body. Ohne Edit-Modul beide Routen `503 remove_unavailable` | PAM-Verwaltungsfreigabe / `helper_docker_remove_start` (synchron vor `DELETE`), `helper_docker_remove` |
 | `GET /v1/docker/edit-jobs/{jobId}` | `jobId` (`^[A-Za-z0-9_-]{22}$`), Bearer-Token | Bearbeiten und Anlegen: liest den Jobstatus (mit `kind`), nur für denselben Benutzer | PAM-Verwaltungsfreigabe / nur `denied` |
 | `GET /v1/docker/images/pull/config` | Bearer-Token | Image laden: `{enabled, registries[], reason?}` aus der Policy | PAM-Verwaltungsfreigabe ohne Verlängerung (`peek`) / nur `denied` |
 | `POST /v1/docker/images/pull` | `{"ref"}` ≤ 1 KiB, Bearer-Token | Image laden: normalisiert, prüft Policy, `insecure-registries`, Existenz, Platz; startet den Job (`202 {jobId, ref, pinnedByDigest}`). Docker-URLs nur über `url.Values`/`PathEscape`, Transport ohne Proxy | PAM-Verwaltungsfreigabe / `helper_docker_image_pull` (Start, Ende) |

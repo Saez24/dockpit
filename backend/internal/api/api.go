@@ -62,6 +62,7 @@ type Server struct {
 	static      func() sysmon.Static
 	pullStreams pullStreamGate
 	pullPoll    time.Duration // status poll interval of pull streams (1 s)
+	removeWait  time.Duration // deadline of a remove request (removeDeadline)
 	closeOnce   sync.Once
 	shutdownCh  chan struct{}
 }
@@ -70,7 +71,7 @@ type Server struct {
 func New(d Deps) *Server {
 	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, edit: d.Edit, hub: d.Hub,
 		disks: d.Disks, sysCfg: d.Sysmon, log: d.Logger, proxies: d.Proxies, web: d.Web,
-		shutdownCh: make(chan struct{}), pullPoll: time.Second}
+		shutdownCh: make(chan struct{}), pullPoll: time.Second, removeWait: removeDeadline}
 	s.static = sync.OnceValue(func() sysmon.Static { return sysmon.ReadStatic(s.sysCfg) })
 	return s
 }

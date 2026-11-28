@@ -3,12 +3,14 @@ package helperapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
@@ -18,6 +20,8 @@ type EditFailure struct {
 	Status     int
 	Code       string
 	Violations []dockeredit.Violation
+	// State is the blocking state of container_not_stopped (remove).
+	State string
 }
 
 func (e *EditFailure) Error() string {
@@ -73,6 +77,16 @@ type editEnvelope struct {
 }
 
 func (c *Client) editRequest(ctx context.Context, method, path, token string, in any, expected int, out any) (*dockeredit.AuditEvent, error) {
+	resp, err := c.doEdit(ctx, c.http, method, path, token, in)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return decodeEdit(resp, expected, out)
+}
+
+// doEdit sends an edit request with the elevation token on client.
+func (c *Client) doEdit(ctx context.Context, client *http.Client, method, path, token string, in any) (*http.Response, error) {
 	var body bytes.Buffer
 	if in != nil {
 		enc := json.NewEncoder(&body)
@@ -91,14 +105,18 @@ func (c *Client) editRequest(ctx context.Context, method, path, token string, in
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	client := *c.http
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	cl := *client
+	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEditUnavailable, err)
 	}
-	defer resp.Body.Close()
+	return resp, nil
+}
 
+// decodeEdit reads an edit response: the result into out when the status
+// is expected, otherwise a classified EditFailure.
+func decodeEdit(resp *http.Response, expected int, out any) (*dockeredit.AuditEvent, error) {
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
 		code := ""
@@ -137,5 +155,54 @@ func (c *Client) editRequest(ctx context.Context, method, path, token string, in
 	if json.Unmarshal(data, &failure) != nil {
 		return nil, errors.New("decode helper edit error")
 	}
-	return meta.Audit, &EditFailure{Status: resp.StatusCode, Code: failure.Error, Violations: failure.Violations}
+	return meta.Audit, &EditFailure{Status: resp.StatusCode, Code: failure.Error, Violations: failure.Violations, State: failure.State}
+}
+
+// RemoveClientTimeout bounds [Client.RemoveContainer]. It exceeds
+// [dockeredit.RemoveBudget] and stays below the 58 s deadline of the
+// dockpitd handler (container-remove spec §8, RM-5).
+const RemoveClientTimeout = 55 * time.Second
+
+// RemovePreview asks the helper to check the container with the full ID id
+// for removal (container-remove spec §4.1). The request has no body.
+func (c *Client) RemovePreview(ctx context.Context, id, token string, out *dockeredit.RemovePreviewResult) (*dockeredit.AuditEvent, error) {
+	return c.editRequest(ctx, http.MethodPost, "/v1/docker/containers/"+id+"/remove/preview", token, nil, http.StatusOK, out)
+}
+
+// RemoveContainer removes the container with the full ID id after the
+// confirmation req, on a client with [RemoveClientTimeout] (RM-6). Success
+// is 204 without a body; its audit event comes in removeAuditHeader and is
+// nil when missing or unusable.
+func (c *Client) RemoveContainer(ctx context.Context, token, id string, req *dockeredit.ApplyRequest) (*dockeredit.AuditEvent, error) {
+	client := *c.http
+	client.Timeout = RemoveClientTimeout
+	resp, err := c.doEdit(ctx, &client, http.MethodPost, "/v1/docker/containers/"+id+"/remove", token, req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return decodeEdit(resp, http.StatusNoContent, &struct{}{})
+	}
+	if n, _ := io.ReadFull(io.LimitReader(resp.Body, 1), make([]byte, 1)); n != 0 {
+		return nil, errors.New("helper remove answered 204 with a body")
+	}
+	return removeAuditEvent(resp.Header.Get(removeAuditHeader)), nil
+}
+
+// removeAuditEvent decodes the audit header of a successful remove; nil
+// when it is missing or unusable.
+func removeAuditEvent(v string) *dockeredit.AuditEvent {
+	if v == "" || len(v) > maxRemoveAuditHeader {
+		return nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(v)
+	if err != nil {
+		return nil
+	}
+	var ev dockeredit.AuditEvent
+	if json.Unmarshal(b, &ev) != nil {
+		return nil
+	}
+	return &ev
 }
