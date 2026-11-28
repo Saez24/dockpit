@@ -480,32 +480,51 @@ Spalten der Port-Zeile in der Feldspalte: `columnTemplate="6rem 7rem minmax(8rem
 
 ## Texte (Jelena)
 
-**Neu/geändert durch §13 (Entwurf Isabel, final durch Jelena):**
+**Stand Jelena (2026-11-28).** Status: **neu** = Schlüssel fehlt in `de.json`. **geändert** = Wert ändert sich. **ersetzt** = Schlüssel entfällt. `de.json` bleibt unverändert, Kilian übernimmt die Werte.
 
-| Schlüssel | Entwurf |
-|---|---|
-| `edit.form.network.fixedIp.label` | IP-Adresse |
-| `edit.form.network.fixedIp.value.bridge` / `.host` / `.none` | Automatisch / Die des Servers / Keine |
-| `edit.help.network.fixedIp.bridge` | Eine feste IP-Adresse ist nur in einem eigenen Netzwerk möglich. |
-| `edit.help.network.fixedIp.host` | Im Host-Netzwerk nutzt der Container die Adressen des Servers. |
-| `edit.help.network.fixedIp.none` | Ohne Netzwerk hat der Container keine Adresse. |
-| `edit.form.network.fixedIp.useCustom` | Eigenes Netzwerk verwenden |
-| `edit.form.network.name.label` | Netzwerk |
-| `edit.form.network.ipv4.label` / `.ipv6.label` / `.mac.label` | IPv4-Adresse (optional) / IPv6-Adresse (optional) / MAC-Adresse (optional) |
-| `edit.help.network.ipv4` / `.ipv6` | Leer lassen für automatische Vergabe. Die Adresse muss im Subnetz des Netzwerks liegen. |
-| `edit.help.network.ipv4.subnet` / `.ipv6.subnet` (nach Backend) | Subnetz {subnet}. Leer lassen für automatische Vergabe. |
-| `edit.help.network.mac` | Leer lassen für eine zufällige Adresse. |
-| `edit.form.network.add` / `edit.form.network.addMore` | Netzwerk verbinden / Weiteres Netzwerk verbinden |
-| `edit.row.network.remove` (Button sichtbar) | Trennen (aria: „Netzwerk {name} trennen“) |
-| Fehlertext für „Netzwerk ohne festgelegtes Subnetz“ | Dieses Netzwerk hat kein festgelegtes Subnetz. Feste Adressen sind darin nicht möglich. |
-| `edit.form.port.publishAll.group` (neu) | Image-Ports |
-| `edit.form.port.publishAll.label` (geändert) | Automatisch veröffentlichen |
-| `edit.form.ports.list.label` (neu) | Veröffentlichte Ports |
-| `edit.help.ports.list` (ersetzt die Kette aus `edit.help.port.container`/`.hostIp`/`.hostPort` unter der Liste) | Host-IP leer: alle Adressen des Servers. Host-Port leer: zufälliger Port. |
-| `edit.form.apply.group` / `edit.form.apply.wait.label` | Beim Anwenden / Wartezeit |
-| `edit.form.section.advanced` (geändert) | Weitere Einstellungen |
+| Schlüssel | Status | Entwurf (Isabel) | Final (Jelena) |
+|---|---|---|---|
+| `edit.form.network.fixedIp.label` | neu | IP-Adresse | IP-Adresse |
+| `edit.form.network.fixedIp.value.bridge` | neu | Automatisch | Automatisch |
+| `edit.form.network.fixedIp.value.host` | neu | Die des Servers | Die des Servers |
+| `edit.form.network.fixedIp.value.none` | neu | Keine | Keine |
+| `edit.help.network.fixedIp.bridge` | neu | Eine feste IP-Adresse ist nur in einem eigenen Netzwerk möglich. | Eine feste IP-Adresse ist nur in einem eigenen Netzwerk möglich. |
+| `edit.help.network.fixedIp.host` | neu | Im Host-Netzwerk nutzt der Container die Adressen des Servers. | Im Host-Netzwerk nutzt der Container die Adressen des Servers. |
+| `edit.help.network.fixedIp.none` | neu | Ohne Netzwerk hat der Container keine Adresse. | Ohne Netzwerk hat der Container keine Adresse. |
+| `edit.form.network.fixedIp.useCustom` | neu | Eigenes Netzwerk verwenden | Eigenes Netzwerk verwenden |
+| `edit.form.network.add` | geändert | Netzwerk verbinden | Netzwerk verbinden |
+| `edit.form.network.addMore` | neu | Weiteres Netzwerk verbinden | Weiteres Netzwerk verbinden |
+| `edit.form.network.detach` | neu (sichtbarer Button) | Trennen | Trennen |
+| `edit.row.network.remove` | geändert (nur aria) | Trennen (aria: „Netzwerk {name} trennen“) | Netzwerk {name} trennen |
+| `edit.form.network.name.label` | geändert | Netzwerk | Netzwerk |
+| `edit.form.network.ipv4.label` | geändert | IPv4-Adresse (optional) | IPv4-Adresse (optional) |
+| `edit.form.network.ipv6.label` | geändert | IPv6-Adresse (optional) | IPv6-Adresse (optional) |
+| `edit.form.network.mac.label` | geändert | MAC-Adresse (optional) | MAC-Adresse (optional) |
+| `edit.help.network.ipv4` | geändert | Leer lassen für automatische Vergabe. Die Adresse muss im Subnetz des Netzwerks liegen. | Leer lassen für automatische Vergabe. Eine feste Adresse braucht ein Netzwerk mit festgelegtem Subnetz. |
+| `edit.help.network.ipv6` | geändert | Leer lassen für automatische Vergabe. Die Adresse muss im Subnetz des Netzwerks liegen. | Leer lassen für automatische Vergabe. Eine feste Adresse braucht ein Netzwerk mit festgelegtem Subnetz. |
+| `edit.help.network.ipv4.subnet` / `.ipv6.subnet` | neu (erst mit Backend-Endpunkt) | Subnetz {subnet}. Leer lassen für automatische Vergabe. | Subnetz: {subnet}. Leer lassen für automatische Vergabe. |
+| `edit.help.network.mac` | geändert | Leer lassen für eine zufällige Adresse. | Leer lassen für die automatische Vergabe. Beispiel: 02:42:ac:11:00:02. |
+| `edit.form.network.empty` | geändert (nicht im Entwurf) | Noch kein Netzwerk. Füge mindestens eines hinzu. | Noch kein Netzwerk verbunden. Verbinde mindestens eines. |
+| `edit.validation.network.noSubnet` | neu (Fehler für Netzwerk ohne Subnetz) | Dieses Netzwerk hat kein festgelegtes Subnetz. Feste Adressen sind darin nicht möglich. | Dieses Netzwerk hat kein festgelegtes Subnetz. Lass das Feld leer oder wähle ein Netzwerk mit festgelegtem Subnetz. |
+| `edit.form.port.publishAll.group` | neu | Image-Ports | Image-Ports |
+| `edit.form.port.publishAll.label` | geändert | Automatisch veröffentlichen | Automatisch veröffentlichen |
+| `edit.help.port.publishAll` | geändert (nicht im Entwurf) | Docker wählt für jeden Port einen freien Host-Port. | Veröffentlicht die Ports aus dem Image. Docker wählt je einen freien Host-Port. |
+| `edit.form.ports.list.label` | neu | Veröffentlichte Ports | Veröffentlichte Ports |
+| `edit.help.ports.list` | neu | Host-IP leer: alle Adressen des Servers. Host-Port leer: zufälliger Port. | Ohne Host-IP gelten alle Adressen des Servers. Ohne Host-Port wählt Docker einen freien Port. |
+| `edit.help.port.container` | ersetzt (Kette unter der Liste entfällt) | Zwischen 1 und 65535. | entfällt, der Bereich steht in der Validierung |
+| `edit.help.port.hostIp` / `edit.help.port.hostPort` | ersetzt als Kette | Leer lassen für alle Adressen des Servers. / Leer lassen oder 0 für einen zufälligen Port. | Kilian prüft, ob sie als Feldhilfe bleiben. Die Kette entfällt. |
+| `edit.form.apply.group` | neu | Beim Anwenden | Beim Anwenden |
+| `edit.form.apply.wait.label` | neu | Wartezeit | Wartezeit |
+| `edit.help.apply.wait` | neu (nicht im Entwurf) | (fehlt) | Dockpit prüft den neuen Container so lange nach dem Start. Erlaubt sind 10 bis 120 Sekunden. |
+| `edit.wait` | ersetzt | (Entwurf: Wartezeit) | entfällt, ersetzt durch `edit.form.apply.wait.label` und `edit.help.apply.wait` |
+| `edit.keepBackup` | geändert (nicht im Entwurf) | Ursprünglichen Container als gestoppte Sicherung behalten | Alten Container als gestoppte Sicherung behalten |
+| `edit.form.section.advanced` | geändert | Weitere Einstellungen | Weitere Einstellungen |
 
-_Platzhalter – Jelena ergänzt Labels, Hilfetexte, Leerzustände, Fehlermeldungen und Ansagen (`edit.form.*`)._
+**Hinweise zur Umsetzung:**
+- **MAC-Hilfe:** Isabels „zufällige Adresse“ ist ersetzt. Docker vergibt die Adresse automatisch, nicht zufällig. Gregor bitte per context7 gegenprüfen.
+- **Trennen:** Sichtbarer Text und Screenreader-Name haben getrennte Schlüssel. So nennt der Screenreader den Netzwerknamen.
+- **Platzhalter {subnet}:** Die Subnetz-Schlüssel bleiben ungenutzt, bis der Endpunkt `GET /api/docker/networks` existiert (§13.4).
+- **Prüfen (Kilian):** `edit.form.network.list.label` („Netzwerke“) und `edit.wait` sind nach dem Umbau vermutlich ohne Verwendung. Die Verwendung ist vor dem Entfernen zu prüfen.
 
 ## Abnahme (Isabel)
 
