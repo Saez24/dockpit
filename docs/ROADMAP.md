@@ -251,8 +251,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Ruherand `#5f6b7c` auf `--bg` (≥ 3:1, WCAG 1.4.11), Fokus 2 px `--accent` mit `--accent-glow`, Fehler `--bad` mit `--danger-glow`. row-list-Zeilen auf `--hover`, zugeklappte Zeilen ab 600 px auf einer Mittellinie. Netzwerkmodus unter 600 px als vertikale Liste nach iOS-Muster.
     - Neue Tokens in `styles.scss` ohne Wirkung auf den Rest: `--r-lg` 22px, `--accent-glow`, `--danger-glow`. Bestehende Tokens, Radien und Schrift unverändert.
     - Budget nicht angehoben, alle Stylesheets < 6 kB (`container-edit` 5,4 kB, Theme-Partial 4,8 kB, `row-list` 2,3 kB). Gate: `ng build` ohne Warnung, `ng test` 556/556, Headless-Chromium-Messung in beiden Modi.
-  - ⏳ Offen aus dem Apple-Stil:
-    - Nutzerentscheidung: 44-px-Regel in `.claude/rules/angular.md` auf „coarse ≥ 44 px, fine ≥ 32 px, nie < 24 px“ ändern? Bis dahin weicht der Kompaktmodus bewusst von der Regel ab, die Regel ist nicht angepasst.
+  - ✅ Nutzerentscheidung (2026-11-28): Die Zielgrößen-Regel in `.claude/rules/angular.md` lautet jetzt „coarse ≥ 44 px (auch Touch-Laptops), fine ≥ 32 px nur unter `(pointer: fine) and (not (any-pointer: coarse))`, nie < 24 px“. Der Kompaktmodus des Edit-Dialogs entspricht damit der Regel. Die Regeldatei ist lokal (`.claude/` ist gitignored).
   - Geplant: P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
