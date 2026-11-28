@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"sync"
+	"time"
 
 	"github.com/Saez24/dockpit/internal/audit"
 	"github.com/Saez24/dockpit/internal/auth"
@@ -58,16 +59,18 @@ type Server struct {
 	proxies reqinfo.Proxies
 	web     fs.FS
 
-	static     func() sysmon.Static
-	closeOnce  sync.Once
-	shutdownCh chan struct{}
+	static      func() sysmon.Static
+	pullStreams pullStreamGate
+	pullPoll    time.Duration // status poll interval of pull streams (1 s)
+	closeOnce   sync.Once
+	shutdownCh  chan struct{}
 }
 
 // New returns a Server.
 func New(d Deps) *Server {
 	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, edit: d.Edit, hub: d.Hub,
 		disks: d.Disks, sysCfg: d.Sysmon, log: d.Logger, proxies: d.Proxies, web: d.Web,
-		shutdownCh: make(chan struct{})}
+		shutdownCh: make(chan struct{}), pullPoll: time.Second}
 	s.static = sync.OnceValue(func() sysmon.Static { return sysmon.ReadStatic(s.sysCfg) })
 	return s
 }
@@ -99,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	s.registerEditRoutes(protected)
+	s.registerPullRoutes(protected)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {

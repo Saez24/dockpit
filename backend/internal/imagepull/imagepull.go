@@ -154,6 +154,9 @@ var (
 	maxMsgBytes = 512
 )
 
+// ValidImageID reports whether id is a full image ID sha256:<64 hex>.
+func ValidImageID(id string) bool { return reImageID.MatchString(id) }
+
 // Valid reports whether st is a well-formed status for jobID as dockpitd
 // may forward it: known phase and outcome, bounded strings in their
 // character sets, non-negative counters (spec §8 projection).
