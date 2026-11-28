@@ -42,7 +42,12 @@ const (
 	msgBinds            = "Prüfung der Bind-Mounts fehlgeschlagen. Der alte Container wurde wiederhergestellt."
 	msgDocker           = "Docker-Aufruf fehlgeschlagen. Der alte Container wurde wiederhergestellt."
 	msgRollbackFailed   = "Wiederherstellung fehlgeschlagen. Bitte den alten Container prüfen; der Vorgang bleibt gesperrt."
+	msgImageChanged     = "Image hat sich geändert. Der alte Container wurde wiederhergestellt."
 )
+
+// noteImageChanged is the audit note of a job that stopped because the
+// image reference no longer resolved to the planned image ID (M-4).
+const noteImageChanged = "image_changed"
 
 // errCrash is returned when the test seam simulates a helper crash.
 var errCrash = errors.New("simulated crash")
@@ -51,6 +56,7 @@ var errCrash = errors.New("simulated crash")
 type stepError struct {
 	step string
 	msg  string
+	note string // fixed audit note, e.g. image_changed
 	err  error
 }
 
@@ -546,6 +552,10 @@ func (s *Service) forward(ctx context.Context, j *job) error {
 		return err
 	}
 	if err := s.step(ctx, j, intentCreate, PhaseNewCreated, 30*time.Second, msgDocker, func(c context.Context) error {
+		// M-4: the tag must still name the planned image right before create.
+		if err := s.checkImageRef(c, j.plan.Spec.Image, j.plan.ImageID, msgImageChanged); err != nil {
+			return err
+		}
 		id, err := e.ContainerCreate(c, j.plan.Spec.Name, j.plan.CreateBody)
 		if err != nil {
 			return err
@@ -555,7 +565,9 @@ func (s *Service) forward(ctx context.Context, j *job) error {
 		}
 		s.lockIDs(id) // before the journal knows it: never startable from outside
 		r.NewID = id
-		return nil
+		// The journal learns the ID with the phase; a crash before that is
+		// covered by the label search of the rollback.
+		return s.checkCreatedImage(c, id, j.plan.ImageID, msgImageChanged)
 	}); err != nil {
 		return err
 	}
@@ -601,10 +613,39 @@ func (s *Service) recheckBinds(ctx context.Context, j *job) error {
 	return nil
 }
 
+// checkImageRef resolves ref again and fails with the note image_changed if
+// it no longer names the image ID of the plan (M-4). msg is the status
+// message of the job kind.
+func (s *Service) checkImageRef(ctx context.Context, ref, want, msg string) error {
+	raw, err := s.Engine.ImageInspect(ctx, ref)
+	if err != nil {
+		return &stepError{step: intentCreate, msg: msg, note: noteImageChanged, err: fmt.Errorf("image %s: %w", ref, err)}
+	}
+	img, err := ParseImage(raw)
+	if err != nil || img.ID != want {
+		return &stepError{step: intentCreate, msg: msg, note: noteImageChanged, err: errors.Join(errors.New("image id changed since apply"), err)}
+	}
+	return nil
+}
+
+// checkCreatedImage reads the new container and fails with the note
+// image_changed if Docker created it from another image than planned (M-4).
+func (s *Service) checkCreatedImage(ctx context.Context, id, want, msg string) error {
+	st, err := s.liveState(ctx, id)
+	if err != nil {
+		return err
+	}
+	if st.Image != want {
+		return &stepError{step: intentCreate, msg: msg, note: noteImageChanged, err: errors.New("new container uses another image")}
+	}
+	return nil
+}
+
 // liveState is the runtime part of a container inspect used by the job.
 type liveState struct {
 	ID           string `json:"Id"`
 	Name         string `json:"Name"`
+	Image        string `json:"Image"`
 	RestartCount int    `json:"RestartCount"`
 	State        struct {
 		Status     string `json:"Status"`
@@ -736,7 +777,7 @@ func (s *Service) runJob(j *job) {
 		var se *stepError
 		msg, step = msgDocker, "unknown"
 		if errors.As(err, &se) {
-			msg, step = se.msg, se.step
+			msg, step, note = se.msg, se.step, se.note
 		}
 		s.log().Warn("edit job failed; rolling back", "job", j.rec.JobID, "step", step, "error", err)
 		rbErr := s.rollback(ctx, j.rec)
@@ -749,7 +790,7 @@ func (s *Service) runJob(j *job) {
 			outcome, msg = OutcomeRollbackFailed, msgRollbackFailed
 			var rb *stepError
 			if errors.As(rbErr, &rb) {
-				note = "rollback_step:" + rb.step // where the rollback stopped
+				note = joinNotes(note, "rollback_step:"+rb.step) // where the rollback stopped
 			}
 		}
 	}
@@ -855,6 +896,11 @@ func (s *Service) commit(ctx context.Context, r *JournalRecord) (string, error) 
 	r.Phase = PhaseCommitted
 	_ = s.journal(r)
 	return strings.Join(notes, ","), nil
+}
+
+// joinNotes combines audit notes with a comma, skipping empty ones.
+func joinNotes(notes ...string) string {
+	return strings.Join(slices.DeleteFunc(notes, func(n string) bool { return n == "" }), ",")
 }
 
 // appliedMessage picks the status message of an applied job from its notes.

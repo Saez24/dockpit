@@ -138,8 +138,18 @@ func (e *fakeEngine) ContainerCreate(_ context.Context, name string, body []byte
 	}
 	e.created++
 	id := fmt.Sprintf("%064x", 0xc0ffee00+e.created)
+	// Docker resolves the reference at create time (M-4).
+	imageID := ""
+	if raw, ok := e.images[b.Image]; ok {
+		if img, err := ParseImage(raw); err == nil {
+			imageID = img.ID
+		}
+	}
+	if e.createImage != "" {
+		imageID = e.createImage
+	}
 	e.put(id, map[string]any{
-		"Id": id, "Name": "/" + name, "RestartCount": 0,
+		"Id": id, "Name": "/" + name, "RestartCount": 0, "Image": imageID,
 		"State":      map[string]any{"Status": "created", "Running": false, "Pid": 0, "StartedAt": "0001-01-01T00:00:00Z"},
 		"Config":     map[string]any{"Labels": b.Labels, "Image": b.Image},
 		"HostConfig": map[string]any{"RestartPolicy": b.HostConfig.RestartPolicy},

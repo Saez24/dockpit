@@ -38,6 +38,9 @@ type fakeEngine struct {
 	startExit bool           // a started new container exits with code 1
 	down      bool           // docker unreachable
 	created   int
+	// createImage, if set, is the image ID of every created container
+	// regardless of the reference (M-4 test seam).
+	createImage string
 }
 
 func (e *fakeEngine) Version(context.Context) (VersionInfo, error) {

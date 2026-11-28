@@ -646,3 +646,43 @@ func TestApplyRecordsAdjustmentPaths(t *testing.T) {
 		}
 	})
 }
+
+// TestApplyImageChanged covers M-4 for edit: the tag moves to another image
+// right before create (no create at all), or Docker creates the container
+// from another image (the new container is removed). Both roll back with
+// the note image_changed.
+func TestApplyImageChanged(t *testing.T) {
+	for _, tc := range []string{"before create", "after create"} {
+		t.Run(tc, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, e, a := newJobService(t, "")
+				other := "sha256:" + strings.Repeat("c", 64)
+				switch tc {
+				case "before create":
+					s.jobs.crash = func(p string) bool {
+						if p == "intent:"+intentCreate {
+							e.mu.Lock()
+							e.images["jellyfin/jellyfin:10.10"] = e.images["jellyfin/jellyfin:10.11"]
+							e.mu.Unlock()
+						}
+						return false
+					}
+				case "after create":
+					e.createImage = other
+				}
+				jobID, st := runJob(t, s, false, nil)
+				if st.Outcome == nil || *st.Outcome != OutcomeRolledBack || st.Message != msgImageChanged {
+					t.Fatalf("status = %+v", st)
+				}
+				created := slices.ContainsFunc(e.callLog(), func(c string) bool { return strings.HasPrefix(c, "create ") })
+				if created != (tc == "after create") {
+					t.Errorf("create called = %v, calls %v", created, e.callLog())
+				}
+				assertRestored(t, e, jobID)
+				if end := a.find("apply_end"); len(end) != 1 || end[0].Note != noteImageChanged || end[0].Outcome != OutcomeRolledBack {
+					t.Errorf("apply_end = %+v", end)
+				}
+			})
+		})
+	}
+}
