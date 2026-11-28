@@ -143,7 +143,7 @@ func main() {
 		Handler: srv.Handler(), ConnContext: helperapi.ConnContext,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       5 * time.Second,
-		WriteTimeout:      60 * time.Second, // checked start: inspect, checks, start (30 s), mount check (10 s)
+		WriteTimeout:      helperapi.ServerWriteTimeout, // above dockeredit.CheckedStartBudget
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}

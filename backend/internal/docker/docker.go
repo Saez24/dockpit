@@ -67,10 +67,10 @@ const (
 	Unverified Result = "unverified"
 )
 
-// actionTimeout bounds one lifecycle action, including the helper's
-// checked start (inspect, checks, start, mount check). It stays below the
+// ActionTimeout bounds one lifecycle action, including the helper's
+// checked start (dockeredit.CheckedStartBudget, 51 s). It stays below the
 // 60 s WriteTimeout of dockpitd and of the helper.
-const actionTimeout = 55 * time.Second
+const ActionTimeout = 55 * time.Second
 
 // maxResponse bounds every response body read from Docker.
 const maxResponse = 16 << 20
@@ -88,7 +88,7 @@ const (
 // Client is a Docker Engine API client. It is safe for concurrent use.
 type Client struct {
 	http *http.Client
-	// action serves lifecycle actions with the longer actionTimeout.
+	// action serves lifecycle actions with the longer ActionTimeout.
 	action *http.Client
 }
 
@@ -110,11 +110,11 @@ func New(socket string) *Client {
 			},
 		},
 		action: &http.Client{
-			Timeout:       actionTimeout,
+			Timeout:       ActionTimeout,
 			CheckRedirect: noRedirect,
 			Transport: &http.Transport{
 				DialContext:           dial,
-				ResponseHeaderTimeout: actionTimeout - 5*time.Second,
+				ResponseHeaderTimeout: ActionTimeout - 5*time.Second,
 				MaxIdleConns:          2,
 				IdleConnTimeout:       60 * time.Second,
 			},
@@ -447,7 +447,7 @@ func (c *Client) Do(ctx context.Context, id string, a Action, elevationToken str
 	default:
 		return Done, fmt.Errorf("docker: unknown action %q", a)
 	}
-	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker/containers/"+id+"/"+string(a), nil)
 	if err != nil {

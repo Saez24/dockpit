@@ -16,8 +16,12 @@ import (
 )
 
 // labelInspectTimeout bounds the label inspect before start and restart
-// (spec §10.2 step 1).
-const labelInspectTimeout = 5 * time.Second
+// (spec §10.2 step 1); it is part of [dockeredit.CheckedStartBudget].
+const labelInspectTimeout = dockeredit.LabelInspectTimeout
+
+// ServerWriteTimeout is the WriteTimeout of the helper's HTTP server. It
+// must exceed [dockeredit.CheckedStartBudget].
+const ServerWriteTimeout = 60 * time.Second
 
 // ErrContainerNotFound reports that Docker does not know the container.
 var ErrContainerNotFound = errors.New("container not found")

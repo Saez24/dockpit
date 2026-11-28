@@ -31,13 +31,35 @@ const (
 // NoteExitedBeforeCheck is the audit note of an unverified start.
 const NoteExitedBeforeCheck = "exited_before_check"
 
-// Timings of the checked start (spec §10.2).
+// Timings of the checked start (spec §10.2, Elena E-1). Every phase has
+// its own deadline, so the whole operation ends within
+// [CheckedStartBudget], below the 55 s lifecycle budget of dockpitd and
+// the 60 s WriteTimeout of the helper. The Docker call, the check after it
+// and the stop run detached from the request: a client that gives up can
+// never leave a started container unchecked.
 const (
-	startCallTimeout = 30 * time.Second
-	startCheckWait   = 10 * time.Second
-	startPollEvery   = 250 * time.Millisecond
-	startStopTimeout = 10 * time.Second
+	// LabelInspectTimeout bounds the label inspect of the caller (step 1).
+	LabelInspectTimeout = 5 * time.Second
+	startPrecheck       = 8 * time.Second  // steps 5-7
+	startCallTimeout    = 20 * time.Second // step 8 (spec: 30 s, shortened for the budget)
+	startCheckWait      = 10 * time.Second // step 9
+	startStopTimeout    = 8 * time.Second  // stop t=0 after a failed check
+	startPollEvery      = 250 * time.Millisecond
+
+	// CheckedStartBudget is the longest a checked start can take,
+	// including the caller's label inspect.
+	CheckedStartBudget = LabelInspectTimeout + startPrecheck + startCallTimeout + startCheckWait + startStopTimeout
+
+	// maxRestartStop is the longest stop timeout a checked restart
+	// accepts: Docker's restart waits for it within startCallTimeout and
+	// still has to start the container. Longer timeouts: stop, then a
+	// checked start.
+	maxRestartStop = 10
 )
+
+// CodeRestartStopTimeout reports a checked restart refused because the
+// container's stop timeout does not fit the budget (E-1).
+const CodeRestartStopTimeout = "restart_stop_timeout"
 
 // CheckedStart starts or restarts the labelled container id after the
 // checks of spec §10.2 steps 4-10 (steps 0-3, elevation and the label and
@@ -63,8 +85,11 @@ func (s *Service) CheckedStart(ctx context.Context, user, id, action string) (re
 	}
 	defer s.jobs.run.Unlock()
 
+	// 5-7 run on the request context with their own deadline.
+	pctx, cancel := context.WithTimeout(ctx, startPrecheck)
+	defer cancel()
 	// 5: supported like edit.
-	if _, err := s.supported(ctx); err != nil {
+	if _, err := s.supported(pctx); err != nil {
 		var e *Error
 		if !errors.As(err, &e) {
 			e = editErr(ErrCodeUnsupported, err)
@@ -72,7 +97,7 @@ func (s *Service) CheckedStart(ctx context.Context, user, id, action string) (re
 		return fail(startOutcome(e), e)
 	}
 	// 6: start of a running container changes nothing.
-	live, err := s.liveState(ctx, id)
+	live, err := s.liveState(pctx, id)
 	if err != nil {
 		e := engineErr(err)
 		return fail(startOutcome(e), e)
@@ -82,7 +107,7 @@ func (s *Service) CheckedStart(ctx context.Context, user, id, action string) (re
 		return StartNotModified, ev, nil
 	}
 	// 7: forbidden checks against the current policy with fresh mountinfo.
-	cur, err := s.load(ctx, user, id)
+	cur, err := s.load(pctx, user, id)
 	if err != nil {
 		var e *Error
 		if !errors.As(err, &e) {
@@ -99,23 +124,37 @@ func (s *Service) CheckedStart(ctx context.Context, user, id, action string) (re
 	if vs := startViolations(cur.norm.Violations); len(vs) > 0 {
 		return fail(ErrCodePolicy, editErr(ErrCodePolicy, nil, vs...))
 	}
-	// 8: Docker start or restart.
-	cctx, cancel := context.WithTimeout(ctx, startCallTimeout)
+	if action == "restart" {
+		stop := 10 // Docker's default
+		if t := cur.in.Config.StopTimeout; t != nil {
+			stop = *t
+		}
+		if stop > maxRestartStop {
+			return fail("invalid", editErr(ErrCodeUnsupported, fmt.Errorf("stop timeout %d s too long for a checked restart", stop),
+				violation(CodeRestartStopTimeout, "stopTimeoutSeconds")))
+		}
+	}
+	policy := cur.in.Host.RestartPolicy.Name
+	cancel()
+
+	// 8: Docker start or restart, detached from the request (E-1).
+	cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), startCallTimeout)
 	if action == "start" {
 		err = s.Engine.ContainerStart(cctx, id)
 	} else {
 		err = s.Engine.ContainerRestart(cctx, id)
 	}
-	cancel()
+	ccancel()
+	if errors.Is(err, ErrNotFound) {
+		return fail("failed", editErr(ErrCodeNotFound, err)) // nothing was started
+	}
 	if err != nil {
-		e := editErr("docker_error", err)
-		if errors.Is(err, ErrNotFound) {
-			e = editErr(ErrCodeNotFound, err)
-		}
-		return fail("failed", e)
+		// A timeout or connection error says nothing about the container:
+		// dockerd may still start it. Check it like after a success.
+		s.log().Warn("checked start: docker call failed; checking the container anyway", "container", id, "error", err)
 	}
 	// 9 and 10: mount identities after the start.
-	return s.checkAfterStart(ctx, id, cur.binds, ev)
+	return s.checkAfterStart(context.WithoutCancel(ctx), id, cur.binds, policy, err, ev)
 }
 
 // startOutcome is the audit outcome of a classified error before the
@@ -154,9 +193,13 @@ func startViolations(vs []Violation) []Violation {
 // container is stopped at once (t=0, Docker sends SIGKILL right after
 // SIGTERM; no own kill, IP-8). A container that exits on its own first is
 // unverified (IP-7). If the check cannot complete, the container is
-// stopped as well (fail closed).
-func (s *Service) checkAfterStart(ctx context.Context, id string, binds map[string]Identity, ev *AuditEvent) (string, *AuditEvent, error) {
-	deadline := time.Now().Add(startCheckWait)
+// stopped as well (fail closed). callErr is the error of the Docker call:
+// a container that runs anyway is checked like after a success; one that
+// does not run is stopped (dockerd may still be starting it) and the
+// start fails.
+func (s *Service) checkAfterStart(ctx context.Context, id string, binds map[string]Identity, policy string, callErr error, ev *AuditEvent) (string, *AuditEvent, error) {
+	ctx, cancel := context.WithTimeout(ctx, startCheckWait)
+	defer cancel()
 	tick := time.NewTicker(startPollEvery)
 	defer tick.Stop()
 	for {
@@ -165,7 +208,12 @@ func (s *Service) checkAfterStart(ctx context.Context, id string, binds map[stri
 		case err != nil:
 			s.log().Warn("checked start: inspect after start failed", "container", id, "error", err)
 		case !st.State.Running && !st.State.Restarting:
-			return s.unverified(id, ev)
+			if callErr != nil {
+				s.stopNow(id)
+				ev.Outcome = "failed"
+				return "", ev, editErr("docker_error", callErr)
+			}
+			return s.unverified(id, policy, ev)
 		case st.State.Running && st.State.Pid > 0:
 			ok, mismatch, err := s.compareMounts(ctx, id, st, binds)
 			switch {
@@ -176,8 +224,8 @@ func (s *Service) checkAfterStart(ctx context.Context, id string, binds map[stri
 				return "", ev, editErr(ErrCodePolicy, mismatch, violation(CodeBindIdentityMismatch, ""))
 			case err != nil:
 				// The process may have exited between inspect and read.
-				if again, ierr := s.liveState(ctx, id); ierr == nil && !again.State.Running && !again.State.Restarting {
-					return s.unverified(id, ev)
+				if again, ierr := s.liveState(ctx, id); ierr == nil && !again.State.Running && !again.State.Restarting && callErr == nil {
+					return s.unverified(id, policy, ev)
 				}
 				s.log().Warn("checked start: mountinfo unreadable", "container", id, "error", err)
 			case ok:
@@ -185,27 +233,28 @@ func (s *Service) checkAfterStart(ctx context.Context, id string, binds map[stri
 				return StartSuccess, ev, nil
 			}
 		}
-		if !time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
 			s.log().Warn("checked start: check not completed in time; stopping", "container", id)
 			s.stopNow(id)
 			ev.Outcome = "unavailable"
-			return "", ev, editErr(ErrCodeStartUnavailable, errors.New("mount check not completed after start"))
-		}
-		select {
-		case <-ctx.Done():
-			s.stopNow(id)
-			ev.Outcome = "unavailable"
-			return "", ev, editErr(ErrCodeStartUnavailable, ctx.Err())
+			return "", ev, editErr(ErrCodeStartUnavailable, errors.Join(errors.New("mount check not completed after start"), callErr))
 		case <-tick.C:
 		}
 	}
 }
 
-// unverified records a start whose container exited before the check.
-func (s *Service) unverified(id string, ev *AuditEvent) (string, *AuditEvent, error) {
+// unverified records a start whose container exited before the check,
+// with its restart policy: always/unless-stopped may make dockerd start it
+// again without the helper (E-4).
+func (s *Service) unverified(id, policy string, ev *AuditEvent) (string, *AuditEvent, error) {
+	note := NoteExitedBeforeCheck
+	if policy != "" && restartPolicies[policy] {
+		note = joinNotes(note, "restart_policy:"+policy)
+	}
 	s.log().LogAttrs(context.Background(), slog.LevelWarn, "checked start: container exited before the mount check",
-		slog.String("container", id), slog.String("note", NoteExitedBeforeCheck))
-	ev.Outcome, ev.Note, ev.Severity = StartUnverified, NoteExitedBeforeCheck, "warn"
+		slog.String("container", id), slog.String("note", note))
+	ev.Outcome, ev.Note, ev.Severity = StartUnverified, note, "warn"
 	return StartUnverified, ev, nil
 }
 

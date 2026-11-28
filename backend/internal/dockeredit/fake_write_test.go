@@ -157,9 +157,13 @@ func (e *fakeEngine) ContainerCreate(_ context.Context, name string, body []byte
 	return id, nil
 }
 
-func (e *fakeEngine) ContainerStart(_ context.Context, id string) error {
+func (e *fakeEngine) ContainerStart(ctx context.Context, id string) error {
+	if e.onStart != nil {
+		e.onStart(ctx)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.startCtxErr = ctx.Err()
 	if err := e.hit("start", "start "+id); err != nil {
 		return err
 	}
@@ -174,7 +178,7 @@ func (e *fakeEngine) ContainerStart(_ context.Context, id string) error {
 		st["Running"], st["Status"], st["Pid"], st["StartedAt"] = true, "running", 5000+e.created, "2026-11-27T10:00:00Z"
 	}
 	e.put(id, m)
-	return nil
+	return e.startErr
 }
 
 // ContainerRestart records the call and leaves the container running

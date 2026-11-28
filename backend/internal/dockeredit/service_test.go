@@ -37,8 +37,14 @@ type fakeEngine struct {
 	failN     map[string]int // op -> remaining failures (op: update stop rename create start remove inspect-new)
 	startExit bool           // a started new container exits with code 1
 	exitAll   bool           // every started or restarted container exits (checked start)
-	down      bool           // docker unreachable
-	created   int
+	// startErr is returned by start and restart after the state changed
+	// (a call that timed out although dockerd started the container);
+	// onStart runs before, with the call's context (E-1 test seams).
+	startErr    error
+	onStart     func(ctx context.Context)
+	startCtxErr error // ctx.Err() of the last start call, seen after onStart
+	down        bool  // docker unreachable
+	created     int
 	// createImage, if set, is the image ID of every created container
 	// regardless of the reference (M-4 test seam).
 	createImage string

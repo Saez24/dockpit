@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/docker"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
 
@@ -146,5 +147,18 @@ func TestHTTPLabelProbe(t *testing.T) {
 	}
 	if strings.Join(paths, ",") != "GET /v1.44/containers/"+id+"/json,GET /v1.44/containers/"+strings.Repeat("c", 64)+"/json" {
 		t.Errorf("docker requests = %v", paths)
+	}
+}
+
+// TestCheckedStartBudgetFits is E-1: the checked start always ends before
+// dockpitd gives up (docker.ActionTimeout) and before the helper's
+// WriteTimeout cuts the answer.
+func TestCheckedStartBudgetFits(t *testing.T) {
+	const margin = 2 * time.Second
+	if dockeredit.CheckedStartBudget+margin > docker.ActionTimeout || docker.ActionTimeout >= ServerWriteTimeout {
+		t.Errorf("budget %v + %v, dockpitd %v, helper WriteTimeout %v", dockeredit.CheckedStartBudget, margin, docker.ActionTimeout, ServerWriteTimeout)
+	}
+	if labelInspectTimeout != dockeredit.LabelInspectTimeout {
+		t.Error("label inspect outside the budget")
 	}
 }
