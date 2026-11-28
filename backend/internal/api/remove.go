@@ -28,7 +28,7 @@ const (
 	// resolveTimeout bounds ResolveID of the remove routes.
 	resolveTimeout = 5 * time.Second
 	// maxRemoveList bounds every list of a projected preview.
-	maxRemoveList = 256
+	maxRemoveList = dockeredit.MaxRemoveImpactList
 	// maxRemovePath bounds every path of a projected preview.
 	maxRemovePath = 4096
 	// maxRemoveImage bounds the image reference of a projected preview.
@@ -98,7 +98,7 @@ func (s *Server) removePreview(w http.ResponseWriter, r *http.Request, ev *docke
 // whole request runs within removeDeadline (RM-5); the nonce is forwarded
 // in a newly serialised body and never stored or logged.
 func (s *Server) removeContainer(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
-	ctx, cancel := context.WithTimeout(r.Context(), removeDeadline)
+	ctx, cancel := context.WithTimeout(r.Context(), s.removeWait)
 	defer cancel()
 	r = r.WithContext(ctx)
 	if !editMediaType(w, r, ev) {
@@ -160,8 +160,19 @@ func checkRemovePreview(p *dockeredit.RemovePreviewResult, id string) error {
 	if b := imp.WritableLayerBytes; b != nil && *b < 0 {
 		return bad("writableLayerBytes")
 	}
-	for _, n := range []int{len(imp.BindMounts), len(imp.NamedVolumes), len(imp.AnonymousVolumes), len(imp.Networks), len(imp.Dependents)} {
-		if n > maxRemoveList {
+	// RC-6: every list within its limit; a truncated flag only on a list
+	// cut exactly to it.
+	for _, l := range []struct {
+		n, limit  int
+		truncated bool
+	}{
+		{len(imp.BindMounts), maxRemoveList, imp.BindMountsTruncated},
+		{len(imp.NamedVolumes), maxRemoveList, imp.NamedVolumesTruncated},
+		{len(imp.AnonymousVolumes), maxRemoveList, imp.AnonymousVolumesTruncated},
+		{len(imp.Networks), maxRemoveList, imp.NetworksTruncated},
+		{len(imp.Dependents), dockeredit.MaxRemoveDependents, imp.DependentsTruncated},
+	} {
+		if l.n > l.limit || (l.truncated && l.n != l.limit) {
 			return bad("impact list")
 		}
 	}
@@ -335,6 +346,15 @@ type removeAnswer struct {
 // removeFailure answers a failed remove operation through the whitelist.
 func (s *Server) removeFailure(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent, err error) {
 	var failure *helperapi.EditFailure
+	if ev.Operation == "remove" && errors.Is(err, context.DeadlineExceeded) {
+		// RC-4: the 58 s deadline ended while the helper may still be
+		// removing; the result is unknown, the list shows it.
+		ev.Outcome, ev.Note = "timeout", "outcome_unknown"
+		s.log.WarnContext(r.Context(), "remove deadline exceeded", "err", err)
+		httpjson.Write(w, http.StatusGatewayTimeout, removeErrorBody{Body: httpjson.Body{
+			Error: "remove_timeout", Message: removeMessages["remove_timeout"]}})
+		return
+	}
 	if errors.Is(err, helperapi.ErrEditUnavailable) {
 		ev.Outcome = "failed"
 		s.log.WarnContext(r.Context(), "edit helper unavailable", "err", err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -151,6 +152,12 @@ func TestRemoveRoutesFlow(t *testing.T) {
 	if w.Code != 204 || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("remove: %d %q", w.Code, w.Body)
 	}
+	// RC-3: the helper's audit metadata never reaches the browser.
+	for _, h := range []string{"X-Dockpit-Edit-Audit-Event", "X-Dockpit-Edit-Audit"} {
+		if _, ok := w.Header()[h]; ok {
+			t.Errorf("204 carries %s", h)
+		}
+	}
 	calls := e.helperCalls()
 	if len(calls) != 2 || calls[0] != "POST /v1/docker/containers/"+web1ID+"/remove/preview" || calls[1] != "POST /v1/docker/containers/"+web1ID+"/remove" {
 		t.Errorf("helper calls = %q", calls)
@@ -278,11 +285,20 @@ func TestRemovePreviewProjection(t *testing.T) {
 		{"image with control char", func(m map[string]any) { m["image"] = "nginx\u001b[31m" }},
 		{"too many dependents", func(m map[string]any) {
 			var d []any
-			for range maxRemoveList + 1 {
+			for range dockeredit.MaxRemoveDependents + 1 {
 				d = append(d, "x")
 			}
 			m["impact"].(map[string]any)["dependents"] = d
 		}},
+		{"too many networks", func(m map[string]any) {
+			var n []any
+			for range maxRemoveList + 1 {
+				n = append(n, map[string]any{"name": "app", "id": strings.Repeat("c", 64)})
+			}
+			m["impact"].(map[string]any)["networks"] = n
+		}},
+		{"truncated flag on a short list", func(m map[string]any) { m["impact"].(map[string]any)["bindMountsTruncated"] = true }},
+		{"dependents truncated below 32", func(m map[string]any) { m["impact"].(map[string]any)["dependentsTruncated"] = true }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -466,4 +482,73 @@ func FuzzRemovePathRef(f *testing.F) {
 			t.Fatalf("reference %q accepted", ref)
 		}
 	})
+}
+
+// RC-6: a list cut to its limit passes with its flag.
+func TestRemovePreviewTruncatedPasses(t *testing.T) {
+	e := newRemoveAPI(t)
+	m := validRemovePreview()
+	var binds []any
+	for i := range maxRemoveList {
+		binds = append(binds, map[string]any{"source": fmt.Sprintf("/srv/%d", i), "target": fmt.Sprintf("/t/%d", i)})
+	}
+	imp := m["impact"].(map[string]any)
+	imp["bindMounts"], imp["bindMountsTruncated"] = binds, true
+	e.helper.preview = jsonAnswer(200, m)
+	w := e.do("POST", rmPreview, "", nil, e.s)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"bindMountsTruncated":true`) || strings.Contains(w.Body.String(), "networksTruncated") {
+		t.Fatalf("%d %.300s", w.Code, w.Body)
+	}
+}
+
+// RC-4: the request deadline ends while the helper still works.
+func TestRemoveDeadlineExceeded(t *testing.T) {
+	e := newRemoveAPI(t)
+	e.srv.removeWait = 200 * time.Millisecond
+	e.helper.remove = func(w http.ResponseWriter) { time.Sleep(time.Second) }
+	w := e.do("POST", rmRemove, rmConfirm, nil, e.s)
+	if w.Code != 504 || errCode(t, w) != "remove_timeout" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	l := auditLines(t, e.logs, "docker_remove")
+	if len(l) != 1 || l[0]["outcome"] != "timeout" || l[0]["note"] != "outcome_unknown" {
+		t.Errorf("audit = %v", l)
+	}
+}
+
+// RC-2 end to end: a maximal bounded event from the helper header reaches
+// the dockpitd audit as one bounded line.
+func TestRemoveMaximalAuditEvent(t *testing.T) {
+	e := newRemoveAPI(t)
+	heavy := func(tag string, n int) string { return tag + strings.Repeat("\x01<", n)[:n-len(tag)] }
+	ev := dockeredit.AuditEvent{Operation: "remove", Kind: "remove", Outcome: "removed", Name: strings.Repeat("\x1f", 4096), Note: "verified_after_timeout"}
+	for i := range dockeredit.MaxAuditPaths + 10 {
+		ev.Mounts = append(ev.Mounts, dockeredit.AuditMount{Kind: "bind", Source: heavy(fmt.Sprintf("/s%d", i), 1024), Target: heavy(fmt.Sprintf("/t%d", i), 1024)})
+	}
+	ev.Bound()
+	raw, _ := json.Marshal(ev)
+	header := base64.RawURLEncoding.EncodeToString(raw)
+	if len(header) <= 16<<10 || !ev.Truncated {
+		t.Fatalf("event not maximal: %d bytes, truncated %v", len(header), ev.Truncated)
+	}
+	e.helper.remove = func(w http.ResponseWriter) {
+		w.Header().Set("X-Dockpit-Edit-Audit-Event", header)
+		w.WriteHeader(204)
+	}
+	if w := e.do("POST", rmRemove, rmConfirm, nil, e.s); w.Code != 204 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var line string
+	for _, l := range strings.Split(e.logs.String(), "\n") {
+		if strings.Contains(l, `"audit":"docker_remove"`) {
+			line = l
+		}
+	}
+	l := auditLines(t, e.logs, "docker_remove")
+	if len(l) != 1 || l[0]["truncated"] != true || l[0]["note"] != "verified_after_timeout" || l[0]["mounts"] == nil {
+		t.Fatalf("audit = %.300v", l)
+	}
+	if len(line) > dockeredit.MaxAuditEventBytes {
+		t.Errorf("audit line %d bytes", len(line))
+	}
 }
