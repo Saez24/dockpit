@@ -273,3 +273,7 @@ type VolumeInfo struct {
 	Driver  string            `json:"Driver"`
 	Options map[string]string `json:"Options"`
 }
+
+// APIVersionAtLeast reports whether the "major.minor" API version have is
+// at least want; unparsable versions are lower than any version.
+func APIVersionAtLeast(have, want string) bool { return compareAPI(have, want) >= 0 }

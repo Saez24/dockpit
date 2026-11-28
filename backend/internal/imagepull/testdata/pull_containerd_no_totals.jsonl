@@ -1,0 +1,3 @@
+{"status":"Pulling from library/alpine","id":"3.20"}
+{"status":"Downloading","progressDetail":{"current":1048576},"id":"sha256:0123456789ab"}
+{"status":"Downloading","progressDetail":{"current":2097152},"id":"sha256:0123456789ab"}

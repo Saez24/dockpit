@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 )
 
@@ -110,4 +111,31 @@ func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
 	a.Attrs(ev.User, "helper_docker_"+editEventName(ev), append(attrs,
 		"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
 		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)...)
+}
+
+// HelperPull records an image pull event of the root helper (image-pull
+// spec §11) as helper_docker_<operation>. The event is bounded first.
+func (a *Logger) HelperPull(ev imagepull.AuditEvent) {
+	ev.Bound() // ev is a copy
+	a.Attrs(ev.User, "helper_docker_"+ev.Operation, pullAttrs(ev)...)
+}
+
+// Pull records an image pull event of dockpitd as docker_<operation> with
+// request correlation. The event is bounded first.
+func (a *Logger) Pull(r *http.Request, ev imagepull.AuditEvent) {
+	ev.Bound() // ev is a copy
+	ip := ""
+	if addr := reqinfo.ClientIP(r); addr.IsValid() {
+		ip = addr.String()
+	}
+	a.Attrs(ev.User, "docker_"+ev.Operation,
+		append([]any{"request_id", reqinfo.ID(r.Context()), "ip", ip}, pullAttrs(ev)...)...)
+}
+
+// pullAttrs are the whitelisted attributes of a pull event; registry raw
+// text, tokens and raw input never reach them (IP-11).
+func pullAttrs(ev imagepull.AuditEvent) []any {
+	return []any{"outcome", ev.Outcome, "code", ev.Code, "job", ev.JobID, "ref", ev.Ref, "registry", ev.Registry,
+		"pinned_by_digest", ev.PinnedByDigest, "tag", ev.Tag, "digest", ev.Digest, "image_id", ev.ImageID,
+		"repo_digest", ev.RepoDigest, "bytes_total", ev.BytesTotal, "layers", ev.Layers, "duration_ms", ev.DurationMS}
 }
