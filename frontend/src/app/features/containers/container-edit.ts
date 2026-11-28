@@ -393,6 +393,8 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
       const result = await firstValueFrom(this.api.inspect(this.id).pipe(takeUntilDestroyed(this.destroyRef)));
       if (this.destroyRef.destroyed || this.auth.user() !== this.user || !this.auth.elevated()) return;
       this.name.set(result.name || this.id);
+      // Fokus steht schon auf der Überschrift (vorher ohne Namen): einmal mit Namen ansagen.
+      this.live.announce(this.heading());
       this.inspection.set(result);
       this.violations.set(result.violations ?? []);
       if (result.spec) {

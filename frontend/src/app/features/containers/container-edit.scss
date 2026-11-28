@@ -42,11 +42,6 @@ html:has(.edit-page .edit-actions) {
     letter-spacing: -0.3px;
     line-height: 1.25;
     overflow-wrap: anywhere;
-
-    // Programmatischer Fokus beim Seitenaufruf: kein Ring (tabindex=-1, nicht per Tab erreichbar).
-    &:focus {
-      outline: none;
-    }
   }
   > .edit-title-note {
     grid-column: 1 / -1;
@@ -63,6 +58,17 @@ html:has(.edit-page .edit-actions) {
     background: var(--accent-bg);
     color: var(--accent);
   }
+}
+
+// Programmatischer Fokus (Überschrift, Vorschau, Fehlerübersicht): kein Ring am Heading (tabindex=-1,
+// nicht per Tab erreichbar); die Fehlerübersicht zeigt ihn am Kasten. Feld-Wrapper aus focusField
+// behalten den globalen Ring.
+.edit-page :is(h2, h3)[tabindex='-1']:focus {
+  outline: none;
+}
+.edit-body .error-summary:has(> h3:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }
 
 // Inhalt als Karte (Apple-Gruppe): Fläche --panel, Radius --r-lg.
@@ -351,18 +357,23 @@ html:has(.edit-page .edit-actions) {
       display: block;
     }
   }
+}
 
-  @media (prefers-reduced-motion: reduce) {
-    * {
-      transition: none !important;
-      animation: none !important;
-    }
+// Auch Kopf, Aktionsleiste und Select-Panels (Overlay) ohne Bewegung.
+@media (prefers-reduced-motion: reduce) {
+  .edit-page *,
+  .edit-select-panel * {
+    transition: none !important;
+    animation: none !important;
   }
 }
 
-// Hoher Kontrast: Rahmen der Aktionsleiste bleibt als Systemfarbe sichtbar.
+// Hoher Kontrast: Änderungsmarke ohne Änderung unsichtbar (Canvas), mit Änderung als Highlight.
 @media (forced-colors: active) {
-  .edit-actions {
-    border-color: CanvasText;
+  .edit-body .field-row {
+    border-inline-start-color: Canvas;
+  }
+  .edit-body .field-row.is-changed {
+    border-inline-start-color: Highlight;
   }
 }

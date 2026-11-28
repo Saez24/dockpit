@@ -35,6 +35,16 @@ describe('LeaveDialog', () => {
     await expect(result).resolves.toBe(false);
   });
 
+  it('„Verwerfen“ ist als destruktiv markiert', async () => {
+    void openLeaveDialog(TestBed.inject(Injector), data);
+    await vi.waitFor(() => {
+      TestBed.tick();
+      expect(document.querySelector('mat-dialog-container [data-action="leave"]')!.classList).toContain('danger');
+    });
+    document.querySelector<HTMLButtonElement>('mat-dialog-container [data-action="stay"]')!.click();
+    TestBed.tick();
+  });
+
   it('„Verwerfen“ liefert true', async () => {
     await expect(choose('leave')).resolves.toBe(true);
   });

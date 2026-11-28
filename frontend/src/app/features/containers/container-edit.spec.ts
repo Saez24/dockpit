@@ -736,10 +736,11 @@ describe('ContainerEdit', () => {
     expect(element.querySelector(`[id="${errId}"]`)!.textContent).toContain(de['edit.validation.text.invalid']);
   });
 
-  it('eine Live-Region je Dialog: Zeilenlisten melden dorthin', async () => {
+  it('eine Live-Region je Seite: nach dem Laden der Name, Zeilenlisten melden dorthin', async () => {
+    expect(element.querySelector('[data-live]')!.textContent).toContain(fmt('edit.title', { name: 'web' }));
     button(`+ ${de['edit.form.env.add']}`).click();
     await render();
-    // Keine eigene Region in den Zeilenlisten; Ansage in der Region des Dialogs.
+    // Keine eigene Region in den Zeilenlisten; Ansage in der Region der Seite.
     expect(element.querySelectorAll('app-row-list p[role="status"]').length).toBe(0);
     const region = element.querySelector('[data-live]')!;
     expect(region.getAttribute('aria-live')).toBe('polite');
