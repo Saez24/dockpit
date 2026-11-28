@@ -34,7 +34,7 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 - Debian 13 (trixie): `docker-compose` ist Compose v2.
 - Debian 12 (bookworm): `docker-compose` aus den Debian-Quellen ist die alte Version 1.29. Wer Compose v2 möchte,
   installiert vorher Docker aus dem offiziellen Docker-Repository (`docker-ce` + `docker-compose-plugin`); dann wird nichts doppelt installiert.
-- Die Container-Bearbeitung benötigt Docker-API 1.44. Das `docker.io`-Paket auf Debian 12 (Docker 20.10, API 1.41) ist dafür zu alt. Verwende Docker CE oder Debian 13, wenn du Container bearbeiten möchtest.
+- Die Container-Bearbeitung benötigt Docker-API 1.44. Das `docker.io`-Paket auf Debian 12 (Docker 20.10, API 1.41) ist dafür zu alt. Verwende Docker CE oder Debian 13, wenn du Container bearbeiten möchtest. Dasselbe gilt für „Image laden“ (`pull_unsupported` auf Debian 12 mit `docker.io`).
 
 ### Betrieb
 ```bash
@@ -109,6 +109,40 @@ sudo systemctl restart dockpit-helper
 grep -n '"/home"' /etc/dockpit/container-policy.json
 ```
 
+### Images laden: freigegebene Registries
+
+Fehlt beim Anlegen oder Bearbeiten das Image, bietet die Oberfläche „Image laden“ an. Dockpit lädt nur aus Registries, die im Schlüssel `registries` der Policy stehen, ohne Anmeldung und nur für die Plattform des Servers. Die ausgelieferte Policy enthält:
+
+```json
+"registries": ["docker.io", "ghcr.io", "lscr.io", "quay.io"]
+```
+
+- Erlaubt sind höchstens 16 Hostnamen mit mindestens einem Punkt, ohne Port, ohne IP-Literal, ohne `localhost`. `index.docker.io` ist kein gültiger Eintrag (nur `docker.io`). Ein ungültiger Wert macht die ganze Policy ungültig, dann ist auch das Bearbeiten aus.
+- **Fehlender Schlüssel = Laden aus (fail closed):** Fehlt `registries` oder ist die Liste leer, ist „Image laden“ abgeschaltet. Bearbeiten und Anlegen funktionieren weiter. Dockpit hat bewusst keinen einkompilierten Standard.
+- **Upgrade mit geänderter Policy:** Hast du `container-policy.json` angepasst, behält dpkg deine Fassung (auch mit `--force-confold`), und der neue Schlüssel fehlt. `postinst` weist darauf hin. Trage `registries` dann selbst ein und starte den Helper neu. Die Policy wird nur beim Start des Helpers gelesen.
+
+  ```bash
+  grep -n '"registries"' /etc/dockpit/container-policy.json
+  sudo systemctl restart dockpit-helper
+  ```
+
+- **Was du mit einem Eintrag freigibst:** Das Laden selbst führt dockerd aus, nicht Dockpit. Ein Eintrag umfasst deshalb auch den Token-Server (Auth-Realm) der Registry, ihre Weiterleitungen für Blobs (CDN) und die `registry-mirrors` aus `/etc/docker/daemon.json`. Trage nur Registries ein, denen du vertraust. Interne Hostnamen sind möglich, das ist eine bewusste Entscheidung von root.
+- **Unsichere Registries:** Steht eine Registry in `insecure-registries` von `daemon.json`, verweigert Dockpit das Laden (`registry_insecure`).
+- **Platz und Größe:** Dockpit misst den freien Platz unter `DockerRootDir` (Standard `/var/lib/docker`), beim containerd-Image-Store zusätzlich unter `/var/lib/containerd` (das Minimum zählt). Ein abweichendes `root` in `/etc/containerd/config.toml` liest Dockpit nicht, dann ist das Laden aus. Die Reserve beträgt `max(2 GiB, 5 % des Dateisystems)`, höchstens 20 GiB. Vor dem Start muss die Reserve plus 1 GiB frei sein. Ein Image darf höchstens 10 GiB groß sein (fest im Code). Unterschreitet der freie Platz während des Ladens die Reserve, bricht Dockpit ab.
+- **Reste nach Abbruch:** Bereits vollständig geladene Layer bleiben im Docker-Speicher. Dockpit räumt sie nicht auf. Prüfen und aufräumen von Hand: `sudo docker system df` und `sudo docker image prune`.
+- **Signaturen:** Die Docker-Engine-API bietet keine Signaturprüfung. Für feste Stände eine Digest-Referenz (`name@sha256:…`) verwenden.
+
+Der Helper wartet beim Stoppen bis zu 70 s (`TimeoutStopSec=70s`), damit ein laufender geprüfter Start sein Zeitbudget abschließt und laufende Ladevorgänge ihren Abbruch ins Audit schreiben.
+
+### Geprüfter Start
+
+Container, die mit Dockpit angelegt oder bearbeitet wurden (Label `io.dockpit.edit.job`), startet Dockpit nur nach einer erneuten Prüfung: Bind-Mounts, Geräte, Capabilities und Netzwerkmodus gegen die **aktuelle** Policy, nach dem Start die tatsächlich eingehängten Bind-Quellen. Weicht eine Quelle ab (etwa ein inzwischen ersetzter Symlink), stoppt Dockpit den Container sofort und meldet „Start verweigert“. Ist die Policy ungültig oder Docker nicht erreichbar, startet Dockpit solche Container gar nicht (`start_check_unavailable`). Ein Neustart über Dockpit ist nur bei einer Stopp-Wartezeit bis 10 s möglich; bei längerer Wartezeit den Container stoppen und danach starten.
+
+**Restrisiken:**
+
+- Starts durch dockerd selbst (Restart-Policy beim Booten oder nach einem Daemon-Neustart) und `docker start` auf der Konsole umgehen die Prüfung.
+- Beendet sich ein Container sofort nach dem Start, kann Dockpit die Mounts nicht prüfen (Meldung „ungeprüft“, Audit mit Warnstufe). Hat er eine Restart-Policy (`always`, `unless-stopped`, `on-failure`), startet Docker ihn danach selbst ohne Prüfung weiter neu. Prüfe solche Container und ihre Logs.
+
 ## Container-Bearbeitung: Störungen beheben
 
 Diese Anleitung gilt für die Container-Bearbeitung, die mit Meilenstein 0.5 kommt. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`, das von Anlege-Jobs in `…/edit-journal/create-<jobId>.json`. Alle Schritte brauchen root auf dem Server.
@@ -164,7 +198,7 @@ sudo docker ps -a --no-trunc --filter "label=io.dockpit.edit.job=<jobId>"
 
 **Kein automatisches Entfernen bei fremdem Label:** Findet die Recovery einen Container mit der gemerkten ID, der aber ein anderes Job-Label trägt (oder mehrere Label-Treffer), entfernt sie nichts und meldet `rollback_failed`. Der Container bleibt stehen. Prüfe ihn und gehe wie oben vor.
 
-**Restrisiko bei „Nach dem Anlegen starten“ aus:** Dockpit prüft Bind-Mounts beim Anlegen, aber ein späterer Start über die Oberfläche prüft sie nicht erneut. Die Vorschau warnt dann mit `binds_unverified_until_start`. Ändert sich ein Bind-Pfad zwischen Anlegen und Start (etwa ein ersetzter Symlink), fällt das erst beim nächsten Bearbeiten auf. Starte solche Container möglichst bald oder lege sie mit Start an.
+**„Nach dem Anlegen starten“ aus:** Dockpit prüft Bind-Mounts beim Anlegen und seit Phase B erneut bei jedem Start oder Neustart über die Oberfläche ([Geprüfter Start](#geprüfter-start)). Die Vorschau weist mit `binds_unverified_until_start` darauf hin. Offen bleibt der Fall, dass dockerd den Container selbst startet (Restart-Policy beim Daemon-Start); ob das auch für nie gestartete Container gilt, wird noch auf der VM geprüft.
 
 ### (c) „Bearbeiten“ ist deaktiviert (`edit_unsupported`)
 
@@ -187,5 +221,7 @@ Bearbeitung und erzwungener Rollback eines Einzelcontainers funktionieren. Ein P
 mit Untermount sichtbar, `/root` leer, Schreiben unter `/home` scheitert mit `EROFS`, Laufzeitwert von `systemd-analyze security`.
 Die Standard-Policy mit `/home` ist auf der VM noch nicht geprüft.
 **Nicht geprüft:** Debian 12, Härtung der `dockpitd`-Unit zur Laufzeit, `systemd-analyze security` auf einem laufenden System
-(bisher nur offline, siehe Meilenstein „Packaging/Helper-Härtung“), arm64 und andere Distributionen.
+(bisher nur offline, siehe Meilenstein „Packaging/Helper-Härtung“), arm64 und andere Distributionen. Image laden und geprüfter
+Start (Phase B) sind nur mit Unit-Tests und Testdoppeln geprüft: echte Pulls mit overlay2 und containerd-Store, Upgrade mit
+geänderter Policy (`--force-confold`) und Restart-Policy beim Daemon-Neustart stehen aus.
 Falls ein Dienst nicht startet: `journalctl -u dockpitd -u dockpit-helper`.

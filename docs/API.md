@@ -91,6 +91,11 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
 | `POST /api/docker/containers/create/preview` | Verwaltungszugriff | Einzelcontainer anlegen: Vorschau ([Abschnitt](#einzelcontainer-anlegen)) |
 | `POST /api/docker/containers/create/apply` | Verwaltungszugriff | Einzelcontainer anlegen: als Job starten |
+| `GET /api/docker/images/pull/config` | Verwaltungszugriff (ohne Verlängerung) | Image laden: freigegeben? Registries ([Abschnitt](#image-laden)) |
+| `POST /api/docker/images/pull` | Verwaltungszugriff | Image laden: Job starten |
+| `GET /api/docker/images/pull/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Image laden: Jobstatus |
+| `GET /api/docker/images/pull/{jobId}/stream` | Verwaltungszugriff (ohne Verlängerung) | Image laden: Fortschritt (SSE) |
+| `POST /api/docker/images/pull/{jobId}/cancel` | Verwaltungszugriff | Image laden: abbrechen |
 
 `{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
@@ -279,6 +284,19 @@ Session genügt (nur lesend, wie die Container-Liste). Antwort nach `name` sorti
 ### `POST /api/docker/containers/{id}/start|stop|restart`
 Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `409 edit_in_progress` (Bearbeitung oder Anlegen hält die Sperre, auch über das Label `io.dockpit.edit.job`; bei kaputtem Helper-Journal sind alle so gelabelten Container gesperrt) · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
 
+**Geprüfter Start (Phase B, [Spec §10](specs/image-pull.md#10-prüfender-start-für-dockpit-container-o3)):** `start` und `restart` eines Containers mit dem Label `io.dockpit.edit.job` (mit Dockpit angelegt oder bearbeitet) leitet der Helper zwingend an den geprüften Start statt an den Proxy. Vor dem Docker-Aufruf prüft er Binds/Volumes, Geräte, Capabilities, `securityOpt`, Netzwerkmodus und reservierte Ports gegen die **aktuelle** Policy; nach dem Start vergleicht er die Bind-Identitäten aus `mountinfo`. Bei Abweichung stoppt er den Container sofort (`t=0`). Container ohne Label laufen unverändert über den Proxy, `stop` bleibt ungeprüft. Zusätzliche Antworten für Label-Container:
+
+| HTTP | Antwort | Bedeutung |
+|---|---|---|
+| 200 | `{"result":"unverified"}` | Docker hat gestartet, der Container hat sich vor der Mount-Prüfung selbst beendet. Audit mit Warnstufe (`exited_before_check`, bei Restart-Policy mit Notiz `restart_policy`) |
+| 422 | `policy_violation` | Befunde in `violations[]` (`{code, path}`), u. a. `bind_identity_mismatch` (nach dem Start abweichend, Container gestoppt) |
+| 422 | `edit_unsupported` | Docker-Version nicht unterstützt; bei `restart` Befund `restart_stop_timeout`, wenn der Stopp-Timeout des Containers über 10 s liegt (dann stoppen und danach starten) |
+| 409 | `busy` | Ein Bearbeiten- oder Anlegen-Job hält die Sperre |
+| 409 | `edit_in_progress` | Container gesperrt (wie oben), auch bei Timeout der Label-Prüfung |
+| 503 | `start_check_unavailable` | Docker beim Label-Inspect nicht erreichbar oder Edit-Modul im Helper aus (z. B. Policy ungültig). Kein Start, kein Proxy-Fallback |
+
+Zeitbudget: höchstens 51 s im Helper (Label-Inspect 5 + Vorprüfungen 8 + Docker-Aufruf 20 + Prüfung nach dem Start 10 + Stopp 8) < 55 s Lifecycle-Budget in `dockpitd` < 60 s `WriteTimeout` des Helpers. Docker-Aufruf, Prüfung und Stopp laufen vom Request entkoppelt, ein abbrechender Client hinterlässt nie einen ungeprüft gestarteten Container. Starts durch dockerd selbst (Restart-Policy, Daemon-Neustart) und `docker start` auf der Konsole umgehen die Prüfung (siehe `INSTALL.md`).
+
 ### Einzelcontainer bearbeiten
 
 Alle vier Routen verlangen Verwaltungszugriff. POST verlangt außerdem `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`. `{id}` akzeptiert den Namen, die volle ID oder ein eindeutiges ID-Präfix ab 12 Zeichen. `{jobId}` besteht aus 22 Base64url-Zeichen. Alle Antworten tragen `Cache-Control: no-store`.
@@ -341,7 +359,7 @@ Legt einen neuen Einzelcontainer ohne Compose-Bezug an, auch für „Duplizieren
 | `POST /api/docker/containers/create/apply` | `{confirmNonce, confirmName, duplicateOf?}`, max. 1 KiB. `confirmName` byte-genau der Name aus der Vorschau | `202 {"jobId":"…"}`; Status über `GET /api/docker/edit-jobs/{jobId}` |
 
 - `impact`: `{willStart, namedVolumesCreated[], imageVolumesCreated[]}`. Die Felder des Bearbeitens (`downtime`, `writableLayer*`, `anonymousVolumes*`, `backupName`) entfallen.
-- `warnings`: `writable_bind_setuid`, `shared_named_volume` (Volume oder Bind-Quelle wird schon von einem anderen Container genutzt), `binds_unverified_until_start` (`start=false` mit Bind-Mount: Ein späterer Start prüft die Binds nicht erneut).
+- `warnings`: `writable_bind_setuid`, `shared_named_volume` (Volume oder Bind-Quelle wird schon von einem anderen Container genutzt), `binds_unverified_until_start` (`start=false` mit Bind-Mount: Die Binds werden erst beim ersten Start über Dockpit erneut geprüft, siehe „Geprüfter Start“).
 - `duplicateOf` (optional, `^[a-f0-9]{64}$`, sonst `400 invalid_input`): nur Hinweis für das Audit. `dockpitd` protokolliert es als `duplicate_of_claimed` mit `verified=false` und gibt es **nie** an den Helper weiter.
 - **Jobstatus bei `kind=create`:** `containerId` ist leer, `name` = Zielname, `newId` sobald bekannt, `outcome` ∈ `applied`, `rolled_back`, `rollback_failed`. Bei einem Laufzeitfehler zusätzlich `exitCode` (Ganzzahl oder `null`) und `lastState` (`created` \| `exited` \| `restarting` \| `unhealthy`) des entfernten Containers. `message` stammt aus dem festen Katalog des Helpers.
 - **Rate-Limit:** `dockpitd` hat keinen eigenen Limiter; es gilt das Vorschau-Limit des Helpers (1 je Benutzer, 2 gesamt, 6/min), geteilt mit Bearbeiten. Ein Anlege- und ein Bearbeiten-Job laufen nie parallel.
@@ -363,6 +381,88 @@ Legt einen neuen Einzelcontainer ohne Compose-Bezug an, auch für „Duplizieren
 | 502 | `helper_unavailable`, `docker_error` | Helper nicht erreichbar oder fehlerhafte Antwort |
 | 503 | `edit_unsupported` | Edit-/Create-Modul im Helper nicht verfügbar |
 
+### Image laden
+
+Lädt ein lokal **fehlendes** Image aus einer Registry der Host-Policy (`registries` in `/etc/dockpit/container-policy.json`, siehe `INSTALL.md`), für die Plattform des Servers und ohne Anmeldung. Rein additiv: Ist die Referenz lokal auflösbar, gibt es keinen Pull (`image_present`), es wird nie ein Tag verschoben. Kein Vorschau-/Nonce-Schritt, weil kein Container geändert wird. Spec: [image-pull.md](specs/image-pull.md). Alle Routen verlangen Verwaltungszugriff; POST zusätzlich `X-CSRF-Token` und zulässige Origin. `{jobId}`: 22 Base64url-Zeichen (sonst `400 bad_request`). Alle Antworten `Cache-Control: no-store`.
+
+| Route | Request | Erfolg |
+|---|---|---|
+| `GET /api/docker/images/pull/config` | – | `200 {"enabled": bool, "registries": [], "reason"?: "registries_not_set" \| "registries_empty" \| "unavailable"}` |
+| `POST /api/docker/images/pull` | `{"ref": "<Referenz>"}`, ≤ 1 KiB, strikt dekodiert | `202 {"jobId", "ref", "pinnedByDigest"}`; läuft bereits ein Pull **desselben Benutzers** für dieselbe Referenz: `200` mit dessen `jobId` |
+| `GET /api/docker/images/pull/{jobId}` | – | `200` Jobstatus (unten) |
+| `GET /api/docker/images/pull/{jobId}/stream` | – | SSE (unten) |
+| `POST /api/docker/images/pull/{jobId}/cancel` | leerer Body | `202 {}` |
+
+- **Verlängerung:** `config`, Status und Stream verlängern den Verwaltungszugriff **nicht** (sonst hielte das Polling ihn dauerhaft offen); nur `pull` und `cancel` verlängern. Läuft er ab, endet der Stream, der Pull läuft weiter.
+- **Referenz:** Tag oder Digest ist Pflicht (kein implizites `latest`). `ref` in der Antwort ist die normalisierte Form, z. B. `nginx:1.27` → `docker.io/library/nginx:1.27`. Bei `name:tag@sha256:…` wird nur per Digest geladen, der Tag wird weder geprüft noch gesetzt (`pinnedByDigest: true`). Ports, IP-Literale, `localhost` und erste Komponenten mit Großbuchstaben ohne `.`/`:` sind unzulässig.
+- **`config`:** `enabled: false` mit `reason`: Schlüssel `registries` fehlt (`registries_not_set`), ist leer (`registries_empty`) oder der Helper hat kein Pull-Modul (`unavailable`). Das Frontend lädt `config` erst nach einem `image_missing`.
+- **Grenzen:** ein Pull helperweit, 3 Starts je Minute und Benutzer, Downloadgröße höchstens 10 GiB, Platzreserve unter `DockerRootDir` (Details `INSTALL.md`), Gesamtzeit 90 min, Leerlauf 120 s.
+- **Fremde Jobs:** Status und Abbruch nur für den Benutzer, der den Pull gestartet hat; fremde oder unbekannte `jobId` → `404 not_found`. Nach einem Helper-Neustart ist der Job unbekannt (`404`).
+
+**Jobstatus:**
+
+```json
+{ "jobId": "…", "kind": "pull", "ref": "docker.io/library/nginx:1.27", "pinnedByDigest": false,
+  "phase": "downloading", "outcome": null, "code": "", "message": "",
+  "bytes": { "current": 41943040, "total": 73400320 }, "layers": { "total": 7, "done": 2, "cached": 1 },
+  "imageId": null, "repoDigest": null, "startedAt": "2026-11-28T14:00:00Z", "updatedAt": "2026-11-28T14:00:12Z" }
+```
+
+- `phase`: `starting`, `downloading`, `extracting`, `verifying`, `done`. `outcome`: `null` (läuft), `pulled`, `failed`, `cancelled`.
+- `bytes.total` ist die bisher bekannte Summe und kann wachsen; bis `extracting` zeigt die Oberfläche „x von mindestens y“. `layers.cached` zählt bereits vorhandene Layer, `done` enthält sie.
+- `imageId` (`sha256:…`) und `repoDigest` nur bei `pulled`. Erfolg heißt: Strom ohne Fehler **und** das Image existiert danach mit Plattform des Servers (bei Digest-Referenz in `RepoDigests`).
+- `message` ist ein fester deutscher Text ohne Registry-Rohtext. Das Frontend zeigt `pull.code.<code>` aus `de.json`.
+
+Job-Codes (nur im Feld `code` des Jobstatus, keine HTTP-Fehlercodes):
+
+| `outcome` | `code` | Bedeutung |
+|---|---|---|
+| `pulled` | – | Image geladen |
+| `cancelled` | `cancelled` · `shutdown` | Abbruch durch den Nutzer · Helper wurde beendet (nur im Audit sichtbar) |
+| `failed` | `image_not_found` | Image fehlt oder ist nicht öffentlich (Docker unterscheidet das nicht verlässlich) |
+| `failed` | `registry_rate_limited` · `registry_unreachable` | Registry begrenzt Downloads · nicht erreichbar |
+| `failed` | `platform_unavailable` | Kein Image für die Plattform des Servers; ein schon geladenes bleibt gespeichert |
+| `failed` | `size_limit_exceeded` · `insufficient_space` | Über 10 GiB · Platzreserve unterschritten |
+| `failed` | `timeout` | Gesamtzeit oder Leerlauf überschritten |
+| `failed` | `verify_failed` · `pull_failed` | Prüfung nach dem Laden oder Strom fehlgeschlagen; Details nur im Helper-Log |
+
+Bei einem Abbruch bleiben vollständig geladene Layer im Docker-Speicher; Dockpit räumt sie nicht auf.
+
+**SSE** (`text/event-stream`, `retry: 3000`, `X-Accel-Buffering: no`): `dockpitd` pollt den Helper je Stream jede Sekunde mit dem Token der eigenen Sitzung und prüft vorher Sitzung und Verwaltungszugriff ohne Verlängerung. Höchstens 2 Pull-Streams je Sitzung und 8 gesamt (zusätzlich zu den System-Streams) → `503 too_many_streams`.
+
+| Ereignis | Inhalt | Bedeutung |
+|---|---|---|
+| `event: status` | Jobstatus | nur bei Änderung |
+| `event: done` | Endstatus | `outcome` gesetzt, danach schließt der Server |
+| `event: error` | `{"error":"elevation_required"}` | Verwaltungszugriff abgelaufen; nach erneuter Erhöhung neu verbinden |
+| `event: error` | `{"error":"not_found"}` | Job unbekannt (z. B. Helper neu gestartet) |
+| `event: error` | `{"error":"helper_unavailable"}` | 5 Abfragen in Folge fehlgeschlagen |
+| `event: session` | `revoked` | Abmeldung, Stream endet |
+| `: ping` | Kommentar | alle 15 s |
+
+**Fehler:**
+
+| HTTP | Fehlercode | Bedeutung |
+|---|---|---|
+| 400 | `invalid_input` | Body ungültig, zu groß oder mit unbekannten Feldern; `cancel` mit Body |
+| 400 | `bad_request` | Ungültige `jobId` |
+| 403 | `elevation_required`, `forbidden` | Kein Verwaltungszugriff; CSRF/Origin |
+| 404 | `not_found` | Job unbekannt oder fremd |
+| 409 | `pull_busy` | Ein anderer Pull läuft |
+| 409 | `image_present` | Referenz lokal vorhanden, zusätzlich `imageId`; das Frontend erstellt die Vorschau neu |
+| 415 | `unsupported_media_type` | JSON-Medientyp erforderlich |
+| 422 | `invalid_input` | Befunde in `violations[]` an `ref`: `ref_invalid`, `ref_tag_required`, `registry_not_allowed` |
+| 422 | `pull_unsupported` | `registries` fehlt oder leer, Docker-API < 1.44 (Debian 12 `docker.io` 20.10), Speicherlage unklar |
+| 422 | `registry_insecure` | Registry steht in Docker unter `insecure-registries` |
+| 422 | `insufficient_space` | Startreserve unter `DockerRootDir` unterschritten, kein Docker-Aufruf |
+| 429 | `rate_limited` | Mehr als 3 Starts je Minute, `Retry-After: 10` |
+| 500 | `internal` | Unerwartete Helper-Antwort |
+| 502 | `helper_unavailable` | Helper nicht erreichbar |
+| 503 | `pull_unsupported` | Edit-Modul in `dockpitd` nicht verfügbar |
+| 503 | `too_many_streams` | Stream-Limit erreicht |
+
+**Audit:** `dockpitd` schreibt `docker_image_pull_*` (Start und Abbruch immer, `config`/Status nur bei `denied`; Ergebnisse u. a. `started`, `joined`, Ablehnungscode), der Helper `helper_docker_image_pull_*` (`start`, `end` mit `outcome`, `code`, `imageId`, `repoDigest`, Bytes, Layern, Dauer; `cancel`). Beim geordneten Beenden schreibt jeder laufende Pull `end` mit `code=shutdown`. Abgelehnte Eingaben erscheinen nie roh, bei `registry_not_allowed`/`ref_tag_required` nur bereinigt und gekürzt. Nie im Audit: Registry-Rohtexte, Tokens.
+
 ---
 
 ## Helper-Operationen (Unix-Socket)
@@ -377,13 +477,17 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `GET /containers/json?all=true` | keine | Docker-Containerliste | – |
 | `GET /containers/{id}/stats?stream=false&one-shot=false` | Container-ID oder -Name | Ein Docker-Statistik-Snapshot | – |
 | `GET /networks` | keine | Docker-Netzwerkliste, im Helper auf wenige Felder reduziert, siehe unten (Spec Lars-Format, Review Elena: freigegeben mit Auflagen (2026-11-28), A1 umgesetzt in 45d2cdc) | nur lesend: keine / kein Audit |
-| `POST /containers/{id}/start\|stop\|restart` | volle Container-ID (`^[a-f0-9]{64}$`), Bearer-Token | Docker-Lifecycle-Aktion. Ist die ID durch eine laufende oder offene Bearbeitung gesperrt: `409` (Klartext `edit in progress`) | PAM-Verwaltungsfreigabe / Helper-Audit im Journal, bei Sperre `locked` |
+| `POST /containers/{id}/start\|stop\|restart` | volle Container-ID (`^[a-f0-9]{64}$`), Bearer-Token | Docker-Lifecycle-Aktion. Ist die ID durch eine laufende oder offene Bearbeitung gesperrt: `409` (Klartext `edit in progress`). `start`/`restart` von Containern mit Label `io.dockpit.edit.job` laufen über den geprüften Start (eigener Label-Inspect unabhängig vom Edit-Modul, kein Proxy-Fallback; siehe [Geprüfter Start](#post-apidockercontainersidstartstoprestart)) | PAM-Verwaltungsfreigabe / Helper-Audit im Journal, bei Sperre `locked`; geprüfter Start `checked_start` (`success`, `not_modified`, `unverified` mit Warnstufe, `policy_violation`, `bind_identity_mismatch_stopped`, `unavailable`, `locked`, `busy`) |
 | `GET /v1/docker/containers/{id}/edit` | volle Container-ID, Bearer-Token | Bearbeiten: liest den Container als `EditSpec` mit Revision und Policy-Befund | PAM-Verwaltungsfreigabe / `helper_docker_edit_inspect` |
 | `POST /v1/docker/containers/{id}/edit/preview` | volle Container-ID, `EditSpec`, Bearer-Token | Bearbeiten: prüft den Spec, liefert Änderungen, Auswirkungen, Aufrufliste und eine einmalige Nonce | PAM-Verwaltungsfreigabe / `helper_docker_edit_preview` |
 | `POST /v1/docker/containers/{id}/edit/apply` | volle Container-ID, `confirmNonce`, `confirmName`, Bearer-Token | Bearbeiten: wiederholt alle Prüfungen und startet den Ersatz als Job, siehe unten | PAM-Verwaltungsfreigabe / `apply_start`, `apply_end` |
 | `POST /v1/docker/containers/create/preview` | `{spec, start, waitSeconds}`, Bearer-Token | Anlegen: prüft den Spec gegen die leere Baseline, liefert Einstellungen, Auswirkungen, Aufrufliste und Nonce | PAM-Verwaltungsfreigabe / `helper_docker_create_preview` |
 | `POST /v1/docker/containers/create/apply` | `confirmNonce`, `confirmName`, Bearer-Token (kein `duplicateOf`) | Anlegen: wiederholt die Prüfungen und startet das Anlegen als Job; Rollback entfernt nur den Container dieses Jobs | PAM-Verwaltungsfreigabe / `helper_docker_create_apply` (Start und Ende) |
 | `GET /v1/docker/edit-jobs/{jobId}` | `jobId` (`^[A-Za-z0-9_-]{22}$`), Bearer-Token | Bearbeiten und Anlegen: liest den Jobstatus (mit `kind`), nur für denselben Benutzer | PAM-Verwaltungsfreigabe / nur `denied` |
+| `GET /v1/docker/images/pull/config` | Bearer-Token | Image laden: `{enabled, registries[], reason?}` aus der Policy | PAM-Verwaltungsfreigabe ohne Verlängerung (`peek`) / nur `denied` |
+| `POST /v1/docker/images/pull` | `{"ref"}` ≤ 1 KiB, Bearer-Token | Image laden: normalisiert, prüft Policy, `insecure-registries`, Existenz, Platz; startet den Job (`202 {jobId, ref, pinnedByDigest}`). Docker-URLs nur über `url.Values`/`PathEscape`, Transport ohne Proxy | PAM-Verwaltungsfreigabe / `helper_docker_image_pull` (Start, Ende) |
+| `GET /v1/docker/image-pulls/{jobId}` | `jobId`, Bearer-Token | Image laden: Jobstatus, nur für denselben Benutzer | PAM-Verwaltungsfreigabe ohne Verlängerung / nur `denied` |
+| `POST /v1/docker/image-pulls/{jobId}/cancel` | `jobId`, leerer Body, Bearer-Token | Image laden: bricht den Job ab (`202`) | PAM-Verwaltungsfreigabe / `helper_docker_image_pull_cancel` |
 | `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |

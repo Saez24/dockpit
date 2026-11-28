@@ -298,9 +298,22 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - Helper-Ops `docker.container.create.preview|apply` gegen leere Baseline, `checkSpec` mit Filter `exempt` (nur subtraktiv) und `removedLabels` (nur additiv); Journal `create-<jobId>.json` (v2, `kind=create`), Rollback nur des eigenen Containers (ID + Job-Label); Label-Sperre im Proxy fail closed; Image-ID vor/nach `create` (M-4, auch Bearbeiten); `name_reserved` auch beim Umbenennen (S-2).
   - Frontend: Route `/containers/new`, Duplizieren `?from=<id>`, Mapper `create-spec.ts`, „Neu“ in der Liste, Änderungsmarken im Anlegen-Modus aus.
   - Genehmigte Abweichungen: Spec §13.
+- ✅ **Image laden + geprüfter Start** (Phase B, Stand 2026-11-28, Branch `feature/image-pull`; Spec `docs/specs/image-pull.md`, Lars; Umsetzung Gregor/Kilian, Texte Jelena; Review Elena: Spec freigegeben mit Auflagen IP-1–IP-15, E-1–E-5 aus dem Code-Review umgesetzt; Details `API.md` „Image laden“ und „Geprüfter Start“, `INSTALL.md` „Images laden“, `FRONTEND.md` §13):
+  - Spec `2ee2340`. Backend: Policy-Schlüssel `registries` + `NormalizePullRef` mit Fuzz-Invariante (`959f7b2`), Pull-Job `imagepull` (`8cbb4ec`), Helper-Ops `docker.image.pull.config|pull`, Status, Abbruch (`9a93b9f`), öffentliche Routen + SSE in `dockpitd` (`a05e8b1`), geprüfter Start `docker.container.start` für Container mit `io.dockpit.edit.job` (`48f5ea5`), typisierte Startergebnisse (`066fbf6`), Elena E-1/E-4 (`4e16f76`), E-2 (`34a41e0`), E-3 (`07283ae`), E-5 `ShutdownGrace` 56 s (`c4362ef`), Test-Fixture mit ausgelieferten Registries (`0b22e39`).
+  - Pull: nur fehlende Referenzen (`image_present`), Tag oder Digest Pflicht, nur Registries aus der Policy (fail closed ohne Schlüssel), `insecure-registries` verweigert, ein Pull helperweit, 3/min je Benutzer, 10 GiB + Platzreserve mit Live-`fstatfs`, Status/Stream/Config ohne Verlängerung des Verwaltungszugriffs (IP-1), Poller je Sitzung mit eigenem Bearer (IP-2). Audit `helper_docker_image_pull_*` / `docker_image_pull_*` (u. a. `joined`, `shutdown`).
+  - Geprüfter Start/Restart: eigener Label-Inspect ohne Proxy-Fallback (IP-6), Prüfung vor und nach dem Start, bei Abweichung `stop` mit `t=0`; `200 unverified` mit Warnstufe und `restart_policy`-Notiz, `restart_stop_timeout` bei Stopp-Wartezeit > 10 s. Budget 51 s < 55 s `dockpitd` < 60 s Helper-`WriteTimeout`.
+  - Packaging (`aadbc7d`): `registries` in der ausgelieferten Policy (docker.io, ghcr.io, lscr.io, quay.io), `postinst`-Hinweis bei geänderter Policy ohne Schlüssel, Helper-Unit `TimeoutStopSec=70s`.
+  - Frontend (`8e78ace`, `61e9800`, `d8b6959`): `app-image-pull` per `@defer` unter „Image“, Config erst bei `image_missing`, SSE im `ImagePullService` (max. 5 Reconnects), nach `pulled`/`image_present` erneute Vorschau; Containerliste mit „ungeprüft“ und „Start verweigert“ samt Befunden. Gate: `ng build` grün, initial 93,89 kB übertragen (vorher 93,96), `main` roh 336,50 kB, `ng test` 749.
+  - Vorläufige Teamlead-Entscheidungen (Spec §16, Nutzer kann ändern): F-1 fehlender Schlüssel = Pull aus · F-2 10 GiB fest im Code · F-3 `name:tag@digest` erlaubt, Digest maßgeblich · F-4 ein Pull helperweit · F-5 abweichendes containerd-`root` = Pull aus · F-6 kein Status ohne Verwaltungszugriff · F-7 Update-Check als eigene Spec mit Vorschau und Nonce.
+- ⏳ Offen aus Phase B:
+  - VM-Mitschnitte des Stromformats mit overlay2 und containerd-Store, liefert containerd `progressDetail.total`? (IP-5); Stromgröße eines Images ≥ 5 GiB gegen das 64-MiB-Limit messen (IP-15).
+  - VM-Test Restart-Policy beim Daemon-Start mit `start=false` + `always`/`unless-stopped` (IP-9), danach Entscheidung für Create (`restart_policy_requires_start` oder Warnung).
+  - Install/Upgrade/Purge auf Debian 12/13, Upgrade mit geänderter Policy (`--force-confold`: Pull aus, Edit an), `systemd-analyze security dockpit-helper` (Basiswert 4,5).
+  - Sichtprüfung im Browser (Isabel/Nutzer); Pull aus dem JSON-Modus.
+  - `encoding/json/v2` für die Ablehnung doppelter JSON-Schlüssel prüfen; 10-GiB-Text im Meldungskatalog hart verdrahtet (an die Konstante koppeln).
 - ⏳ **Phasenplan Docker nach Phase A:**
-  - **B Image-Pull** als eigene Helper-Op (heute `image_missing`). Dazu neu (O3): prüfende Helper-Op `docker.container.start` für Container mit Dockpit-Job-Label (Bind-Prüfung beim späteren Start).
-  - **C Entfernen** von Einzelcontainern (Bestätigung, Vorschau, Audit).
+  - ✅ **B Image-Pull** und geprüfter Start `docker.container.start` (O3), siehe oben.
+  - **C Entfernen** von Einzelcontainern (Bestätigung, Vorschau, Audit) – nächste Phase.
   - **D Stacks:** eigener Hauptmenüpunkt „Stacks“ neben „Container“; `/stacks` Liste, `/stacks/:name` YAML-Editor. Compose-Teilmenge (b), geparst mit `go.yaml.in/yaml/v3` nur im Helper; Ablage `/var/lib/dockpit-helper/stacks`.
   - **E** Import und Down von Stacks.
   - **F später:** Netzwerke verwalten, Registry-Auth, CodeMirror als Editor.
