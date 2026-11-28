@@ -321,7 +321,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Offen aus Phase C:
   - **RM-12 vor dem Release:** VM-Messung der Dauer von `DELETE` bei 5 GiB beschreibbarer Schicht auf HDD (overlay2 und containerd-Store). Über 20 s → `remove` vor dem Release zum Job umbauen (Spec-Nachtrag nötig).
   - VM-Prüfungen: Entfernen eines Ziels von `NetworkMode=container:` (Verhalten des abhängigen Containers), Zustand `dead` ohne `force`, Helper-`KILL` während `DELETE`, `systemd-analyze security dockpit-helper` unverändert (Basiswert 4,5).
-  - RM-18 + RC-8 als eigener Edit-PR: Edit-Erkennung in `normalize.go:157` an `StackManaged` angleichen (Projektregel, `StateCode` → `state_other`).
+  - RM-18 + RC-8 als eigener Edit-PR, empfohlen vor Phase D6 (Stack-Spec §23): Edit-Erkennung in `normalize.go:157` an `StackManaged` angleichen (Projektregel, `StateCode` → `state_other`).
   - Swarm-Kennzeichen in der Listen-API: Das Frontend sperrt Swarm-Container erst nach der Helper-Antwort `remove_refused`.
   - Stopp-Aktion auf der Bearbeiten-Seite fehlt (dort kein „Container stoppen“ im Dialog).
   - Sichtprüfung im Browser (Isabel/Nutzer, im Container fehlt Chrome).
@@ -329,7 +329,17 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ **Phasenplan Docker nach Phase A:**
   - ✅ **B Image-Pull** und geprüfter Start `docker.container.start` (O3), siehe oben.
   - ✅ **C Entfernen** von Einzelcontainern (Bestätigung, Vorschau, Audit), siehe oben.
-  - **D Stacks** – nächste Phase: eigener Hauptmenüpunkt „Stacks“ neben „Container“; `/stacks` Liste, `/stacks/:name` YAML-Editor. Compose-Teilmenge (b), geparst mit `go.yaml.in/yaml/v3` nur im Helper; Ablage `/var/lib/dockpit-helper/stacks`.
+  - ⏳ **D Stacks** – nächste Phase (Branch `feature/stack-apply`; Spec `docs/specs/stack-apply.md`, Lars; Review Elena 2026-11-28: freigegeben mit Bedingungen SA-1–SA-18, in der Spec eingearbeitet; Phasen §23, Entscheidungen U1–U7/E1–E9 §24): eigener Hauptmenüpunkt „Stacks“ neben „Container“; `/stacks` Liste, `/stacks/:name` YAML-Editor. Compose-Teilmenge (b), geparst mit `go.yaml.in/yaml/v3` nur im Helper; Ablage `/var/lib/dockpit-helper/stacks`.
+    - Kernentscheidungen: Modell A – der Helper übersetzt die Teilmenge selbst in Engine-API-Aufrufe (je Dienst ein `EditSpec` mit denselben Prüfungen wie beim Einzelcontainer), kein `docker compose`-Binary. Keine Interpolation und keine `.env` in D; Apply ganz oder gar nicht mit Journal und Rollback. Grenzen 64 Stacks, 16 Dienste je Stack, 256 KiB YAML. Netzwerke nur Treiber `bridge`, Subnetz privat und ohne Überschneidung mit Host-Adressen und -Routen (SA-1); API unter `/api/docker/stacks`.
+    - ⏳ D1 Backend `internal/stackspec`: Härtung, Teilmenge, Übersetzung, Fuzz, yaml/v3 gepinnt.
+    - ⏳ D2 Backend Ablage + Helper-Ops `list`, `status`, `get`, `save`, `discard`.
+    - ⏳ D3 Backend `validate`, `preview` (Baseline, `BuildStack`, Nonce `Kind=stack`).
+    - ⏳ D4 Backend `apply`-Job (Journal v3, Rollback, Recovery, Netzwerke/Volumes).
+    - ⏳ D5 Backend `dockpitd`-Routen, Body-Limits, Projektion, Audit; `API.md`.
+    - ⏳ D6 Frontend Liste, Editor, Vorschau/Bestätigung, Fortschritt; `FRONTEND.md`.
+    - ⏳ D7 Packaging/Doku `debian/copyright`, `lintian`, `INSTALL.md`, VM-Tests.
+    - Gates (Elena): vor D1 SA-3/4/5/8/9/13/14 · vor D3/D4 SA-1/2/6/7/10/11/12/17 · bis D5 SA-15/16/18 · Release: `govulncheck` ohne erreichbare Befunde, Fuzz grün, VM-Tests ST-T-40–49.
+    - Vor D6 empfohlen: RM-18 + RC-8 als eigener Edit-PR (siehe „Offen aus Phase C“), nötig für den Verweis von Bearbeiten auf den Stack.
   - **E** Import und Down von Stacks.
   - **F später:** Netzwerke verwalten, Registry-Auth, CodeMirror als Editor.
 - ⏳ Offen aus Anlegen:
