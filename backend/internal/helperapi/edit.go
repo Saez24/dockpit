@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -29,11 +30,20 @@ func (s *Server) elevated(w http.ResponseWriter, r *http.Request, op string) (st
 	token := bearer(r)
 	user := s.elevations.use(token, time.Now())
 	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
-		s.editAudit(dockeredit.AuditEvent{Operation: op, Outcome: "denied", ContainerID: r.PathValue("id")})
+		s.editAudit(dockeredit.AuditEvent{Operation: op, Kind: opKind(op), Outcome: "denied", ContainerID: r.PathValue("id")})
 		http.Error(w, "elevation required", http.StatusForbidden)
 		return "", [sha256.Size]byte{}, false
 	}
 	return user, sha256.Sum256([]byte(token)), true
+}
+
+// opKind is the audit kind of an operation: create for the create
+// operations, empty for edit.
+func opKind(op string) string {
+	if strings.HasPrefix(op, "create_") {
+		return dockeredit.KindCreate
+	}
+	return ""
 }
 
 // editAudit bounds ev and passes it to the EditAudit sink (A4). ev is a
@@ -129,6 +139,65 @@ func (s *Server) handleEditApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobID, ev, err := s.Edit.Apply(r.Context(), user, grant, id, req)
+	if ev != nil {
+		s.editAudit(*ev)
+	}
+	if err != nil {
+		s.editError(w, r, err, ev)
+		return
+	}
+	writeEditResult(w, r, http.StatusAccepted, EditJob{JobID: jobID}, ev)
+}
+
+// handleCreatePreview serves POST /v1/docker/containers/create/preview
+// (container-create spec §4.1).
+func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
+	const op = "create_preview"
+	user, grant, ok := s.elevated(w, r, op)
+	if !ok {
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type", http.StatusUnsupportedMediaType)
+		return
+	}
+	req, err := dockeredit.DecodeCreatePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxPreviewBody+1))
+	if err != nil {
+		s.editAudit(dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindCreate, Outcome: "invalid", User: user})
+		writeEdit(w, http.StatusBadRequest, editErrorBody{Error: dockeredit.ErrCodeInvalid})
+		return
+	}
+	res, ev, err := s.Edit.CreatePreview(r.Context(), user, grant, req)
+	if ev != nil {
+		s.editAudit(*ev)
+	}
+	if err != nil {
+		s.editError(w, r, err, ev)
+		return
+	}
+	writeEditResult(w, r, http.StatusOK, res, ev)
+}
+
+// handleCreateApply serves POST /v1/docker/containers/create/apply. As for
+// edit, the grant is checked before the nonce is touched (F-2b). The body
+// has no duplicateOf: dockpitd never forwards it (S-1).
+func (s *Server) handleCreateApply(w http.ResponseWriter, r *http.Request) {
+	const op = "create_apply_start"
+	user, grant, ok := s.elevated(w, r, op)
+	if !ok {
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type", http.StatusUnsupportedMediaType)
+		return
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		s.editAudit(dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindCreate, Outcome: "invalid", User: user})
+		writeEdit(w, http.StatusBadRequest, editErrorBody{Error: dockeredit.ErrCodeInvalid})
+		return
+	}
+	jobID, ev, err := s.Edit.CreateApply(r.Context(), user, grant, req)
 	if ev != nil {
 		s.editAudit(*ev)
 	}

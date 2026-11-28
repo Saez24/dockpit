@@ -91,7 +91,9 @@ type JobStep struct {
 
 // JobStatus is the status response (spec §3.4).
 type JobStatus struct {
-	JobID       string    `json:"jobId"`
+	JobID string `json:"jobId"`
+	// Kind is KindEdit or KindCreate (container-create spec §5.4).
+	Kind        string    `json:"kind"`
 	ContainerID string    `json:"containerId"`
 	Name        string    `json:"name"`
 	Phase       string    `json:"phase"`
@@ -99,6 +101,11 @@ type JobStatus struct {
 	NewID       *string   `json:"newId"`
 	Steps       []JobStep `json:"steps"`
 	Message     string    `json:"message"`
+	// ExitCode and LastState describe the removed new container of a
+	// create job after a runtime failure (start or verify); both are
+	// omitted otherwise. ExitCode is omitted when unknown (O2).
+	ExitCode  *int   `json:"exitCode,omitempty"`
+	LastState string `json:"lastState,omitempty"`
 
 	user string
 	done time.Time
@@ -340,7 +347,7 @@ func (s *Service) Apply(ctx context.Context, user string, grantHash [sha256.Size
 	if !reHex64.MatchString(id) {
 		return fail("invalid", editErr(ErrCodeNotFound, errors.New("container id is not a full 64-hex id")))
 	}
-	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grantHash, id, s.now())
+	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grantHash, KindEdit, id, s.now())
 	if err != nil {
 		return fail("denied", editErr(ErrCodeDenied, err))
 	}
@@ -453,7 +460,7 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 	}
 	s.pruneJobs(s.now())
 	s.jobs.status[plan.JobID] = &JobStatus{
-		JobID: plan.JobID, ContainerID: id, Name: plan.Name, Phase: PhasePrepared,
+		JobID: plan.JobID, Kind: KindEdit, ContainerID: id, Name: plan.Name, Phase: PhasePrepared,
 		Steps: []JobStep{}, Message: msgRunning, user: user,
 	}
 	s.jobs.mu.Unlock()
@@ -475,6 +482,10 @@ func (s *Service) Status(user, jobID string) (*JobStatus, error) {
 	}
 	out := *st
 	out.Steps = slices.Clone(st.Steps)
+	if st.ExitCode != nil {
+		c := *st.ExitCode
+		out.ExitCode = &c
+	}
 	return &out, nil
 }
 
@@ -876,7 +887,7 @@ func (s *Service) settle(r *JournalRecord, outcome string) {
 		_ = s.journal(r) // logged; the old record still blocks
 		return
 	}
-	if err := s.store().dropJournal(r.OldID); err != nil {
+	if err := s.store().dropJournal(r); err != nil {
 		s.log().Error("edit journal not removed; recovery will finish it", "job", r.JobID, "error", err)
 		return
 	}
@@ -1046,10 +1057,7 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 		return errCrash
 	}
 	e := s.Engine
-	steps := []struct {
-		name string
-		fn   func(context.Context) error
-	}{
+	steps := []rollbackStep{
 		{"check_old", func(c context.Context) error {
 			_, err := s.liveState(c, r.OldID)
 			if errors.Is(err, ErrNotFound) {
@@ -1090,6 +1098,19 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 			return e.ContainerStart(c, r.OldID)
 		}},
 	}
+	return s.retrySteps(ctx, r, steps)
+}
+
+// rollbackStep is one idempotent step of a rollback.
+type rollbackStep struct {
+	name string
+	fn   func(context.Context) error
+}
+
+// retrySteps runs steps in order; each is retried up to 3 times with
+// backoff unless it fails permanently. The first failing step ends the run
+// as a stepError named after it.
+func (s *Service) retrySteps(ctx context.Context, r *JournalRecord, steps []rollbackStep) error {
 	backoff := s.jobs.backoff
 	if backoff <= 0 {
 		backoff = time.Second
@@ -1181,6 +1202,9 @@ func (s *Service) recoverAll(ctx context.Context) bool {
 // recoverOne handles one journal entry; it reports whether Docker could
 // not be asked.
 func (s *Service) recoverOne(ctx context.Context, r *JournalRecord) bool {
+	if r.Kind == KindCreate {
+		return s.recoverCreate(ctx, r)
+	}
 	start := time.Now()
 	wasFailed := r.Outcome == OutcomeRollbackFailed
 	outcome, note := "", ""

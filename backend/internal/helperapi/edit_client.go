@@ -47,6 +47,18 @@ func (c *Client) ApplyEdit(ctx context.Context, id, token string, req *dockeredi
 	return c.editRequest(ctx, http.MethodPost, "/v1/docker/containers/"+id+"/edit/apply", token, req, http.StatusAccepted, out)
 }
 
+// PreviewCreate asks the helper to check a new container and preview its
+// creation (container-create spec §4.1).
+func (c *Client) PreviewCreate(ctx context.Context, token string, req *dockeredit.CreatePreviewRequest, out *dockeredit.CreatePreviewResult) (*dockeredit.AuditEvent, error) {
+	return c.editRequest(ctx, http.MethodPost, "/v1/docker/containers/create/preview", token, req, http.StatusOK, out)
+}
+
+// ApplyCreate starts a create job. The request type has no duplicateOf, so
+// the claim of dockpitd never reaches the helper (S-1).
+func (c *Client) ApplyCreate(ctx context.Context, token string, req *dockeredit.ApplyRequest, out *EditJob) (*dockeredit.AuditEvent, error) {
+	return c.editRequest(ctx, http.MethodPost, "/v1/docker/containers/create/apply", token, req, http.StatusAccepted, out)
+}
+
 // EditStatus reads a job owned by the grant's user.
 func (c *Client) EditStatus(ctx context.Context, id, token string, out *dockeredit.JobStatus) error {
 	_, err := c.editRequest(ctx, http.MethodGet, "/v1/docker/edit-jobs/"+id, token, nil, http.StatusOK, out)

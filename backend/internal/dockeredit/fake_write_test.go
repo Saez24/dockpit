@@ -130,7 +130,7 @@ func (e *fakeEngine) ContainerCreate(_ context.Context, name string, body []byte
 		return "", err
 	}
 	if e.nameTaken(name, "") {
-		return "", fmt.Errorf("%w: name conflict", ErrEngine)
+		return "", fmt.Errorf("%w: %w: name conflict", ErrConflict, ErrEngine)
 	}
 	var b CreateBody
 	if err := json.Unmarshal(body, &b); err != nil {

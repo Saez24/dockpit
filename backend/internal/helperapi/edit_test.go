@@ -235,7 +235,7 @@ func TestEditRoutes(t *testing.T) {
 	if err := helper.DropElevation(t.Context(), token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := edit.Nonces.Take(pv.ConfirmNonce, "admin", sha256Of(token), jfID, time.Now()); err == nil {
+	if _, err := edit.Nonces.Take(pv.ConfirmNonce, "admin", sha256Of(token), dockeredit.KindEdit, jfID, time.Now()); err == nil {
 		t.Error("nonce still valid after elevate/drop")
 	}
 	if r := do("GET", base, token, "", ""); r.StatusCode != 403 {

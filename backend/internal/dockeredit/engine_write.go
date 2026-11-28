@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 )
 
@@ -54,6 +55,9 @@ func (e *HTTPEngine) send(ctx context.Context, method, path string, q url.Values
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("%w: %s %s", ErrNotFound, method, path)
+	}
+	if resp.StatusCode == http.StatusConflict && !slices.Contains(ok, http.StatusConflict) {
+		return nil, fmt.Errorf("%w: %w: %s %s", ErrConflict, ErrEngine, method, path)
 	}
 	for _, s := range ok {
 		if resp.StatusCode == s {

@@ -393,7 +393,10 @@ const (
 // audited or sent to dockpitd: scalars by per-field byte limits, lists by
 // count and entry limits, the whole event by [MaxAuditEventBytes] (A2, A3).
 type AuditEvent struct {
-	Operation   string
+	Operation string
+	// Kind is "create" for create operations and recoveries of create
+	// jobs, empty for edit (container-create spec §6.2).
+	Kind        string `json:",omitempty"`
 	Outcome     string
 	User        string
 	ContainerID string
@@ -432,6 +435,10 @@ type AuditEvent struct {
 	// beyond [MaxAuditAdjustments].
 	AdjustmentPaths    []string
 	AdjustmentsDropped int
+	// DuplicateOfClaimed is the container ID a create/apply request of
+	// dockpitd named as template ("duplicateOf"). dockpitd validates only its
+	// format and never forwards it; it is always unverified (S-1).
+	DuplicateOfClaimed string `json:",omitempty"`
 	// Truncated reports that [AuditEvent.Bound] dropped values, paths or
 	// adjustment paths to keep the encoded event within
 	// [MaxAuditEventBytes] (A3). Once set it stays set, also across the
@@ -525,7 +532,7 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	}
 
 	plan := &Plan{
-		User: user, GrantHash: grantHash, ContainerID: id, Name: old.Name, Revision: cur.in.Revision,
+		Kind: KindEdit, User: user, GrantHash: grantHash, ContainerID: id, Name: old.Name, Revision: cur.in.Revision,
 		KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds, JobID: jobID, BackupName: backup,
 		Request: spec, Spec: chk.built, ImageID: chk.imageID, NetworkIDs: chk.netIDs, Volumes: vols, Binds: chk.binds,
 		CreateBody: bodyRaw,
@@ -607,6 +614,14 @@ func (s *Service) checkSpec(ctx context.Context, user string, b *baseline, spec 
 		old = &EditSpec{}
 	}
 	chk.changes = Diff(old, spec)
+	if b.Kind == KindCreate {
+		// Every set field is a change from nothing (create spec §4.1);
+		// zero values of the empty spec are no old values.
+		chk.changes = slices.DeleteFunc(chk.changes, func(c Change) bool { return c.New == "" })
+		for i := range chk.changes {
+			chk.changes[i].Old = ""
+		}
+	}
 	if len(chk.changes) == 0 && b.Kind != KindCreate {
 		return chk, editErr(ErrCodeNoChanges, nil)
 	}

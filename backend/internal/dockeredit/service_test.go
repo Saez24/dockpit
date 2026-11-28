@@ -323,10 +323,10 @@ func TestServicePreview(t *testing.T) {
 	}
 
 	// The plan is stored under the nonce and bound to grant and container.
-	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", sha256.Sum256([]byte("other")), jfID, time.Now()); err == nil {
+	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", sha256.Sum256([]byte("other")), KindEdit, jfID, time.Now()); err == nil {
 		t.Error("nonce accepted with a foreign grant")
 	}
-	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", testGrant, jfID, time.Now()); err == nil {
+	if _, err := s.Nonces.Take(res.ConfirmNonce, "anna", testGrant, KindEdit, jfID, time.Now()); err == nil {
 		t.Error("nonce reusable after a failed attempt")
 	}
 }
@@ -444,34 +444,36 @@ func TestPreviewGate(t *testing.T) {
 func TestNonceStore(t *testing.T) {
 	var s NonceStore
 	now := time.Unix(1000, 0)
-	plan := func(user string, grant [32]byte) *Plan { return &Plan{User: user, GrantHash: grant, ContainerID: jfID} }
+	plan := func(user string, grant [32]byte) *Plan {
+		return &Plan{Kind: KindEdit, User: user, GrantHash: grant, ContainerID: jfID}
+	}
 
 	n, exp, err := s.Issue(plan("anna", testGrant), now)
 	if err != nil || len(n) != 22 || !exp.Equal(now.Add(NonceTTL)) {
 		t.Fatalf("Issue = %q, %v, %v", n, exp, err)
 	}
-	if _, err := s.Take(n, "anna", testGrant, strings.Repeat("f", 64), now); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, strings.Repeat("f", 64), now); err == nil {
 		t.Error("nonce accepted for another container")
 	}
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
-	if _, err := s.Take(n, "ben", testGrant, jfID, now); err == nil {
+	if _, err := s.Take(n, "ben", testGrant, KindEdit, jfID, now); err == nil {
 		t.Error("nonce accepted for another user")
 	}
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
-	if _, err := s.Take(n, "anna", testGrant, jfID, now.Add(NonceTTL)); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now.Add(NonceTTL)); err == nil {
 		t.Error("expired nonce accepted")
 	}
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
-	if p, err := s.Take(n, "anna", testGrant, jfID, now); err != nil || p == nil {
+	if p, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now); err != nil || p == nil {
 		t.Errorf("valid nonce: %v", err)
 	}
-	if _, err := s.Take(n, "anna", testGrant, jfID, now); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now); err == nil {
 		t.Error("nonce used twice")
 	}
 
 	n, _, _ = s.Issue(plan("anna", testGrant), now)
 	s.DropGrant(testGrant)
-	if _, err := s.Take(n, "anna", testGrant, jfID, now); err == nil {
+	if _, err := s.Take(n, "anna", testGrant, KindEdit, jfID, now); err == nil {
 		t.Error("nonce valid after elevate/drop")
 	}
 
