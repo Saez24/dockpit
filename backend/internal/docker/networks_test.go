@@ -68,19 +68,64 @@ func TestNetworks(t *testing.T) {
 }
 
 func TestNetworksBound(t *testing.T) {
-	raw := make([]rawNetwork, MaxNetworks+5)
-	for i := range raw {
-		raw[i] = rawNetwork{Name: fmt.Sprintf("n%04d", len(raw)-i), ID: netID3, Driver: "bridge", Scope: "local"}
-		for j := range maxNetworkPools + 2 {
-			raw[i].IPAM.Config = append(raw[i].IPAM.Config, struct {
-				Subnet  string `json:"Subnet"`
-				Gateway string `json:"Gateway"`
-			}{Subnet: fmt.Sprintf("10.%d.0.0/16", j)})
+	var b strings.Builder
+	b.WriteString("[")
+	for i := range MaxNetworks + 5 {
+		if i > 0 {
+			b.WriteString(",")
 		}
+		fmt.Fprintf(&b, `{"Name":"n%04d","Id":"%s","Driver":"bridge","Scope":"local","IPAM":{"Config":[`, MaxNetworks+5-i, netID3)
+		for j := range maxNetworkPools + 2 {
+			if j > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"Subnet":"10.%d.0.0/16"}`, j)
+		}
+		b.WriteString("]}}")
 	}
-	got := convertNetworks(raw)
+	b.WriteString("]")
+	got, err := decodeNetworks(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != MaxNetworks || got[0].Name != "n0001" || len(got[0].IPAM) != maxNetworkPools {
-		t.Errorf("convertNetworks: %d networks, first %q with %d pools; want %d, n0001, %d", len(got), got[0].Name, len(got[0].IPAM), MaxNetworks, maxNetworkPools)
+		t.Errorf("decodeNetworks: %d networks, first %q with %d pools; want %d, n0001, %d", len(got), got[0].Name, len(got[0].IPAM), MaxNetworks, maxNetworkPools)
+	}
+	// Only the first maxNetworkPools entries of a huge pool list are read.
+	many := `[{"Name":"x","Id":"` + netID3 + `","Driver":"bridge","Scope":"local","IPAM":{"Config":[` +
+		strings.TrimSuffix(strings.Repeat(`{"Subnet":"10.0.0.0/8"},`, 100000), ",") + `]}}]`
+	if got, err := decodeNetworks(strings.NewReader(many)); err != nil || len(got) != 1 || len(got[0].IPAM) != maxNetworkPools {
+		t.Errorf("decodeNetworks(100000 pools) = %d networks, err %v; want 1 with %d pools", len(got), err, maxNetworkPools)
+	}
+	// A pool list of the wrong type drops only that network.
+	bad := `[{"Name":"x","Id":"` + netID3 + `","Driver":"bridge","Scope":"local","IPAM":{"Config":{"Subnet":"10.0.0.0/8"}}}]`
+	if got, err := decodeNetworks(strings.NewReader(bad)); err != nil || len(got) != 0 {
+		t.Errorf("decodeNetworks(pool object) = %v, %v; want empty list", got, err)
+	}
+}
+
+func TestNetworksHardLimits(t *testing.T) {
+	entries := func(n int, elem string) string {
+		return "[" + strings.TrimSuffix(strings.Repeat(elem+",", n), ",") + "]"
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"too many entries", entries(maxNetworkEntries+1, "{}")},
+		{"response over limit", `[{"Name":"x","Labels":{"l":"` + strings.Repeat("a", maxNetworksResponse) + `"}}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sock := fakeEngine(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Write([]byte(tc.body))
+			}))
+			if _, err := New(sock).Networks(t.Context()); !errors.Is(err, ErrDocker) {
+				t.Errorf("Networks() error = %v, want %v", err, ErrDocker)
+			}
+		})
+	}
+	if got, err := decodeNetworks(strings.NewReader(entries(maxNetworkEntries, "{}"))); err != nil || len(got) != 0 {
+		t.Errorf("decodeNetworks(%d invalid entries) = %d, %v; want empty list", maxNetworkEntries, len(got), err)
 	}
 }
 
@@ -107,17 +152,20 @@ func TestNetworksErrors(t *testing.T) {
 	}
 }
 
-func FuzzConvertNetworks(f *testing.F) {
+func FuzzDecodeNetworks(f *testing.F) {
 	f.Add([]byte(networksJSON))
 	f.Add([]byte(`[{"Name":"a","Id":"` + netID1 + `","Driver":"bridge","Scope":"local","IPAM":{"Config":[{"Subnet":"fe80::%eth0/64","Gateway":"fe80::1%eth0"}]}}]`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		var raw []rawNetwork
-		if json.Unmarshal(data, &raw) != nil {
+		list, err := decodeNetworks(strings.NewReader(string(data)))
+		if err != nil {
 			return
 		}
-		for _, n := range convertNetworks(raw) {
+		if len(list) > MaxNetworks {
+			t.Fatalf("decodeNetworks returned %d networks", len(list))
+		}
+		for _, n := range list {
 			if !networkNameRe.MatchString(n.Name) || !isFullID(n.ID) || len(n.IPAM) > maxNetworkPools {
-				t.Fatalf("convertNetworks returned invalid entry %+v", n)
+				t.Fatalf("decodeNetworks returned invalid entry %+v", n)
 			}
 			if n.FixedIPPossible && (!n.Editable || len(n.IPAM) == 0) {
 				t.Fatalf("fixedIpPossible without editable subnet: %+v", n)

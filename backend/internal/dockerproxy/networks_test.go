@@ -2,6 +2,7 @@ package dockerproxy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Saez24/dockpit/internal/jsonlist"
 )
 
 // daemonNetworks is a GET /networks answer with fields that must not cross
@@ -87,6 +90,39 @@ func TestProjectNetworksBounds(t *testing.T) {
 	}
 }
 
+// entries returns a JSON array of n copies of elem.
+func entries(n int, elem string) string {
+	return "[" + strings.TrimSuffix(strings.Repeat(elem+",", n), ",") + "]"
+}
+
+func TestProjectNetworksHardLimits(t *testing.T) {
+	if _, err := projectNetworks([]byte(entries(maxNetworkEntries+1, "{}"))); !errors.Is(err, jsonlist.ErrTooMany) {
+		t.Errorf("projectNetworks(%d entries) error = %v, want ErrTooMany", maxNetworkEntries+1, err)
+	}
+	out, err := projectNetworks([]byte(entries(maxNetworkEntries, "{}")))
+	if err != nil {
+		t.Fatalf("projectNetworks(%d entries): %v", maxNetworkEntries, err)
+	}
+	var got []network
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != maxNetworks {
+		t.Errorf("projectNetworks(%d entries) = %d networks (%v), want %d", maxNetworkEntries, len(got), err, maxNetworks)
+	}
+	// The element must be complete JSON (the decoder validates the raw pool
+	// list), but structs are created only for the first maxNetworkPools.
+	huge := `[{"Name":"x","IPAM":{"Config":` + entries(100000, `{"Subnet":"10.0.0.0/8"}`)[:400000] + `}}]`
+	if _, err := projectNetworks([]byte(huge)); err == nil {
+		t.Error("projectNetworks accepted a truncated pool list")
+	}
+	many := `[{"Name":"x","IPAM":{"Config":` + entries(100000, `{"Subnet":"10.0.0.0/8"}`) + `}}]`
+	out, err = projectNetworks([]byte(many))
+	if err != nil {
+		t.Fatalf("projectNetworks(100000 pools): %v", err)
+	}
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != 1 || len(got[0].IPAM.Config) != maxNetworkPools {
+		t.Errorf("projectNetworks(100000 pools) = %s, want one network with %d pools", out[:min(len(out), 200)], maxNetworkPools)
+	}
+}
+
 func TestBrokerNetworksProjectsAndRejectsGarbage(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -96,6 +132,8 @@ func TestBrokerNetworksProjectsAndRejectsGarbage(t *testing.T) {
 		{"projected", daemonNetworks, http.StatusOK},
 		{"empty", "null", http.StatusOK},
 		{"not a list", `{"message":"private daemon detail"}`, http.StatusBadGateway},
+		{"too many entries", entries(maxNetworkEntries+1, "{}"), http.StatusBadGateway},
+		{"response over limit", `[{"Name":"x","Labels":{"l":"` + strings.Repeat("a", maxNetworksResponse) + `"}}]`, http.StatusBadGateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &broker{

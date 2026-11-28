@@ -1,19 +1,29 @@
 package docker
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"net/netip"
 	"regexp"
 	"slices"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/jsonlist"
 )
 
-// Bounds of the network list returned to clients.
+// Bounds of the network list. The response and entry limits match the
+// helper operation GET /networks, so a direct Docker socket is held to the
+// same rules; elements are decoded one at a time.
 const (
-	MaxNetworks     = 256
-	maxNetworkPools = 16
+	MaxNetworks         = 256
+	maxNetworkEntries   = 4096
+	maxNetworksResponse = 4 << 20
+	maxNetworkPools     = 16
 )
 
 var (
@@ -46,9 +56,9 @@ type NetworkPool struct {
 	Gateway string `json:"gateway,omitempty"`
 }
 
-// rawNetwork is the subset of GET /networks that dockpitd reads. The helper
-// already reduces the list to these fields; the client validates again so a
-// direct Docker socket is held to the same rules.
+// rawNetwork is the subset of one GET /networks element that dockpitd
+// reads. IPAM.Config stays raw so an oversized pool list is never
+// materialised as structs.
 type rawNetwork struct {
 	Name       string `json:"Name"`
 	ID         string `json:"Id"`
@@ -57,52 +67,86 @@ type rawNetwork struct {
 	Internal   bool   `json:"Internal"`
 	Attachable bool   `json:"Attachable"`
 	IPAM       struct {
-		Config []struct {
-			Subnet  string `json:"Subnet"`
-			Gateway string `json:"Gateway"`
-		} `json:"Config"`
+		Config json.RawMessage `json:"Config"`
 	} `json:"IPAM"`
 }
 
-// Networks lists Docker networks sorted by name, at most MaxNetworks.
-// Entries with an invalid name, ID, driver or scope are skipped; invalid
-// subnets and gateways are dropped.
-func (c *Client) Networks(ctx context.Context) ([]Network, error) {
-	var raw []rawNetwork
-	if err := c.get(ctx, "/networks", &raw); err != nil {
-		return nil, err
-	}
-	return convertNetworks(raw), nil
+// rawPool is one IPAM.Config entry.
+type rawPool struct {
+	Subnet  string `json:"Subnet"`
+	Gateway string `json:"Gateway"`
 }
 
-// convertNetworks validates and converts the raw list.
-func convertNetworks(raw []rawNetwork) []Network {
-	out := make([]Network, 0, min(len(raw), MaxNetworks))
-	for _, r := range raw {
-		if !networkNameRe.MatchString(r.Name) || !isFullID(r.ID) ||
-			!networkDriverRe.MatchString(r.Driver) || !networkScopeRe.MatchString(r.Scope) {
-			continue
+// Networks lists Docker networks sorted by name, at most MaxNetworks.
+// Entries with an invalid name, ID, driver, scope or pool list are skipped;
+// invalid subnets and gateways are dropped. A list with more than 4096
+// elements or over 4 MiB fails with ErrDocker.
+func (c *Client) Networks(ctx context.Context) ([]Network, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/networks", "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	out, err := decodeNetworks(io.LimitReader(resp.Body, maxNetworksResponse))
+	if err != nil {
+		return nil, fmt.Errorf("%w: decode /networks: %w", ErrDocker, err)
+	}
+	return out, nil
+}
+
+// decodeNetworks streams the list in r and returns the valid entries.
+func decodeNetworks(r io.Reader) ([]Network, error) {
+	out := []Network{}
+	err := jsonlist.Each(r, maxNetworkEntries, func(raw rawNetwork) bool {
+		if n, ok := convertNetwork(raw); ok {
+			out = append(out, n)
 		}
-		n := Network{ID: r.ID, Name: r.Name, Driver: r.Driver, Scope: r.Scope, Internal: r.Internal,
-			Attachable: r.Attachable, IPAM: []NetworkPool{}}
-		for _, p := range r.IPAM.Config {
-			if len(n.IPAM) == maxNetworkPools {
-				break
-			}
-			pfx, err := netip.ParsePrefix(p.Subnet)
-			if err != nil {
-				continue
-			}
-			pool := NetworkPool{Subnet: pfx.Masked().String()}
-			if gw, err := netip.ParseAddr(p.Gateway); err == nil && gw.Zone() == "" && pfx.Contains(gw) {
-				pool.Gateway = gw.String()
-			}
-			n.IPAM = append(n.IPAM, pool)
-		}
-		n.Editable = dockeredit.NetworkEditable(n.Name, n.ID, n.Driver, n.Scope, n.Attachable)
-		n.FixedIPPossible = n.Editable && len(n.IPAM) > 0
-		out = append(out, n)
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(out, func(a, b Network) int { return cmp.Compare(a.Name, b.Name) })
-	return out[:min(len(out), MaxNetworks)]
+	return out[:min(len(out), MaxNetworks)], nil
+}
+
+// convertNetwork validates one raw entry. Of the pool list only the first
+// maxNetworkPools entries are read.
+func convertNetwork(r rawNetwork) (Network, bool) {
+	if !networkNameRe.MatchString(r.Name) || !isFullID(r.ID) ||
+		!networkDriverRe.MatchString(r.Driver) || !networkScopeRe.MatchString(r.Scope) {
+		return Network{}, false
+	}
+	n := Network{ID: r.ID, Name: r.Name, Driver: r.Driver, Scope: r.Scope, Internal: r.Internal,
+		Attachable: r.Attachable, IPAM: []NetworkPool{}}
+	if len(r.IPAM.Config) > 0 {
+		read := 0
+		err := jsonlist.Each(bytes.NewReader(r.IPAM.Config), maxNetworkPools, func(p rawPool) bool {
+			read++
+			if pool, ok := convertPool(p); ok {
+				n.IPAM = append(n.IPAM, pool)
+			}
+			return read < maxNetworkPools
+		})
+		if err != nil {
+			return Network{}, false
+		}
+	}
+	n.Editable = dockeredit.NetworkEditable(n.Name, n.ID, n.Driver, n.Scope, n.Attachable)
+	n.FixedIPPossible = n.Editable && len(n.IPAM) > 0
+	return n, true
+}
+
+// convertPool canonicalises the subnet and keeps the gateway only if it is
+// a zone-free address inside the subnet.
+func convertPool(p rawPool) (NetworkPool, bool) {
+	pfx, err := netip.ParsePrefix(p.Subnet)
+	if err != nil {
+		return NetworkPool{}, false
+	}
+	pool := NetworkPool{Subnet: pfx.Masked().String()}
+	if gw, err := netip.ParseAddr(p.Gateway); err == nil && gw.Zone() == "" && pfx.Contains(gw) {
+		pool.Gateway = gw.String()
+	}
+	return pool, true
 }

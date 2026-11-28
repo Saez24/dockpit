@@ -35,6 +35,8 @@ type operation struct {
 	// project, if set, reduces a successful read response to the fields
 	// that may cross the privilege boundary.
 	project func([]byte) ([]byte, error)
+	// limit, if positive, replaces maxResponse for the daemon response.
+	limit int
 }
 
 // allowed reports whether the method and request target name exactly one supported operation.
@@ -44,7 +46,7 @@ func allowed(method, target string) (operation, bool) {
 		return operation{target: listTarget}, true
 	}
 	if method == http.MethodGet && target == networksTarget {
-		return operation{target: networksTarget, project: projectNetworks}, true
+		return operation{target: networksTarget, project: projectNetworks, limit: maxNetworksResponse}, true
 	}
 	rest, ok := strings.CutPrefix(target, "/containers/")
 	if !ok {
@@ -118,7 +120,11 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, payload, err := b.execute(r.Context(), r.Method, op.target)
+	limit := maxResponse
+	if op.limit > 0 {
+		limit = op.limit
+	}
+	status, payload, err := b.execute(r.Context(), r.Method, op.target, limit)
 	if err == nil && status == http.StatusOK && op.project != nil {
 		if payload, err = op.project(payload); err != nil {
 			status, payload = http.StatusBadGateway, nil
@@ -145,8 +151,9 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// execute originates a bodyless request, preserves lifecycle outcomes and only returns JSON read bodies.
-func (b *broker) execute(ctx context.Context, method, target string) (int, []byte, error) {
+// execute originates a bodyless request, preserves lifecycle outcomes and only returns JSON read bodies
+// of at most limit bytes.
+func (b *broker) execute(ctx context.Context, method, target string, limit int) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+target, nil)
 	if err != nil {
 		return http.StatusBadGateway, nil, fmt.Errorf("build daemon request: %w", err)
@@ -167,12 +174,12 @@ func (b *broker) execute(ctx context.Context, method, target string) (int, []byt
 		return http.StatusNoContent, nil, nil
 	}
 
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return http.StatusBadGateway, nil, fmt.Errorf("read daemon response: %w", err)
 	}
-	if len(payload) > maxResponse {
-		return http.StatusBadGateway, nil, fmt.Errorf("daemon response exceeds %d bytes", maxResponse)
+	if len(payload) > limit {
+		return http.StatusBadGateway, nil, fmt.Errorf("daemon response exceeds %d bytes", limit)
 	}
 	return http.StatusOK, payload, nil
 }
