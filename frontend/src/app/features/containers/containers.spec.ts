@@ -2,14 +2,14 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { MatDialog } from '@angular/material/dialog';
-import { of } from 'rxjs';
+import { provideRouter, Router } from '@angular/router';
 import de from '../../../i18n/de.json';
 import { ContainerInfo } from '../../core/api/api.service';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { CONTAINERS_REFRESH_MS, Containers, containerActionPreview } from './containers';
+import { EditAvailability } from './edit-availability';
 
 describe('Containers', () => {
   let fixture: ComponentFixture<Containers>;
@@ -39,6 +39,7 @@ describe('Containers', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        provideRouter([]),
         { provide: LOCALE_LOADER, useValue: async () => de },
         { provide: ConfirmService, useValue: { ask } },
       ],
@@ -271,33 +272,41 @@ describe('Containers', () => {
     expect(containerActionPreview(running, 'restart')).toEqual(['POST /containers/abc123/restart']);
   });
 
-  describe('Bearbeiten-Dialog', () => {
-    /** Öffnet den Dialog bei gegebener Viewport-Abfrage und liefert die Dialog-Konfiguration. */
-    async function openEdit(narrow: boolean) {
-      vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow, media: q }));
-      const open = vi.spyOn(TestBed.inject(MatDialog), 'open')
-        .mockReturnValue({ afterClosed: () => of(undefined), close: vi.fn() } as never);
-      await (fixture.componentInstance as unknown as { edit(c: ContainerInfo): Promise<void> }).edit(running);
-      expect(open).toHaveBeenCalledTimes(1);
-      return open.mock.calls[0][1]!;
+  describe('Bearbeiten', () => {
+    /** Menü des Containers öffnen und den Eintrag „Bearbeiten“ (bzw. Variante) liefern. */
+    function editItem(name: string): HTMLButtonElement {
+      menuTrigger(name).click();
+      fixture.detectChanges();
+      return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((item) => item.textContent!.includes(de['containers.edit'].split(' ')[0]))!;
     }
 
-    it('Desktop: feste Höhe, damit nur der Inhalt scrollt', async () => {
-      const cfg = await openEdit(false);
-      expect(cfg).toMatchObject({
-        width: 'min(960px, calc(100vw - 32px))',
-        height: 'min(880px, calc(100dvh - 48px))',
-        maxHeight: 'calc(100dvh - 48px)',
-        panelClass: ['app-dialog', 'edit-dialog'],
-      });
+    it('navigiert zur Bearbeitungsseite statt einen Dialog zu öffnen', async () => {
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const item = editItem('web');
+      expect(item.textContent!.trim()).toBe(de['containers.edit']);
+      item.click();
+      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(['/containers', 'abc123', 'edit']));
+      expect(document.querySelector('mat-dialog-container')).toBeNull();
     });
 
-    it('unter 600 px: Vollbild', async () => {
-      const cfg = await openEdit(true);
-      expect(cfg).toMatchObject({
-        width: '100dvw', height: '100dvh', maxWidth: '100dvw', maxHeight: '100dvh',
-        panelClass: ['app-dialog', 'edit-dialog', 'edit-dialog--full'],
-      });
+    it('Seite nicht ladbar: Meldung in der Liste', async () => {
+      vi.spyOn(TestBed.inject(Router), 'navigate').mockRejectedValue(new Error('chunk'));
+      editItem('web').click();
+      await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.unknown']); });
+    });
+
+    it.each([
+      ['Bearbeitung fehlt (503)', (a: EditAvailability) => a.unavailable.set(true)],
+      ['Container nicht unterstützt (501)', (a: EditAvailability) => a.markUnsupported('abc123')],
+    ])('%s: Eintrag gesperrt', (_, mark) => {
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+      mark(TestBed.inject(EditAvailability));
+      fixture.detectChanges();
+      const item = editItem('web');
+      expect(item.textContent!.trim()).toBe(de['containers.editUnavailable']);
+      expect(item.disabled).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
     });
   });
 });

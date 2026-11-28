@@ -1,14 +1,14 @@
-// Bearbeiten-Dialog, Apple-Stil (Spec Isabel, Nutzerfeedback „alles kleiner“). Zweites Stylesheet von
+// Bearbeiten-Seite, Apple-Stil (Spec Isabel, Nutzerfeedback „alles kleiner“). Zweites Stylesheet von
 // ContainerEdit (ViewEncapsulation.None), lädt nur mit dem lazy Chunk. Hier: Modus-Variablen und
 // Material-Overrides, Skin der Steuerelemente; Layout und Typo stehen in container-edit.scss.
 @use 'sass:map';
 @use '@angular/material' as mat;
 
 // ── Modus: Standard = Touch-sicher (44 px / 16 px), kompakt nur mit reiner Maus/Trackpad ──
-// Die Material-Tokens unten zeigen auf diese Variablen und sind am selben Element (.edit-dialog)
+// Die Material-Tokens unten zeigen auf diese Variablen und sind am selben Element (.edit-page)
 // deklariert; var() wird also dort aufgelöst, wo die Media-Query die Werte umschaltet. (Eine nur am
 // html deklarierte Token-Kette würde schon dort aufgelöst und bliebe starr.)
-.edit-dialog,
+.edit-page,
 .edit-select-panel {
   --ed-ctl: 44px; // Feld- und Buttonhöhe (gleich, damit Zeilenaktionen und .reveal bündig bleiben)
   --ed-pad: 10px; // vertikales Feldpolster, Versatz der Feldbeschriftung
@@ -26,7 +26,7 @@
   --ed-outline: #5f6b7c; // Feldrahmen in Ruhe: 3,2:1 auf --panel, 3,4:1 auf --bg (WCAG 1.4.11)
 }
 @media (pointer: fine) and (not (any-pointer: coarse)) {
-  .edit-dialog,
+  .edit-page,
   .edit-select-panel {
     --ed-ctl: 32px;
     --ed-pad: 6px;
@@ -42,7 +42,7 @@
     --ed-gap: var(--space-2);
     --ed-row-pad: 6px 10px;
   }
-  .edit-dialog {
+  .edit-page {
     @include mat.checkbox-density(-2);
     // Unsichtbare 48-px-Trefferflächen würden sich bei 32-px-Buttons mit 4 px Abstand überlappen.
     @include mat.button-overrides(
@@ -56,15 +56,7 @@
   }
 }
 
-.edit-dialog {
-  @include mat.dialog-overrides(
-    (
-      subhead-size: 17px,
-      subhead-weight: 600,
-      subhead-line-height: 24px,
-      subhead-tracking: -0.2px,
-    )
-  );
+.edit-page {
   // Ersetzt form-field-density(-3): Höhe = 2 × Polster + Zeilenhöhe (32 = 2·6+20, 44 = 2·10+24).
   @include mat.form-field-overrides(
     (
@@ -121,11 +113,11 @@
   }
   @include mat.button-overrides($btn);
 
-  // Sekundär (Schließen, Zurück): dezente Kontur, Text in Grundfarbe.
-  .mat-mdc-dialog-actions {
+  // Sekundär (Abbrechen, Zurück): dezente Kontur, Text in Grundfarbe.
+  .edit-actions {
     @include mat.button-overrides(
       (
-        outlined-outline-color: var(--border),
+        outlined-outline-color: var(--ed-outline), // ≥ 3:1 wie die Felder (WCAG 1.4.11)
         outlined-label-text-color: var(--text),
       )
     );
@@ -166,7 +158,7 @@
 
 // JSON-Textfeld (nativ, gleiche Optik wie die Material-Felder).
 .edit-body {
-  // JSON-Feld wächst mit dem Inhalt; gescrollt wird nur .edit-body (kein zweiter Scroller).
+  // JSON-Feld wächst mit dem Inhalt; gescrollt wird nur die Seite (kein zweiter Scroller).
   textarea.json {
     display: block;
     inline-size: 100%;
@@ -220,5 +212,50 @@
   .edit-body .mat-button-toggle-checked {
     outline: 2px solid CanvasText;
     outline-offset: -4px;
+  }
+}
+
+// ── Seitenskin: Zurück-Link und Aktionsleiste (Layout/Position in container-edit.scss) ──
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--ed-ctl);
+  margin-inline-start: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  border-radius: var(--r-sm);
+  color: var(--accent);
+  font-size: var(--ed-text);
+  text-decoration: none;
+
+  &:hover {
+    background: var(--hover);
+  }
+  svg {
+    inline-size: 18px;
+    block-size: 18px;
+    flex: none;
+  }
+}
+// Aktionsleiste als schwebende, mattierte Fläche (Apple frosted glass).
+.edit-actions {
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+// Weniger Transparenz bzw. hoher Kontrast: Leiste deckend, ohne Blur, Rahmen sichtbar.
+@media (prefers-reduced-transparency: reduce) {
+  .edit-actions {
+    background: var(--panel);
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .edit-actions {
+    background-color: Canvas;
+    backdrop-filter: none;
+    border-color: CanvasText;
   }
 }

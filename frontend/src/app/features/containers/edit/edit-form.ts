@@ -7,7 +7,7 @@
  * der Spec, aus dem das Modell zuletzt erzeugt wurde (Inspektion bzw. JSON);
  * er liefert die Felder, die das Formular nicht darstellt, unverändert.
  */
-import { Signal, WritableSignal, computed, signal, untracked } from '@angular/core';
+import { Signal, WritableSignal, computed, effect, signal, untracked } from '@angular/core';
 import {
   FieldTree,
   SchemaPath,
@@ -28,6 +28,7 @@ import {
   type MountRow,
   type NetworkRow,
   type PortRow,
+  applyReadOnlyDefaults,
   toFormModel,
   toSpec,
 } from './edit-spec.mapper';
@@ -262,6 +263,14 @@ export class EditFormContext {
   /** Ursprungs-Spec in der Projektion des Formulars (`toSpec(initial, original)` = `original`). */
   private readonly originalSpec: EditSpec;
 
+  /** Neue Mount-Zeilen, deren „Nur lesen“ der Nutzer selbst bedient hat: kein Standard mehr. */
+  private readonly readOnlyChosen = signal<ReadonlySet<string>>(new Set());
+
+  /** Nutzer hat „Nur lesen“ der Zeile umgeschaltet (Checkbox `change`). */
+  chooseReadOnly(rowId: string): void {
+    this.readOnlyChosen.update((ids) => new Set([...ids, rowId]));
+  }
+
   /** Geänderte Spec-Pfade in „Erweitert“ (`resources.*` je Feld, sonst Wurzelschlüssel). */
   readonly advancedChanged = computed<ReadonlySet<string>>(() => {
     const now = this.spec();
@@ -317,6 +326,14 @@ export class EditFormContext {
     this.model = signal(structuredClone(this.initial));
     this.originalSpec = toSpec(this.initial, this.original);
     this.readOnly = options.readOnly;
+
+    // Neue Bind-Mounts unter /home/: standardmäßig nur lesend (Spec container-edit.md §5.2 Regel 9).
+    if (!options.readOnly) {
+      effect(() => {
+        const mounts = applyReadOnlyDefaults(this.model().mounts, this.readOnlyChosen());
+        if (mounts) untracked(() => this.model.update((m) => ({ ...m, mounts })));
+      });
+    }
 
     const at = (key: string) => () => this.index().get(key) ?? [];
     const rowAt = (field: string) =>

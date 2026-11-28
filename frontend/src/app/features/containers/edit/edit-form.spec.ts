@@ -5,7 +5,7 @@ import {
   countRowChanges, EditFormContext, focusId, hasLineBreak, isLabelLocked, isPrivilegedLabelKey, isReservedLabelKey, stripRowIds,
 } from './edit-form';
 import { fullSpec } from './edit-spec.fixtures';
-import { newEnvRow, newLabelRow } from './edit-spec.mapper';
+import { newEnvRow, newLabelRow, newMountRow } from './edit-spec.mapper';
 
 /** Gültiger Ausgangs-Spec: fullSpec ohne den nicht erlaubten npipe-Mount. */
 function validSpec(): EditSpec {
@@ -53,6 +53,44 @@ describe('EditFormContext', () => {
       labels: [...m.labels, { ...newLabelRow(), key: 'x' }],
     }));
     expect(ctx.changes()).toMatchObject({ basics: 1, env: 2, ports: 1, labels: 1, mounts: 0, advanced: 0 });
+  });
+
+  describe('neue Mounts unter /home/ standardmäßig nur lesend (Spec container-edit.md §5.2 Regel 9)', () => {
+    const lastMount = (ctx: EditFormContext) => ctx.model().mounts.at(-1)!;
+    const setSource = (ctx: EditFormContext, bindSource: string) => {
+      ctx.model.update((m) => ({ ...m, mounts: m.mounts.map((r, i) => (i === m.mounts.length - 1 ? { ...r, bindSource } : r)) }));
+      TestBed.tick();
+    };
+
+    it('neue Zeile mit /home/anna/x → readOnly true; /srv/x → false', () => {
+      const ctx = create();
+      ctx.model.update((m) => ({ ...m, mounts: [...m.mounts, newMountRow()] }));
+      setSource(ctx, '/home/anna/x');
+      expect(lastMount(ctx).readOnly).toBe(true);
+      expect(ctx.spec().mounts!.at(-1)!.readOnly).toBe(true);
+      setSource(ctx, '/srv/x');
+      expect(lastMount(ctx).readOnly).toBe(false);
+    });
+
+    it('nach manuellem Umschalten bleibt die Nutzerwahl', () => {
+      const ctx = create();
+      ctx.model.update((m) => ({ ...m, mounts: [...m.mounts, newMountRow()] }));
+      setSource(ctx, '/home/anna/x');
+      const id = lastMount(ctx).rowId;
+      ctx.chooseReadOnly(id);
+      ctx.model.update((m) => ({ ...m, mounts: m.mounts.map((r) => (r.rowId === id ? { ...r, readOnly: false } : r)) }));
+      setSource(ctx, '/home/anna/y');
+      expect(lastMount(ctx).readOnly).toBe(false);
+    });
+
+    it('bestehender Mount aus der Inspektion bleibt unverändert', () => {
+      const spec = validSpec();
+      spec.mounts![0] = { ...spec.mounts![0], source: '/home/anna/media', readOnly: false };
+      const ctx = create(spec);
+      TestBed.tick();
+      expect(ctx.model().mounts[0].readOnly).toBe(false);
+      expect(ctx.spec()).toStrictEqual(spec);
+    });
   });
 
   it('zählt Änderungen in „Erweitert“ je Spec-Feld, Ressourcen einzeln', () => {

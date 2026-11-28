@@ -1,6 +1,6 @@
-# Spec: Formular im Bearbeiten-Dialog (Container)
+# Spec: Formular auf der Seite „Container bearbeiten“
 
-Stand: Entwurf (Isabel) · Ersetzt das JSON-Textfeld in `frontend/src/app/features/containers/container-edit.ts` durch ein Formular über `EditSpec` (`backend/internal/dockeredit/spec.go`). Ablauf bleibt: Vorschau → Auswirkungen/maskierte Änderungen → Namen eintippen → Apply-Job → Ergebnis/Rollback. Diese Spec betrifft **nur Phase „Bearbeiten“** des Dialogs.
+Stand: umgesetzt (Isabel, Kilian) · Seit `cc055df` (Branch `feature/container-edit-page`) ist die Bearbeitung eine eigene Seite und kein Dialog mehr. Ersetzt das JSON-Textfeld in `frontend/src/app/features/containers/container-edit.ts` durch ein Formular über `EditSpec` (`backend/internal/dockeredit/spec.go`). Ablauf bleibt: Vorschau → Auswirkungen/maskierte Änderungen → Namen eintippen → Apply-Job → Ergebnis/Rollback. Diese Spec betrifft **nur Phase „Bearbeiten“** der Seite. Der Abschnitt „Abnahme (Isabel)“ beschreibt den früheren Dialog-Stand.
 
 Vorbild ist Unraids „Container aktualisieren“ (Beschriftung links, Feld rechts, Hilfetext darunter, Listenzeilen mit Bearbeiten/Entfernen). Übernommen wird nur der Aufbau, nicht das Aussehen.
 
@@ -23,11 +23,19 @@ Es gelten die vorhandenen Variablen aus `frontend/src/styles.scss`. Für das For
 | `--font-mono` | `'DM Mono', ui-monospace, monospace` | Pfade, Image, Werte, JSON |
 | `--field-outline` | `var(--muted)` | Rahmen der Eingabefelder (siehe §9, Kontrast) |
 
-Der Dialog behält den Radius von 20px (`mat.dialog-overrides`). **Abweichung:** Die Rollenvorgabe nennt `--r-lg` 22px und Apple-Blau `#0071e3`. Das Projekt ist rein dunkel und verwendet `--accent: #4cc2ff`. Der Dialogradius steht nach `devteam:angular-standards` §5 bei 20px. Diese Spec folgt dem Projekt. Solange DM Sans/DM Mono noch nicht lokal gebündelt sind (FRONTEND.md §8, Schritt 1), greift der Fallback in `--font-mono`.
+Die Inhaltskarte der Seite nutzt `--r-lg` 22px. Dialoge (Leave-Dialog, Bestätigung) behalten den Radius von 20px (`mat.dialog-overrides`). **Abweichung:** Die Rollenvorgabe nennt `--r-lg` 22px und Apple-Blau `#0071e3`. Das Projekt ist rein dunkel und verwendet `--accent: #4cc2ff`. Der Dialogradius steht nach `devteam:angular-standards` §5 bei 20px. Diese Spec folgt dem Projekt. Solange DM Sans/DM Mono noch nicht lokal gebündelt sind (FRONTEND.md §8, Schritt 1), greift der Fallback in `--font-mono`.
 
 ## 3. Layout-Raster und Breakpoints
 
-Der Dialog wird über `MatDialog` mit `width: 'min(960px, calc(100vw - 32px))'`, `maxWidth: '100vw'` und `panelClass: 'edit-dialog'` geöffnet. Die Breakpoints sind **Container-Queries** auf `.edit-form` (`container-type: inline-size`), weil die Dialogbreite nicht der Viewport ist.
+Die Bearbeitung ist eine lazy Route `/containers/:id/edit` hinter `authGuard` (seit `cc055df`). Es gibt keinen Vollbild-Dialog mehr.
+
+- **Spalte:** `.edit-page` ist zentriert und höchstens 960px breit. So erreicht die Listenbreite (`app-row-list`) die 880px des Mount-Rasters. Den Seitenrand liefert die Shell.
+- **Karte:** Der Inhalt steht in `.edit-body` (`--panel`, `1px solid var(--border)`, Radius `--r-lg`, Polster `--space-5`, unter 600px `--space-4`).
+- **Aktionsleiste:** `.edit-actions` klebt am unteren Rand (`position: sticky`), solange die Karte länger als der Viewport ist. Unter 600px liegt sie über der Safe Area und die Buttons teilen sich die Breite. Unter `forced-colors` und `prefers-reduced-transparency` ist sie opak.
+- **Verlassen:** `canDeactivate` (`confirmLeave`) fragt bei ungesichertem Entwurf mit dem Leave-Dialog (`shared/leave-dialog`, Texte `edit.leave.*`) nach. Der erste Button „Bleiben“ hat den Fokus, bei laufendem Job lautet er „Hier bleiben“ (`edit.leave.runningStay`). „Verwerfen“ ist destruktiv in `--bad`. Beim Schließen oder Neuladen des Tabs warnt `beforeunload`. Bei Wechsel der Rechte oder des Benutzers wird der Entwurf verworfen.
+- **Fehlerzustand:** Bei `404` oder ungültiger ID zeigt die Seite einen Fehlerzustand. `edit_unsupported` merkt sich `EditAvailability` bis zum Neuladen der App. Den Seitentitel setzt der `Title`-Service.
+
+Die Breakpoints sind **Container-Queries** auf `.edit-form` (`container-type: inline-size`), weil die Spaltenbreite nicht der Viewport ist. Das Mount-Raster misst `app-row-list`.
 
 ```
 ┌ Titel: „Container bearbeiten: web“ ─────────── [JSON-Expertenmodus ○] ┐
@@ -52,10 +60,10 @@ Der Dialog wird über `MatDialog` mit `width: 'min(960px, calc(100vw - 32px))'`,
 | 600–719px | `10rem minmax(0, 1fr)` | wie oben, Host-IP/Host-Port umbrechen in zweite Zeile |
 | < 600px | eine Spalte, Beschriftung über dem Feld, `row-gap: var(--space-1)` | **Zeilen werden Karten** (§5.3) |
 
-- Ab einer Viewport-Breite unter 600px öffnet der Dialog im Vollbild (`width/height: 100dvw/100dvh`, Radius 0, Klasse `edit-dialog--full` per `BreakpointObserver` beim Öffnen). `mat-dialog-actions` bleibt unten sichtbar.
+- Unter einer Viewport-Breite von 600px füllt die Spalte die Breite, die Aktionsleiste bleibt unten sichtbar (sticky). Das frühere Vollbild des Dialogs (`edit-dialog--full`) entfällt.
 - Feldzeile: Beschriftung (`<label for>`, `font-weight: 500`, oben bündig mit dem Feldtext, `padding-top: var(--space-3)`) | Feld. Darunter in Spalte 2 Hilfetext, darunter Fehler. Abstand zwischen Feldzeilen `var(--space-4)`.
 - Feldbreiten: Kurze Werte (Ports, Zahlen, Einheiten, Rechte) höchstens `12ch`. Pfade, Image und Werte füllen die Spalte. Der Inhalt bleibt linksbündig, Zahlen stehen in `tabular-nums`.
-- Abschnittskopf: `<h3>` (1rem, 600), rechts daneben die Änderungszahl (muted, small). Oben trennt `1px solid var(--border)`, Abstand `var(--space-6)` davor.
+- Abschnittskopf: `<h3>` (1rem, 600), rechts daneben die Änderungszahl (muted, small). Oben trennt `1px solid var(--border)`, Abstand `var(--space-5)` davor (seit `a057c67`, vorher `--space-6`).
 
 ## 4. Abschnitte (Reihenfolge)
 
@@ -64,10 +72,10 @@ Ein langer Scrollbereich ohne Tabs, damit kein Fehler versteckt liegt. Jeder Abs
 1. **Grunddaten**: Name (editierbar, Hinweis darunter: Umbenennen ändert den Containernamen), Image (`--font-mono`), Neustartrichtlinie (`mat-select`: no/always/unless-stopped/on-failure). „Max. Wiederholungen“ erscheint **nur** bei on-failure. Beim Wechsel weg von on-failure wird der Wert auf 0 gesetzt.
 2. **Netzwerk**: Modus als `mat-button-toggle-group` (bridge/none/custom/host). Nur bei `custom` erscheint die Liste „Netzwerke“ (Zeilen aufklappbar: Name, IPv4, IPv6, MAC, Aliase als eingebettete Unterliste). Bei `host` ist das Feld Hostname in „Erweitert“ gesperrt (§7).
 3. **Mounts**: aufklappbare Zeilen. Typ (`mat-select` bind/volume/tmpfs) steuert die Felder:
-   - bind: Host-Pfad, Ziel, Nur lesen
+   - bind: Host-Pfad, Ziel, Nur lesen. **Standard unter `/home/` (R1, Elena, seit `63dbcbd`):** Eine neue Bind-Zeile mit Host-Pfad unter `/home/` steht standardmäßig auf „Nur lesen“. Das gilt nur für neue Zeilen, nie für Zeilen aus dem Bestand. Solange der Nutzer das Kästchen nicht berührt hat, folgt es dem Standard in beide Richtungen. Danach bleibt seine Wahl erhalten. Den Schreibzugriff warnt weiter die Vorschau des Servers.
    - volume: Volume-Name, Ziel, Nur lesen
    - tmpfs: Ziel, Größe (MiB/GiB), Modus (oktal, z. B. `1777`)
-   Nach einem Typwechsel bleiben die Eingaben der anderen Typen bis zum Schließen im Speicher. Gesendet werden nur die Felder des gewählten Typs.
+   Nach einem Typwechsel bleiben die Eingaben der anderen Typen bis zum Verlassen der Seite im Speicher. Gesendet werden nur die Felder des gewählten Typs.
 4. **Ports**: kompakte Zeilen mit Container-Port, Protokoll (tcp/udp/sctp), Host-IP (optional) und Host-Port (leer = zufällig). Darunter der Schalter `publishAllPorts`.
 5. **Variablen**: kompakte Zeilen mit Name und Wert. Der Wert ist ein Passwortfeld mit Anzeigen-Schalter (§5.4).
 6. **Labels**: kompakte Zeilen mit Schlüssel und Wert. Labels mit gesperrten Präfixen sind gesperrt (§7).
@@ -136,7 +144,7 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 ### 5.4 Variablenwerte (Maskierung nur in der Anzeige)
 
 - Der Wert ist `type="password"` mit `autocomplete="off"`, `spellcheck="false"` und `--font-mono`. Daneben steht ein Icon-Toggle (visibility/visibility_off) mit `aria-pressed` und dem Kontextlabel „Wert von TZ anzeigen“.
-- Der Anzeigezustand gilt je Zeile, wird nicht gespeichert und springt beim Wechsel in den JSON-Modus, bei der Vorschau und beim Schließen wieder auf „verborgen“.
+- Der Anzeigezustand gilt je Zeile, wird nicht gespeichert und springt beim Wechsel in den JSON-Modus, bei der Vorschau und beim Verlassen der Seite wieder auf „verborgen“.
 - Werte mit Zeilenumbruch (laut `spec.go` erlaubt) passen nicht in ein Passwortfeld. Diese Zeile ist gesperrt, mit einem Hinweis auf den JSON-Modus.
 - Im JSON-Modus sind alle Werte im Klartext sichtbar. Darauf weist ein Hilfetext am Umschalter hin.
 
@@ -172,7 +180,7 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 
 ## 8. JSON-Expertenmodus
 
-- **Platz:** `mat-slide-toggle` rechts in der Titelzeile (Flex: Titel links, Schalter rechts). Unter 600px steht er unter dem Titel. Der Schalter hat `aria-describedby` auf seinen Hilfetext.
+- **Platz:** Schalter rechts in der Titelzeile (Grid: Titel links, Schalter rechts, Hinweis darunter über die volle Breite). Umgesetzt als Button mit `aria-pressed` und Glyphe ●/○ (Abnahme b). Unter 600px steht er unter dem Titel, linksbündig mit dem Titeltext (seit `a057c67`). Der Schalter hat `aria-describedby` auf seinen Hilfetext.
 - **Formular → JSON:** immer erlaubt, auch bei Feldfehlern. Das Modell wird mit `JSON.stringify(spec, null, 2)` in ein `<textarea>` geschrieben: volle Breite, `--font-mono`, mindestens 20 Zeilen, `spellcheck="false"`, sichtbare Beschriftung.
 - **JSON → Formular:** Vor dem Wechsel wird geparst und die Form grob geprüft (Objekt, bekannte Schlüssel, Typen je Feld). Schlägt die Prüfung fehl, bleibt der Schalter **an**. Unter dem Schalter erscheint eine Meldung in `role="alert"`, das Textfeld bekommt `aria-invalid` und `aria-describedby` auf die Meldung, der Fokus bleibt auf dem Schalter.
 - „Vorschau“ funktioniert in beiden Modi. Im JSON-Modus werden Server-Verletzungen nur in der Fehlerübersicht gezeigt (ohne Sprung zum Feld).
@@ -180,20 +188,22 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 ## 9. Barrierefreiheit (WCAG 2.2 AA, Abnahmekriterien)
 
 1. **Beschriftung mit Kontext:** Jedes Feld hat ein Label. In Listen nennt das zugängliche Label die Zeile, z. B. „Wert von TZ“, „Host-Port für 80/tcp“, „Ziel von Mount 2“. Gleiches gilt für Icon-Buttons: „Variable TZ entfernen“, „Mount /data bearbeiten“. Sichtbare Spaltenköpfe ersetzen das nicht.
-2. **Zielgrößen:** Alle Buttons, Toggles und Icon-Buttons haben mindestens 44×44px (Material: `mat.icon-button-overrides` state-layer 44px, `mat.button-toggle-overrides` Höhe 44px; Token-Namen per context7 prüfen). Zwischen benachbarten Icon-Buttons liegen mindestens `var(--space-1)`.
+2. **Zielgrößen (Nutzerentscheidung 2026-11-28):** Bei grobem Zeiger (Touch, auch Touch-Laptops) haben alle Buttons, Toggles, Icon-Buttons und Felder mindestens 44px Höhe. Kompakt mit 32px nur unter `@media (pointer: fine) and (not (any-pointer: coarse))`. Nie unter 24px (WCAG 2.5.8 einschließlich Abstand). Umgesetzt über die Modus-Variablen `--ed-*` und Material-Overrides in `container-edit-theme.scss`. Zwischen benachbarten Icon-Buttons liegen mindestens `var(--space-1)`.
 3. **Fehler:** `aria-invalid` und `aria-describedby` (Hilfe-ID + Fehler-ID) an jedem Feld. Zeilenfehler werden über `aria-describedby` am ersten Feld der Zeile erreicht. Die Fehlerübersicht steht in `role="alert"`.
-4. **Live-Region:** eine `aria-live="polite"`-Region je Dialog (visually-hidden) für „Variable hinzugefügt (4 von 256)“, „Variable TZ entfernt“, „wiederhergestellt“ und „Modus gewechselt“. Kein `aria-live` an Eingabefeldern.
+4. **Live-Region:** eine `aria-live="polite"`-Region je Seite (visually-hidden) für „Variable hinzugefügt (4 von 256)“, „Variable TZ entfernt“, „wiederhergestellt“ und „Modus gewechselt“. Nach dem Laden sagt sie den Containernamen an. Kein `aria-live` an Eingabefeldern.
 5. **Kontrast:** Text `--text`/`--muted` auf `--panel` ≥ 5,8:1, `--bad` auf `--panel` ≈ 5,1:1. **Eingabegrenzen:** `--border` (#263040) erreicht auf `--panel` nur ≈ 1,3:1 und verfehlt damit 1.4.11. Rahmen von Feldern, Selects und Zeilen-Fokus verwenden daher `--field-outline` (= `--muted`, ≈ 5,8:1) über `mat.form-field-overrides` (outlined-outline-color). `--border` bleibt nur für dekorative Trenner.
-6. **Fokus:** sichtbarer Fokusring `outline: 3px solid var(--accent)` und `outline-offset: 2px`, nicht `box-shadow`: `outline` bleibt auch unter `forced-colors` sichtbar (Isabel, Abnahme Pflicht 2). Material-Komponenten über `mat.strong-focus-indicators`. Der Fokus wird nie durch den fixierten Dialogfuß verdeckt (`scroll-padding-block-end` = Höhe des Fußes, 2.4.11).
+6. **Fokus:** sichtbarer Fokusring `outline: 3px solid var(--accent)` und `outline-offset: 2px`, nicht `box-shadow`: `outline` bleibt auch unter `forced-colors` sichtbar (Isabel, Abnahme Pflicht 2). Material-Komponenten über `mat.strong-focus-indicators`. Der Fokus wird nie durch die sticky Aktionsleiste verdeckt (2.4.11): `scroll-padding-block-end` am Dokument, mobil für eine zweizeilige Leiste plus Safe Area. Programmatisch fokussierte `h2`/`h3` mit `tabindex="-1"` zeigen keinen Ring, die Fehlerübersicht zeigt ihn am Kasten. Die Kontur der Felder erreicht ≥ 3:1.
 7. **Bedeutung nicht nur über Farbe:** Änderungs-, Neu-, Entfernt- und Fehlerzustände tragen immer Text oder Icon zusätzlich zur Farbe.
 8. **Zoom und Umbruch:** Bei 200 % Zoom bzw. 320px Breite gibt es keinen horizontalen Scroll (Karten-Layout). Lange Pfade brechen mit `overflow-wrap: anywhere` um.
-9. **Bewegung:** Auf- und Zuklappen nur mit Material-Standard. Unter `prefers-reduced-motion` ohne Animation.
+9. **Bewegung:** Auf- und Zuklappen nur mit Material-Standard. Unter `prefers-reduced-motion` ohne Animation, für die ganze Seite einschließlich Kopf, Aktionsleiste und Select-Panels.
 
 ## 10. Fokusführung
 
 | Aktion | Fokus danach |
 |---|---|
-| Dialog geöffnet, Daten geladen | erstes Feld „Name“ (`cdkFocusInitial`) |
+| Seite geladen | Seitenüberschrift `h2` (`tabindex="-1"`). Die Live-Region sagt den Containernamen an. (Im früheren Dialog: erstes Feld „Name“.) |
+| Vorschau geladen | Überschrift der Vorschau (`tabindex="-1"`) |
+| Seite verlassen mit Entwurf | Leave-Dialog, Fokus auf „Bleiben“. Nach „Bleiben“ zurück auf das auslösende Element. |
 | Zeile hinzufügen | erstes Feld der neuen Zeile. Bei `expandable` ist die Zeile aufgeklappt. Ansage in der Live-Region. |
 | Neue Zeile entfernen | erstes Feld der nächsten Zeile, sonst der vorherigen, sonst Hinzufügen-Button |
 | Originalzeile entfernen | „Wiederherstellen“-Button derselben Zeile (Position bleibt) |
@@ -217,7 +227,7 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 | „Erweitert“ | `MatExpansionModule` (lazy Inhalt) |
 | Buttons | `MatButtonModule`: Hauptaktion `matButton="filled"`, Hinzufügen `matButton="outlined"`, Zurücksetzen `matButton` (Text), Zeilenaktionen `matIconButton` |
 | Icons | `MatIconModule`, nur mit lokal gebündelter Icon-Schrift. Bis dahin Text-Buttons. |
-| Dialog | `MatDialogModule` (vorhanden) |
+| Dialog | `MatDialogModule` (vorhanden), nur noch für Leave-Dialog und Bestätigungen; die Bearbeitung selbst ist eine Seite |
 
 **Abweichung:** Die Rollenvorgabe spricht von `mat-unelevated-button`. Diese Direktive gibt es in Angular Material nicht. Seit v20 heißt die flache M3-Variante `matButton="filled"` (früher `mat-flat-button`), siehe material.angular.dev/components/button. Die native Button-Gestaltung in `styles.scss` (`button {…}`) muss für Material-Buttons ausgenommen werden (z. B. `button:not(.mat-mdc-button-base)`), sonst überschreibt sie das Theme.
 

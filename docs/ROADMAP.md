@@ -117,6 +117,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ✅ Letztes Gate: Produktionsbuild erfolgreich, 281/281 Tests, initial 83,27 kB geschätzter Transfer.
   - ✅ Weitere Produktionsbrowser-Prüfungen: In Chromium unter Xvfb schließt ein nativer Tabwechsel den Stream und die Rückkehr öffnet genau einen. Bei etwa 700 ms verzögertem Lazy-Chunk und wiederholtem Klick öffnet sich genau ein Elevate-Dialog. Das Elevate-Testpasswort erscheint ausschließlich im Body des Elevate-Requests. Der CSRF-Header erschien auf zwei eigenen API-Requests und fehlte in allen 14 beobachteten Nicht-API-Requests. Browser-Zurück schließt die ausstehende Restart-Bestätigung, gibt den Aktionsknopf frei und löst keinen Container-Request zur Änderung aus.
   - ✅ Container-Regression behoben (`b1ab786`): `names: null` verwendet die Container-ID, `ports: null` lässt die Port-Spalte leer. Im Produktionsbrowser blieb die Zeile bei einem vorübergehenden Docker-Listenfehler bedienbar und der Fehler verschwand beim nächsten erfolgreichen Poll. Produktionsbuild grün, 282/282 Tests, initial 83,28 kB geschätzter Transfer.
+  - ⏳ Bundle-Regression eingrenzen (Finn/Kilian): Der initiale Transfer stieg von etwa 83,3 kB (`b1ab786`) auf 93,62 kB (`main` `d38c84c`). Die Ursache liegt zwischen diesen Ständen und ist nicht eingegrenzt. Aktueller Stand mit `feature/container-edit-page`: 346,23 kB roh / 93,94 kB übertragen, ohne Budget-Warnung.
   - ⏳ Performance gemäß `FRONTEND.md` §9: Die Messung im lokalen Chromium/Xvfb-Aufbau hat die Ziele für Reload und gesamte Browser-CPU verfehlt. Die CPU-Anzeige aktualisierte sich im 1-Sekunden-Takt. Messaufbau und Werte stehen in `FRONTEND.md`.
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
@@ -259,6 +260,18 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Neue Tokens in `styles.scss` ohne Wirkung auf den Rest: `--r-lg` 22px, `--accent-glow`, `--danger-glow`. Bestehende Tokens, Radien und Schrift unverändert.
     - Budget nicht angehoben, alle Stylesheets < 6 kB (`container-edit` 5,4 kB, Theme-Partial 4,8 kB, `row-list` 2,3 kB). Gate: `ng build` ohne Warnung, `ng test` 556/556, Headless-Chromium-Messung in beiden Modi.
   - ✅ Nutzerentscheidung (2026-11-28): Die Zielgrößen-Regel in `.claude/rules/angular.md` lautet jetzt „coarse ≥ 44 px (auch Touch-Laptops), fine ≥ 32 px nur unter `(pointer: fine) and (not (any-pointer: coarse))`, nie < 24 px“. Der Kompaktmodus des Edit-Dialogs entspricht damit der Regel. Die Regeldatei ist lokal (`.claude/` ist gitignored).
+  - ✅ Bearbeitung als eigene Seite statt Dialog (Frontend, Branch `feature/container-edit-page`, Spezifikation Isabel, Umsetzung Kilian, Texte Jelena; Details `FRONTEND.md` §11, Spec `docs/specs/container-edit-form.md` §3):
+    - `cc055df`: Lazy Route `/containers/:id/edit` mit `authGuard`, `canDeactivate` (`confirmLeave`) mit Leave-Dialog in `shared/leave-dialog`, `beforeunload`, Fokus auf die `h2`, Seitentitel über den `Title`-Service, Fehlerzustand bei `404` oder ungültiger ID. `EditAvailability` merkt sich `edit_unsupported` bis zum Neuladen der App. Bei Wechsel der Rechte oder des Benutzers wird der Entwurf verworfen.
+    - ✅ `63dbcbd` (Elena R1 aus dem Review zu `/home`): Neue Bind-Mounts unter `/home/` stehen standardmäßig auf „Nur lesen“. Nur neue Zeilen, die Wahl des Nutzers bleibt, solange unberührt folgt das Kästchen dem Standard in beide Richtungen.
+    - `a057c67`: Spalte 960 px (das Mount-Raster ab 880 px misst `app-row-list`), JSON-Schalter unter 600 px unter dem Titel, mobiles `scroll-padding`, Konturen ≥ 3:1, Abschnittsabstand `--space-5`, Safe Area.
+    - `d6d1fa6`: Änderungsmarke in `row-list` unter `forced-colors`.
+    - `03cd988` (A11y): Aktionsleiste opak unter `forced-colors` und `prefers-reduced-transparency`, Fokusregel für `h2`/`h3[tabindex=-1]`, Ring an der Fehlerübersicht, Ansage des Namens nach dem Laden über die vorhandene Live-Region, `prefers-reduced-motion` für die ganze Seite, „Verwerfen“ im Leave-Dialog destruktiv in `--bad` (Text in `--bg`, 5,3:1).
+    - `0a66457` (Texte): `edit.leave.*`, neu `edit.leave.runningStay` „Hier bleiben“, `applyUncertain`/`jobMissing` ohne Verweis auf das „Audit-Log“.
+    - Gate: `ng build` grün ohne Budget-Warnung, initial 346,23 kB roh / 93,94 kB übertragen (`main` `d38c84c`: 93,62 kB), `ng test` 582/582.
+  - ⏳ Offen aus der Bearbeiten-Seite:
+    - Sichtprüfung im Browser (Isabel): „Verwerfen“ in `--bad`, `forced-colors`, JSON-Schalter mobil.
+    - Produktfrage an den Nutzer: eigene Protokoll-/Audit-Seite in der Oberfläche? Die Begriffe „Protokoll“ und „Audit-Log“ sind uneinheitlich (z. B. `confirm.audit`).
+    - Optional: globale Gewichtung der `h2`, Radius `.card` auf `--r-lg`, `scroll-state` der Aktionsleiste, Sonderfall iOS-Tastatur, Umbau von `row-list` (Editor über die volle Breite).
   - Geplant: P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.

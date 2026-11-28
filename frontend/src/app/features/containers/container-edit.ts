@@ -7,16 +7,19 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButton } from '@angular/material/button';
 import { MatCheckbox } from '@angular/material/checkbox';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MAT_SELECT_CONFIG, MatSelectConfig } from '@angular/material/select';
+import { Title } from '@angular/platform-browser';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
 import { EditInspection, EditJobStatus, EditOutcome, EditPreview, EditViolation } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
+import type { LeaveGuarded } from '../../shared/leave-dialog/leave.guard';
 import { deepEqual, ROW_LIST_ANNOUNCER } from '../../shared/row-list/row-list';
+import { EditAvailability } from './edit-availability';
 import { EditAdvanced } from './edit/edit-advanced/edit-advanced';
 import { EditBasics } from './edit/edit-basics/edit-basics';
 import { EditDevices } from './edit/edit-devices/edit-devices';
@@ -31,12 +34,11 @@ import { EditPorts } from './edit/edit-ports/edit-ports';
 import { EditSectionHead } from './edit/edit-section-head';
 import { type EditIssue, issueTarget, validateEditSpec, violationMessage } from './edit/edit-spec.validators';
 
-export type ContainerEditResult = 'refresh' | 'unavailable' | 'unsupported';
-
-export interface ContainerEditData {
-  id: string;
-  name: string;
-}
+/**
+ * Docker-ID (64 hex), eindeutiges Präfix oder Name (`[a-zA-Z0-9][a-zA-Z0-9_.-]+`). Alles andere ist
+ * kein Container: Fehlerzustand ohne Anfrage. Der Server prüft unabhängig davon selbst.
+ */
+const CONTAINER_REF = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
 const OUTCOME_LABELS: Readonly<Record<EditOutcome, string>> = {
   applied: 'edit.applied',
@@ -62,7 +64,7 @@ interface SummaryEntry {
 /** Fokussierbare Elemente, falls das Ziel ein Wrapper ist (mat-checkbox, Listenbereich). */
 const FOCUSABLE = 'input:not([type="hidden"]), textarea, select, button, [tabindex]:not([tabindex="-1"])';
 
-/** Eine `aria-live`-Region je Dialog (Spec §9.4); Zeilenlisten melden über `ROW_LIST_ANNOUNCER`. */
+/** Eine `aria-live`-Region je Seite (Spec §9.4); Zeilenlisten melden über `ROW_LIST_ANNOUNCER`. */
 class EditLiveRegion {
   readonly message = signal('');
   private flip = false;
@@ -74,41 +76,53 @@ class EditLiveRegion {
 }
 
 /**
- * Ablauf des Bearbeiten-Dialogs: Inspektion → Formular (bzw. vorübergehend JSON) →
- * Vorschau → Namen eintippen → Apply-Job → Ergebnis. Die Abschnitte liegen unter `edit/`.
+ * Seite „Container bearbeiten“ (`/containers/:id/edit`): Inspektion → Formular (bzw. vorübergehend
+ * JSON) → Vorschau → Namen eintippen → Apply-Job → Ergebnis. Die Abschnitte liegen unter `edit/`.
+ * Verlassen mit Entwurf oder laufendem Vorgang fragt nach (`confirmLeave`, app.routes.ts).
  */
 @Component({
   imports: [
-    MatDialogModule, MatButton, MatCheckbox, MatFormFieldModule, MatInputModule, DatePipe, JsonPipe,
+    RouterLink, MatButton, MatCheckbox, MatFormFieldModule, MatInputModule, DatePipe, JsonPipe,
     EditBasics, EditNetwork, EditMounts, EditPorts, EditEnv, EditLabels, EditDevices, EditSectionHead, EditAdvanced,
   ],
   providers: [
     { provide: EditLiveRegion, useFactory: () => new EditLiveRegion() },
     { provide: ROW_LIST_ANNOUNCER, useFactory: () => inject(EditLiveRegion).announce },
-    // Select-Panels der Abschnitte liegen im Overlay außerhalb von .edit-dialog: eigene Klasse fürs Styling.
+    // Select-Panels der Abschnitte liegen im Overlay außerhalb von .edit-page: eigene Klasse fürs Styling.
     { provide: MAT_SELECT_CONFIG, useValue: { overlayPanelClass: 'edit-select-panel' } satisfies MatSelectConfig },
   ],
-  // Flex-Spalte für Kopf / Inhalt / Fuß; nur `.edit-body` scrollt (container-edit.scss).
-  host: { class: 'edit-shell' },
+  // Zentrierte Spalte: Kopf, Inhalt (Karte), Aktionsleiste (sticky) – container-edit.scss.
+  host: { class: 'edit-page', '(window:beforeunload)': 'onBeforeUnload($event)' },
   // Zwei Dateien wegen des 6-kB-Budgets je Stylesheet: Layout/Typo und Modus/Material-Overrides.
   styleUrls: ['./container-edit.scss', './container-edit-theme.scss'],
   // Formular-Stile gelten für die Abschnittskomponenten (alle unter `.edit-body`).
   encapsulation: ViewEncapsulation.None,
   template: `
-    <div class="edit-title">
-      <h2 mat-dialog-title>{{ locale.format('edit.title', { name: data.name }) }}</h2>
-      @if (editForm() && inspection()?.editable && !preview() && !jobId()) {
-        <!-- Schalter in der Titelzeile, Hinweis darunter über die volle Breite (kompakter Kopf). -->
-        <button matButton type="button" class="json-toggle" data-action="json" [attr.aria-pressed]="jsonMode()"
-          aria-describedby="edit-json-help" [disabled]="pending()" (click)="toggleJson()">
-          <span aria-hidden="true">{{ jsonMode() ? '●\u00a0' : '○\u00a0' }}</span>{{ locale.t('edit.json.enable') }}
-        </button>
-        <p class="hint edit-title-note" id="edit-json-help">{{ locale.t('edit.help.json.enable') }}</p>
-        @if (jsonError()) { <p class="err edit-title-note" id="edit-json-err" role="alert">{{ jsonError() }}</p> }
-      }
-    </div>
-    <mat-dialog-content class="edit-body" [attr.aria-busy]="pending()">
+    <header class="edit-head">
+      <a class="back-link" routerLink="/containers">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        {{ locale.t('edit.page.back') }}
+      </a>
+      <div class="edit-title">
+        <h2 id="edit-heading" tabindex="-1">{{ heading() }}</h2>
+        @if (editForm() && inspection()?.editable && !preview() && !jobId()) {
+          <!-- Schalter in der Titelzeile, Hinweis darunter über die volle Breite (kompakter Kopf). -->
+          <button matButton type="button" class="json-toggle" data-action="json" [attr.aria-pressed]="jsonMode()"
+            aria-describedby="edit-json-help" [disabled]="pending()" (click)="toggleJson()">
+            <span aria-hidden="true">{{ jsonMode() ? '● ' : '○ ' }}</span>{{ locale.t('edit.json.enable') }}
+          </button>
+          <p class="hint edit-title-note" id="edit-json-help">{{ locale.t('edit.help.json.enable') }}</p>
+          @if (jsonError()) { <p class="err edit-title-note" id="edit-json-err" role="alert">{{ jsonError() }}</p> }
+        }
+      </div>
+    </header>
+    <div class="edit-body" [attr.aria-busy]="pending()">
       @if (error()) { <p class="err" role="alert">{{ error() }}</p> }
+      @if (loadFailed()) {
+        <p class="load-failed"><a routerLink="/containers">{{ locale.t('edit.page.back') }}</a></p>
+      }
       @if (summary().length && !preview() && !jobId()) {
         <div class="error-summary" role="alert">
           <h3 id="edit-summary" tabindex="-1">
@@ -135,7 +149,7 @@ class EditLiveRegion {
         </div>
       } @else {
         @if (preview(); as plan) {
-          <h3>{{ locale.t('confirm.previewTitle') }}</h3>
+          <h3 id="edit-preview-title" tabindex="-1">{{ locale.t('confirm.previewTitle') }}</h3>
           @if (plan.impact.downtime) { <p>{{ locale.t('edit.downtime') }}</p> }
           @if (!plan.impact.willStart) { <p>{{ locale.t('edit.staysStopped') }}</p> }
           @if (plan.impact.writableLayerLost) {
@@ -184,7 +198,7 @@ class EditLiveRegion {
           </label>
         }
         @if (editForm(); as form) {
-          <!-- Bleibt während der Vorschau im DOM: Scrollposition und aufgeklappte Zeilen bleiben erhalten (Spec §10). -->
+          <!-- Bleibt während der Vorschau im DOM: aufgeklappte Zeilen und Eingaben bleiben erhalten (Spec §10). -->
           <div class="edit-form" [hidden]="!!preview()">
             @if (jsonMode()) {
               <label class="json-label" for="edit-json">{{ locale.t('edit.json.label') }}</label>
@@ -236,30 +250,34 @@ class EditLiveRegion {
         }
       }
       @if (pending() && !jobId()) { <p role="status">{{ locale.t('common.loading') }}</p> }
-      <p class="visually-hidden" aria-live="polite" data-live>{{ live.message() }}</p>
-    </mat-dialog-content>
-    <mat-dialog-actions align="end">
-      <button matButton="outlined" type="button" [disabled]="pending()" (click)="ref.close(blocked() ?? (jobId() || applyUncertain() ? 'refresh' : undefined))">
-        {{ locale.t('common.close') }}
-      </button>
-      @if (!pending() && jobId() && !status()?.outcome && error()) {
-        <button matButton="filled" type="button" (click)="poll()">{{ locale.t('edit.retryStatus') }}</button>
-      } @else if (preview(); as plan) {
-        <button matButton="outlined" type="button" (click)="back()">{{ locale.t('edit.back') }}</button>
-        <button matButton="filled" type="button" [disabled]="typed() !== plan.confirmName" (click)="apply(plan)">
-          {{ locale.t('edit.apply') }}
+    </div>
+    @if (showActions()) {
+      <div class="edit-actions">
+        <button matButton="outlined" type="button" data-action="leave" [disabled]="pending()" (click)="toList()">
+          {{ locale.t(draftOpen() ? 'common.cancel' : 'edit.page.back') }}
         </button>
-      } @else if (!jobId() && inspection()?.editable && !applyUncertain()) {
-        <button matButton="filled" type="button" data-action="preview" [disabled]="pending()" (click)="makePreview()">
-          {{ locale.t('edit.preview') }}
-        </button>
-      }
-    </mat-dialog-actions>
+        @if (!pending() && jobId() && !status()?.outcome && error()) {
+          <button matButton="filled" type="button" (click)="poll()">{{ locale.t('edit.retryStatus') }}</button>
+        } @else if (preview(); as plan) {
+          <button matButton="outlined" type="button" (click)="back()">{{ locale.t('edit.back') }}</button>
+          <button matButton="filled" type="button" [disabled]="typed() !== plan.confirmName" (click)="apply(plan)">
+            {{ locale.t('edit.apply') }}
+          </button>
+        } @else if (!jobId() && inspection()?.editable && !applyUncertain()) {
+          <button matButton="filled" type="button" data-action="preview" [disabled]="pending()" (click)="makePreview()">
+            {{ locale.t('edit.preview') }}
+          </button>
+        }
+      </div>
+    }
+    <p class="visually-hidden" aria-live="polite" data-live>{{ live.message() }}</p>
   `,
 })
-export class ContainerEdit implements OnInit {
-  protected readonly data = inject<ContainerEditData>(MAT_DIALOG_DATA);
-  protected readonly ref = inject(MatDialogRef<ContainerEdit, ContainerEditResult>);
+export class ContainerEdit implements OnInit, LeaveGuarded {
+  /** Container-ID bzw. -Name aus der Route (`/containers/:id/edit`). */
+  private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id') ?? '';
+  private readonly router = inject(Router);
+  private readonly availability = inject(EditAvailability);
   protected readonly locale = inject(LocaleService);
   protected readonly outcomeLabels = OUTCOME_LABELS;
   protected readonly warningLabels = WARNING_LABELS;
@@ -299,8 +317,28 @@ export class ContainerEdit implements OnInit {
   /** Server-Verletzungen im Rohformat (JSON-Modus bzw. ohne Formular). */
   protected readonly violations = signal<EditViolation[]>([]);
   protected readonly pending = signal(false);
-  protected readonly blocked = signal<'unavailable' | 'unsupported' | undefined>(undefined);
   protected readonly applyUncertain = signal(false);
+  /** Apply-Anfrage unterwegs (vor der Job-ID): Verlassen nur nach Hinweis. */
+  private readonly applying = signal(false);
+  /** Name aus der Inspektion; bleibt nach dem Apply für Überschrift und Titel stehen. */
+  private readonly name = signal('');
+
+  protected readonly heading = computed(() => {
+    const name = this.name();
+    return name ? this.locale.format('edit.title', { name }) : this.locale.t('edit.page.titleLoading');
+  });
+  /** Laden fehlgeschlagen (unbekannte ID, nicht unterstützt …): Fehlerzustand mit Zurück-Link. */
+  protected readonly loadFailed = computed(() =>
+    !this.inspection() && !this.jobId() && !this.applyUncertain() && !this.pending() && !!this.error());
+  /** Aktionsleiste erst, wenn es etwas zu tun gibt (nicht beim Laden und im Fehlerzustand). */
+  protected readonly showActions = computed(() => !!this.inspection() || !!this.jobId() || this.applyUncertain());
+  /** Bearbeitbarer Entwurf offen: Sekundärbutton heißt „Abbrechen“, sonst „Zur Container-Liste“. */
+  protected readonly draftOpen = computed(() =>
+    !!this.editForm() && !!this.inspection()?.editable && !this.jobId() && !this.applyUncertain());
+  /** Apply bzw. Job läuft: Ergebnis kommt nur auf dieser Seite an. */
+  private readonly running = computed(() => this.applying() || (!!this.jobId() && this.pending()));
+  /** Leave-Dialog offen: zweite Navigation nicht doppelt fragen. */
+  private asking: Promise<boolean> | null = null;
 
   /** Fehlerübersicht (Spec §6): nach einem Vorschau-Versuch bzw. bei `editable: false`. */
   protected readonly summary = computed<SummaryEntry[]>(() => {
@@ -324,23 +362,39 @@ export class ContainerEdit implements OnInit {
   constructor() {
     effect(() => {
       if (this.auth.user() !== this.user) {
+        // Benutzerwechsel bzw. Abmeldung: nichts vom Entwurf oder Vorgang bleibt sichtbar.
         this.clearDraft();
+        this.name.set('');
         this.jobId.set('');
         this.status.set(null);
         this.error.set('');
-        this.ref.close();
+        this.applyUncertain.set(false);
+        if (untracked(() => this.auth.user())) this.leave();
       } else if (this.inspection() && !this.auth.elevated()) {
+        // Verwaltungszugriff abgelaufen: Entwurf verwerfen, zurück zur Liste.
         this.clearDraft();
-        this.ref.close();
+        this.leave();
       }
     });
+    const title = inject(Title);
+    const previousTitle = title.getTitle();
+    effect(() => title.setTitle(this.locale.format('edit.page.docTitle', { title: this.heading() })));
+    this.destroyRef.onDestroy(() => title.setTitle(previousTitle));
+    // Seitenaufruf: Fokus auf die Überschrift, Screenreader hören den Seitenwechsel.
+    this.focusAfterRender('edit-heading');
   }
 
   async ngOnInit() {
-    this.ref.disableClose = true;
+    if (!CONTAINER_REF.test(this.id)) {
+      this.error.set(this.locale.t('edit.page.notFound'));
+      return;
+    }
     await this.run(async () => {
-      const result = await firstValueFrom(this.api.inspect(this.data.id).pipe(takeUntilDestroyed(this.destroyRef)));
+      const result = await firstValueFrom(this.api.inspect(this.id).pipe(takeUntilDestroyed(this.destroyRef)));
       if (this.destroyRef.destroyed || this.auth.user() !== this.user || !this.auth.elevated()) return;
+      this.name.set(result.name || this.id);
+      // Fokus steht schon auf der Überschrift (vorher ohne Namen): einmal mit Namen ansagen.
+      this.live.announce(this.heading());
       this.inspection.set(result);
       this.violations.set(result.violations ?? []);
       if (result.spec) {
@@ -352,8 +406,65 @@ export class ContainerEdit implements OnInit {
         this.editForm.set(form);
       }
     });
-    // Spec §10: nach dem Laden steht der Fokus im Feld „Name“ (erst nach `pending`, sonst ist es deaktiviert).
-    if (this.editForm()) this.focusAfterRender('ef-name');
+  }
+
+  /**
+   * CanDeactivate (`confirmLeave`): Entwurf mit Änderungen bzw. laufender Vorgang → Rückfrage.
+   * Ohne Rückfrage bei Benutzerwechsel/Abmeldung und Sitzungsende (Ziel `/login`): der Entwurf
+   * ist dann ohnehin verworfen.
+   */
+  canLeave(nextUrl: string): boolean | Promise<boolean> {
+    if (this.auth.user() !== this.user || !this.auth.user() || nextUrl.startsWith('/login')) return true;
+    const running = this.running();
+    if (!running && !this.isDirty()) return true;
+    if (this.asking) return false;
+    const name = this.name();
+    this.asking = (async () => {
+      try {
+        const { openLeaveDialog } = await import('../../shared/leave-dialog/leave-dialog');
+        return await openLeaveDialog(this.injector, running
+          ? {
+            title: this.locale.t('edit.leave.runningTitle'),
+            body: this.locale.format('edit.leave.runningBody', { name }),
+            stayLabel: this.locale.t('edit.leave.runningStay'),
+            leaveLabel: this.locale.t('edit.leave.runningLeave'),
+          }
+          : {
+            title: this.locale.t('edit.leave.title'),
+            body: this.locale.format('edit.leave.body', { name }),
+            stayLabel: this.locale.t('edit.leave.stay'),
+            leaveLabel: this.locale.t('edit.leave.discard'),
+          });
+      } catch {
+        // Dialog-Chunk nicht ladbar: lieber bleiben als Änderungen stillschweigend verlieren.
+        return false;
+      } finally {
+        this.asking = null;
+      }
+    })();
+    return this.asking;
+  }
+
+  /** Neu laden oder Tab schließen: Browser fragt selbst nach (eigener Text ist dort nicht möglich). */
+  protected onBeforeUnload(event: BeforeUnloadEvent) {
+    if (this.running() || this.isDirty()) event.preventDefault();
+  }
+
+  /** „Abbrechen“ bzw. „Zur Container-Liste“; Rückfrage übernimmt der Guard. */
+  protected toList() {
+    void this.router.navigateByUrl('/containers');
+  }
+
+  /** Ungespeichert: geänderte Felder oder bearbeiteter JSON-Text, solange nichts angewendet wurde. */
+  private isDirty(): boolean {
+    const form = this.editForm();
+    if (!form || form.readOnly || this.jobId() || this.applyUncertain()) return false;
+    if (this.jsonMode() && this.jsonText() !== this.jsonSource) return true;
+    return Object.values(form.changes()).some((n) => n > 0);
+  }
+
+  private leave() {
+    void this.router.navigateByUrl('/containers');
   }
 
   protected changeJson(value: string) {
@@ -449,6 +560,8 @@ export class ContainerEdit implements OnInit {
       this.preview.set(plan);
     });
     if (this.summary().length) this.focusAfterRender('edit-summary');
+    // Vorschau steht oben in der Karte: Fokus (und Scroll) dorthin, sonst bleibt er am Seitenende.
+    else if (this.preview()) this.focusAfterRender('edit-preview-title');
   }
 
   protected back() {
@@ -465,6 +578,7 @@ export class ContainerEdit implements OnInit {
       this.error.set(this.locale.t('edit.expired'));
       return;
     }
+    this.applying.set(true);
     await this.run(async () => {
       try {
         const job = await firstValueFrom(this.api.apply(inspected.id, {
@@ -480,6 +594,7 @@ export class ContainerEdit implements OnInit {
         throw error;
       }
     });
+    this.applying.set(false);
     if (this.jobId()) await this.poll();
   }
 
@@ -513,7 +628,7 @@ export class ContainerEdit implements OnInit {
     target.focus();
   }
 
-  /** Wartet, bis ein Element mit `id` im Dialog erscheint (z. B. nach dem Laden von „Erweitert“). */
+  /** Wartet, bis ein Element mit `id` auf der Seite erscheint (z. B. nach dem Laden von „Erweitert“). */
   private waitForElement(id: string, timeoutMs = 5000): Promise<HTMLElement | null> {
     return new Promise((resolve) => {
       const done = (el: HTMLElement | null) => {
@@ -527,7 +642,7 @@ export class ContainerEdit implements OnInit {
         if (el && root.contains(el)) done(el);
       });
       const timer = setTimeout(() => done(null), timeoutMs);
-      // Nur den Dialog beobachten, nicht das ganze Dokument (Elena I-4).
+      // Nur die Seite beobachten, nicht das ganze Dokument (Elena I-4).
       observer.observe(root, { childList: true, subtree: true });
     });
   }
@@ -579,15 +694,17 @@ export class ContainerEdit implements OnInit {
 
   private async run(action: () => Promise<void>) {
     this.pending.set(true);
-    this.ref.disableClose = true;
     this.error.set('');
     try {
       await action();
     } catch (error) {
       if (this.destroyRef.destroyed || this.auth.user() !== this.user) return;
       const body = error instanceof HttpErrorResponse ? error.error : null;
-      if (!this.inspection() && error instanceof HttpErrorResponse && body?.error === 'edit_unsupported') {
-        this.blocked.set(error.status === 503 ? 'unavailable' : 'unsupported');
+      const loading = !this.inspection() && !this.jobId();
+      if (loading && error instanceof HttpErrorResponse && body?.error === 'edit_unsupported') {
+        // Liste sperrt den Menüeintrag danach (global bzw. für diesen Container).
+        if (error.status === 503) this.availability.unavailable.set(true);
+        else this.availability.markUnsupported(this.id);
       }
       if (Array.isArray(body?.violations)) {
         const violations = body.violations as EditViolation[];
@@ -598,12 +715,12 @@ export class ContainerEdit implements OnInit {
           this.openAdvancedOnErrors(form);
         }
       }
+      const notFound = error instanceof HttpErrorResponse && error.status === 404;
       this.error.set(this.applyUncertain() ? this.locale.t('edit.applyUncertain')
-        : this.jobId() && error instanceof HttpErrorResponse && error.status === 404
-          ? this.locale.t('edit.jobMissing') : this.locale.errorText(error));
+        : this.jobId() && notFound ? this.locale.t('edit.jobMissing')
+          : loading && notFound ? this.locale.t('edit.page.notFound') : this.locale.errorText(error));
     } finally {
       this.pending.set(false);
-      this.ref.disableClose = !!this.blocked() || !!this.jobId() || this.applyUncertain();
     }
   }
 }
