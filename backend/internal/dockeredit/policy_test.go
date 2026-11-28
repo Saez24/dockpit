@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -275,4 +276,68 @@ func TestExpandDevices(t *testing.T) {
 	if _, err := Build(s, testJobID, nil); !errors.Is(err, ErrBuild) {
 		t.Errorf("Build with /dev/dri: err = %v, want ErrBuild", err)
 	}
+}
+
+// TestPolicyRegistries covers P-N7: a missing key and [] keep pulling off
+// with a valid policy; an invalid entry rejects the whole policy.
+func TestPolicyRegistries(t *testing.T) {
+	const base = `"bindRoots":["/srv"],"backupRetentionDays":7`
+	tests := []struct {
+		name    string
+		value   string // "" = key missing
+		ok      bool
+		set     bool
+		entries int
+	}{
+		{"missing", "", true, false, 0},
+		{"empty", `[]`, true, true, 0},
+		{"shipped", `["docker.io","ghcr.io","lscr.io","quay.io"]`, true, true, 4},
+		{"localhost", `["localhost"]`, false, false, 0},
+		{"ip", `["1.2.3.4"]`, false, false, 0},
+		{"index alias", `["index.docker.io"]`, false, false, 0},
+		{"port", `["ghcr.io:443"]`, false, false, 0},
+		{"upper", `["GHCR.io"]`, false, false, 0},
+		{"no dot", `["nas"]`, false, false, 0},
+		{"duplicate", `["ghcr.io","ghcr.io"]`, false, false, 0},
+		{"17 entries", `["a1.io","a2.io","a3.io","a4.io","a5.io","a6.io","a7.io","a8.io","a9.io","b1.io","b2.io","b3.io","b4.io","b5.io","b6.io","b7.io","b8.io"]`, false, false, 0},
+		{"null", `null`, true, false, 0},
+		{"not a list", `"docker.io"`, false, false, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			content := "{" + base + "}"
+			if tc.value != "" {
+				content = "{" + base + `,"registries":` + tc.value + "}"
+			}
+			p, err := LoadPolicy(writePolicy(t, content, 0o644), fakeOwner(0, 0))
+			if (err == nil) != tc.ok {
+				t.Fatalf("LoadPolicy(%s) error = %v, want ok %v", content, err, tc.ok)
+			}
+			if err != nil {
+				return
+			}
+			regs, set := p.PullRegistries()
+			if set != tc.set || len(regs) != tc.entries {
+				t.Errorf("PullRegistries() = %v, %v; want %d entries, set %v", regs, set, tc.entries, tc.set)
+			}
+		})
+	}
+}
+
+func FuzzPolicyRegistry(f *testing.F) {
+	for _, s := range []string{"docker.io", "localhost", "1.2.3.4", "index.docker.io", "a-.io", "x.y.z", "GHCR.io"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, r string) {
+		if !validRegistry(r) {
+			return
+		}
+		if strings.ContainsAny(r, ":/@[]ABCDEFGHIJKLMNOPQRSTUVWXYZ") || !strings.Contains(r, ".") || r == "index.docker.io" {
+			t.Fatalf("validRegistry(%q) = true", r)
+		}
+		// Every valid entry is a domain the pull normalisation can produce.
+		if p, vs := NormalizePullRef(r+"/app:1", []string{r}); len(vs) != 0 || p.Domain != r {
+			t.Fatalf("registry %q not reachable: %+v %v", r, p, vs)
+		}
+	})
 }
