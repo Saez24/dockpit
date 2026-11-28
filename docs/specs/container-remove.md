@@ -198,7 +198,7 @@ Gesperrt (`422 remove_refused`, Befund `compose_managed` bzw. `swarm_managed`), 
 
 1. **Konsistenz mit Bearbeiten:** Edit-Spec §3.1 setzt für dieselben Labels `editable=false`. Ein Container, den Dockpit nicht bearbeiten darf, soll es auch nicht stückweise entfernen.
 2. **Keine dauerhafte Wirkung:** `docker compose up` legt einen entfernten Dienst-Container beim nächsten Lauf wieder an, Swarm sofort. Für den Nutzer sieht das wie ein Fehler aus.
-3. **Stack-Zustand:** Phase D legt Stacks unter `/var/lib/dockpit-helper/stacks` ab. Ein am Stack vorbei entfernter Container erzeugt eine Abweichung, die der Stack-Editor erkennen und erklären müsste. Entfernen eines Stacks gehört in Phase D.
+3. **Stack-Zustand:** Phase D legt Stacks unter `/var/lib/dockpit-helper/stacks` ab. Ein am Stack vorbei entfernter Container erzeugt eine Abweichung, die der Stack-Editor erkennen und erklären müsste. Entfernen eines Stacks gehört in Phase E (siehe Roadmap und [stack-apply.md](stack-apply.md) §1).
 4. **Abhilfe bleibt möglich:** Auf der Konsole mit `docker compose down`/`rm`. Die Oberfläche nennt das Projekt und verweist auf „Stacks“ (sobald vorhanden).
 
 **Gemeinsame Erkennung (RM-7):** Eine Funktion `StackManaged(labels) (code, project string, ok bool)` in `dockeredit`, genutzt von Remove (preview und remove) **und** Edit-`inspect`:
