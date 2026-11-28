@@ -82,9 +82,32 @@ Die GitHub-Pipeline prüft Go und Angular. Ein Release-Tag auf `main` stößt na
 
 ## Container-Bearbeitung konfigurieren
 
-Die Host-Policy liegt in `/etc/dockpit/container-policy.json` (`root:root`, `0644`). Für Host-Netzwerk, `NET_ADMIN` oder Grafikgeräte unter `/dev/dri` kannst du die benötigten Einträge aus `/usr/share/doc/dockpit/examples/container-policy.json` übernehmen. Starte nach einer Änderung `dockpit-helper` neu.
+Die Host-Policy liegt in `/etc/dockpit/container-policy.json` (`root:root`, `0644`). Für Host-Netzwerk, `NET_ADMIN` oder Grafikgeräte unter `/dev/dri` kannst du die benötigten Einträge aus `/usr/share/doc/dockpit/examples/container-policy.json` übernehmen. Kopiere die Beispieldatei nie als Ganzes, sondern übernimm nur die Einträge, die du wirklich brauchst. Starte nach einer Änderung `dockpit-helper` neu.
 
-Standardmäßig sind Bind-Quellen unter `/srv`, `/mnt` und `/media` vorgesehen. Alle Pfadkomponenten müssen die Eigentümer- und Schreibrechteprüfung des Helpers bestehen. Bei einem gemeinsam genutzten Elternverzeichnis mit Modus `0777` kannst du beispielsweise `chmod 1777` verwenden, wenn es für alle beschreibbar bleiben soll. Soll ausschließlich der Eigentümer schreiben können, ist `chmod 0755` eine Option.
+Standardmäßig sind Bind-Quellen unter `/srv`, `/mnt`, `/media` und `/home` vorgesehen. Alle Pfadkomponenten müssen die Eigentümer- und Schreibrechteprüfung des Helpers bestehen. Bei einem gemeinsam genutzten Elternverzeichnis mit Modus `0777` kannst du beispielsweise `chmod 1777` verwenden, wenn es für alle beschreibbar bleiben soll. Soll ausschließlich der Eigentümer schreiben können, ist `chmod 0755` eine Option.
+
+### Bind-Quellen unter `/home`
+
+Unter `/home` gelten engere Regeln als unter den übrigen Wurzeln:
+
+- Erlaubt ist nur ein Pfad **im eigenen Heimatverzeichnis** des angemeldeten Administrators, frühestens eine Ebene darunter, also etwa `/home/anna/fotos`. `/home` selbst, `/home/anna` und die Heimatverzeichnisse anderer Benutzer werden abgelehnt.
+- Pfadkomponenten, die mit `.` beginnen (`.ssh`, `.config`, `.docker` …), werden abgelehnt.
+- Das Heimatverzeichnis und alle Verzeichnisse bis zur Quelle müssen dem Administrator oder root gehören und dürfen für Gruppe oder andere nicht beschreibbar sein.
+- Lege solche Binds möglichst **nur lesend** an. Schreibzugriff ist möglich, die Vorschau warnt dann ausdrücklich.
+
+Die Helper-Unit blendet dafür `/home` schreibgeschützt ein (`ProtectHome=tmpfs` mit `BindReadOnlyPaths=-/home`). Der Helper prüft dort nur Besitzer, Rechte und ACLs und liest keine Dateiinhalte. `/root` und `/run/user` bleiben verdeckt.
+
+Wer `/home` nicht freigeben will, entfernt den Eintrag `"/home"` aus `bindRoots` in `/etc/dockpit/container-policy.json` und startet den Helper neu:
+
+```bash
+sudo systemctl restart dockpit-helper
+```
+
+**Upgrade von einer älteren Version:** Die Policy-Datei ist ein Conffile. Hast du sie nie geändert, ersetzt dpkg sie beim Upgrade still durch die neue Fassung mit `/home`. Hast du sie geändert, fragt dpkg nach, welche Fassung gelten soll. Behältst du deine Fassung, bleibt `/home` gesperrt, bis du `"/home"` selbst in `bindRoots` einträgst und den Helper neu startest. Die neue Paketfassung liegt danach zum Vergleich in `/etc/dockpit/container-policy.json.dpkg-dist`. Das gilt ebenso für unbeaufsichtigte Upgrades mit `--force-confold` (z. B. `unattended-upgrades`): Dort fragt dpkg nicht, und eine geänderte Policy bleibt ohne `/home`. Prüfen kannst du das mit:
+
+```bash
+grep -n '"/home"' /etc/dockpit/container-policy.json
+```
 
 ## Container-Bearbeitung: Störungen beheben
 
@@ -137,6 +160,10 @@ reservierter Name, zweite Einrichtung abgewiesen), Login über PAM, Verwaltungsz
 mit Rechten ok, Abgabe), Benutzer ohne `sudo` kann nicht erhöhen, TLS, Container-Liste/Statistiken/Start/Stop/Neustart gegen einen
 echten Docker-Daemon, Betrieb als unprivilegierter Benutzer, Unit-Tests mit Race-Detector, Dashboard und Container-Seite im Browser
 (Produktions-Build über `dockpitd`).
-**Nicht geprüft:** Debian 12, gehärtete systemd-Units (`systemd-analyze security`, siehe Meilenstein „Packaging/Helper-Härtung“),
-arm64 und andere Distributionen.
+**Teilweise geprüft (Debian 13, VM-Abnahme 2026-11-28):** Die gehärtete Helper-Unit mit `/home`-Zugriff startet, Vorschau,
+Bearbeitung und erzwungener Rollback eines Einzelcontainers funktionieren. Ein Protokoll der Einzelprüfungen fehlt noch: `/home`
+mit Untermount sichtbar, `/root` leer, Schreiben unter `/home` scheitert mit `EROFS`, Laufzeitwert von `systemd-analyze security`.
+Die Standard-Policy mit `/home` ist auf der VM noch nicht geprüft.
+**Nicht geprüft:** Debian 12, Härtung der `dockpitd`-Unit zur Laufzeit, `systemd-analyze security` auf einem laufenden System
+(bisher nur offline, siehe Meilenstein „Packaging/Helper-Härtung“), arm64 und andere Distributionen.
 Falls ein Dienst nicht startet: `journalctl -u dockpitd -u dockpit-helper`.

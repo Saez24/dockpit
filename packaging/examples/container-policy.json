@@ -2,7 +2,8 @@
   "bindRoots": [
     "/srv",
     "/mnt",
-    "/media"
+    "/media",
+    "/home"
   ],
   "allowHostNetwork": true,
   "allowCapAdd": [

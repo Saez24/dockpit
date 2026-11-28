@@ -16,6 +16,10 @@ Restart=on-failure
 NoNewPrivileges=yes
 UMask=0077
 PrivateTmp=yes
+# Bewusst kein PrivatePIDs= (systemd >= 257) und kein ProtectProc=/ProcSubset=:
+# Die Container-Bearbeitung liest /proc/1/mountinfo (C2, gleicher Mount-Namespace
+# wie dockerd) und /proc/<pid>/mountinfo der Container.
+# ProcSubset=pid würde zusätzlich /proc/net verdecken (Prüfung reservierter Ports).
 # Nur /home für die Metadatenprüfung von Bind-Quellen lesbar machen.
 # /root und /run/user bleiben durch leere tmpfs verdeckt.
 ProtectHome=tmpfs
