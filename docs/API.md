@@ -183,7 +183,7 @@ Liefert je vom Kernel als Datenträger erkanntem Blockgerät `device`, optional 
 ### `GET /api/system/stream` – Echtzeit-Messwerte (Server-Sent Events)
 Ein dauerhaft offener Request (`text/event-stream`), Standard **1 Bild pro Sekunde**. Optional `?every=N`: nur jedes N-te Bild (1–60, sonst `400`), z. B. `every=5` für eine Seite im Hintergrund.
 
-Wenn Linux passende Sensoren meldet, enthält das Bild optional `temperatures.cpuC` (CPU-Paket bzw. CPU-Sensor) und `temperatures.boardC` (explizit als System/Mainboard beschrifteter Sensor), jeweils in °C.
+Wenn Linux passende Sensoren meldet, enthält das Bild optional `temperatures.cpuC` (CPU-Paket bzw. CPU-Sensor) und `temperatures.boardC` (explizit als System/Mainboard beschrifteter Sensor), jeweils in °C. `temperatures.acpiC` ist die wärmste ACPI-Thermalzone (`acpitz`) ohne Label: Sie ist von der Firmware definiert, entspricht oft der CPU-Temperatur und wird nie als `boardC` gemeldet. Die Oberfläche zeigt sie nur als „Systemtemperatur (ACPI)“, wenn `boardC` fehlt.
 
 ```ts
 const es = new EventSource('/api/system/stream');          // Cookie wird automatisch mitgesendet

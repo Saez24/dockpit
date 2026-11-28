@@ -65,17 +65,20 @@ const BOARD_POWER_LABELS: ReadonlySet<string> = new Set(['board', 'mainboard', '
     @if (frame(); as f) {
       <p>{{ locale.format('dashboard.uptimeLabel', { value: (f.uptime | uptime) }) }}</p>
       <p>{{ locale.format('dashboard.load', { m1: (f.cpu.load[0] | num: 2), m5: (f.cpu.load[1] | num: 2), m15: (f.cpu.load[2] | num: 2) }) }}</p>
-      @let temperature = f.temperatures?.boardC;
+      @let board = f.temperatures?.boardC;
+      @let acpi = f.temperatures?.acpiC;
       @let watts = platformPower();
       <dl>
-        <dt>{{ locale.t('tiles.hardware.temperature') }}</dt>
-        <dd>{{ temperature == null ? locale.t('common.unavailable') : (temperature | celsius) }}</dd>
+        @if (board == null && acpi != null) {
+          <dt>{{ locale.t('tiles.motherboard.acpiTemperature') }}</dt>
+          <dd [title]="locale.t('tiles.motherboard.acpiTemperatureHint')">{{ acpi | celsius }}</dd>
+        } @else {
+          <dt>{{ locale.t('tiles.hardware.temperature') }}</dt>
+          <dd>{{ board == null ? locale.t('common.unavailable') : (board | celsius) }}</dd>
+        }
         @for (source of boardPower(); track source.id) {
           <dt>{{ locale.format('tiles.motherboard.boardPowerSource', { source: source.name }) }}</dt>
           <dd>{{ source.watts | watt }}</dd>
-        } @empty {
-          <dt>{{ locale.t('tiles.motherboard.boardPower') }}</dt>
-          <dd>{{ locale.t('common.unavailable') }}</dd>
         }
         @if (watts !== null) {
           <dt>{{ locale.t('tiles.motherboard.platformPower') }}</dt>

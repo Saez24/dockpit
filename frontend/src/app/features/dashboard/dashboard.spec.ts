@@ -148,6 +148,35 @@ describe('Dashboard', () => {
     fixture.destroy();
   });
 
+  it('Mainboard ohne Sensor: ACPI-Systemtemperatur statt „Nicht verfügbar“, keine leere Leistungszeile', async () => {
+    ctrl.expectOne('/api/system/static').flush({ hostname: 'debian-server', boardVendor: 'Acer', boardName: 'EA70_BE' });
+    ctrl.expectOne('/api/system/drives').flush([]);
+    ctrl.expectOne('/api/docker/containers').flush([]);
+    const es = sources[0] as unknown as { onmessage: ((e: { data: string }) => void) | null };
+    const frame = (temperatures: object) => JSON.stringify({
+      t: 1, dt: 1000, uptime: 60,
+      cpu: { total: 1, user: 1, system: 0, iowait: 0, steal: 0, threads: [1], load: [0, 0, 0] },
+      mem: { totalKB: 1, usedKB: 0, availKB: 1, cachedKB: 0, swapTotalKB: 0, swapUsedKB: 0 },
+      net: { rxBps: 0, txBps: 0, ifaces: [] },
+      temperatures,
+      power: { available: true, sources: [{ id: 'hwmon3/power1_average', name: 'fam15h_power 1', kind: 'hwmon', watts: 18 }] },
+    });
+    const board = () => (fixture.nativeElement as HTMLElement).querySelector('app-motherboard-tile')!.textContent!.replace(/[ \t\n\r]+/g, ' ');
+
+    es.onmessage?.({ data: frame({ cpuC: 51.1, acpiC: 51 }) });
+    await settle();
+    expect(board()).toContain(de['tiles.motherboard.acpiTemperature']);
+    expect(board()).toContain('51,0 °C');
+    expect(board()).not.toContain(de['common.unavailable']);
+    expect(board()).not.toContain('Mainboard-Leistung');
+
+    // Ein echter Mainboard-Sensor hat Vorrang vor ACPI.
+    es.onmessage?.({ data: frame({ cpuC: 51.1, boardC: 33.5, acpiC: 51 }) });
+    await settle();
+    expect(board()).toContain('33,5 °C');
+    expect(board()).not.toContain(de['tiles.motherboard.acpiTemperature']);
+  });
+
   it('verschiebt Kacheln mit Tasten, speichert die Reihenfolge und ergänzt fehlende gültige Kacheln', async () => {
     ctrl.expectOne('/api/system/static').flush({ hostname: 'nas' });
     ctrl.expectOne('/api/system/drives').flush([]);

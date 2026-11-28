@@ -21,7 +21,8 @@ export interface Frame {
     available: boolean; note?: string; totalW?: number; totalSource?: string;
     sources?: { id: string; name: string; kind: 'rapl' | 'hwmon' | 'battery'; watts: number; nested?: boolean; state?: string }[];
   };
-  temperatures?: { cpuC?: number; boardC?: number };
+  /** `acpiC`: ACPI-Thermalzone ohne Label – nur Ersatz, wenn kein Mainboard-Sensor (`boardC`) da ist. */
+  temperatures?: { cpuC?: number; boardC?: number; acpiC?: number };
 }
 
 export interface StaticInfo {

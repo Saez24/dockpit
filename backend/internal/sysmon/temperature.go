@@ -7,12 +7,12 @@ import (
 )
 
 type temperatureSensors struct {
-	cpu, board []*reader
+	cpu, board, acpi []*reader
 }
 
 type temperatures struct {
-	cpu, board       float64
-	hasCPU, hasBoard bool
+	cpu, board, acpi          float64
+	hasCPU, hasBoard, hasACPI bool
 }
 
 func findTemperatureSensors(sys string) temperatureSensors {
@@ -33,6 +33,10 @@ func findTemperatureSensors(sys string) temperatureSensors {
 				sensors.cpu = append(sensors.cpu, newReader(input, 32))
 			case label == "system" || label == "motherboard" || label == "mainboard" || label == "board":
 				sensors.board = append(sensors.board, newReader(input, 32))
+			// An unlabeled ACPI thermal zone is firmware-defined and often tracks
+			// the CPU; it is reported separately, never as the board sensor.
+			case driver == "acpitz" && label == "":
+				sensors.acpi = append(sensors.acpi, newReader(input, 32))
 			}
 		}
 	}
@@ -46,12 +50,16 @@ func (s temperatureSensors) close() {
 	for _, sensor := range s.board {
 		sensor.close()
 	}
+	for _, sensor := range s.acpi {
+		sensor.close()
+	}
 }
 
 func (s temperatureSensors) sample() temperatures {
 	cpu, hasCPU := warmestTemperature(s.cpu)
 	board, hasBoard := warmestTemperature(s.board)
-	return temperatures{cpu: cpu, board: board, hasCPU: hasCPU, hasBoard: hasBoard}
+	acpi, hasACPI := warmestTemperature(s.acpi)
+	return temperatures{cpu: cpu, board: board, acpi: acpi, hasCPU: hasCPU, hasBoard: hasBoard, hasACPI: hasACPI}
 }
 
 func warmestTemperature(sensors []*reader) (float64, bool) {
@@ -71,18 +79,25 @@ func warmestTemperature(sensors []*reader) (float64, bool) {
 }
 
 func (t temperatures) appendJSON(b []byte) []byte {
-	if !t.hasCPU && !t.hasBoard {
+	if !t.hasCPU && !t.hasBoard && !t.hasACPI {
 		return b
 	}
 	b = append(b, `,"temperatures":{`...)
-	if t.hasCPU {
-		b = appendF(append(b, `"cpuC":`...), t.cpu, 1)
-	}
-	if t.hasBoard {
-		if t.hasCPU {
+	sep := false
+	field := func(name string, v float64) {
+		if sep {
 			b = append(b, ',')
 		}
-		b = appendF(append(b, `"boardC":`...), t.board, 1)
+		b, sep = appendF(append(b, name...), v, 1), true
+	}
+	if t.hasCPU {
+		field(`"cpuC":`, t.cpu)
+	}
+	if t.hasBoard {
+		field(`"boardC":`, t.board)
+	}
+	if t.hasACPI {
+		field(`"acpiC":`, t.acpi)
 	}
 	return append(b, '}')
 }

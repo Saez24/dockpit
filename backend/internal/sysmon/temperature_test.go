@@ -22,7 +22,7 @@ func TestHardwareTemperatures(t *testing.T) {
 }
 
 // TestLegacyK10tempTemperature mirrors an AMD A6-6310 (family 16h): k10temp
-// reports temp1 without a label, acpitz has no label either and stays unused.
+// reports temp1 without a label, the unlabeled acpitz zone becomes acpiC.
 func TestLegacyK10tempTemperature(t *testing.T) {
 	sys := t.TempDir()
 	w(sys, "class/hwmon/hwmon0/name", "acpitz\n")
@@ -33,7 +33,7 @@ func TestLegacyK10tempTemperature(t *testing.T) {
 
 	sensors := findTemperatureSensors(sys)
 	defer sensors.close()
-	if got := string(sensors.sample().appendJSON(nil)); got != `,"temperatures":{"cpuC":51.1}` {
+	if got := string(sensors.sample().appendJSON(nil)); got != `,"temperatures":{"cpuC":51.1,"acpiC":51.0}` {
 		t.Fatalf("unexpected temperatures JSON: %s", got)
 	}
 }
@@ -50,6 +50,24 @@ func TestZenK10tempIgnoresUnlabeledExtras(t *testing.T) {
 	sensors := findTemperatureSensors(sys)
 	defer sensors.close()
 	if got := string(sensors.sample().appendJSON(nil)); got != `,"temperatures":{"cpuC":48.0}` {
+		t.Fatalf("unexpected temperatures JSON: %s", got)
+	}
+}
+
+// TestACPIOnlyTemperature keeps a lone ACPI zone out of cpuC and boardC, and
+// a CPU-labeled acpitz zone stays a CPU sensor.
+func TestACPIOnlyTemperature(t *testing.T) {
+	sys := t.TempDir()
+	w(sys, "class/hwmon/hwmon0/name", "acpitz\n")
+	w(sys, "class/hwmon/hwmon0/temp1_input", "40000\n")
+	w(sys, "class/hwmon/hwmon0/temp2_input", "45500\n")
+	w(sys, "class/hwmon/hwmon1/name", "acpitz\n")
+	w(sys, "class/hwmon/hwmon1/temp1_label", "CPU\n")
+	w(sys, "class/hwmon/hwmon1/temp1_input", "60000\n")
+
+	sensors := findTemperatureSensors(sys)
+	defer sensors.close()
+	if got := string(sensors.sample().appendJSON(nil)); got != `,"temperatures":{"cpuC":60.0,"acpiC":45.5}` {
 		t.Fatalf("unexpected temperatures JSON: %s", got)
 	}
 }

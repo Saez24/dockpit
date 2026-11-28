@@ -340,7 +340,7 @@ export function isFrame(f: unknown): f is Frame {
     && opt(power['note'], (v) => isStr(v) && v.length <= 4 * FRAME_LIMITS.text)
     && opt(power['sources'], (v) => arrayOf(v, FRAME_LIMITS.sources, isPowerSource))
     && opt(f['temperatures'], (v) => isObj(v)
-      && opt(v['cpuC'], isTemperature) && opt(v['boardC'], isTemperature));
+      && opt(v['cpuC'], isTemperature) && opt(v['boardC'], isTemperature) && opt(v['acpiC'], isTemperature));
 }
 
 function isTemperature(value: unknown): boolean {
