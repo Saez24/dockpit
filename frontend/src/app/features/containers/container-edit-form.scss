@@ -167,3 +167,18 @@
     min-height: 32px;
   }
 }
+
+// Gefahrenzone (container-remove §12): abgesetzt am Ende, Aktion in Warnfarbe.
+.edit-body .danger-zone {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  > h3 {
+    margin: 0 0 var(--space-2);
+    font-size: 0.95rem;
+  }
+  .remove-button:not(.mat-mdc-button-disabled) {
+    color: var(--bad);
+    border-color: var(--bad);
+  }
+}

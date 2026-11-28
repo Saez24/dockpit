@@ -7,15 +7,19 @@ import { MatButton } from '@angular/material/button';
 import { MatMenuModule } from '@angular/material/menu';
 import { Router, RouterLink } from '@angular/router';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
+import { REMOVABLE_STATES } from '../../core/api/container-remove';
 import { containersResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { EditAvailability } from './edit-availability';
+import { RemoveLauncher, RemoveOutcome } from './remove/remove-launcher';
 import { Bar } from '../../shared/bar/bar';
 import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
 
 /** Name aus dem Router-State nach dem Anlegen (Docker-Namensform), sonst keine Meldung. */
 const CREATED_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$/;
+/** Name aus dem Router-State nach dem Entfernen (Bearbeiten-Seite), Docker-Namensregel. */
+const REMOVED_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 
 /** Befunde eines verweigerten Starts: höchstens so viele anzeigen, Codes nur in dieser Form. */
 const VIOLATIONS_MAX = 20;
@@ -131,6 +135,10 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     <div role="status">
       @if (initialLoading()) { <p class="muted">{{ locale.t('common.loading') }}</p> }
       @if (createdName()) { <p data-created>{{ locale.format('containers.createdNotice', { name: createdName() }) }}</p> }
+      @if (removedName()) {
+        <p class="alert" data-removed>{{ locale.format('containers.removedNotice', { name: removedName() }) }}
+          <button type="button" (click)="removedName.set('')">{{ locale.t('containers.dismissError') }}</button></p>
+      }
       @if (actionWarning()) {
         <p class="alert" data-unverified><span class="warn">{{ actionWarning() }}</span>
           <button type="button" (click)="actionWarning.set('')">{{ locale.t('containers.dismissError') }}</button></p>
@@ -251,6 +259,15 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                       </svg>
                       {{ locale.t(c.composeProject ? 'containers.duplicateCompose' : editBlocked(c) ? 'containers.duplicateUnavailable' : 'containers.duplicate') }}
                     </button>
+                    <!-- Nur gestoppte Container ohne Stack; Swarm und alles Weitere prüft der Helper (remove_refused). -->
+                    <button type="button" mat-menu-item data-action="remove" disabledInteractive
+                      [disabled]="busy() || !!c.composeProject || !removable(c)" (click)="remove(c)">
+                      <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+                      </svg>
+                      {{ locale.t(c.composeProject ? 'containers.removeCompose' : !removable(c) ? 'containers.removeRunning' : 'containers.remove') }}
+                    </button>
                   </ng-template>
                 </mat-menu>
               </td>
@@ -307,6 +324,7 @@ export class Containers {
   protected readonly availability = inject(EditAvailability);
   private readonly destroyRef = inject(DestroyRef);
   private readonly confirm = inject(ConfirmService);
+  private readonly remover = inject(RemoveLauncher);
   protected readonly locale = inject(LocaleService);
 
   private readonly list = containersResource();
@@ -347,6 +365,8 @@ export class Containers {
   protected readonly actionWarning = signal('');
   /** Erfolgsmeldung nach dem Anlegen (Router-State `created` der Anlegen-Seite). */
   protected readonly createdName = signal('');
+  /** Erfolgsmeldung nach dem Entfernen (Dialog in der Liste oder Router-State der Bearbeiten-Seite). */
+  protected readonly removedName = signal('');
   protected readonly busy = signal(false);
 
   /** Von der Bearbeitungsseite gemeldet (`edit_unsupported`): Menüeintrag gesperrt. */
@@ -360,6 +380,10 @@ export class Containers {
     if (typeof created === 'string' && CREATED_NAME.test(created)) {
       // Erst nach dem ersten Rendern setzen: die Statusregion steht dann schon und sagt die Meldung an.
       afterNextRender(() => this.createdName.set(created));
+    }
+    const removed = state?.['removed'];
+    if (typeof removed === 'string' && REMOVED_NAME.test(removed)) {
+      afterNextRender(() => this.removedName.set(removed));
     }
     reloadEvery(CONTAINERS_REFRESH_MS, this.list);
     toObservable(this.rows).pipe(
@@ -417,6 +441,59 @@ export class Containers {
     } catch (error) {
       if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
     }
+  }
+
+  /** Entfernen nur im gestoppten Zustand (Spec §12); maßgeblich bleibt die Prüfung im Helper. */
+  protected removable(c: ContainerInfo): boolean {
+    return REMOVABLE_STATES.includes(c.state);
+  }
+
+  /**
+   * „Entfernen…“: Erhöhung, Vorschau, Dialog (lazy). Danach Liste neu laden; „Stoppen“ aus dem
+   * Dialog startet die normale Stopp-Bestätigung (eigener Klick, nie automatisch).
+   */
+  protected async remove(c: ContainerInfo) {
+    if (this.busy() || c.composeProject || !this.removable(c)) return;
+    this.busy.set(true);
+    let outcome: RemoveOutcome;
+    try {
+      outcome = await this.remover.open({ id: c.id, name: this.containerName(c), canStop: true });
+    } catch (error) {
+      // Dialog-Chunk nicht ladbar (Netz, neue Version).
+      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
+      return;
+    } finally {
+      this.busy.set(false);
+    }
+    if (this.destroyRef.destroyed) return;
+    switch (outcome.kind) {
+      case 'removed':
+        this.clearAction();
+        this.actionWarning.set('');
+        this.removedName.set(outcome.name);
+        this.list.reload();
+        break;
+      case 'uncertain':
+        this.actionWarning.set(outcome.text);
+        this.list.reload();
+        break;
+      case 'gone':
+        this.showRemoveError(outcome.text);
+        this.list.reload();
+        break;
+      case 'failed':
+        this.showRemoveError(outcome.text);
+        break;
+      case 'stop':
+        await this.act(c, 'stop');
+        break;
+    }
+  }
+
+  private showRemoveError(text: string) {
+    this.removedName.set('');
+    this.actionError.set(text);
+    this.actionDetails.set([]);
   }
 
   protected async act(c: ContainerInfo, a: ContainerAction) {

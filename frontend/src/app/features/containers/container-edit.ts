@@ -14,6 +14,7 @@ import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
+import { REMOVABLE_STATES } from '../../core/api/container-remove';
 import { containersResource, dockerNetworksResource } from '../../core/api/resources';
 import {
   EditInspection, EditJobLastState, EditJobStatus, EditOutcome, EditPreview, EditSpec, EditViolation,
@@ -36,6 +37,7 @@ import { EditMounts } from './edit/edit-mounts/edit-mounts';
 import { EditNetwork, networkChoices } from './edit/edit-network/edit-network';
 import { EditPorts } from './edit/edit-ports/edit-ports';
 import { PullHost } from './pull/pull-host';
+import { RemoveLauncher } from './remove/remove-launcher';
 import { EditSectionHead } from './edit/edit-section-head';
 import { type EditIssue, issueTarget, validateEditSpec, violationMessage } from './edit/edit-spec.validators';
 
@@ -305,6 +307,22 @@ class EditLiveRegion {
         }
       }
       @if (pending() && !jobId()) { <p role="status">{{ locale.t('common.loading') }}</p> }
+      @if (!create && inspection() && !preview() && !jobId()) {
+        <!-- Gefahrenzone (container-remove §12): eigener Dialog, unabhängig vom Entwurf. -->
+        <section class="danger-zone" aria-labelledby="edit-danger-title">
+          <h3 id="edit-danger-title">{{ locale.t('edit.danger.title') }}</h3>
+          <div class="field-row">
+            <span class="label">{{ locale.t('edit.danger.removeLabel') }}</span>
+            <div class="field">
+              <button matButton="outlined" type="button" class="remove-button" data-action="remove" disabledInteractive
+                aria-describedby="edit-danger-hint" [disabled]="pending() || removing() || !!removeBlock()" (click)="removeContainer()">
+                {{ locale.t('edit.danger.remove') }}
+              </button>
+              <p class="hint" id="edit-danger-hint">{{ removeBlock() ? locale.t(removeBlock()) : locale.t('edit.danger.removeHint') }}</p>
+            </div>
+          </div>
+        </section>
+      }
     </div>
     @if (showActions()) {
       <div class="edit-actions">
@@ -342,6 +360,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly locale = inject(LocaleService);
   protected readonly warningLabels = WARNING_LABELS;
   private readonly api = inject(ContainerEditService);
+  private readonly remover = inject(RemoveLauncher);
   private readonly auth = inject(AuthService);
   private readonly user = this.auth.user();
   private readonly destroyRef = inject(DestroyRef);
@@ -414,6 +433,15 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly violations = signal<EditViolation[]>([]);
   protected readonly pending = signal(false);
   protected readonly applyUncertain = signal(false);
+  /** Entfernen-Dialog offen bzw. Vorschau läuft. */
+  protected readonly removing = signal(false);
+  /** Grund, warum Entfernen gesperrt ist (Katalogschlüssel), sonst leer. Maßgeblich bleibt der Helper. */
+  protected readonly removeBlock = computed(() => {
+    const info = this.inspection();
+    if (!info) return '';
+    if (info.violations?.some((v) => v.code === 'compose_managed' || v.code === 'swarm_managed')) return 'edit.danger.stack';
+    return REMOVABLE_STATES.includes(info.state) ? '' : 'edit.danger.notStopped';
+  });
   /** Apply-Anfrage unterwegs (vor der Job-ID): Verlassen nur nach Hinweis. */
   private readonly applying = signal(false);
   /** Name aus der Inspektion; bleibt nach dem Apply für Überschrift und Titel stehen. */
@@ -610,6 +638,32 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   /** „Abbrechen“ bzw. „Zur Container-Liste“; Rückfrage übernimmt der Guard. */
   protected toList() {
     void this.router.navigateByUrl('/containers');
+  }
+
+  /**
+   * „Container entfernen…“ (container-remove §12): nach Erfolg Entwurf verwerfen und zur Liste,
+   * dort steht die Erfolgsmeldung (Router-State `removed`). Sonst Meldung auf dieser Seite.
+   */
+  protected async removeContainer() {
+    const info = this.inspection();
+    if (!info || this.pending() || this.removing() || this.removeBlock()) return;
+    this.removing.set(true);
+    let outcome;
+    try {
+      outcome = await this.remover.open({ id: info.id, name: this.name() || info.name, canStop: false });
+    } catch (error) {
+      outcome = { kind: 'failed', text: this.locale.errorText(error) } as const;
+    } finally {
+      this.removing.set(false);
+    }
+    if (this.destroyRef.destroyed || this.auth.user() !== this.user) return;
+    if (outcome.kind === 'removed') {
+      this.clearDraft();
+      void this.router.navigateByUrl('/containers', { state: { removed: outcome.name } });
+    } else if (outcome.kind === 'failed' || outcome.kind === 'gone' || outcome.kind === 'uncertain') {
+      this.error.set(outcome.text);
+      this.focusAfterRender('edit-error');
+    }
   }
 
   /** Ungespeichert: geänderte Felder oder bearbeiteter JSON-Text, solange nichts angewendet wurde. */
