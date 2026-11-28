@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"mime"
 	"net/http"
@@ -25,13 +26,21 @@ func (s *Server) registerEditRoutes(mux *http.ServeMux) {
 	// segment, {id}/edit/... in the segment count (container-create spec §6.1).
 	mux.Handle("POST /api/docker/containers/create/preview", s.editRoute("create_preview", s.createPreview))
 	mux.Handle("POST /api/docker/containers/create/apply", s.editRoute("create_apply_start", s.createApply))
+	// {id}/remove differs from {id}/start|stop|restart in its last literal
+	// segment, {id}/remove/preview from {id}/edit/... in its literal and
+	// from create/preview in the segment count (container-remove spec §10).
+	mux.Handle("POST /api/docker/containers/{id}/remove/preview", s.editRoute("remove_preview", s.removePreview))
+	mux.Handle("POST /api/docker/containers/{id}/remove", s.editRoute("remove", s.removeContainer))
 }
 
 // opKind is the audit kind of a web operation: create for the create
-// routes, empty for edit.
+// routes, remove for the remove routes, empty for edit (RM-13).
 func opKind(op string) string {
-	if strings.HasPrefix(op, "create_") {
+	switch {
+	case strings.HasPrefix(op, "create_"):
 		return dockeredit.KindCreate
+	case isRemoveOp(op):
+		return dockeredit.KindRemove
 	}
 	return ""
 }
@@ -44,6 +53,13 @@ func (s *Server) editRoute(op string, handle editHandler) http.Handler {
 		ev := dockeredit.AuditEvent{Operation: op, Kind: opKind(op), User: auth.UserFrom(r.Context()), Outcome: "denied"}
 		s.auth.RequireElevated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ev.Outcome = "success"
+			if s.edit == nil && isRemoveOp(op) {
+				// RM-13: a fixed code for the remove routes.
+				ev.Outcome = "unavailable"
+				httpjson.Write(w, http.StatusServiceUnavailable, removeErrorBody{Body: httpjson.Body{
+					Error: "remove_unavailable", Message: removeMessages["remove_unavailable"]}})
+				return
+			}
 			if s.edit == nil {
 				ev.Outcome = "invalid"
 				s.editFailure(w, r, &ev, &helperapi.EditFailure{Status: 404, Code: "edit_unsupported"})
@@ -61,13 +77,18 @@ func (s *Server) editRoute(op string, handle editHandler) http.Handler {
 
 // editTarget resolves a user-facing reference from the container list.
 func (s *Server) editTarget(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) bool {
+	return s.resolveTarget(r.Context(), w, r, ev)
+}
+
+// resolveTarget is editTarget on ctx.
+func (s *Server) resolveTarget(ctx context.Context, w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) bool {
 	ref := r.PathValue("id")
 	if !containerIDRe.MatchString(ref) {
 		ev.Outcome = "invalid"
 		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
 		return false
 	}
-	id, err := s.docker.ResolveID(r.Context(), ref)
+	id, err := s.docker.ResolveID(ctx, ref)
 	if err != nil {
 		ev.Outcome = "invalid"
 		s.dockerError(w, r, err)
@@ -98,6 +119,10 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.ValuesDropped = details.ValuesDropped
 	ev.AdjustmentPaths, ev.AdjustmentsDropped = details.AdjustmentPaths, details.AdjustmentsDropped
 	ev.Truncated = details.Truncated
+	if ev.Kind == dockeredit.KindRemove {
+		// Remove events carry structured mounts and a fixed note (RM-17).
+		ev.Mounts, ev.MountsDropped, ev.Note = details.Mounts, details.MountsDropped, details.Note
+	}
 }
 
 func (s *Server) editInspect(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
@@ -287,6 +312,10 @@ func invalidEditBody(w http.ResponseWriter, ev *dockeredit.AuditEvent) {
 
 // editFailure exposes a fixed public vocabulary and keeps helper payloads out of logs.
 func (s *Server) editFailure(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent, err error) {
+	if isRemoveOp(ev.Operation) {
+		s.removeFailure(w, r, ev, err)
+		return
+	}
 	var failure *helperapi.EditFailure
 	ev.Outcome = "invalid"
 	if errors.Is(err, helperapi.ErrEditUnavailable) {
