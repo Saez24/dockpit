@@ -561,3 +561,31 @@ func TestPullNotStarted(t *testing.T) {
 		t.Errorf("Pull before Start: %v", err)
 	}
 }
+
+// TestPullAfterShutdown is E-2: once the helper context ended, no pull
+// starts, so Wait cannot miss a job.
+func TestPullAfterShutdown(t *testing.T) {
+	e := newFakeEngine()
+	s, al, shutdown := newTestService(t, e, newFakeSpace())
+	shutdown()
+	s.Wait()
+	_, _, err := s.Pull(t.Context(), testUser, "alpine:3.20")
+	if pe := pullErrOf(t, err); pe.Code != CodePullUnsupported {
+		t.Errorf("Pull after shutdown = %v", err)
+	}
+	if e.createCount() != 0 {
+		t.Error("docker pull started after shutdown")
+	}
+	if ev, _ := al.last(OpStart); ev.Outcome != CodePullUnsupported {
+		t.Errorf("audit = %+v", ev)
+	}
+	if !s.run.TryLock() {
+		t.Fatal("pull lock still held")
+	}
+	s.run.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.jobs) != 0 {
+		t.Errorf("jobs registered after shutdown: %d", len(s.jobs))
+	}
+}

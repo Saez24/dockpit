@@ -245,10 +245,32 @@ func (s *Service) Pull(ctx context.Context, user, ref string) (res *Started, cre
 		s.run.Unlock()
 		return fail(e.Code, e)
 	}
+	// Register and start the job under s.mu only while the helper is not
+	// shutting down, so no job starts after Wait began (Elena E-2).
+	s.mu.Lock()
+	if base.Err() != nil {
+		s.mu.Unlock()
+		j.discard()
+		s.run.Unlock()
+		return fail(CodePullUnsupported, pullErr(http.StatusUnprocessableEntity, CodePullUnsupported, errors.New("helper shutting down")))
+	}
+	if s.jobs == nil {
+		s.jobs = map[string]*job{}
+	}
+	s.pruneLocked(s.now())
+	s.jobs[j.id] = j
 	ev.JobID, ev.Outcome = j.id, "started"
-	s.audit(ev)
+	s.audit(ev) // before the job can write its end record
 	s.wg.Go(func() { s.runJob(j) })
+	s.mu.Unlock()
 	return &Started{JobID: j.id, Ref: p.Canonical, PinnedByDigest: p.PinnedByDigest}, true, nil
+}
+
+// discard releases a prepared job that never started.
+func (j *job) discard() {
+	j.stopShutdown()
+	j.cancel(errJobEnded)
+	closeAll(j.space)
 }
 
 // apiOK reports whether the daemon serves API 1.44 (spec §3).
@@ -257,7 +279,8 @@ func apiOK(v Version) bool {
 		(v.MinAPIVersion == "" || dockeredit.APIVersionAtLeast("1.44", v.MinAPIVersion))
 }
 
-// prepare runs steps 6-8 under the pull lock and registers the job.
+// prepare runs steps 6-8 under the pull lock and builds the job; Pull
+// registers and starts it.
 func (s *Service) prepare(ctx context.Context, base context.Context, p dockeredit.PullRef, v Version, info Info, user string) (*job, *Error) {
 	// 6: the reference must not exist (additive, spec §2).
 	img, err := s.Engine.ImageInspect(ctx, p.Canonical)
@@ -293,13 +316,6 @@ func (s *Service) prepare(ctx context.Context, base context.Context, p dockeredi
 	j.ctx, j.cancel = context.WithCancelCause(context.WithoutCancel(base))
 	// Shutdown of the helper cancels with its own cause (IP-10, IP-11).
 	j.stopShutdown = context.AfterFunc(base, func() { j.cancel(errShutdown) })
-	s.mu.Lock()
-	if s.jobs == nil {
-		s.jobs = map[string]*job{}
-	}
-	s.pruneLocked(s.now())
-	s.jobs[j.id] = j
-	s.mu.Unlock()
 	return j, nil
 }
 
