@@ -85,7 +85,7 @@ Request (≤ 256 KiB, strikt dekodiert wie `DecodePreview`; unbekannte Felder wi
 | 3 | `supported()`: API-Version, Rootless, `DockerRootDir` gültig (Edit-Spec §5.2 Regel 6); Zustandsverzeichnis brauchbar (`stateBroken`) | `422 edit_unsupported` |
 | 4 | Baseline bauen: `{Kind: create, ContainerID: "", Spec: nil, OldLabels: nil, DockerRootDir: info.DockerRootDir}` | – |
 | 5 | `Validate(spec, {Policy: s.Policy, OldLabels: nil, NumCPU})` – alle Feldregeln und §5.1-Regeln; reservierte und privilegierte Labels greifen **voll** | `422 invalid_input` mit Befunden (`label_reserved`, `label_privileged`, `cap_forbidden`, `cap_not_allowed`, `network_host_not_allowed`, `device_not_allowed`, …) |
-| 6 | **Reservierter Name:** `spec.name` enthält `-dockpit-bak-` an beliebiger Stelle, ohne Rücksicht auf Groß- und Kleinschreibung (K-1) | `422 invalid_input`, Befund `name_reserved` an `name` |
+| 6 | **Reservierter Name:** `spec.name` enthält `-dockpit-bak-` an beliebiger Stelle, ohne Rücksicht auf Groß- und Kleinschreibung (K-1). Umgesetzt im Feld-Validator, Befund entsteht also schon in Stufe 5 (gilt damit auch für `inspect` und Bearbeiten) | `422 invalid_input`, Befund `name_reserved` an `name` |
 | 7 | Einstellungsliste: `Diff(&EditSpec{}, spec)`. **Kein** `no_changes` | – |
 | 8 | `ContainerList(all=true)`: Name exakt `"/"+name` bei irgendeinem Container, auch gestoppt, auch Sicherungen | `422 invalid_input`, Befund `name_in_use` an `name` |
 | 9 | Image lokal vorhanden, Image-ID gültig | `422 image_missing` · `422 edit_unsupported` |
@@ -121,12 +121,13 @@ Antwort `200` (gleiche Form wie Edit-Spec §3.2, damit das Frontend die Vorschau
 
 ### 4.2 Baseline und Policy-Unabhängigkeit (verbindlich)
 
-`checkSpec(ctx, user, b baseline, spec)` ersetzt die bisherige Signatur mit `id` und `cur`. Die Baseline enthält genau: `Kind`, `ContainerID`, `Spec` (alt, nil bei create), `OldLabels`, `DockerRootDir`, `KnownNetworkIDs`. Bearbeiten baut sie aus `load()`, Anlegen aus `supported()`.
+`checkSpec(ctx, user, b baseline, spec)` ersetzt die bisherige Signatur mit `id` und `cur`. Die Baseline enthält genau: `Kind`, `ContainerID`, `Spec` (alt, nil bei create), `OldLabels`, `DockerRootDir` (Umsetzung `backend/internal/dockeredit/baseline.go`). `KnownNetworkIDs` gehört **nicht** zur Baseline (umgesetzt, Elena SOLL 2): Der Netzwerkabgleich lief schon vorher mit `known=nil` und braucht kein Baseline-Feld. Bearbeiten baut sie aus `load()`, Anlegen aus `supported()`.
 
 **Aufbau (M-3, verbindlich):**
 
 1. **Verbotsprüfungen** sind eigene Funktionen mit der Signatur ausschließlich `(spec, policy, hostState)`: Caps, `securityOpt`, Geräte, Netzwerkmodus, Binds und Volumes, Denylist, reservierte Ports, Labels (voll, als gäbe es keinen Bestand), Name (Form, reserviert, belegt), Image-Grammatik, Größenlimits. Keine dieser Funktionen erhält Baseline, `ContainerID` oder `OldLabels` als Parameter, auch nicht indirekt über eine Struktur (im Review statisch prüfbar). `Privileged` und alle nicht modellierten Felder gibt es im Schema nicht.
-2. **Baseline-Ausnahmen** wirken danach **nur subtraktiv** als Filter `exempt(baseline, findings) []Violation` auf die Befundliste. Er darf genau diese Befunde entfernen und keine anderen:
+   Die Verbotsprüfungen liefern den internen Typ `finding`: eine `Violation` plus die Fakten, die nur der Filter liest (neuer Label-Wert, Flag „entferntes Label“, Halter von Name bzw. Host-Port mit Laufstatus, Flag „reservierter Port“). Nach außen geht nur `[]Violation`.
+2. **Baseline-Ausnahmen** wirken danach **nur subtraktiv** als Filter `exempt(baseline, []finding) []Violation` auf die Befundliste. Er darf genau diese Befunde entfernen und keine anderen:
 
 | Befund | Entfernt nur wenn | Anlegen |
 |---|---|---|
@@ -134,7 +135,9 @@ Antwort `200` (gleiche Form wie Edit-Spec §3.2, damit das Frontend die Vorschau
 | `port_in_use` | der Port ist vom Container `ContainerID` selbst veröffentlicht und **nicht** reserviert (M2, C1) | Filter leer |
 | `name_in_use` | der einzige Träger des Namens ist `ContainerID` | Filter leer |
 
-3. Außerhalb des Filters hängen von der Baseline nur Diff/`no_changes` (bei create Diff gegen leeren Spec, kein `no_changes`) und der Abgleich bekannter Netzwerk-IDs (M4, nur verschärfend) ab.
+   Für `port_in_use` gilt zusätzlich: Kein anderer **laufender** Container veröffentlicht den Port. Für `name_in_use`: Der Baseline-Container ist der **einzige** Halter.
+3. **Einzige baseline-abhängige Prüfung:** `removedLabels(OldLabels, labels, policy)` erzeugt für jedes geschützte Label des Bestands, das der neue Spec nicht mehr trägt, einen Befund mit Flag „entfernt“ (L-2). Sie fügt **nur hinzu**, nie entfernen; bei leerer Baseline liefert sie nichts. Der Filter lässt diese Befunde immer stehen.
+4. Außerhalb davon hängen von der Baseline nur Diff/`no_changes` ab (bei create Diff gegen leeren Spec, kein `no_changes`).
 
 Folge für Bearbeiten: Die heutigen Ausnahmen in `Validate` (über `OldLabels`), `occupancy(id, …)` und der Namensprüfung wandern in den Filter. Das Verhalten beim Bearbeiten bleibt gleich; Edit-Tests müssen unverändert grün sein.
 
@@ -208,11 +211,20 @@ Zeitpunkte wie Edit-Spec §6.3 (Start, alle 6 h, vor jedem Job, Docker-Retry jed
 
 Audit `recover` mit Benutzer `system`, `Kind=create`, ursprünglicher `jobId` und `TriggerUser`. Während ein Eintrag offen ist, bleibt `newId` gesperrt (Start/Stopp/Neustart → `409 edit in progress`), und neue Jobs erhalten `409 busy`.
 
-**Sperre per Label (S-3, gilt für edit und create):** Der Proxy für `start|stop|restart` liest vor dem Docker-Aufruf `Config.Labels` des Ziels. Trägt es `io.dockpit.edit.job=<jobId>` eines **offenen** Journal-Eintrags oder laufenden Jobs, antwortet er `409` (`edit in progress`) mit Audit `locked`, auch wenn die ID (noch) nicht in der Sperrmenge steht, etwa zwischen `create` und dem Journal-Schreiben. Bekannte Folge: Docker-eigene anonyme Volumes aus Image-`VOLUME` eines entfernten Containers bleiben verwaist (`v=false`).
+**Sperre per Label (S-3, gilt für edit und create):** Der Proxy für `start|stop|restart` liest vor dem Docker-Aufruf `Config.Labels` des Ziels. Trägt es `io.dockpit.edit.job=<jobId>` eines **offenen** Journal-Eintrags oder laufenden Jobs, antwortet er `409` (`edit in progress`) mit Audit `locked`, auch wenn die ID (noch) nicht in der Sperrmenge steht, etwa zwischen `create` und dem Journal-Schreiben. **Fail closed (umgesetzt):** Ist das Journal kaputt (ungültiger oder fremder Eintrag), sind **alle** Container mit Label `io.dockpit.edit.job` für `start|stop|restart` gesperrt, weil offene Jobs nicht mehr feststellbar sind. Läuft das Inspect des Ziels in das Timeout von 5 s, gilt der Container ebenfalls als gesperrt. Bekannte Folge: Docker-eigene anonyme Volumes aus Image-`VOLUME` eines entfernten Containers bleiben verwaist (`v=false`).
 
 ### 5.4 Status
 
-`GET /v1/docker/edit-jobs/{jobId}` erhält das Feld `kind`. Bei `create`: `containerId: ""`, `name` = Zielname, `newId` sobald bekannt, `outcome` ∈ `applied`, `rolled_back`, `rollback_failed`. `message` aus festem Katalog, neu: „Container wurde angelegt.“, „Container wurde angelegt, aber nicht gestartet.“, „Name ist inzwischen belegt.“, „Image hat sich geändert, Container wurde nicht angelegt.“, „Neuer Container läuft nicht stabil und wurde entfernt.“ Bei einem Laufzeitfehler enthält der Status zusätzlich `exitCode` (Ganzzahl oder `null`) und `lastState` (`created`, `exited`, `restarting`, `unhealthy`) des entfernten Containers, ohne Docker-Rohtexte (Entscheidung O2).
+`GET /v1/docker/edit-jobs/{jobId}` erhält das Feld `kind`. Bei `create`: `containerId: ""`, `name` = Zielname, `newId` sobald bekannt, `outcome` ∈ `applied`, `rolled_back`, `rollback_failed`. `message` aus festem Katalog, neu (Stand Umsetzung):
+
+- „Container wurde angelegt.“, „Container wurde angelegt, aber nicht gestartet.“
+- „Name ist inzwischen vergeben.“
+- „Image hat sich geändert. Der Container wurde nicht angelegt.“
+- Image-, Bind- und Docker-Fehler jeweils in zwei Varianten: vor `create` mit Schluss „… Dockpit hat den Container nicht angelegt.“, nach `create` (Rollback) mit „… Der neue Container wurde entfernt.“
+- „Neuer Container läuft nicht stabil und wurde entfernt.“, `msgNotReady`: „Neuer Container ist nicht rechtzeitig bereit.“
+- `rollback_failed`: „Entfernen fehlgeschlagen. Prüfe den Container. Der Vorgang bleibt gesperrt.“
+
+ Bei einem Laufzeitfehler enthält der Status zusätzlich `exitCode` (Ganzzahl oder `null`) und `lastState` (`created`, `exited`, `restarting`, `unhealthy`) des entfernten Containers, ohne Docker-Rohtexte (Entscheidung O2).
 
 ## 6. Autorisierung, Bestätigung, Audit
 
@@ -360,3 +372,15 @@ Nur der Helper spricht mit Docker; neue Ops `create.preview`/`create.apply` mit 
 Folgeänderungen außerhalb von create, jeweils eigener Commit: Filter-Umbau in `checkSpec` (4.2, M-3), Image-Prüfung vor/nach `create` beim Bearbeiten (M-4), `name_reserved` beim Umbenennen (S-2), Label-Sperre im Proxy (S-3).
 
 Abweichung (K-2): `domainname` und ein oberstes `macAddress` sind in `EditSpec` nicht modelliert; die Mapper-Regel ist vorsorglich (§7).
+
+## 13. Genehmigte Abweichungen in der Umsetzung (2026-11-28)
+
+| Thema | Umsetzung |
+|---|---|
+| Baseline-Filter (4.2, Elena SOLL 2) | interner Typ `finding` statt `[]Violation` im Filter; `exempt` entfernt nur; `removedLabels` fügt nur hinzu; Baseline ohne `KnownNetworkIDs` |
+| `name_reserved` (4.1 Stufe 6) | entsteht im Feld-Validator (Stufe 5), damit auch bei `inspect` und Bearbeiten |
+| `newId` (5.1 Schritt 1) | sofort in die Sperrmenge, ins Journal zusammen mit dem Phasenwechsel; das Fenster dazwischen deckt die Label-Suche (Recovery, S-3) |
+| Rate-Limit | kein eigener Limiter in `dockpitd`; es greift das Vorschau-Limit des Helpers (1 je Benutzer, 2 global, 6/min → `429`) |
+| Name belegt bei `apply` | `409 conflict` mit `violations` = `name_in_use` |
+| Audit-Namen | `dockpitd`: `docker_create_*`, Helper: `helper_docker_create_*`; `recover` und `denied` behalten das Präfix `*_edit_*` und tragen `kind=create` |
+| Oberfläche (Isabel) | Änderungsmarken im Anlegen-Modus aus, auch beim Duplizieren; Namensvorschlag `<name>-2`, `-3` … beim Duplizieren per Button, nicht automatisch |

@@ -89,6 +89,8 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/containers/{id}/start` | Verwaltungszugriff | Container starten |
 | `POST /api/docker/containers/{id}/stop` | Verwaltungszugriff | Container stoppen |
 | `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
+| `POST /api/docker/containers/create/preview` | Verwaltungszugriff | Einzelcontainer anlegen: Vorschau ([Abschnitt](#einzelcontainer-anlegen)) |
+| `POST /api/docker/containers/create/apply` | Verwaltungszugriff | Einzelcontainer anlegen: als Job starten |
 
 `{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
@@ -275,7 +277,7 @@ Session genügt (nur lesend, wie die Container-Liste). Antwort nach `name` sorti
 - Fehler: `401 unauthorized` · `503 docker_unavailable` · `502 docker_error`.
 
 ### `POST /api/docker/containers/{id}/start|stop|restart`
-Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `409 edit_in_progress` (Bearbeitung hält die Sperre) · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
+Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `409 edit_in_progress` (Bearbeitung oder Anlegen hält die Sperre, auch über das Label `io.dockpit.edit.job`; bei kaputtem Helper-Journal sind alle so gelabelten Container gesperrt) · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
 
 ### Einzelcontainer bearbeiten
 
@@ -286,7 +288,7 @@ Alle vier Routen verlangen Verwaltungszugriff. POST verlangt außerdem `X-CSRF-T
 | `GET /api/docker/containers/{id}/edit` | – | `200` mit `id`, `name`, `revision`, `state`, `editable`, `violations`, `imageId`, `spec`, `adjustments`, `impact` |
 | `POST /api/docker/containers/{id}/edit/preview` | `{revision, spec, keepBackup, waitSeconds}`, max. 256 KiB | `200` mit `confirmNonce`, `expiresAt`, `confirmName`, `changes`, `adjustments`, `impact`, `warnings`, `calls`, `createBody` |
 | `POST /api/docker/containers/{id}/edit/apply` | `{confirmNonce, confirmName}`, max. 1 KiB. `confirmName` muss exakt dem aktuellen Namen entsprechen. Der Helper verbraucht die Nonce vor dem Namensabgleich. | `202 {"jobId":"…"}` |
-| `GET /api/docker/edit-jobs/{jobId}` | – | `200` mit `jobId`, `containerId`, `name`, `phase`, `outcome`, `newId`, `steps`, `message`. Der Helper prüft die Job-Zugehörigkeit. |
+| `GET /api/docker/edit-jobs/{jobId}` | – | `200` mit `jobId`, `kind` (`edit` \| `create`), `containerId`, `name`, `phase`, `outcome`, `newId`, `steps`, `message`, optional `exitCode` und `lastState`. Der Helper prüft die Job-Zugehörigkeit. Gilt auch für Anlege-Jobs ([Einzelcontainer anlegen](#einzelcontainer-anlegen)). |
 
 Die vollständigen Schemas stehen in [der Container-Edit-Spezifikation](specs/container-edit.md#3-operationskatalog-helper-socket). `inspect` kann bei `200` mit `editable: false` Befunde wie `compose_managed` oder `edit_unsupported` liefern.
 
@@ -327,6 +329,39 @@ Edit-Fehler verwenden `{"error":"<code>"}` mit optionaler `message`. `invalid_in
   - `truncated` (bool) steht im Helper-Journal, im `dockpitd`-Audit und im Envelope vom Helper an `dockpitd`.
   - Die Zähler `paths_dropped`, `codes_dropped` und `adjustments_dropped` sättigen als Summe bei 2^20, `values_dropped` wird auf [0, 2^20] geklemmt. Vom Helper empfangene Zähler setzt `dockpitd` auf den Bereich 0 bis 2^20, bevor es die eigenen Auslassungen addiert.
   - Im ungünstigsten Fall (alle skalaren Felder an der Grenze und 128 Codes) passt neben den Pflichtfeldern nur noch etwa ein Pfad mit vielen zu maskierenden Zeichen in die Zeile.
+- **Reservierte Namen:** Ein `name` mit `-dockpit-bak-` an beliebiger Stelle (ohne Rücksicht auf Groß- und Kleinschreibung) ergibt den Befund `name_reserved` an `name`, jetzt auch bei `inspect` und beim Umbenennen in `preview`.
+
+### Einzelcontainer anlegen
+
+Legt einen neuen Einzelcontainer ohne Compose-Bezug an, auch für „Duplizieren“ (das Frontend lädt die Vorlage über `GET …/{id}/edit`). Zugriff, CSRF, Origin, `Content-Type` und `Cache-Control: no-store` wie bei [Einzelcontainer bearbeiten](#einzelcontainer-bearbeiten). Policy, Prüfreihenfolge und Job-Ablauf: [Container-Create-Spec](specs/container-create.md). `create` ist ein fester Pfadteil und kollidiert nicht mit `{id}`.
+
+| Route | Request | Erfolg |
+|---|---|---|
+| `POST /api/docker/containers/create/preview` | `{spec, start?, waitSeconds}`, max. 256 KiB, strikt dekodiert. `start` Standard `true`, `waitSeconds` 10–120 (auch bei `start=false` geprüft). Unbekannte Felder (z. B. `revision`, `containerId`, `keepBackup`, `duplicateOf`) → `400` | `200` mit `confirmNonce`, `expiresAt`, `confirmName`, `changes` (jedes gesetzte Feld mit `old: ""`, `sensitive` wie beim Bearbeiten), `adjustments`, `impact`, `warnings`, `calls`, `createBody` (maskiert) |
+| `POST /api/docker/containers/create/apply` | `{confirmNonce, confirmName, duplicateOf?}`, max. 1 KiB. `confirmName` byte-genau der Name aus der Vorschau | `202 {"jobId":"…"}`; Status über `GET /api/docker/edit-jobs/{jobId}` |
+
+- `impact`: `{willStart, namedVolumesCreated[], imageVolumesCreated[]}`. Die Felder des Bearbeitens (`downtime`, `writableLayer*`, `anonymousVolumes*`, `backupName`) entfallen.
+- `warnings`: `writable_bind_setuid`, `shared_named_volume` (Volume oder Bind-Quelle wird schon von einem anderen Container genutzt), `binds_unverified_until_start` (`start=false` mit Bind-Mount: Ein späterer Start prüft die Binds nicht erneut).
+- `duplicateOf` (optional, `^[a-f0-9]{64}$`, sonst `400 invalid_input`): nur Hinweis für das Audit. `dockpitd` protokolliert es als `duplicate_of_claimed` mit `verified=false` und gibt es **nie** an den Helper weiter.
+- **Jobstatus bei `kind=create`:** `containerId` ist leer, `name` = Zielname, `newId` sobald bekannt, `outcome` ∈ `applied`, `rolled_back`, `rollback_failed`. Bei einem Laufzeitfehler zusätzlich `exitCode` (Ganzzahl oder `null`) und `lastState` (`created` \| `exited` \| `restarting` \| `unhealthy`) des entfernten Containers. `message` stammt aus dem festen Katalog des Helpers.
+- **Rate-Limit:** `dockpitd` hat keinen eigenen Limiter; es gilt das Vorschau-Limit des Helpers (1 je Benutzer, 2 gesamt, 6/min), geteilt mit Bearbeiten. Ein Anlege- und ein Bearbeiten-Job laufen nie parallel.
+- **Audit:** `dockpitd` schreibt `docker_create_*`, der Helper `helper_docker_create_*`. `recover` und `denied` behalten das Präfix `*_edit_*` und tragen `kind=create`.
+
+| HTTP | Fehlercode | Bedeutung |
+|---|---|---|
+| 400 | `invalid_input` | Ungültiger oder zu großer Body, unbekanntes Feld, ungültiges `duplicateOf` |
+| 401 | `unauthorized` | Keine Sitzung |
+| 403 | `elevation_required`, `forbidden`, `denied` | Kein Verwaltungszugriff; CSRF/Origin; Nonce ungültig, verbraucht oder `confirmName` abweichend |
+| 415 | `unsupported_media_type` | JSON-Medientyp erforderlich |
+| 422 | `invalid_input` | Befunde in `violations[]`, u. a. `name_in_use`, `name_reserved`, `label_reserved`, `label_privileged`, `cap_forbidden`, `cap_not_allowed`, `network_host_not_allowed`, `device_not_allowed`, `invalid_value` an `waitSeconds` |
+| 422 | `policy_violation` | Mounts, Geräte oder Netzwerke verletzen die Host-Policy (`violations[]`) |
+| 422 | `image_missing`, `edit_unsupported` | Image nicht lokal; Docker-Version, Rootless oder Zustandsverzeichnis nicht unterstützt |
+| 409 | `port_in_use` | Host-Port belegt oder reserviert (keine Eigenausnahme) |
+| 409 | `conflict` | Bei `apply`: Name inzwischen belegt (`violations` mit `name_in_use`) oder Abhängigkeiten/Plan geändert |
+| 409 | `busy` | Ein Job oder ein offener bzw. ungültiger Journal-Eintrag hält die Sperre |
+| 429 | `rate_limited`, `too_many_confirmations` | Vorschau-Limit oder zu viele offene Bestätigungen, `Retry-After: 2` |
+| 502 | `helper_unavailable`, `docker_error` | Helper nicht erreichbar oder fehlerhafte Antwort |
+| 503 | `edit_unsupported` | Edit-/Create-Modul im Helper nicht verfügbar |
 
 ---
 
@@ -346,7 +381,9 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `GET /v1/docker/containers/{id}/edit` | volle Container-ID, Bearer-Token | Bearbeiten: liest den Container als `EditSpec` mit Revision und Policy-Befund | PAM-Verwaltungsfreigabe / `helper_docker_edit_inspect` |
 | `POST /v1/docker/containers/{id}/edit/preview` | volle Container-ID, `EditSpec`, Bearer-Token | Bearbeiten: prüft den Spec, liefert Änderungen, Auswirkungen, Aufrufliste und eine einmalige Nonce | PAM-Verwaltungsfreigabe / `helper_docker_edit_preview` |
 | `POST /v1/docker/containers/{id}/edit/apply` | volle Container-ID, `confirmNonce`, `confirmName`, Bearer-Token | Bearbeiten: wiederholt alle Prüfungen und startet den Ersatz als Job, siehe unten | PAM-Verwaltungsfreigabe / `apply_start`, `apply_end` |
-| `GET /v1/docker/edit-jobs/{jobId}` | `jobId` (`^[A-Za-z0-9_-]{22}$`), Bearer-Token | Bearbeiten: liest den Jobstatus, nur für denselben Benutzer | PAM-Verwaltungsfreigabe / nur `denied` |
+| `POST /v1/docker/containers/create/preview` | `{spec, start, waitSeconds}`, Bearer-Token | Anlegen: prüft den Spec gegen die leere Baseline, liefert Einstellungen, Auswirkungen, Aufrufliste und Nonce | PAM-Verwaltungsfreigabe / `helper_docker_create_preview` |
+| `POST /v1/docker/containers/create/apply` | `confirmNonce`, `confirmName`, Bearer-Token (kein `duplicateOf`) | Anlegen: wiederholt die Prüfungen und startet das Anlegen als Job; Rollback entfernt nur den Container dieses Jobs | PAM-Verwaltungsfreigabe / `helper_docker_create_apply` (Start und Ende) |
+| `GET /v1/docker/edit-jobs/{jobId}` | `jobId` (`^[A-Za-z0-9_-]{22}$`), Bearer-Token | Bearbeiten und Anlegen: liest den Jobstatus (mit `kind`), nur für denselben Benutzer | PAM-Verwaltungsfreigabe / nur `denied` |
 | `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |

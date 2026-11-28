@@ -111,7 +111,7 @@ grep -n '"/home"' /etc/dockpit/container-policy.json
 
 ## Container-Bearbeitung: Störungen beheben
 
-Diese Anleitung gilt für die Container-Bearbeitung, die mit Meilenstein 0.5 kommt. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`. Alle Schritte brauchen root auf dem Server.
+Diese Anleitung gilt für die Container-Bearbeitung, die mit Meilenstein 0.5 kommt. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`, das von Anlege-Jobs in `…/edit-journal/create-<jobId>.json`. Alle Schritte brauchen root auf dem Server.
 
 ### (a) Ersetzen und Rückgängigmachen sind fehlgeschlagen (`rollback_failed`)
 
@@ -135,7 +135,7 @@ Die Oberfläche und das Audit-Log melden `rollback_failed`. Der Helper hat dann 
 
 ### (b) Alle Bearbeitungen melden „busy“ (blockiertes Journalverzeichnis)
 
-Liegt in `/var/lib/dockpit-helper/edit-journal/` eine Datei, die der Helper nicht lesen kann oder nicht kennt, sperrt er aus Vorsicht **alle** Bearbeitungen (`busy`). Gültig sind nur Dateien mit dem Namen `<64 Hex-Zeichen>.json`, die der Helper selbst geschrieben hat. Die Ursache steht im Log des Helpers.
+Liegt in `/var/lib/dockpit-helper/edit-journal/` eine Datei, die der Helper nicht lesen kann oder nicht kennt, sperrt er aus Vorsicht **alle** Bearbeitungen (`busy`). Gültig sind nur Dateien mit dem Namen `<64 Hex-Zeichen>.json` oder `create-<jobId>.json`, die der Helper selbst geschrieben hat und deren Inhalt zum Namen passt. Die Ursache steht im Log des Helpers.
 
 ```bash
 journalctl -u dockpit-helper | grep -i journal
@@ -143,6 +143,28 @@ sudo ls -la /var/lib/dockpit-helper/edit-journal/
 ```
 
 Die Datei prüfen. Gehört sie zu einem Container, für den eine Bearbeitung offen ist, zuerst wie in (a) vorgehen. Andernfalls die Datei entfernen (oder zur Analyse an einen anderen Ort verschieben) und den Helper neu starten: `sudo systemctl restart dockpit-helper`.
+
+Seit dem Anlegen von Containern gibt es zusätzlich `create-<jobId>.json` (siehe (d)). Ein kaputtes Journal sperrt außerdem Start, Stopp und Neustart **aller** Container mit dem Label `io.dockpit.edit.job` (Antwort `409` „edit in progress“). Meldet ein solcher Container `409`, obwohl kein Vorgang läuft, ist meist das Journal die Ursache.
+
+### (d) Anlegen ist fehlgeschlagen (`rollback_failed`) oder Downgrade
+
+Ein Anlege-Job schreibt `/var/lib/dockpit-helper/edit-journal/create-<jobId>.json`. Scheitert das Entfernen des neuen Containers (`rollback_failed`, Meldung „Entfernen fehlgeschlagen. Prüfe den Container. Der Vorgang bleibt gesperrt.“), oder sieht ein älterer Helper ohne Anlege-Funktion diese Datei nach einem Downgrade, bleiben alle Bearbeitungen `busy`. Abhilfe von Hand:
+
+```bash
+sudo docker ps -a --no-trunc --filter "label=io.dockpit.edit.job=<jobId>"
+```
+
+1. Die Treffer prüfen: Name, Image und Zustand müssen zum abgebrochenen Anlegen passen (Audit-Log, `job=<jobId>`).
+2. Den Container bei Bedarf entfernen: `sudo docker rm <id>` (ohne `-v`).
+3. Die Journal-Datei löschen und den Helper neu starten:
+   ```bash
+   sudo rm /var/lib/dockpit-helper/edit-journal/create-<jobId>.json
+   sudo systemctl restart dockpit-helper
+   ```
+
+**Kein automatisches Entfernen bei fremdem Label:** Findet die Recovery einen Container mit der gemerkten ID, der aber ein anderes Job-Label trägt (oder mehrere Label-Treffer), entfernt sie nichts und meldet `rollback_failed`. Der Container bleibt stehen. Prüfe ihn und gehe wie oben vor.
+
+**Restrisiko bei „Nach dem Anlegen starten“ aus:** Dockpit prüft Bind-Mounts beim Anlegen, aber ein späterer Start über die Oberfläche prüft sie nicht erneut. Die Vorschau warnt dann mit `binds_unverified_until_start`. Ändert sich ein Bind-Pfad zwischen Anlegen und Start (etwa ein ersetzter Symlink), fällt das erst beim nächsten Bearbeiten auf. Starte solche Container möglichst bald oder lege sie mit Start an.
 
 ### (c) „Bearbeiten“ ist deaktiviert (`edit_unsupported`)
 

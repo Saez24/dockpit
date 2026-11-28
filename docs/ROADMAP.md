@@ -183,7 +183,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ✅ Container-Übersicht mit Compose-Zuordnung, Netzwerk/IP/MAC, Image unter dem Namen, Version und CPU-Balken. CPU-Balken im Dashboard und in der Container-Übersicht wechseln bei 40 % auf Orange und bei 80 % auf Rot. Festplatten wechseln bei 60 % und 85 %. Das RAM-Diagramm zeigt freien Speicher grün und belegten Speicher orange, ab 80 % rot.
   - ✅ Versionsspalte der Container-Übersicht verbreitert (`0b4913c`, in `main` gemergt).
 - ✅ Starten, Stoppen und Neustarten sind über das Menü am Initialen-Button erreichbar.
-- Offen: Einzelcontainer anlegen, bearbeiten und entfernen. Ein eigenes Container-Icon soll im Bearbeitungsdialog auswählbar werden. Beim Ersetzen eines Containers müssen Einstellungen, Daten und Wiederherstellung berücksichtigt werden.
+- Offen: Einzelcontainer entfernen (Bearbeiten und Anlegen erledigt, siehe unten). Ein eigenes Container-Icon soll im Bearbeitungsdialog auswählbar werden. Beim Ersetzen eines Containers müssen Einstellungen, Daten und Wiederherstellung berücksichtigt werden.
 - Offen: Compose-Stacks anlegen, importieren, bearbeiten, bereitstellen und entfernen.
 - Reihenfolge nach Umsetzung der privilegierten Schreiboperationen und ihrer Konfigurationsprüfung: Zuerst Einzelcontainer aus der tatsächlichen Docker-Konfiguration bearbeiten und Compose-Container in den Editor ihres Stack-Dienstes führen. Vor einem Ersatz die geplanten Änderungen, Unterbrechung sowie Auswirkungen auf persistente Daten und die beschreibbare Container-Schicht anzeigen, per Namenseingabe bestätigen und eine Wiederherstellung bei Startfehler vorsehen. Danach Einzelcontainer mit demselben Formular anlegen und den Compose-YAML-Editor um Dateiimport, Validierung, Vorschau, Speichern und Bereitstellen ergänzen.
 - ⏳ Einzelcontainer bearbeiten – Spezifikation `docs/specs/container-edit.md` (Lars), von Elena am 2026-11-27 mit Bedingungen freigegeben (C1–C3 eingearbeitet), Lücken in `fc88460` geschlossen (§13). Kernentscheidungen: eigenes `EditSpec` statt Durchreichen von Docker-JSON; Policy im Helper mit harten Verboten und root-eigener `/etc/dockpit/container-policy.json`; Bind-Wurzeln `/srv`, `/mnt`, `/media`, unter `/home` nur das eigene Home des handelnden Admins (mit Unit-Änderung); Ersatz mit Journal und Rollback; Docker-API ≥ 1.44, ältere Daemons (Debian 12 `docker.io` 20.10) → `edit_unsupported`.
@@ -294,7 +294,21 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Sichtprüfung im Browser durch den Nutzer (im Container fehlt Chrome). Der Browser des Nutzers meldet vermutlich `any-pointer: coarse` und zeigt dann die Touch-Laptop-Stufe mit 44 px.
     - Optional: Vorprüfung „Adresse im Subnetz“ im Client.
     - Spec §13.7 Schritt 6: Labels und Geräte nach „Weitere Einstellungen“ verschieben.
-  - Geplant: P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
+- ✅ **Einzelcontainer anlegen + Duplizieren** (Phase A, Stand 2026-11-28, Branch `feature/container-create`; Spec `docs/specs/container-create.md`, Lars; Umsetzung Gregor/Kilian; Review Elena; Details `API.md` „Einzelcontainer anlegen“, `FRONTEND.md` §12, Formular `docs/specs/container-edit-form.md` §13.8):
+  - Helper-Ops `docker.container.create.preview|apply` gegen leere Baseline, `checkSpec` mit Filter `exempt` (nur subtraktiv) und `removedLabels` (nur additiv); Journal `create-<jobId>.json` (v2, `kind=create`), Rollback nur des eigenen Containers (ID + Job-Label); Label-Sperre im Proxy fail closed; Image-ID vor/nach `create` (M-4, auch Bearbeiten); `name_reserved` auch beim Umbenennen (S-2).
+  - Frontend: Route `/containers/new`, Duplizieren `?from=<id>`, Mapper `create-spec.ts`, „Neu“ in der Liste, Änderungsmarken im Anlegen-Modus aus.
+  - Genehmigte Abweichungen: Spec §13.
+- ⏳ **Phasenplan Docker nach Phase A:**
+  - **B Image-Pull** als eigene Helper-Op (heute `image_missing`). Dazu neu (O3): prüfende Helper-Op `docker.container.start` für Container mit Dockpit-Job-Label (Bind-Prüfung beim späteren Start).
+  - **C Entfernen** von Einzelcontainern (Bestätigung, Vorschau, Audit).
+  - **D Stacks:** eigener Hauptmenüpunkt „Stacks“ neben „Container“; `/stacks` Liste, `/stacks/:name` YAML-Editor. Compose-Teilmenge (b), geparst mit `go.yaml.in/yaml/v3` nur im Helper; Ablage `/var/lib/dockpit-helper/stacks`.
+  - **E** Import und Down von Stacks.
+  - **F später:** Netzwerke verwalten, Registry-Auth, CodeMirror als Editor.
+- ⏳ Offen aus Anlegen:
+  - Integrationstest auf der Debian-13-VM (Spec §10: Bind unter `/srv`, Helper-`KILL` in jedem Schritt, Kontrolle per Label-Filter).
+  - Vorlage-Wechsel per URL auf `/containers/new` (neues `?from=` ohne Neuladen der Seite).
+  - Bundle beobachten: initial 93,84 → 93,96 kB übertragen (geschätzt).
+- Geplant (Formular): P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
 
