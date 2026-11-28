@@ -114,13 +114,22 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	if ev != nil && r.Header.Get(editAuditHeader) == "1" {
-		bounded := *ev
-		bounded.Bound()
-		if b, err := json.Marshal(bounded); err == nil && base64.RawURLEncoding.EncodedLen(len(b)) <= maxRemoveAuditHeader {
-			h.Set(removeAuditHeader, base64.RawURLEncoding.EncodeToString(b))
+		if v, ok := encodeRemoveAudit(*ev); ok {
+			h.Set(removeAuditHeader, v)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// encodeRemoveAudit returns the removeAuditHeader value of ev: the bounded
+// event as base64url JSON, at most maxRemoveAuditHeader bytes.
+func encodeRemoveAudit(ev dockeredit.AuditEvent) (string, bool) {
+	ev.Bound()
+	b, err := json.Marshal(ev)
+	if err != nil || base64.RawURLEncoding.EncodedLen(len(b)) > maxRemoveAuditHeader {
+		return "", false
+	}
+	return base64.RawURLEncoding.EncodeToString(b), true
 }
 
 // removeStatus is the fixed status of every remove error code (spec §9);

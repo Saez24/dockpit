@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -333,6 +337,7 @@ func TestRemoveErrorMapping(t *testing.T) {
 		{&dockeredit.Error{Code: dockeredit.ErrCodeRemoveUnavailable}, 503, false},
 		{&dockeredit.Error{Code: dockeredit.ErrCodeRemoveTimeout}, 504, false},
 		{&dockeredit.Error{Code: "policy_violation"}, 500, false},
+		{&dockeredit.Error{Code: dockeredit.ErrCodeInternal, Err: dockeredit.ErrInvalidID}, 500, false},
 		{errors.New("plain"), 500, false},
 	}
 	for _, tt := range tests {
@@ -429,4 +434,60 @@ func FuzzRemovePathID(f *testing.F) {
 			}
 		}
 	})
+}
+
+// worstRemoveEvent returns a remove event far beyond every audit limit,
+// filled with characters the JSON encoder escapes to 6 bytes.
+func worstRemoveEvent() dockeredit.AuditEvent {
+	heavy := func(tag string, n int) string { return tag + strings.Repeat("\x01<", n)[:n-len(tag)] }
+	big := strings.Repeat("\x1f", 4096)
+	ev := dockeredit.AuditEvent{Operation: "remove", Kind: "remove", Outcome: "removed", User: big, ContainerID: big,
+		Name: big, ImageOld: big, ImageIDOld: big, Note: big, BackupName: big}
+	for i := range dockeredit.MaxAuditPaths + 10 {
+		ev.Mounts = append(ev.Mounts, dockeredit.AuditMount{Kind: "bind", Source: heavy(fmt.Sprintf("/s%d", i), 1024), Target: heavy(fmt.Sprintf("/t%d", i), 1024)})
+	}
+	for i := range dockeredit.MaxAuditCodes + 10 {
+		ev.Codes = append(ev.Codes, heavy(fmt.Sprintf("c%d", i), 256))
+	}
+	return ev
+}
+
+// RC-2: the audit header of a maximal bounded event passes the client's
+// response header limit and decodes to the bounded event.
+func TestRemoveAuditHeaderLimit(t *testing.T) {
+	if clientMaxResponseHeader < maxRemoveAuditHeader+16<<10 {
+		t.Fatalf("client header limit %d below the audit header %d plus reserve", clientMaxResponseHeader, maxRemoveAuditHeader)
+	}
+	ev := worstRemoveEvent()
+	v, ok := encodeRemoveAudit(ev)
+	if !ok {
+		t.Fatal("worst-case event not encodable")
+	}
+	if len(v) <= 16<<10 {
+		t.Errorf("worst-case header only %d bytes; the test does not exceed 16 KiB", len(v))
+	}
+	bounded := ev
+	bounded.Bound()
+	if !bounded.Truncated {
+		t.Fatal("event not at its limit")
+	}
+	sock := filepath.Join(t.TempDir(), "h.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(removeAuditHeader, v)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	srv.Listener = l
+	srv.Start()
+	t.Cleanup(srv.Close)
+	meta, err := NewClient(sock).RemoveContainer(t.Context(), "tok", jfID, &dockeredit.ApplyRequest{ConfirmNonce: strings.Repeat("A", 22), ConfirmName: "x"})
+	if err != nil {
+		t.Fatalf("RemoveContainer: %v", err)
+	}
+	if meta == nil || !reflect.DeepEqual(*meta, bounded) {
+		t.Fatalf("decoded event differs from the bounded event")
+	}
 }
