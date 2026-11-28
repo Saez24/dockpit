@@ -19,8 +19,10 @@ const networksTarget = "/networks"
 // already far beyond Docker's default address pools (a few dozen bridge
 // networks), so more entries indicate a broken or hostile daemon answer and
 // the helper fails with 502 instead of guessing. Elements are decoded one at
-// a time, so heap use is bounded by maxNetworksResponse plus maxNetworkEntries
-// small structs, not by the number of elements in the payload.
+// a time, so heap use does not grow with the number of elements: the helper
+// holds the payload, the decoder buffer and per-entry RawMessage copies at
+// once (a small multiple of maxNetworksResponse, about 3-5x) plus at most
+// maxNetworkEntries small structs.
 // maxNetworksResponse leaves about 1 KiB per entry at the limit, enough for
 // typical labels and options that the helper then drops.
 const (
