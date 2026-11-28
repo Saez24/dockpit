@@ -148,7 +148,7 @@
   "create.staysStopped": "Der neue Container wird nicht gestartet.",
   "create.imageVolume": "Anonymes Volume für ein Image-Verzeichnis wird angelegt",
   "create.shared_named_volume": "Ein Volume oder Bind-Mount wird schon von einem anderen Container genutzt. Bei Datenbanken kann das zu Datenschäden führen.",
-  "create.binds_unverified_until_start": "Der Container bleibt gestoppt. Dockpit prüft die Bind-Mounts dann nicht, auch nicht beim späteren Start.",
+  "create.binds_unverified_until_start": "Der Container bleibt gestoppt. Dockpit prüft die Bind-Mounts beim ersten Start.",
   "create.leave.body": "Der neue Container ist noch nicht angelegt. Verlässt du die Seite, verlierst du deine Eingaben.",
   "create.leave.runningBody": "{name} wird gerade angelegt. Der Vorgang läuft auf dem Server weiter. Hier siehst du das Ergebnis nicht mehr. Prüfe danach die Container-Liste.",
   "create.lastState": "Letzter Zustand: {state}.",
