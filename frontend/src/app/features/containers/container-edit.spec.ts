@@ -266,6 +266,30 @@ describe('ContainerEdit', () => {
     req.flush(PLAN());
   });
 
+  it('neuer Mount unter /home/: „Nur lesen“ standardmäßig an, Nutzerwahl bleibt (Spec §5.2 Regel 9)', async () => {
+    button(`+ ${de['edit.form.mounts.add']}`).click();
+    await render();
+    const row = () => [...element.querySelectorAll('section[aria-labelledby="es-mounts"] li')].at(-1)!;
+    const source = () => row().querySelector<HTMLInputElement>('input[id$="-bindSource"]')!;
+    const readOnly = () => row().querySelector<HTMLInputElement>('mat-checkbox input[type="checkbox"]')!;
+    input(source(), '/home/anna/x');
+    await render();
+    expect(readOnly().checked).toBe(true);
+    input(source(), '/srv/x');
+    await render();
+    expect(readOnly().checked).toBe(false);
+    input(source(), '/home/anna/x');
+    await render();
+    readOnly().click(); // Nutzer schaltet bewusst ab
+    await render();
+    input(source(), '/home/anna/y');
+    await render();
+    expect(readOnly().checked).toBe(false);
+    // Bestehender Mount (/media, nur lesen aus der Inspektion) unverändert.
+    expect(formContext().model().mounts[0].readOnly).toBe(true);
+    expect(formContext().spec().mounts!.at(-1)).toMatchObject({ source: '/home/anna/y', readOnly: false });
+  });
+
   it('neue Zeile über „Variable hinzufügen“ wird gesendet', async () => {
     button(`+ ${de['edit.form.env.add']}`).click();
     await render();

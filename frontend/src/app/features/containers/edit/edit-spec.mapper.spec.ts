@@ -1,5 +1,6 @@
 import type { EditSpec } from '../../../core/api/edit-spec';
 import {
+  applyReadOnlyDefaults,
   bytesToSize,
   fromNano,
   modeToOctal,
@@ -283,5 +284,28 @@ describe('edit-spec.mapper units', () => {
     expect(octalToMode('8')).toBeNaN();
     expect(octalToMode('rwx')).toBeNaN();
     expect(octalToMode(modeToOctal(0o7777 + 1))).toBe(0o10000);
+  });
+});
+
+describe('edit-spec.mapper applyReadOnlyDefaults (Spec container-edit.md §5.2 Regel 9)', () => {
+  const bind = (bindSource: string, type = 'bind') => ({ ...newMountRow(), type, bindSource });
+
+  it('neue Bind-Zeile unter /home/ wird nur lesend', () => {
+    expect(applyReadOnlyDefaults([bind('/home/anna/x')], new Set())![0].readOnly).toBe(true);
+  });
+
+  it('außerhalb von /home/ (auch /homeX, /srv) bleibt sie schreibbar: nichts zu ändern', () => {
+    expect(applyReadOnlyDefaults([bind('/srv/x'), bind('/homeX/y'), bind('/home'), bind('/home/a', 'volume')], new Set())).toBeNull();
+  });
+
+  it('folgt dem Standard zurück, solange der Nutzer nicht gewählt hat', () => {
+    const row = { ...bind('/srv/x'), readOnly: true };
+    expect(applyReadOnlyDefaults([row], new Set())![0].readOnly).toBe(false);
+  });
+
+  it('Nutzerwahl und Mounts aus der Inspektion bleiben unverändert', () => {
+    const chosen = bind('/home/anna/x');
+    const existing = toFormModel(fullSpec()).mounts.map((m) => ({ ...m, bindSource: '/home/anna/y' }));
+    expect(applyReadOnlyDefaults([chosen, ...existing], new Set([chosen.rowId]))).toBeNull();
   });
 });

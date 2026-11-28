@@ -110,7 +110,8 @@ const TYPES = ['bind', 'volume', 'tmpfs'] as const;
               </div>
             } @else {
               <div class="cell">
-                <mat-checkbox [formField]="row.readOnly" [attr.aria-describedby]="id + '-readOnly-help'">
+                <mat-checkbox [formField]="row.readOnly" [attr.aria-describedby]="id + '-readOnly-help'"
+                  (change)="ctx().chooseReadOnly(id)">
                   {{ locale.t('edit.form.mount.readOnly.label') }}
                 </mat-checkbox>
                 <p class="hint" [id]="id + '-readOnly-help'">{{ locale.t('edit.help.mount.readOnly') }}</p>

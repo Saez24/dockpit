@@ -416,6 +416,27 @@ export const newMountRow = (): MountRow => ({
   rowId: newRowId(), orig: null, type: 'bind', bindSource: '', volumeName: '', target: '',
   readOnly: false, tmpfsSize: { value: null, unit: 'MiB' }, tmpfsMode: '',
 });
+
+/** Bind-Quelle unter `/home/` (exaktes Präfix: `/homeX` zählt nicht). */
+export const isHomeBind = (r: MountRow): boolean => r.type === 'bind' && r.bindSource.startsWith('/home/');
+
+/**
+ * Spec container-edit.md §5.2 Regel 9: neue Bind-Mounts unter `/home/` sind standardmäßig nur
+ * lesend. Gilt nur für neue Zeilen (`orig === null`), deren „Nur lesen“ der Nutzer noch nicht
+ * selbst gesetzt hat (`chosen`); sie folgen dem Standard in beide Richtungen. Mounts aus der
+ * Inspektion bleiben unberührt. `null` = nichts zu ändern.
+ */
+export function applyReadOnlyDefaults(rows: readonly MountRow[], chosen: ReadonlySet<string>): MountRow[] | null {
+  let changed = false;
+  const out = rows.map((r) => {
+    if (r.orig !== null || chosen.has(r.rowId)) return r;
+    const readOnly = isHomeBind(r);
+    if (r.readOnly === readOnly) return r;
+    changed = true;
+    return { ...r, readOnly };
+  });
+  return changed ? out : null;
+}
 export const newDeviceRow = (): DeviceRow => ({ rowId: newRowId(), orig: null, path: '', permissions: 'rw' });
 export const newExtraHostRow = (): ExtraHostRow => ({ rowId: newRowId(), orig: null, host: '', ip: '' });
 export const newUlimitRow = (): UlimitRow => ({ rowId: newRowId(), orig: null, name: 'nofile', soft: null, hard: null });
