@@ -58,7 +58,10 @@ const (
 type Error struct {
 	Code       string
 	Violations []Violation
-	Err        error
+	// State is the blocking container state of container_not_stopped
+	// (running, paused, restarting, removing); empty otherwise.
+	State string
+	Err   error
 }
 
 func (e *Error) Error() string {
@@ -95,6 +98,11 @@ type Service struct {
 	Nonces NonceStore
 	gate   previewGate
 	jobs   jobManager
+	// removeGate bounds remove previews like gate bounds edit previews
+	// (container-remove spec §4); sizeSkip suspends the size query after a
+	// timeout (RM-15).
+	removeGate previewGate
+	sizeSkip   sizeSuspension
 }
 
 func (s *Service) now() time.Time {
@@ -395,7 +403,8 @@ const (
 type AuditEvent struct {
 	Operation string
 	// Kind is "create" for create operations and recoveries of create
-	// jobs, empty for edit (container-create spec §6.2).
+	// jobs, "remove" for the remove operations, empty for edit
+	// (container-create spec §6.2, container-remove spec §11).
 	Kind        string `json:",omitempty"`
 	Outcome     string
 	User        string
@@ -445,6 +454,11 @@ type AuditEvent struct {
 	// empty, so older readers keep working.
 	Action   string `json:",omitempty"`
 	Severity string `json:",omitempty"`
+	// Mounts are the mounts of a removed container (container-remove spec
+	// §11, RM-17), bounded like Paths; MountsDropped counts those left out.
+	// Both are omitted when empty, so edit events stay as they were.
+	Mounts        []AuditMount `json:",omitempty"`
+	MountsDropped int          `json:",omitempty"`
 	// Truncated reports that [AuditEvent.Bound] dropped values, paths or
 	// adjustment paths to keep the encoded event within
 	// [MaxAuditEventBytes] (A3). Once set it stays set, also across the

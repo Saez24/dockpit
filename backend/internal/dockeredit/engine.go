@@ -24,6 +24,10 @@ var (
 	// ErrConflict reports Docker status 409, e.g. a name taken at create.
 	// It always comes together with ErrEngine.
 	ErrConflict = errors.New("docker conflict")
+	// ErrStatus reports that Docker answered a mutating call with an error
+	// status other than 404 and 409; the call is known to have failed. It
+	// always comes together with ErrEngine.
+	ErrStatus = errors.New("docker error status")
 )
 
 // VersionInfo is the subset of GET /version.
@@ -49,6 +53,11 @@ type ContainerSummary struct {
 	} `json:"Ports"`
 	// Mounts feeds the create warning shared_named_volume.
 	Mounts []SummaryMount `json:"Mounts"`
+	// HostConfig.NetworkMode feeds the remove warning network_dependents
+	// (container-remove spec §5.4).
+	HostConfig struct {
+		NetworkMode string `json:"NetworkMode"`
+	} `json:"HostConfig"`
 }
 
 // SummaryMount is the subset of a mount in GET /containers/json.
@@ -69,6 +78,9 @@ type Engine interface {
 	NetworkInspect(ctx context.Context, name string) ([]byte, error)
 	VolumeInspect(ctx context.Context, name string) ([]byte, error)
 	ContainerList(ctx context.Context) ([]ContainerSummary, error)
+	// ContainerListMax is ContainerList with a smaller response limit of
+	// maxBytes (remove preview, container-remove spec §4).
+	ContainerListMax(ctx context.Context, maxBytes int64) ([]ContainerSummary, error)
 
 	// ContainersByJob lists all containers carrying io.dockpit.edit.job=jobID
 	// (recovery and rollback only).
@@ -91,6 +103,10 @@ type Engine interface {
 	// ContainerRemove deletes with v=false; force only for the new container
 	// in a rollback.
 	ContainerRemove(ctx context.Context, id string, force bool) error
+	// ContainerRemoveKeepVolumes sends exactly the request of [removeCall]:
+	// DELETE /containers/{id}?force=false&v=false. It is the only call of
+	// the remove operation (container-remove spec §3, RM-3).
+	ContainerRemoveKeepVolumes(ctx context.Context, id string) error
 }
 
 // HTTPEngine talks to the Docker socket with its own clients and the fixed
@@ -220,10 +236,18 @@ func (e *HTTPEngine) VolumeInspect(ctx context.Context, name string) ([]byte, er
 	return e.get(ctx, "/volumes/"+url.PathEscape(name), 1<<20)
 }
 
+// maxContainerList bounds the container list of the edit flow.
+const maxContainerList = 16 << 20
+
 // ContainerList implements Engine (all containers).
 func (e *HTTPEngine) ContainerList(ctx context.Context) ([]ContainerSummary, error) {
+	return e.ContainerListMax(ctx, maxContainerList)
+}
+
+// ContainerListMax implements Engine (all containers, at most maxBytes).
+func (e *HTTPEngine) ContainerListMax(ctx context.Context, maxBytes int64) ([]ContainerSummary, error) {
 	var out []ContainerSummary
-	b, err := e.get(ctx, "/containers/json?all=true", 16<<20)
+	b, err := e.get(ctx, "/containers/json?all=true", min(maxBytes, maxContainerList))
 	if err != nil {
 		return nil, err
 	}

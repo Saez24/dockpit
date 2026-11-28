@@ -48,6 +48,16 @@ type fakeEngine struct {
 	// createImage, if set, is the image ID of every created container
 	// regardless of the reference (M-4 test seam).
 	createImage string
+
+	// Remove test seams: onRemove runs before ContainerRemoveKeepVolumes
+	// with its context and may return an error instead of removing (it
+	// may also block or panic); onSize runs before a size inspect.
+	// rawRemoves records the request lines built by removeCall.
+	onRemove   func(ctx context.Context, id string) error
+	onSize     func(ctx context.Context) error
+	sizeCalls  int
+	rawRemoves []string
+	listErr    error
 }
 
 func (e *fakeEngine) Version(context.Context) (VersionInfo, error) {
@@ -63,7 +73,18 @@ func (e *fakeEngine) Info(context.Context) (EngineInfo, error) {
 	defer e.mu.Unlock()
 	return e.info, nil
 }
-func (e *fakeEngine) ContainerInspect(_ context.Context, id string, _ bool) ([]byte, error) {
+func (e *fakeEngine) ContainerInspect(ctx context.Context, id string, size bool) ([]byte, error) {
+	if size {
+		e.mu.Lock()
+		e.sizeCalls++
+		hook := e.onSize
+		e.mu.Unlock()
+		if hook != nil {
+			if err := hook(ctx); err != nil {
+				return nil, err
+			}
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.down {
@@ -102,6 +123,11 @@ func (e *fakeEngine) ContainerList(context.Context) ([]ContainerSummary, error) 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.list, nil
+}
+func (e *fakeEngine) ContainerListMax(context.Context, int64) ([]ContainerSummary, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.list, e.listErr
 }
 
 type fakeHost struct {
