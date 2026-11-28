@@ -22,7 +22,16 @@ describe('ApiService', () => {
   it('kodiert die Container-ID in Aktions-URLs', async () => {
     const done = api.containerAction('../a/b?c#d', 'stop');
     ctrl.expectOne('/api/docker/containers/..%2Fa%2Fb%3Fc%23d/stop').flush(null);
-    await expect(done).resolves.toBeUndefined();
+    await expect(done).resolves.toBeNull();
+  });
+
+  it('meldet einen ungeprüften Start (200 {"result":"unverified"}), sonst null', async () => {
+    const unverified = api.containerAction('abc', 'start');
+    ctrl.expectOne('/api/docker/containers/abc/start').flush({ result: 'unverified' });
+    await expect(unverified).resolves.toBe('unverified');
+    const other = api.containerAction('abc', 'restart');
+    ctrl.expectOne('/api/docker/containers/abc/restart').flush({ result: 'something' });
+    await expect(other).resolves.toBeNull();
   });
 
   it('containerStatsFor lässt fehlgeschlagene Container aus', async () => {

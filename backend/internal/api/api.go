@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"sync"
+	"time"
 
 	"github.com/Saez24/dockpit/internal/audit"
 	"github.com/Saez24/dockpit/internal/auth"
@@ -58,16 +59,18 @@ type Server struct {
 	proxies reqinfo.Proxies
 	web     fs.FS
 
-	static     func() sysmon.Static
-	closeOnce  sync.Once
-	shutdownCh chan struct{}
+	static      func() sysmon.Static
+	pullStreams pullStreamGate
+	pullPoll    time.Duration // status poll interval of pull streams (1 s)
+	closeOnce   sync.Once
+	shutdownCh  chan struct{}
 }
 
 // New returns a Server.
 func New(d Deps) *Server {
 	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, edit: d.Edit, hub: d.Hub,
 		disks: d.Disks, sysCfg: d.Sysmon, log: d.Logger, proxies: d.Proxies, web: d.Web,
-		shutdownCh: make(chan struct{})}
+		shutdownCh: make(chan struct{}), pullPoll: time.Second}
 	s.static = sync.OnceValue(func() sysmon.Static { return sysmon.ReadStatic(s.sysCfg) })
 	return s
 }
@@ -99,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	s.registerEditRoutes(protected)
+	s.registerPullRoutes(protected)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -226,8 +230,13 @@ func (s *Server) containerAction(a docker.Action) http.Handler {
 			return
 		}
 		id = full
-		if err := s.docker.Do(r.Context(), id, a, auth.ElevationTokenFrom(r.Context())); err != nil {
+		result, err := s.docker.Do(r.Context(), id, a, auth.ElevationTokenFrom(r.Context()))
+		if err != nil {
 			s.audit.Event(r, user, event+"_failed", id)
+			if ce, ok := errors.AsType[*docker.CheckError](err); ok {
+				s.checkedStartRefused(w, r, user, id, string(a), ce)
+				return
+			}
 			if errors.Is(err, docker.ErrEditInProgress) {
 				s.audit.Edit(r, dockeredit.AuditEvent{Operation: "locked", Outcome: "locked", User: user, ContainerID: id})
 				httpjson.Error(w, http.StatusConflict, "edit_in_progress")
@@ -239,9 +248,36 @@ func (s *Server) containerAction(a docker.Action) http.Handler {
 			s.dockerError(w, r, err)
 			return
 		}
+		if result == docker.Unverified {
+			// Started, but it exited before the helper could check its
+			// mounts (image-pull spec §10.2 step 10, IP-7).
+			s.audit.Event(r, user, event+"_unverified", id)
+			httpjson.Write(w, http.StatusOK, map[string]string{"result": string(docker.Unverified)})
+			return
+		}
 		s.audit.Event(r, user, event, id)
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+// checkedStartBody is the client body of a refused checked start.
+type checkedStartBody struct {
+	httpjson.Body
+	Violations []docker.Violation `json:"violations"`
+}
+
+// checkedStartRefused answers a refused checked start of a Dockpit
+// container with its fixed code and findings (image-pull spec §10.2).
+func (s *Server) checkedStartRefused(w http.ResponseWriter, r *http.Request, user, id, action string, ce *docker.CheckError) {
+	ev := dockeredit.AuditEvent{Operation: "checked_start", Outcome: ce.Code, User: user, ContainerID: id, Action: action}
+	for _, v := range ce.Violations {
+		ev.Codes = append(ev.Codes, v.Code)
+	}
+	s.audit.Edit(r, ev)
+	if ce.Code == "busy" {
+		w.Header().Set("Retry-After", "2")
+	}
+	httpjson.Write(w, ce.Status, checkedStartBody{Body: httpjson.Body{Error: httpjson.Code(ce.Code)}, Violations: ce.Violations})
 }
 
 // ---- Setup (public while no administrator exists) ----

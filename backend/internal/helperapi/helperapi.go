@@ -20,6 +20,7 @@ import (
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/httpjson"
+	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/rapl"
 )
 
@@ -247,6 +248,15 @@ type Server struct {
 	Edit *dockeredit.Service
 	// EditAudit receives structured edit audit events (M3).
 	EditAudit func(dockeredit.AuditEvent)
+	// StartProbe reads container labels for the checked start (IP-6). Nil
+	// refuses start and restart of every container (fail closed).
+	StartProbe LabelProbe
+	// Pull implements docker.image.pull (optional; nil keeps the pull
+	// routes off).
+	Pull *imagepull.Service
+	// PullAudit receives the audit events of the pull routes that the
+	// service does not record itself (denied, invalid body).
+	PullAudit func(imagepull.AuditEvent)
 	// ClientUID: nur dieser Unix-Benutzer darf den Helper ansprechen.
 	ClientUID uint32
 	// FailDelay bremst fehlgeschlagene Versuche (Brute-Force).
@@ -303,6 +313,9 @@ func (s *Server) Handler() http.Handler {
 	if s.DockerProxy != nil {
 		mux.HandleFunc("GET /containers/", s.handleDocker)
 		mux.HandleFunc("POST /containers/{id}/{action}", s.handleDocker)
+	}
+	if s.Pull != nil {
+		s.registerPullRoutes(mux)
 	}
 	if s.Edit != nil {
 		mux.HandleFunc("GET /v1/docker/containers/{id}/edit", s.handleEditInspect)

@@ -13,5 +13,11 @@
     "/dev/dri"
   ],
   "allowLabelPrefixes": [],
-  "backupRetentionDays": 7
+  "backupRetentionDays": 7,
+  "registries": [
+    "docker.io",
+    "ghcr.io",
+    "lscr.io",
+    "quay.io"
+  ]
 }

@@ -5,6 +5,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { of } from 'rxjs';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import { FakePullSource, JOB, pullStatus } from '../../core/api/image-pull.fixtures';
+import { PULL_EVENT_SOURCE } from '../../core/api/image-pull.service';
 import de from '../../../i18n/de.json';
 import type { EditSpec } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
@@ -58,6 +60,7 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
   let http: HttpTestingController;
   let element: HTMLElement;
   let navigate: ReturnType<typeof vi.spyOn>;
+  let pullSources: FakePullSource[] = [];
 
   function button(label: string): HTMLButtonElement | undefined {
     return Array.from(element.querySelectorAll('button')).find((b) => b.textContent!.trim() === label);
@@ -118,6 +121,7 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
   }
 
   beforeEach(async () => {
+    pullSources = [];
     user.set('admin');
     elevated.set(true);
     from = '';
@@ -128,6 +132,7 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: AuthService, useValue: { user, elevated } },
+        { provide: PULL_EVENT_SOURCE, useValue: (url: string) => { const src = new FakePullSource(url); pullSources.push(src); return src; } },
         {
           provide: ActivatedRoute,
           useValue: {
@@ -225,20 +230,48 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
       expect(element.querySelector('.error-summary')!.textContent).toContain(t(key));
     });
 
-    it('Vorschau 422 image_missing: klarer Hinweis am Image, kein Pull-Button', async () => {
+    it('Vorschau 422 image_missing: Hinweis am Image und „Image laden“ darunter', async () => {
       fillRequired();
       previewRequest().flush({ error: 'image_missing' }, { status: 422, statusText: 'Unprocessable Entity' });
       await render();
       expect(element.querySelector('#ef-image')!.getAttribute('aria-invalid')).toBe('true');
       expect(element.querySelector('#ef-image-err')!.textContent).toContain(t('edit.validation.image.missing'));
       expect(element.textContent).toContain(t('errors.image_missing'));
-      // Kein (toter) Pull-Button: Aktionsleiste hat nur Abbrechen und Vorschau.
+      // Pull-Bereich lädt verzögert (eigener Chunk) und fragt dann die Konfiguration ab.
+      await vi.waitFor(async () => { await render(); http.expectOne('/api/docker/images/pull/config').flush({ enabled: true, registries: ['docker.io'] }); });
+      await vi.waitFor(async () => { await render(); expect(element.querySelector('app-image-pull [data-action="pull"]')).not.toBeNull(); });
+      expect(element.querySelector('app-image-pull')!.textContent).toContain('docker.io/library/nginx:1.27');
+      // Aktionsleiste unverändert: Abbrechen und Vorschau.
       const actions = Array.from(element.querySelectorAll('.edit-actions button')).map((b) => b.textContent!.trim());
       expect(actions).toEqual([t('common.cancel'), t('edit.preview')]);
       // Image ändern räumt den Fehler weg, neue Vorschau möglich.
       input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:1.28');
       expect(element.querySelector('#ef-image')!.getAttribute('aria-invalid')).not.toBe('true');
+      expect(element.querySelector('app-image-pull [data-action="pull"]')).toBeNull();
       expect(button(t('edit.preview'))!.disabled).toBe(false);
+    });
+
+    it('Image geladen → Vorschau läuft erneut (kein automatisches Anlegen)', async () => {
+      fillRequired();
+      previewRequest().flush({ error: 'image_missing' }, { status: 422, statusText: 'Unprocessable Entity' });
+      await render();
+      await vi.waitFor(async () => { await render(); http.expectOne('/api/docker/images/pull/config').flush({ enabled: true, registries: ['docker.io'] }); });
+      await vi.waitFor(async () => { await render(); expect(element.querySelector('app-image-pull [data-action="pull"]')).not.toBeNull(); });
+      element.querySelector<HTMLButtonElement>('app-image-pull [data-action="pull"]')!.click();
+      fixture.detectChanges();
+      element.querySelector<HTMLButtonElement>('app-image-pull [data-action="pull-start-confirm"]')!.click();
+      http.expectOne({ method: 'POST', url: '/api/docker/images/pull' })
+        .flush({ jobId: JOB, ref: 'docker.io/library/nginx:1.27', pinnedByDigest: false }, { status: 202, statusText: 'Accepted' });
+      await render();
+      expect(pullSources).toHaveLength(1);
+      pullSources[0].emit('done', pullStatus({ phase: 'done', outcome: 'pulled' }));
+      await render();
+      const again = http.expectOne({ method: 'POST', url: PREVIEW_URL });
+      expect(previewBody(again).spec.image).toBe('nginx:1.27');
+      again.flush(PLAN());
+      await render();
+      http.expectNone(APPLY_URL);
+      expect(element.querySelector('#edit-preview-title')).not.toBeNull();
     });
 
     it('Policy-Befund ohne Zeile (Host-Netzwerk) erscheint in der Übersicht', async () => {

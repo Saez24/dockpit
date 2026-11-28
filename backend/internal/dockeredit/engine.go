@@ -85,6 +85,9 @@ type Engine interface {
 	ContainerCreate(ctx context.Context, name string, body []byte) (string, error)
 	// ContainerStart starts; an already running container is no error.
 	ContainerStart(ctx context.Context, id string) error
+	// ContainerRestart restarts with the container's own stop timeout
+	// (checked start, image-pull spec §10).
+	ContainerRestart(ctx context.Context, id string) error
 	// ContainerRemove deletes with v=false; force only for the new container
 	// in a rollback.
 	ContainerRemove(ctx context.Context, id string, force bool) error
@@ -273,3 +276,7 @@ type VolumeInfo struct {
 	Driver  string            `json:"Driver"`
 	Options map[string]string `json:"Options"`
 }
+
+// APIVersionAtLeast reports whether the "major.minor" API version have is
+// at least want; unparsable versions are lower than any version.
+func APIVersionAtLeast(have, want string) bool { return compareAPI(have, want) >= 0 }

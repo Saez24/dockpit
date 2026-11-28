@@ -443,6 +443,18 @@ func (m *Manager) dropHelperElevation(ctx context.Context, token string) {
 // by ElevationTTL, but never beyond ElevationMax after it was granted.
 // Must be used inside Require.
 func (m *Manager) RequireElevated(next http.Handler) http.Handler {
+	return m.requireElevated(next, true)
+}
+
+// RequireElevatedNoExtend requires Verwaltungszugriff like RequireElevated
+// but never extends it. Polling routes (image pull config, status and
+// stream) use it, so polling cannot keep the elevation open (image-pull
+// spec §5, IP-1). Must be used inside Require.
+func (m *Manager) RequireElevatedNoExtend(next http.Handler) http.Handler {
+	return m.requireElevated(next, false)
+}
+
+func (m *Manager) requireElevated(next http.Handler, extend bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s, ok := sessionFrom(r.Context())
 		if !ok {
@@ -453,7 +465,7 @@ func (m *Manager) RequireElevated(next http.Handler) http.Handler {
 		now := m.cfg.Now()
 		token := s.elevationToken
 		elevated := m.byHash[s.hash] == s && !m.expired(s, now) && token != "" && now.Before(s.elevatedUntil)
-		if elevated {
+		if elevated && extend {
 			s.elevatedUntil = minTime(now.Add(m.cfg.ElevationTTL), s.elevatedAt.Add(m.cfg.ElevationMax))
 		}
 		m.mu.Unlock()
@@ -482,6 +494,22 @@ func (m *Manager) SessionValid(ctx context.Context) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.byHash[s.hash] == s && !m.expired(s, m.cfg.Now())
+}
+
+// ElevationValid reports whether the session in ctx is still valid and
+// still elevated with the helper token that RequireElevated(NoExtend) put
+// into ctx, WITHOUT extending session or elevation. Long-running streams
+// check it before every helper poll (image-pull spec §8, IP-1).
+func (m *Manager) ElevationValid(ctx context.Context) bool {
+	s, ok := sessionFrom(ctx)
+	token := ElevationTokenFrom(ctx)
+	if !ok || token == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.cfg.Now()
+	return m.byHash[s.hash] == s && !m.expired(s, now) && s.elevationToken == token && now.Before(s.elevatedUntil)
 }
 
 // SameOrigin reports whether a present Origin header matches the Host (for public

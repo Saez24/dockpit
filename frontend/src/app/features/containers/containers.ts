@@ -1,5 +1,6 @@
 import { afterNextRender, Component, computed, DestroyRef, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { exhaustMap } from 'rxjs';
 import { MatButton } from '@angular/material/button';
@@ -15,6 +16,10 @@ import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
 
 /** Name aus dem Router-State nach dem Anlegen (Docker-Namensform), sonst keine Meldung. */
 const CREATED_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$/;
+
+/** Befunde eines verweigerten Starts: höchstens so viele anzeigen, Codes nur in dieser Form. */
+const VIOLATIONS_MAX = 20;
+const VIOLATION_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** Container-Liste und Stats alle 5 s, nur bei sichtbarem Tab. */
 export const CONTAINERS_REFRESH_MS = 5000;
@@ -32,6 +37,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
   styles: `
     .scroll-x { overflow-x: auto; padding: 0; }
     .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+    .warn { color: var(--warn); }
+    ul.err { margin: 0; padding-inline-start: 1.25rem; }
     .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
     .page-head h2 { margin: 0; }
     .create-action { display: grid; justify-items: end; gap: .25rem; }
@@ -112,13 +119,22 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     <div role="alert" class="alerts">
       @if (actionError()) {
         <p class="alert"><span class="err">{{ actionError() }}</span>
-          <button type="button" (click)="actionError.set('')">{{ locale.t('containers.dismissError') }}</button></p>
+          <button type="button" (click)="clearAction()">{{ locale.t('containers.dismissError') }}</button></p>
+        @if (actionDetails().length) {
+          <ul class="err" data-violations>
+            @for (text of actionDetails(); track $index) { <li>{{ text }}</li> }
+          </ul>
+        }
       }
       @if (loadError()) { <p class="err">{{ loadError() }}</p> }
     </div>
     <div role="status">
       @if (initialLoading()) { <p class="muted">{{ locale.t('common.loading') }}</p> }
       @if (createdName()) { <p data-created>{{ locale.format('containers.createdNotice', { name: createdName() }) }}</p> }
+      @if (actionWarning()) {
+        <p class="alert" data-unverified><span class="warn">{{ actionWarning() }}</span>
+          <button type="button" (click)="actionWarning.set('')">{{ locale.t('containers.dismissError') }}</button></p>
+      }
     </div>
     <div class="card scroll-x" tabindex="0" role="region" [attr.aria-label]="locale.t('containers.title')">
       <table>
@@ -325,6 +341,10 @@ export class Containers {
    * Refresh gelöscht – nur durch eine erfolgreiche Folgeaktion oder „Meldung schließen“.
    */
   protected readonly actionError = signal('');
+  /** Befunde eines verweigerten geprüften Starts (image-pull §10.2), als Texte. */
+  protected readonly actionDetails = signal<string[]>([]);
+  /** Hinweis nach `200 {"result":"unverified"}`: gestartet, aber Mounts ungeprüft (IP-7). */
+  protected readonly actionWarning = signal('');
   /** Erfolgsmeldung nach dem Anlegen (Router-State `created` der Anlegen-Seite). */
   protected readonly createdName = signal('');
   protected readonly busy = signal(false);
@@ -425,13 +445,60 @@ export class Containers {
         if (ok === null) this.actionError.set(this.locale.t('errors.unknown'));
         if (ok !== true) return;
       }
-      await this.api.containerAction(c.id, a);
-      this.actionError.set('');
+      this.actionWarning.set('');
+      const result = await this.api.containerAction(c.id, a);
+      this.clearAction();
+      if (result === 'unverified') this.actionWarning.set(this.locale.format('containers.startUnverified', { name: this.containerName(c) }));
       this.list.reload();
     } catch (e) {
-      this.actionError.set(this.locale.errorText(e));
+      await this.showActionError(e, a);
     } finally {
       this.busy.set(false);
     }
   }
+
+  protected clearAction() {
+    this.actionError.set('');
+    this.actionDetails.set([]);
+  }
+
+  /**
+   * Geprüfter Start/Neustart (image-pull §10.2): `422 policy_violation` → „Start verweigert“ mit
+   * Befunden (Texte über den Befund-Katalog der Bearbeitung, nur bei Bedarf geladen).
+   */
+  private async showActionError(e: unknown, a: ContainerAction) {
+    const body = e instanceof HttpErrorResponse && a !== 'stop' ? e.error as Record<string, unknown> | null : null;
+    let details: string[] = [];
+    let text = this.locale.errorText(e);
+    if (body?.['error'] === 'policy_violation') {
+      text = this.locale.t('containers.startRefused');
+      details = await this.violationTexts(body['violations']).catch(() => []);
+    } else if (body?.['error'] === 'edit_unsupported') {
+      text = this.locale.t(hasViolation(body['violations'], 'restart_stop_timeout')
+        ? 'containers.restartStopTimeout' : 'containers.startUnsupported');
+    }
+    if (this.destroyRef.destroyed) return;
+    this.actionError.set(text);
+    this.actionDetails.set(details);
+  }
+
+  private async violationTexts(raw: unknown): Promise<string[]> {
+    if (!Array.isArray(raw)) return [];
+    const valid = raw.slice(0, VIOLATIONS_MAX).filter((v): v is { code: string; path?: string } =>
+      typeof v === 'object' && v !== null && typeof v.code === 'string' && VIOLATION_CODE.test(v.code)
+      && (v.path === undefined || (typeof v.path === 'string' && v.path.length <= 512)));
+    if (!valid.length) return [];
+    const { violationMessage } = await import('./edit/edit-spec.validators');
+    const texts = valid.map((v) => {
+      const msg = violationMessage({ code: v.code, path: v.path ?? '' });
+      return this.locale.has(msg.key) ? this.locale.format(msg.key, msg.params) : this.locale.t('form.invalid');
+    });
+    return [...new Set(texts)];
+  }
+}
+
+/** Ob die Befundliste einer Fehlerantwort den Code `code` enthält (Eingabe ungeprüft). */
+function hasViolation(raw: unknown, code: string): boolean {
+  return Array.isArray(raw) && raw.slice(0, VIOLATIONS_MAX).some((v) =>
+    typeof v === 'object' && v !== null && (v as { code?: unknown }).code === code);
 }

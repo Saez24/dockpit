@@ -30,6 +30,41 @@ type Policy struct {
 	AllowDevices        []string `json:"allowDevices"`
 	AllowLabelPrefixes  []string `json:"allowLabelPrefixes"`
 	BackupRetentionDays int      `json:"backupRetentionDays"`
+	// Registries lists the registry domains images may be pulled from
+	// (image-pull spec §4.2). A pointer, so a missing key (nil) and an
+	// empty list stay distinguishable; both keep pulling off (§4.3). There
+	// is no compiled-in default.
+	Registries *[]string `json:"registries"`
+}
+
+// maxRegistries bounds registries in the policy (image-pull spec §4.2).
+const maxRegistries = 16
+
+// reRegistry is a lowercase DNS name with at least one dot, without port.
+var reRegistry = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+// reNumericLabel matches a purely numeric DNS label (IP literal check).
+var reNumericLabel = regexp.MustCompile(`^[0-9]+$`)
+
+// PullRegistries returns the registries images may be pulled from and
+// whether the key is set at all. A nil policy, a missing key and an empty
+// list all mean: pulling is off.
+func (p *Policy) PullRegistries() (registries []string, set bool) {
+	if p == nil || p.Registries == nil {
+		return nil, false
+	}
+	return slices.Clone(*p.Registries), true
+}
+
+// validRegistry reports whether r may appear in registries: a DNS name with
+// a dot, no port, no IP literal (last label numeric), not index.docker.io
+// (only docker.io, see the normalisation in [NormalizePullRef]).
+func validRegistry(r string) bool {
+	if len(r) > 253 || !reRegistry.MatchString(r) || r == "index.docker.io" {
+		return false
+	}
+	last := r[strings.LastIndexByte(r, '.')+1:]
+	return !reNumericLabel.MatchString(last)
 }
 
 // DefaultPolicy returns a conservative baseline without /home for tests.
@@ -198,6 +233,17 @@ func (p *Policy) validate() error {
 	}
 	if p.BackupRetentionDays < 1 || p.BackupRetentionDays > 90 {
 		return errors.New("backupRetentionDays out of range")
+	}
+	if p.Registries != nil {
+		regs := *p.Registries
+		if len(regs) > maxRegistries {
+			return errors.New("too many registries")
+		}
+		for i, r := range regs {
+			if !validRegistry(r) || slices.Contains(regs[:i], r) {
+				return fmt.Errorf("registries[%d] invalid", i)
+			}
+		}
 	}
 	return nil
 }

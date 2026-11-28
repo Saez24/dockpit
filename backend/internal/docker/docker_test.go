@@ -113,11 +113,11 @@ func TestDo(t *testing.T) {
 		{"broken", Start, ErrDocker},
 	}
 	for _, tc := range tests {
-		if err := c.Do(t.Context(), tc.id, tc.a, ""); !errors.Is(err, tc.want) {
+		if _, err := c.Do(t.Context(), tc.id, tc.a, ""); !errors.Is(err, tc.want) {
 			t.Errorf("Do(%s, %s) = %v, want %v", tc.id, tc.a, err, tc.want)
 		}
 	}
-	if err := c.Do(t.Context(), "a1", Action("kill"), ""); err == nil {
+	if _, err := c.Do(t.Context(), "a1", Action("kill"), ""); err == nil {
 		t.Error("Do(kill) = nil, want error")
 	}
 	mu.Lock()

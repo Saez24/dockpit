@@ -35,6 +35,7 @@ import { EditLabels } from './edit/edit-labels/edit-labels';
 import { EditMounts } from './edit/edit-mounts/edit-mounts';
 import { EditNetwork, networkChoices } from './edit/edit-network/edit-network';
 import { EditPorts } from './edit/edit-ports/edit-ports';
+import { PullHost } from './pull/pull-host';
 import { EditSectionHead } from './edit/edit-section-head';
 import { type EditIssue, issueTarget, validateEditSpec, violationMessage } from './edit/edit-spec.validators';
 
@@ -110,6 +111,7 @@ class EditLiveRegion {
   ],
   providers: [
     { provide: EditLiveRegion, useFactory: () => new EditLiveRegion() },
+    PullHost,
     { provide: ROW_LIST_ANNOUNCER, useFactory: () => inject(EditLiveRegion).announce },
     // Select-Panels der Abschnitte liegen im Overlay außerhalb von .edit-page: eigene Klasse fürs Styling.
     { provide: MAT_SELECT_CONFIG, useValue: { overlayPanelClass: 'edit-select-panel' } satisfies MatSelectConfig },
@@ -488,6 +490,10 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     this.destroyRef.onDestroy(() => title.setTitle(previousTitle));
     // Seitenaufruf: Fokus auf die Überschrift, Screenreader hören den Seitenwechsel.
     this.focusAfterRender('edit-heading');
+    // Image geladen (bzw. schon vorhanden): Vorschau erneut, nie automatisch anlegen (image-pull §9).
+    inject(PullHost).retryPreview = () => {
+      if (!this.preview() && !this.jobId() && !this.pending()) void this.makePreview();
+    };
   }
 
   async ngOnInit() {
@@ -909,7 +915,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         if (error.status === 503) this.availability.unavailable.set(true);
         else this.availability.markUnsupported(this.create ? this.from : this.id);
       }
-      // `422 image_missing` hat keinen Befund: am Feld „Image“ zeigen (Pull folgt in Phase B).
+      // `422 image_missing` hat keinen Befund: am Feld „Image“ zeigen, dort mit „Image laden“ (image-pull §9).
       const imageMissing = body?.error === 'image_missing' && !Array.isArray(body?.violations);
       if (Array.isArray(body?.violations) || imageMissing) {
         const violations: EditViolation[] = imageMissing ? [{ code: 'image_missing', path: 'image' }] : body.violations;

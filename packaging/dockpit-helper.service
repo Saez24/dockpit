@@ -13,6 +13,11 @@ RuntimeDirectoryMode=0750
 StateDirectory=dockpit-helper
 StateDirectoryMode=0700
 Restart=on-failure
+# Beim Stoppen lässt der Helper laufende Anfragen bis zu 56 s auslaufen
+# (helperapi.ShutdownGrace: ein geprüfter Start wird zu Ende geprüft oder
+# gestoppt) und beendet danach laufende Image-Pulls mit Audit-Eintrag.
+# Ausdrücklich gesetzt, damit ein kleineres DefaultTimeoutStopSec das nicht abschneidet.
+TimeoutStopSec=70s
 NoNewPrivileges=yes
 UMask=0077
 PrivateTmp=yes

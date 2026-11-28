@@ -24,7 +24,7 @@ func worstEditEvent() dockeredit.AuditEvent {
 		Operation: big, Outcome: big, User: big, ContainerID: big, NewID: big, JobID: big,
 		BackupName: big, TriggerUser: big, Step: big, Note: big, DurationMS: -1 << 63,
 		Name: big, ImageOld: big, ImageNew: big, ImageIDOld: big, ImageIDNew: big,
-		Kind: big, DuplicateOfClaimed: big,
+		Kind: big, DuplicateOfClaimed: big, Action: big, Severity: big,
 		Values:       map[string][2]string{},
 		PathsDropped: 1 << 62, CodesDropped: 1 << 62, AdjustmentsDropped: 1 << 62,
 		ValuesDropped: 1 << 62,

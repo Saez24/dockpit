@@ -43,6 +43,7 @@ func TestProxyLockBrokenJournal(t *testing.T) {
 	proxied := 0
 	var outcomes []string
 	s := &Server{
+		StartProbe:       engineProbe{engine},
 		ClientUID:        uint32(os.Getuid()),
 		Auth:             func(u, p string) error { return nil },
 		Authorize:        func(string) ([]string, bool) { return nil, true },

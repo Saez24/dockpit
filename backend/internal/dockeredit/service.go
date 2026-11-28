@@ -439,6 +439,12 @@ type AuditEvent struct {
 	// dockpitd named as template ("duplicateOf"). dockpitd validates only its
 	// format and never forwards it; it is always unverified (S-1).
 	DuplicateOfClaimed string `json:",omitempty"`
+	// Action is "start" or "restart" for the checked start (image-pull
+	// spec §11); Severity is "warn" for an event that needs attention,
+	// e.g. a start that could not be verified (IP-7). Both are omitted when
+	// empty, so older readers keep working.
+	Action   string `json:",omitempty"`
+	Severity string `json:",omitempty"`
 	// Truncated reports that [AuditEvent.Bound] dropped values, paths or
 	// adjustment paths to keep the encoded event within
 	// [MaxAuditEventBytes] (A3). Once set it stays set, also across the

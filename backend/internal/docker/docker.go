@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,48 @@ var (
 	ErrEditInProgress = errors.New("docker: edit in progress")
 )
 
+// CheckError is a refused checked start of a Dockpit-labelled container
+// (image-pull spec §10). Code and violations come from the helper's fixed
+// catalogue and are validated before use.
+type CheckError struct {
+	Status     int
+	Code       string
+	Violations []Violation
+}
+
+// Violation is one finding of a refused checked start.
+type Violation struct {
+	Code string `json:"code"`
+	Path string `json:"path"`
+}
+
+func (e *CheckError) Error() string {
+	return fmt.Sprintf("docker: checked start refused: HTTP %d (%s)", e.Status, e.Code)
+}
+
+// checkCodes are the codes a refused checked start may carry, with status.
+var checkCodes = map[string]int{
+	"policy_violation":        http.StatusUnprocessableEntity,
+	"edit_unsupported":        http.StatusUnprocessableEntity,
+	"start_check_unavailable": http.StatusServiceUnavailable,
+	"busy":                    http.StatusConflict,
+}
+
+// Result is the outcome of a successful lifecycle action.
+type Result string
+
+// Results of Do. Unverified: Docker started the container, but it exited
+// before the helper could check its mounts (IP-7).
+const (
+	Done       Result = ""
+	Unverified Result = "unverified"
+)
+
+// ActionTimeout bounds one lifecycle action, including the helper's
+// checked start (dockeredit.CheckedStartBudget, 51 s). It stays below the
+// 60 s WriteTimeout of dockpitd and of the helper.
+const ActionTimeout = 55 * time.Second
+
 // maxResponse bounds every response body read from Docker.
 const maxResponse = 16 << 20
 
@@ -45,22 +88,38 @@ const (
 // Client is a Docker Engine API client. It is safe for concurrent use.
 type Client struct {
 	http *http.Client
+	// action serves lifecycle actions with the longer ActionTimeout.
+	action *http.Client
 }
 
 // New returns a client for the Docker socket at path socket.
 func New(socket string) *Client {
-	return &Client{http: &http.Client{
-		Timeout:       30 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
+	}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{
+		http: &http.Client{
+			Timeout:       30 * time.Second,
+			CheckRedirect: noRedirect,
+			Transport: &http.Transport{
+				DialContext:           dial,
+				ResponseHeaderTimeout: 25 * time.Second,
+				MaxIdleConns:          4,
+				IdleConnTimeout:       60 * time.Second,
 			},
-			ResponseHeaderTimeout: 25 * time.Second,
-			MaxIdleConns:          4,
-			IdleConnTimeout:       60 * time.Second,
 		},
-	}}
+		action: &http.Client{
+			Timeout:       ActionTimeout,
+			CheckRedirect: noRedirect,
+			Transport: &http.Transport{
+				DialContext:           dial,
+				ResponseHeaderTimeout: ActionTimeout - 5*time.Second,
+				MaxIdleConns:          2,
+				IdleConnTimeout:       60 * time.Second,
+			},
+		},
+	}
 }
 
 // Container is the API view of a container.
@@ -129,24 +188,32 @@ func (c *Client) do(ctx context.Context, method, path, elevationToken string) (*
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024)) // best effort, only for the server log
-		kind := ErrDocker
-		switch resp.StatusCode {
-		case http.StatusNotFound:
-			kind = ErrNotFound
-		case http.StatusForbidden:
-			if method == http.MethodPost {
-				kind = ErrElevationRequired
-			}
-		case http.StatusConflict:
-			if method == http.MethodPost && strings.TrimSpace(string(b)) == "edit in progress" {
-				return nil, ErrEditInProgress
-			}
-		case http.StatusServiceUnavailable:
-			kind = ErrUnavailable
-		}
-		return nil, fmt.Errorf("%w: %s %s: %s: %s", kind, method, path, resp.Status, strings.TrimSpace(string(b)))
+		return nil, classify(resp, method, path, b)
 	}
 	return resp, nil
+}
+
+// classify maps an error status to the sentinel errors; b is only logged.
+func classify(resp *http.Response, method, path string, b []byte) error {
+	kind := ErrDocker
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		kind = ErrNotFound
+	case http.StatusForbidden:
+		if method == http.MethodPost {
+			kind = ErrElevationRequired
+		}
+	case http.StatusConflict:
+		if method == http.MethodPost && strings.TrimSpace(string(b)) == "edit in progress" {
+			return ErrEditInProgress
+		}
+	case http.StatusServiceUnavailable:
+		kind = ErrUnavailable
+	}
+	if len(b) > 1024 {
+		b = b[:1024]
+	}
+	return fmt.Errorf("%w: %s %s: %s: %q", kind, method, path, resp.Status, strings.TrimSpace(string(b)))
 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
@@ -372,18 +439,75 @@ func isFullID(id string) bool {
 }
 
 // Do runs a lifecycle action. id must be a full 64-hex ID from ResolveID;
-// the helper rejects names and short IDs.
-func (c *Client) Do(ctx context.Context, id string, a Action, elevationToken string) error {
+// the helper rejects names and short IDs. A refused checked start is a
+// *CheckError.
+func (c *Client) Do(ctx context.Context, id string, a Action, elevationToken string) (Result, error) {
 	switch a {
 	case Start, Stop, Restart:
 	default:
-		return fmt.Errorf("docker: unknown action %q", a)
+		return Done, fmt.Errorf("docker: unknown action %q", a)
 	}
-	resp, err := c.do(ctx, http.MethodPost, "/containers/"+id+"/"+string(a), elevationToken)
+	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker/containers/"+id+"/"+string(a), nil)
 	if err != nil {
-		return err
+		return Done, fmt.Errorf("docker: build action request: %w", err)
+	}
+	if elevationToken != "" {
+		req.Header.Set("Authorization", "Bearer "+elevationToken)
+	}
+	resp, err := c.action.Do(req)
+	if err != nil {
+		return Done, fmt.Errorf("%w: POST %s: %w", ErrUnavailable, a, err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) // drain for connection reuse
-	return nil
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)) // bounded; parsed below or only logged
+	isJSON := strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json")
+	switch {
+	case resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified:
+		return Done, nil
+	case resp.StatusCode == http.StatusOK && isJSON:
+		var out struct {
+			Result string `json:"result"`
+		}
+		if json.Unmarshal(body, &out) == nil && out.Result == string(Unverified) {
+			return Unverified, nil
+		}
+		return Done, fmt.Errorf("%w: POST %s: unexpected result", ErrDocker, a)
+	case resp.StatusCode < 300:
+		return Done, nil
+	}
+	if isJSON {
+		var e struct {
+			Error      string      `json:"error"`
+			Violations []Violation `json:"violations"`
+		}
+		if json.Unmarshal(body, &e) == nil {
+			if st, ok := checkCodes[e.Error]; ok && st == resp.StatusCode {
+				return Done, &CheckError{Status: st, Code: e.Error, Violations: validViolations(e.Violations)}
+			}
+		}
+	}
+	return Done, classify(resp, http.MethodPost, string(a), body)
+}
+
+// reViolationCode and maxViolations bound the findings forwarded to clients.
+var reViolationCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+const maxViolations = 64
+
+// validViolations keeps findings with a catalogue-shaped code and a
+// bounded, printable path.
+func validViolations(vs []Violation) []Violation {
+	out := []Violation{}
+	for _, v := range vs {
+		if len(out) == maxViolations {
+			break
+		}
+		if !reViolationCode.MatchString(v.Code) || len(v.Path) > 256 || strings.IndexFunc(v.Path, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
 }

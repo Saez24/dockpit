@@ -24,7 +24,7 @@ func worstAuditEvent() AuditEvent {
 	ev := AuditEvent{
 		Operation: big, Outcome: big, User: big, ContainerID: big, NewID: big, JobID: big,
 		BackupName: big, TriggerUser: big, Step: big, Note: big, DurationMS: 1<<63 - 1,
-		Name: big, ImageOld: big, ImageNew: big, ImageIDOld: big, ImageIDNew: big,
+		Name: big, ImageOld: big, ImageNew: big, ImageIDOld: big, ImageIDNew: big, Kind: big, Action: big, Severity: big,
 		Values:       map[string][2]string{},
 		PathsDropped: maxAuditDropped, CodesDropped: maxAuditDropped, AdjustmentsDropped: maxAuditDropped,
 		ValuesDropped: maxAuditDropped,

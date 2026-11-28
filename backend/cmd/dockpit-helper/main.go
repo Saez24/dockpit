@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -29,6 +31,7 @@ import (
 	"github.com/Saez24/dockpit/internal/dockerproxy"
 	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/helperapi"
+	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/pam"
 	"github.com/Saez24/dockpit/internal/rapl"
 	"github.com/Saez24/dockpit/internal/setup"
@@ -81,6 +84,7 @@ func main() {
 		},
 		Setup:       su,
 		DockerProxy: dockerproxy.New(*dockerSocket, slog.New(slog.NewJSONHandler(os.Stderr, nil))),
+		StartProbe:  helperapi.NewLabelProbe(*dockerSocket),
 		Power:       rapl.ReduceResolution(func() []rapl.Counter { return rapl.Read("/sys") }),
 		SMART:       drivesmart.New(sysmon.DriveDevices).Read,
 		Audit: func(operation, outcome, user string) {
@@ -92,9 +96,21 @@ func main() {
 		EditAudit: journalAudit.HelperEdit,
 	}
 	editLog := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if edit := editService(*dockerSocket, *policyPath, *reservedPorts, editLog); edit != nil {
+	pol, polErr := dockeredit.LoadPolicy(*policyPath, nil)
+	if polErr != nil {
+		editLog.Warn("container edit and image pull disabled: policy rejected", "error", polErr)
+	}
+	// SIGTERM/SIGINT end the helper in order: running pulls are cancelled
+	// and write their end audit record first (image-pull spec §11, IP-11).
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
+	pull.Start(ctx)
+	srv.Pull, srv.PullAudit = pull, journalAudit.HelperPull
+	if edit := editService(*dockerSocket, pol, polErr, *reservedPorts, editLog); edit != nil {
 		edit.StateDir, edit.Audit = *stateDir, srv.EditAudit
-		// The helper has no graceful shutdown; the loop lives as long as the process.
+		// Edit jobs are not cancelled on SIGTERM: they end with the process and
+		// the journal recovers them on the next start.
 		if err := edit.Start(context.Background()); err != nil {
 			editLog.Error("container edit disabled: state directory unusable", "error", err)
 		}
@@ -127,11 +143,38 @@ func main() {
 		Handler: srv.Handler(), ConnContext: helperapi.ConnContext,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       5 * time.Second,
-		WriteTimeout:      35 * time.Second,
+		WriteTimeout:      helperapi.ServerWriteTimeout, // above dockeredit.CheckedStartBudget
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	log.Fatal(hs.Serve(ln))
+	// SIGTERM: stop accepting, let running requests finish (a checked
+	// start included, E-5), then wait for the pull jobs (E-2, IP-11).
+	if err := helperapi.Serve(ctx, hs, ln, helperapi.ShutdownGrace); err != nil {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			log.Fatal(err)
+		}
+		log.Print("shutdown grace expired; open requests were cut")
+	}
+	pull.Wait()
+	log.Print("dockpit-helper beendet")
+}
+
+// pullService builds the image pull module. Without a valid policy or
+// without registries in it, pulling stays off (fail closed, spec §4.3);
+// the config route reports why.
+func pullService(dockerSocket string, pol *dockeredit.Policy, polErr error, logger *slog.Logger, a *audit.Logger) *imagepull.Service {
+	s := &imagepull.Service{
+		Engine: imagepull.NewHTTPEngine(dockerSocket), Space: imagepull.LinuxSpace{}, Log: logger, Audit: a.HelperPull,
+	}
+	if polErr != nil {
+		s.PolicyRejected = true
+		return s
+	}
+	s.Registries = pol.Registries
+	if regs, set := pol.PullRegistries(); !set || len(regs) == 0 {
+		logger.Info("image pull disabled: registries not set in the container policy")
+	}
+	return s
 }
 
 func prepareSocket(socket string, gid int) error {
@@ -268,15 +311,13 @@ func fingerprint(file string) string {
 
 // editService builds the container edit module. Any configuration error
 // keeps it off (fail closed); the rest of the helper keeps running.
-func editService(dockerSocket, policyPath, reserved string, logger *slog.Logger) *dockeredit.Service {
+func editService(dockerSocket string, pol *dockeredit.Policy, polErr error, reserved string, logger *slog.Logger) *dockeredit.Service {
+	if polErr != nil {
+		return nil // logged by the caller
+	}
 	ports, err := dockeredit.ParseReservedPorts(reserved)
 	if err != nil {
 		logger.Warn("container edit disabled: -reserved-ports missing or invalid", "error", err)
-		return nil
-	}
-	pol, err := dockeredit.LoadPolicy(policyPath, nil)
-	if err != nil {
-		logger.Warn("container edit disabled: policy rejected", "error", err)
 		return nil
 	}
 	roots, _ := dockeredit.TrustedRoots(logger, pol.BindRoots, &dockeredit.FDWalker{})
