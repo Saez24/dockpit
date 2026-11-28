@@ -38,7 +38,7 @@ const (
 	msgAppliedLeftover  = "Container wurde ersetzt. Der alte Container wird beim nächsten Aufräumen entfernt."
 	msgAppliedUntracked = "Container wurde ersetzt. Die Sicherung wird nicht automatisch entfernt."
 	msgExited           = "Neuer Container läuft nicht stabil (Exit-Code %d). Der alte Container wurde wiederhergestellt."
-	msgNotReady         = "Neuer Container wurde in der Wartezeit nicht bereit. Der alte Container wurde wiederhergestellt."
+	msgNotReady         = "Neuer Container ist nicht rechtzeitig bereit."
 	msgBinds            = "Prüfung der Bind-Mounts fehlgeschlagen. Der alte Container wurde wiederhergestellt."
 	msgDocker           = "Docker-Aufruf fehlgeschlagen. Der alte Container wurde wiederhergestellt."
 	msgRollbackFailed   = "Wiederherstellung fehlgeschlagen. Bitte den alten Container prüfen; der Vorgang bleibt gesperrt."

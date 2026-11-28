@@ -439,7 +439,7 @@ func TestCreateApplyRuntimeFailure(t *testing.T) {
 				{ID: 1, ParentID: 0, Major: 0, Minor: 50, Root: "/", MountPoint: "/", FSType: "overlay"},
 				{ID: 2, ParentID: 1, Major: 8, Minor: 99, Root: "/x", MountPoint: "/media", FSType: "ext4"},
 			})
-		}, msgCreateBinds, true, nil, "", ""},
+		}, msgCreateBindsRemoved, true, nil, "", ""},
 		{"image changed before create", func(s *Service, e *fakeEngine) {
 			s.jobs.crash = func(p string) bool {
 				if p == "intent:"+intentCreate {
@@ -451,7 +451,11 @@ func TestCreateApplyRuntimeFailure(t *testing.T) {
 			}
 		}, msgCreateImageChanged, false, nil, "", noteImageChanged},
 		{"image changed at create", func(_ *Service, e *fakeEngine) { e.createImage = "sha256:" + strings.Repeat("c", 64) },
-			msgCreateImageChanged, true, nil, "", noteImageChanged},
+			msgCreateImageChangedRemoved, true, nil, "", noteImageChanged},
+		{"docker failure at create", func(_ *Service, e *fakeEngine) { e.setFail("create", 1) },
+			msgCreateDocker, true, nil, "", ""},
+		{"docker failure at start", func(_ *Service, e *fakeEngine) { e.setFail("start", 1) },
+			msgCreateDockerRemoved, true, nil, lastStateCreated, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -929,4 +933,36 @@ func FuzzDecodeCreatePreview(f *testing.F) {
 			t.Fatalf("reserved name %q passed", r.Spec.Name)
 		}
 	})
+}
+
+// TestCreateMessage covers the split of the failure messages: before
+// Docker created the container nothing was created ("nicht angelegt"),
+// afterwards the rollback removed it ("entfernt").
+func TestCreateMessage(t *testing.T) {
+	tests := []struct {
+		name    string
+		se      *stepError
+		created bool
+		want    string
+	}{
+		{"binds before create", &stepError{step: "check_binds", msg: msgBinds}, false, msgCreateBinds},
+		{"binds after create", &stepError{step: "check_binds", msg: msgBinds}, true, msgCreateBindsRemoved},
+		{"binds in verify", &stepError{step: intentVerify, msg: msgBinds}, true, msgCreateBindsRemoved},
+		{"docker at create", &stepError{step: intentCreate, msg: msgCreateDocker}, false, msgCreateDocker},
+		{"docker at start", &stepError{step: intentStart, msg: msgCreateDocker}, true, msgCreateDockerRemoved},
+		{"docker in verify without start", &stepError{step: intentVerify, msg: msgCreateDocker}, true, msgCreateDockerRemoved},
+		{"image before create", &stepError{step: intentCreate, note: noteImageChanged}, false, msgCreateImageChanged},
+		{"image after create", &stepError{step: intentCreate, note: noteImageChanged}, true, msgCreateImageChangedRemoved},
+		{"name taken", &stepError{step: intentCreate, note: noteNameInUse}, false, msgCreateNameTaken},
+		{"unstable", &stepError{step: intentVerify, msg: msgNotReady}, true, msgCreateUnstable},
+		{"no step before create", nil, false, msgCreateDocker},
+		{"no step after create", nil, true, msgCreateDockerRemoved},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := createMessage(tc.se, tc.created); got != tc.want {
+				t.Errorf("createMessage(%+v, %v) = %q, want %q", tc.se, tc.created, got, tc.want)
+			}
+		})
+	}
 }

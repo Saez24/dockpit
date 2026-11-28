@@ -20,12 +20,19 @@ const (
 	msgCreating             = "Container wird angelegt."
 	msgCreated              = "Container wurde angelegt."
 	msgCreatedStopped       = "Container wurde angelegt, aber nicht gestartet."
-	msgCreateNameTaken      = "Name ist inzwischen belegt."
-	msgCreateImageChanged   = "Image hat sich geändert, Container wurde nicht angelegt."
+	msgCreateNameTaken      = "Name ist inzwischen vergeben."
 	msgCreateUnstable       = "Neuer Container läuft nicht stabil und wurde entfernt."
-	msgCreateBinds          = "Prüfung der Bind-Mounts fehlgeschlagen. Der neue Container wurde entfernt."
-	msgCreateDocker         = "Docker-Aufruf fehlgeschlagen. Der neue Container wurde entfernt."
-	msgCreateRollbackFailed = "Entfernen des neuen Containers fehlgeschlagen. Bitte den Container prüfen; der Vorgang bleibt gesperrt."
+	msgCreateRollbackFailed = "Entfernen fehlgeschlagen. Prüfe den Container. Der Vorgang bleibt gesperrt."
+
+	// Failures before Docker created the container: nothing to remove.
+	msgCreateImageChanged = "Image hat sich geändert. Der Container wurde nicht angelegt."
+	msgCreateBinds        = "Prüfung der Bind-Mounts fehlgeschlagen. Dockpit hat den Container nicht angelegt."
+	msgCreateDocker       = "Docker-Aufruf fehlgeschlagen. Dockpit hat den Container nicht angelegt."
+
+	// The same failures after create: the new container was removed again.
+	msgCreateImageChangedRemoved = "Image hat sich geändert. Der neue Container wurde entfernt."
+	msgCreateBindsRemoved        = "Prüfung der Bind-Mounts fehlgeschlagen. Der neue Container wurde entfernt."
+	msgCreateDockerRemoved       = "Docker-Aufruf fehlgeschlagen. Der neue Container wurde entfernt."
 )
 
 // Audit notes of create jobs and their recovery (container-create spec §6.2).
@@ -493,20 +500,30 @@ func (s *Service) verifyCreated(ctx context.Context, j *job) error {
 	return nil
 }
 
-// createMessage maps a failed step of a create job to its fixed message.
-// verify and recheckBinds are shared with edit and carry edit messages.
-func createMessage(se *stepError) string {
+// createMessage maps a failed step of a create job to its fixed message;
+// se is nil for an error outside a step. created reports whether Docker
+// had returned the new container's ID, i.e. whether the rollback removes a
+// container ("entfernt") or nothing was created ("nicht angelegt"). verify
+// and recheckBinds are shared with edit and carry edit messages.
+func createMessage(se *stepError, created bool) string {
+	pick := func(before, after string) string {
+		if created {
+			return after
+		}
+		return before
+	}
 	switch {
+	case se == nil:
 	case se.note == noteImageChanged:
-		return msgCreateImageChanged
+		return pick(msgCreateImageChanged, msgCreateImageChangedRemoved)
 	case se.note == noteNameInUse:
-		return msgCreateNameTaken
+		return msgCreateNameTaken // Docker reported a conflict and created nothing
 	case se.msg == msgBinds || se.msg == msgCreateBinds:
-		return msgCreateBinds
+		return pick(msgCreateBinds, msgCreateBindsRemoved)
 	case se.step == intentVerify && se.msg != msgCreateDocker:
 		return msgCreateUnstable
 	}
-	return msgCreateDocker
+	return pick(msgCreateDocker, msgCreateDockerRemoved)
 }
 
 // runtimeState reads exit code and last state of the new container after a
@@ -554,11 +571,13 @@ func (s *Service) runCreateJob(j *job) {
 			msg = msgCreatedStopped
 		}
 	} else {
-		msg, step = msgCreateDocker, "unknown"
+		step = "unknown"
 		var se *stepError
 		if errors.As(err, &se) {
-			msg, step, note = createMessage(se), se.step, se.note
+			step, note = se.step, se.note
 		}
+		// Decided before the rollback: NewID is set once Docker created it.
+		msg = createMessage(se, j.rec.NewID != "")
 		if step == intentStart || step == intentVerify {
 			exitCode, lastState = s.runtimeState(ctx, j.rec.NewID)
 		}
