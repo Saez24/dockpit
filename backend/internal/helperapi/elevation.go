@@ -147,6 +147,11 @@ func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Start and restart of a container with the Dockpit job label always
+	// run the checked start; there is no unchecked path for it (spec §10).
+	if action != "stop" && s.startGate(w, r, user, id, action) {
+		return
+	}
 	// A container in an edit job or open journal entry is locked by its
 	// full ID (M5, F-2b) and by the job label of a running job or open
 	// journal entry, before the journal knows its ID (S-3).

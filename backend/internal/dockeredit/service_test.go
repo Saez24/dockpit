@@ -36,6 +36,7 @@ type fakeEngine struct {
 	calls     []string       // mutating calls in order, e.g. "remove <id> force=true"
 	failN     map[string]int // op -> remaining failures (op: update stop rename create start remove inspect-new)
 	startExit bool           // a started new container exits with code 1
+	exitAll   bool           // every started or restarted container exits (checked start)
 	down      bool           // docker unreachable
 	created   int
 	// createImage, if set, is the image ID of every created container

@@ -248,6 +248,9 @@ type Server struct {
 	Edit *dockeredit.Service
 	// EditAudit receives structured edit audit events (M3).
 	EditAudit func(dockeredit.AuditEvent)
+	// StartProbe reads container labels for the checked start (IP-6). Nil
+	// refuses start and restart of every container (fail closed).
+	StartProbe LabelProbe
 	// Pull implements docker.image.pull (optional; nil keeps the pull
 	// routes off).
 	Pull *imagepull.Service

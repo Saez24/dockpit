@@ -165,6 +165,15 @@ func (e *HTTPEngine) ContainerStart(ctx context.Context, id string) error {
 	return err
 }
 
+// ContainerRestart implements Engine.
+func (e *HTTPEngine) ContainerRestart(ctx context.Context, id string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	_, err := e.send(ctx, http.MethodPost, "/containers/"+id+"/restart", nil, nil, http.StatusNoContent)
+	return err
+}
+
 // ContainerRemove implements Engine; v is always false.
 func (e *HTTPEngine) ContainerRemove(ctx context.Context, id string, force bool) error {
 	if err := checkID(id); err != nil {

@@ -84,6 +84,7 @@ func main() {
 		},
 		Setup:       su,
 		DockerProxy: dockerproxy.New(*dockerSocket, slog.New(slog.NewJSONHandler(os.Stderr, nil))),
+		StartProbe:  helperapi.NewLabelProbe(*dockerSocket),
 		Power:       rapl.ReduceResolution(func() []rapl.Counter { return rapl.Read("/sys") }),
 		SMART:       drivesmart.New(sysmon.DriveDevices).Read,
 		Audit: func(operation, outcome, user string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -52,7 +53,8 @@ func (e *editEngine) ContainerRename(ctx context.Context, _, _ string) error   {
 func (e *editEngine) ContainerCreate(ctx context.Context, _ string, _ []byte) (string, error) {
 	return "", e.write(ctx)
 }
-func (e *editEngine) ContainerStart(ctx context.Context, _ string) error { return e.write(ctx) }
+func (e *editEngine) ContainerStart(ctx context.Context, _ string) error   { return e.write(ctx) }
+func (e *editEngine) ContainerRestart(ctx context.Context, _ string) error { return e.write(ctx) }
 func (e *editEngine) ContainerRemove(ctx context.Context, _ string, _ bool) error {
 	return e.write(ctx)
 }
@@ -301,4 +303,24 @@ func TestWriteEditResultBoundsAudit(t *testing.T) {
 	if len(ev.Paths) != 4096 || len(ev.Values) != 4096 {
 		t.Error("writeEditResult modified the caller's event")
 	}
+}
+
+// engineProbe reads labels from an editEngine like HTTPLabelProbe would.
+type engineProbe struct{ e *editEngine }
+
+func (p engineProbe) ContainerLabels(ctx context.Context, id string) (map[string]string, error) {
+	raw, err := p.e.ContainerInspect(ctx, id, false)
+	if errors.Is(err, dockeredit.ErrNotFound) {
+		return nil, ErrContainerNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Config struct{ Labels map[string]string }
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	return doc.Config.Labels, nil
 }

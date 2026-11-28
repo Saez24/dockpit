@@ -168,10 +168,32 @@ func (e *fakeEngine) ContainerStart(_ context.Context, id string) error {
 		return err
 	}
 	st := m["State"].(map[string]any)
-	if id != jfID && e.startExit {
+	if (id != jfID && e.startExit) || e.exitAll {
 		st["Running"], st["Status"], st["ExitCode"] = false, "exited", 1
 	} else {
 		st["Running"], st["Status"], st["Pid"], st["StartedAt"] = true, "running", 5000+e.created, "2026-11-27T10:00:00Z"
+	}
+	e.put(id, m)
+	return nil
+}
+
+// ContainerRestart records the call and leaves the container running
+// with a new PID (or exited with exitAll).
+func (e *fakeEngine) ContainerRestart(_ context.Context, id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.hit("restart", "restart "+id); err != nil {
+		return err
+	}
+	m, err := e.doc(id)
+	if err != nil {
+		return err
+	}
+	st := m["State"].(map[string]any)
+	if e.exitAll {
+		st["Running"], st["Status"], st["ExitCode"] = false, "exited", 1
+	} else {
+		st["Running"], st["Status"], st["Pid"], st["StartedAt"] = true, "running", 7000, "2026-11-28T10:00:00Z"
 	}
 	e.put(id, m)
 	return nil

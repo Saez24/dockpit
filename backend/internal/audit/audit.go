@@ -72,7 +72,7 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 // their own name, every other operation is "edit_<operation>"
 // (container-create spec §4).
 func editEventName(ev dockeredit.AuditEvent) string {
-	if strings.HasPrefix(ev.Operation, "create_") {
+	if strings.HasPrefix(ev.Operation, "create_") || ev.Operation == "checked_start" {
 		return ev.Operation
 	}
 	return "edit_" + ev.Operation
@@ -89,6 +89,12 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	}
 	if ev.Kind != "" {
 		attrs = append(attrs, "kind", ev.Kind)
+	}
+	if ev.Action != "" {
+		attrs = append(attrs, "action", ev.Action)
+	}
+	if ev.Severity != "" {
+		attrs = append(attrs, "severity", ev.Severity)
 	}
 	if ev.DuplicateOfClaimed != "" {
 		attrs = append(attrs, "duplicate_of_claimed", ev.DuplicateOfClaimed, "duplicate_of_verified", false)
