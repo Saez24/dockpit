@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/docker/summary", s.dockerSummary)
 	protected.HandleFunc("GET /api/docker/containers", s.dockerContainers)
 	protected.HandleFunc("GET /api/docker/containers/{id}/stats", s.dockerStats)
+	protected.HandleFunc("GET /api/docker/networks", s.dockerNetworks)
 	for _, a := range []docker.Action{docker.Start, docker.Stop, docker.Restart} {
 		protected.Handle("POST /api/docker/containers/{id}/"+string(a), s.auth.RequireElevated(s.containerAction(a)))
 	}
@@ -174,6 +175,17 @@ func (s *Server) dockerSummary(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dockerContainers(w http.ResponseWriter, r *http.Request) {
 	list, err := s.docker.Containers(r.Context())
+	if err != nil {
+		s.dockerError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, list)
+}
+
+// dockerNetworks lists the Docker networks for the edit form (read-only,
+// session like the container list).
+func (s *Server) dockerNetworks(w http.ResponseWriter, r *http.Request) {
+	list, err := s.docker.Networks(r.Context())
 	if err != nil {
 		s.dockerError(w, r, err)
 		return

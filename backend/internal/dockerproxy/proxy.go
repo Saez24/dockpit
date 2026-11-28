@@ -32,6 +32,9 @@ type operation struct {
 	target string
 	id     string
 	action string
+	// project, if set, reduces a successful read response to the fields
+	// that may cross the privilege boundary.
+	project func([]byte) ([]byte, error)
 }
 
 // allowed reports whether the method and request target name exactly one supported operation.
@@ -39,6 +42,9 @@ type operation struct {
 func allowed(method, target string) (operation, bool) {
 	if method == http.MethodGet && target == listTarget {
 		return operation{target: listTarget}, true
+	}
+	if method == http.MethodGet && target == networksTarget {
+		return operation{target: networksTarget, project: projectNetworks}, true
 	}
 	rest, ok := strings.CutPrefix(target, "/containers/")
 	if !ok {
@@ -113,6 +119,11 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status, payload, err := b.execute(r.Context(), r.Method, op.target)
+	if err == nil && status == http.StatusOK && op.project != nil {
+		if payload, err = op.project(payload); err != nil {
+			status, payload = http.StatusBadGateway, nil
+		}
+	}
 	if err != nil {
 		b.log.WarnContext(r.Context(), "docker proxy request failed", "error", err)
 	}

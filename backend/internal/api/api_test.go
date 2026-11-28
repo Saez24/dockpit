@@ -90,6 +90,8 @@ func fakeDocker(t *testing.T, e *env) *docker.Client {
 		switch {
 		case r.URL.Path == "/containers/json":
 			w.Write([]byte(`[{"Id":"` + web1ID + `","Names":["/web-1"],"State":"running","Status":"Up (unhealthy)"},{"Id":"` + strings.Repeat("b", 64) + `","Names":["/db"],"State":"exited"}]`))
+		case r.URL.Path == "/networks":
+			w.Write([]byte(`[{"Name":"app","Id":"` + strings.Repeat("c", 64) + `","Driver":"bridge","Scope":"local","Labels":{"secret":"x"},"IPAM":{"Config":[{"Subnet":"172.20.0.0/16","Gateway":"172.20.0.1"}]}}]`))
 		case strings.HasPrefix(r.URL.Path, "/containers/missing/"):
 			w.WriteHeader(404)
 		default:
@@ -377,6 +379,27 @@ func TestDockerRoutes(t *testing.T) {
 		"GET /containers/json"}
 	if strings.Join(e.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("docker calls = %v, want %v", e.calls, want)
+	}
+}
+
+func TestDockerNetworks(t *testing.T) {
+	e := newEnv(t, fakeSetup{})
+	if w := e.do("GET", "/api/docker/networks", "", nil, nil); w.Code != 401 {
+		t.Errorf("networks without session: %d %s", w.Code, w.Body)
+	}
+	s := e.login(t)
+	w := e.do("GET", "/api/docker/networks", "", nil, s)
+	want := `[{"id":"` + strings.Repeat("c", 64) + `","name":"app","driver":"bridge","scope":"local","internal":false,"attachable":false,` +
+		`"ipam":[{"subnet":"172.20.0.0/16","gateway":"172.20.0.1"}],"editable":true,"fixedIpPossible":true}]`
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+		t.Errorf("networks: %d %s, want %s", w.Code, w.Body, want)
+	}
+	if w := e.do("POST", "/api/docker/networks", "", nil, s); w.Code != 405 {
+		t.Errorf("POST networks: %d, want 405", w.Code)
+	}
+	e.srv.docker = docker.New(filepath.Join(t.TempDir(), "none.sock"))
+	if w := e.do("GET", "/api/docker/networks", "", nil, s); w.Code != 503 || errCode(t, w) != "docker_unavailable" {
+		t.Errorf("networks without docker: %d %s", w.Code, w.Body)
 	}
 }
 
