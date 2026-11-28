@@ -133,6 +133,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - CPU: Gesamtlast als Balken, aufklappbare Aufschlüsselung nach Benutzer, System, E/A-Wartezeit und Steal. Erkannte P-Kerne gruppieren ihre HT-Threads mit getrennten Lastwerten. E-Kerne und logische CPUs ohne bestätigten Kerntyp erscheinen einzeln. RAM und Swap erhalten Ringdiagramme mit Zahlenlegenden.
 - Mainboard und Firmware aus optionalen DMI-Daten. CPU- und Mainboard-Kacheln zeigen verfügbare Temperatur- und Leistungsdaten. Laufwerke zeigen ganze Geräte mit SMART-Status, Temperatur, Kapazität und direkt zuordenbarer Dateisystembelegung.
   - ✅ CPU-Temperatur auf AMD vor Ryzen (Familien 10h–16h, z. B. A6-6310): `k10temp` liefert `temp1` ohne Label und zählt jetzt als CPU-Sensor (gefunden auf echter Hardware, Acer EA70_BE, 2026-11-28). Mainboard-Temperatur bleibt ohne Super-I/O-Treiber nicht verfügbar; `acpitz` ohne Label wird bewusst nicht verwendet.
+  - ✅ CPU-Leistung auf AMD Familie 15h/16h ohne RAPL: Die CPU-Kachel zeigt die hwmon-Quelle `fam15h_power` (`power1_average`, Schätzung der CPU) als „CPU-Leistung (geschätzt)“, wenn keine RAPL-Paketquelle da ist. RAPL hat Vorrang.
 - Dashboard-Containerkachel mit Namen, Status und Filter für laufende Container. Die separate Container-Seite bietet Suche, Ressourcenwerte und aufklappbare Ports und Metadaten. Container-Erstellung, Compose und Image-Updates folgen mit eigenen API- und Berechtigungsverträgen.
 
 ## Freigabe-Review vor PR nach `main` (Elena, 2026-11-26) ✅ mit Auflagen erfüllt

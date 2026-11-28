@@ -178,3 +178,55 @@ describe('CpuTile – Gruppierung nach Topologie', () => {
     expect(el().querySelectorAll('[style]').length).toBe(0);
   });
 });
+
+describe('CpuTile – Leistung', () => {
+  let fixture: ComponentFixture<CpuTile>;
+  const sensors = () => (fixture.nativeElement as HTMLElement).querySelector('.sensors')!.textContent!.replace(/[ \t\n\r]+/g, ' ');
+  const set = (power: Frame['power']) => {
+    fixture.componentRef.setInput('cpu', cpu([10]));
+    fixture.componentRef.setInput('power', power);
+    fixture.detectChanges();
+  };
+
+  beforeEach(async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: LOCALE_ID, useValue: 'de' },
+        { provide: LOCALE_LOADER, useValue: async () => de },
+        { provide: Router, useValue: { navigate: vi.fn() } },
+      ],
+    });
+    await TestBed.inject(LocaleService).init();
+    fixture = TestBed.createComponent(CpuTile);
+  });
+
+  it('AMD vor Ryzen: zeigt fam15h_power als geschätzte CPU-Leistung', () => {
+    set({ available: true, sources: [
+      { id: 'hwmon3/power1_average', name: 'fam15h_power 1', kind: 'hwmon', watts: 18.002098 },
+      { id: 'hwmon9/power1_input', name: 'GPU', kind: 'hwmon', watts: 30 },
+    ] });
+    expect(sensors()).toContain(de['tiles.cpu.estimatedPower']);
+    expect(sensors()).toContain(`18,0${NBSP}W`);
+    expect(sensors()).not.toContain(de['tiles.cpu.packagePower']);
+    expect(sensors()).not.toContain(`30,0${NBSP}W`);
+  });
+
+  it('RAPL hat Vorrang vor fam15h_power', () => {
+    set({ available: true, sources: [
+      { id: 'intel-rapl:0', name: 'package-0', kind: 'rapl', watts: 12 },
+      { id: 'hwmon3/power1_average', name: 'fam15h_power 1', kind: 'hwmon', watts: 18 },
+    ] });
+    expect(sensors()).toContain(de['tiles.cpu.packagePower']);
+    expect(sensors()).toContain(`12,0${NBSP}W`);
+    expect(sensors()).not.toContain(de['tiles.cpu.estimatedPower']);
+  });
+
+  it('ohne Quelle: nicht verfügbar mit RAPL-Bezeichnung', () => {
+    set({ available: false, sources: [] });
+    expect(sensors()).toContain(de['tiles.cpu.packagePower']);
+    expect(sensors()).toContain(de['common.unavailable']);
+  });
+});

@@ -32,10 +32,19 @@ export class CpuTile {
   protected readonly showDetails = signal(false);
   protected readonly packageSources = computed(() => this.power()?.sources?.filter((source) =>
     source.kind === 'rapl' && !source.nested && source.name.startsWith('package')) ?? []);
+  /**
+   * AMD vor Ryzen (Familien 15h/16h) hat kein RAPL; der Treiber `fam15h_power` liefert stattdessen
+   * eine Schätzung der CPU-Leistung als hwmon-Quelle ohne Label (Name „fam15h_power <n>“).
+   */
+  private readonly fam15hSources = computed(() => this.power()?.sources?.filter((source) =>
+    source.kind === 'hwmon' && !source.nested && source.name.startsWith('fam15h_power')) ?? []);
+  /** `true`, wenn die Anzeige aus `fam15h_power` statt aus RAPL stammt. */
+  protected readonly estimated = computed(() =>
+    this.power()?.totalSource !== 'rapl-package' && !this.packageSources().length && this.fam15hSources().length > 0);
   protected readonly packagePower = computed(() => {
     const power = this.power();
     if (power?.totalSource === 'rapl-package' && power.totalW !== undefined) return power.totalW;
-    const sources = this.packageSources();
+    const sources = this.packageSources().length ? this.packageSources() : this.fam15hSources();
     return sources.length ? sources.reduce((watts, source) => watts + source.watts, 0) : null;
   });
 
