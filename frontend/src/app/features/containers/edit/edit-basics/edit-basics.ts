@@ -5,7 +5,9 @@ import { MatButton } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { ImagePullService } from '../../../../core/api/image-pull.service';
 import { LocaleService } from '../../../../core/i18n/locale.service';
+import { ImagePull } from '../../pull/image-pull';
 import { EditFieldErrors, errorsVisible } from '../edit-field-errors';
 import type { EditFormContext } from '../edit-form';
 import { EditSectionHead } from '../edit-section-head';
@@ -20,7 +22,7 @@ export const RESTART_POLICIES = [
 /** Grunddaten: Name, Image, Neustart-Richtlinie (Spec §4.1). */
 @Component({
   selector: 'app-edit-basics',
-  imports: [FormField, MatButton, MatFormFieldModule, MatInputModule, MatSelectModule, EditFieldErrors, EditSectionHead],
+  imports: [FormField, MatButton, MatFormFieldModule, MatInputModule, MatSelectModule, EditFieldErrors, EditSectionHead, ImagePull],
   template: `
     @let f = ctx().form;
     @let o = ctx().initial;
@@ -65,6 +67,10 @@ export const RESTART_POLICIES = [
           </mat-form-field>
           <p class="hint" id="ef-image-help">{{ locale.t('edit.help.image') }}</p>
           <app-edit-field-errors [field]="f.image" errorId="ef-image-err" [submitted]="sub" />
+          <!-- Image laden (Spec image-pull §9): eigener Chunk, erst bei image_missing oder laufendem Pull. -->
+          @defer (when showPull()) {
+            @if (showPull()) { <app-image-pull [ref]="m.image" [missing]="imageMissing()" /> }
+          }
         </div>
         @if (ctx().marks && (m.image !== o.image)) { <span class="visually-hidden">{{ changedText('edit.image') }}</span> }
       </div>
@@ -114,6 +120,13 @@ export class EditBasics {
   /** Namensvorschlag beim Duplizieren (`''` = keiner). */
   readonly suggestion = input('');
   protected readonly errorsVisible = errorsVisible;
+  private readonly pull = inject(ImagePullService);
+
+  /** Vorschau meldet `image_missing` für den aktuellen Wert (verschwindet, sobald das Feld sich ändert). */
+  protected readonly imageMissing = computed(() =>
+    this.ctx().issues().some((i) => i.source === 'server' && i.code === 'image_missing'));
+  /** Pull-Bereich: bei fehlendem Image oder einem Pull der Sitzung (auch nach Wiederöffnen). */
+  protected readonly showPull = computed(() => !this.ctx().readOnly && (this.imageMissing() || !!this.pull.job()));
 
   /** Bekannte Richtlinien plus ein unbekannter Wert des Originals (bleibt auswählbar). */
   protected readonly policies = computed(() => {

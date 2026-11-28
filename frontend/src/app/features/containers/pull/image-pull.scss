@@ -1,0 +1,112 @@
+// Kompakt unter dem Feld „Image“ (Unraid-Stil): Textzeilen, schmaler Balken, Buttons in einer Reihe.
+:host {
+  display: block;
+  max-inline-size: 60ch;
+  margin-top: var(--space-2);
+}
+
+.pull-job,
+.pull-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+
+  > p,
+  > .pull-bar,
+  > .pull-confirm {
+    flex-basis: 100%;
+  }
+}
+
+.pull-job {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.pull-start + .pull-job,
+.pull-job + .pull-start {
+  margin-top: var(--space-2);
+}
+
+p {
+  margin: 0;
+}
+
+code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.pull-phase {
+  font-weight: 600;
+}
+
+// Breite nur über das SVG-Attribut (CSP: kein Style-Binding), wie shared/bar.
+.pull-bar {
+  block-size: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--hover);
+  color: var(--accent);
+
+  svg {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  rect {
+    fill: currentColor;
+  }
+
+  &.indeterminate rect {
+    animation: pull-slide 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes pull-slide {
+  from {
+    transform: translateX(-30px);
+  }
+  to {
+    transform: translateX(100px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pull-bar.indeterminate rect {
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
+.pull-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+
+  p {
+    flex-basis: 100%;
+  }
+}
+
+button {
+  min-block-size: 44px;
+  border-radius: 12px;
+}
+
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  button {
+    min-block-size: 32px;
+  }
+}
+
+.danger {
+  --mat-button-filled-container-color: var(--bad);
+  --mat-button-filled-label-text-color: var(--bg);
+  --mat-button-filled-state-layer-color: var(--bg);
+}
