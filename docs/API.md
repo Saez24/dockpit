@@ -85,6 +85,7 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/summary` | Session | Container-Zähler |
 | `GET /api/docker/containers` | Session | Container-Liste |
 | `GET /api/docker/containers/{id}/stats` | Session | Ressourcen-Snapshot eines Containers |
+| `GET /api/docker/networks` | Session | Docker-Netzwerke mit Subnetzen (Auswahl im Bearbeitungsformular) |
 | `POST /api/docker/containers/{id}/start` | Verwaltungszugriff | Container starten |
 | `POST /api/docker/containers/{id}/stop` | Verwaltungszugriff | Container stoppen |
 | `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
@@ -255,6 +256,24 @@ Optionale Felder: `composeProject` enthält den Namen aus dem Docker-Label `com.
 ### `GET /api/docker/containers/{id}/stats`
 `200 {"cpuPercent": 3.2, "memUsageBytes": 52428800, "memLimitBytes": 8589934592}` · `404 not_found` · `400 bad_request` (ID).
 
+### `GET /api/docker/networks` – Netzwerke für das Bearbeitungsformular
+Session genügt (nur lesend, wie die Container-Liste). Antwort nach `name` sortiert, höchstens 256 Einträge:
+```json
+[ { "id": "3c1e…(64 hex)", "name": "app_default", "driver": "bridge", "scope": "local",
+    "internal": false, "attachable": false,
+    "ipam": [ { "subnet": "172.20.0.0/16", "gateway": "172.20.0.1" }, { "subnet": "fd00:1::/64" } ],
+    "editable": true, "fixedIpPossible": true },
+  { "id": "9b0d…", "name": "bridge", "driver": "bridge", "scope": "local", "internal": false, "attachable": false,
+    "ipam": [ { "subnet": "172.17.0.0/16", "gateway": "172.17.0.1" } ], "editable": false, "fixedIpPossible": false } ]
+```
+
+- `ipam`: IPv4- und IPv6-Subnetze in kanonischer Form (`netip`), höchstens 16 je Netzwerk. `gateway` fehlt, wenn Docker keins meldet oder es nicht im Subnetz liegt. Immer eine Liste, nie `null`.
+- `editable`: Das Netzwerk ist im Modus `custom` von `EditSpec` zulässig ([Container-Edit-Spec §4](specs/container-edit.md#4-editspec--schema-und-validierung)): nicht `bridge`, `host`, `none` oder `default`, Treiber `bridge`, `macvlan`, `ipvlan` oder `overlay`, `scope` `local` oder `swarm` mit `attachable`. Die Regel ist dieselbe Funktion wie in der Prüfung von `preview` (`dockeredit.NetworkEditable`). Die Default-Netzwerke erscheinen in der Liste, aber mit `editable: false`.
+- `fixedIpPossible`: `editable` und mindestens ein Subnetz in `ipam`. Ob eine Adresse einer bestimmten Familie möglich ist, ergibt sich aus `ipam` (IPv6 nur mit IPv6-Subnetz). Die Vorschau meldet sonst `ip_requires_subnet` (siehe [Einzelcontainer bearbeiten](#einzelcontainer-bearbeiten)).
+- Docker zeigt in `IPAM.Config` auch automatisch vergebene Subnetze (Fallback auf die IPAM-Info in `buildIPAMResources`, moby `daemon/network.go`). Ob ein Subnetz vom Benutzer konfiguriert war, lässt sich daraus nicht erkennen. Das ist für Docker ≤ 28 und ab 29.0.4 auch nicht nötig: Docker nimmt eine feste Adresse an, sobald sie in einem Subnetz des Netzwerks liegt (moby PR #51577 bzw. Backport #51583). **Ausnahme:** Docker 29.0.0 bis 29.0.3 lehnt feste Adressen auf Netzwerken ohne ausdrücklich konfiguriertes Subnetz ab („user specified IP address is supported only when connecting to networks with user configured subnets“). Dort kann `fixedIpPossible: true` sein und `apply` trotzdem scheitern (Rollback).
+- Einträge mit ungültigem Namen (`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`), ungültiger ID (64 hex), ungültigem Treiber oder Scope fehlen in der Liste. Keine Labels, Optionen oder Container-Listen.
+- Fehler: `401 unauthorized` · `503 docker_unavailable` · `502 docker_error`.
+
 ### `POST /api/docker/containers/{id}/start|stop|restart`
 Verwaltungszugriff + `X-CSRF-Token`. `204` bei Erfolg (auch wenn der Container schon im Zielzustand war). Fehler: `403 elevation_required` · `404 not_found` · `400 bad_request` · `409 edit_in_progress` (Bearbeitung hält die Sperre) · `503 docker_unavailable` · `502 docker_error`. Jede Aktion (Erfolg und Fehlschlag) landet im Audit-Log.
 
@@ -273,6 +292,16 @@ Die vollständigen Schemas stehen in [der Container-Edit-Spezifikation](specs/co
 
 - **Maskierung:** Einträge in `changes[]` **und** `adjustments[]` (bei `inspect` und `preview`) tragen `sensitive: boolean`. Die Regel ist für beide gleich: `true` bei `env.*`, `labels.*`, `command`, `entrypoint`, `healthcheck.test` und `healthcheck` als Ganzes. Ist `sensitive` gesetzt, müssen Clients `old` und `new` maskieren und dürfen sie nur auf ausdrückliche Aktion zeigen. Clients leiten die Maskierung nur aus diesem Feld ab, nicht aus eigenen Pfadmustern.
 - **Labels:** Hinzufügen, Ändern **oder Entfernen** eines Schlüssels mit reserviertem Präfix (`com.docker.`, `io.dockpit.`) ergibt den Befund `label_reserved`. Bei einem privilegierten Präfix (`traefik.`, `caddy`, `ofelia.`, `com.centurylinklabs.watchtower.`, `diun.`, `docker-volume-backup.`), der nicht in `allowLabelPrefixes` der Host-Policy freigegeben ist, lautet er `label_privileged`. Pfad jeweils `labels.<key>`; Fehlercode `invalid_input` mit den Befunden in `violations[]` (siehe Fehlertabelle). Präfixe werden ohne Rücksicht auf Groß- und Kleinschreibung verglichen, der Schlüssel selbst exakt. Unveränderte Bestandslabels bleiben erlaubt. Labels mit demselben Wert wie im Image und das Job-Label `io.dockpit.edit.job` sind nicht betroffen, weil die Normalisierung sie entfernt. Das Entfernen ist gesperrt, weil etwa das Löschen einer Traefik-Auth-Middleware oder von `com.centurylinklabs.watchtower.enable=false` die Angriffsfläche vergrößert.
+- **Feste Adressen in Netzwerken:** Für `network.networks[<name>].ipv4Address` bzw. `.ipv6Address` (Pfad mit Netzwerk**name**, nicht Index) meldet die Prüfung in `preview` und `apply` diese Befunde (`invalid_input`, `violations[]`):
+
+  | Befund | Bedeutung |
+  |---|---|
+  | `network_unsupported` | Netzwerk fehlt, ist ein Default-Netzwerk oder Treiber/Scope sind nicht zulässig (Pfad `network.networks[<name>]`) |
+  | `ip_requires_subnet` | Das Netzwerk hat kein IPAM-Subnetz der Adressfamilie (z. B. IPv6-Adresse ohne IPv6-Subnetz). Docker würde die Adresse ablehnen. |
+  | `ip_outside_subnet` | Es gibt ein Subnetz der Familie, aber die Adresse liegt in keinem davon |
+  | `ip_conflict` | Bei `macvlan`/`ipvlan`: Gateway, reservierte Hilfsadresse oder Adresse des Hosts |
+
+  Das Formular kann `ip_requires_subnet` vorab vermeiden: Die Subnetze liefert [`GET /api/docker/networks`](#get-apidockernetworks--netzwerke-für-das-bearbeitungsformular).
 
 | HTTP | Fehlercode | Bedeutung |
 |---|---|---|
@@ -312,6 +341,7 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `POST /v1/elevate/drop` | Bearer-Token | Widerruft den Nachweis (`204`) | – |
 | `GET /containers/json?all=true` | keine | Docker-Containerliste | – |
 | `GET /containers/{id}/stats?stream=false&one-shot=false` | Container-ID oder -Name | Ein Docker-Statistik-Snapshot | – |
+| `GET /networks` | keine | Docker-Netzwerkliste, im Helper auf wenige Felder reduziert, siehe unten (Spec Lars-Format, Review Elena ausstehend) | nur lesend: keine / kein Audit |
 | `POST /containers/{id}/start\|stop\|restart` | volle Container-ID (`^[a-f0-9]{64}$`), Bearer-Token | Docker-Lifecycle-Aktion. Ist die ID durch eine laufende oder offene Bearbeitung gesperrt: `409` (Klartext `edit in progress`) | PAM-Verwaltungsfreigabe / Helper-Audit im Journal, bei Sperre `locked` |
 | `GET /v1/docker/containers/{id}/edit` | volle Container-ID, Bearer-Token | Bearbeiten: liest den Container als `EditSpec` mit Revision und Policy-Befund | PAM-Verwaltungsfreigabe / `helper_docker_edit_inspect` |
 | `POST /v1/docker/containers/{id}/edit/preview` | volle Container-ID, `EditSpec`, Bearer-Token | Bearbeiten: prüft den Spec, liefert Änderungen, Auswirkungen, Aufrufliste und eine einmalige Nonce | PAM-Verwaltungsfreigabe / `helper_docker_edit_preview` |
@@ -347,6 +377,17 @@ Lifecycle-Aktionen und Bearbeiten nimmt der Helper nur mit der vollen 64-stellig
 - **Aufräumlauf der Sicherungen:** Bricht das Budget (5 min) oder ein Shutdown eine lesende Prüfung ab, zählt und auditiert der Helper das nicht als `failed`. Bei erschöpftem Budget schreibt er pro Lauf eine Warnung ins Log mit den Feldern `deferred` und `reason`. Ein bereits gestartetes Entfernen einer Sicherung läuft vom Budget entkoppelt (höchstens 30 s) zu Ende und wird immer als `backup_cleanup` auditiert.
 
 `dockpitd` speichert das Token ausschließlich in der serverseitigen Sitzung. Der Helper speichert nur den Hash des Tokens mit einer gleitenden Laufzeit von 15 Minuten und einem absoluten Ablauf nach 60 Minuten. Bei einer automatisch verdrängten Sitzung oder einem fehlgeschlagenen Widerruf kann die Freigabe bis zu ihrem Ablauf einen Platz im Helper-Kontingent belegen. Der Proxy begrenzt Docker-Antworten auf 16 MiB und nimmt bis zu acht gleichzeitige Anfragen an. Bei fehlendem Docker-Daemon oder ausgelastetem Proxy meldet der Helper `503`.
+
+### `GET /networks` – Netzwerkliste (Spec Lars-Format, Review Elena ausstehend)
+
+- **Zweck:** Daten für das Netzwerk-Select im Bearbeitungsformular (`GET /api/docker/networks`). Der Docker-Socket ist root-gleich, deshalb läuft auch dieses Lesen über die feste Whitelist des Helper-Proxys (`internal/dockerproxy`).
+- **Methode und Pfad:** genau `GET /networks`, Request-Target byte-genau verglichen. Kein Query (auch kein `filters`), kein Versionspräfix, kein Body, kein `Upgrade`. `POST /networks/create`, `GET /networks/{id}`, `/networks/` und jede Abweichung ergeben `404`. Der Helper erzeugt die Anfrage an den Daemon selbst (`GET /networks`), ohne Header des Aufrufers.
+- **Parameter:** keine. Der Aufrufer bestimmt weder Netzwerk noch Filter.
+- **Größenlimits:** Daemon-Antwort wie alle Proxy-Lesezugriffe ≤ 16 MiB, Timeout 25 s, höchstens 8 gleichzeitige Proxy-Anfragen. Ausgabe: höchstens 256 Netzwerke (nach Namen sortiert, der Rest entfällt), je Netzwerk höchstens 16 IPAM-Einträge. Einträge mit einem Textfeld über 256 Byte entfallen.
+- **Über die Rechtegrenze (nur diese Felder, Docker-Feldnamen):** `Name`, `Id`, `Driver`, `Scope`, `Internal`, `Attachable`, `IPAM.Config[].Subnet`, `IPAM.Config[].Gateway`. **Nicht** durchgereicht: `Containers` (Container-Zuordnung und deren Adressen), `Labels`, `Options` (z. B. `parent`-Interface), `IPAM.Options`, `IPAM.Driver`, `IPRange`, `AuxiliaryAddresses`, `ConfigFrom`, `Created`, `EnableIPv6`, `Ingress`, `ConfigOnly`. Der Helper dekodiert in einen festen Typ und kodiert neu; Rohdaten des Daemons gehen nie durch. Antwortet der Daemon mit etwas anderem als einer JSON-Liste, meldet der Helper `502` ohne Daemon-Text.
+- **Validierung in `dockpitd`** (zweite Stufe, gilt auch bei direktem Socket): Name `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`, ID 64 hex, Treiber `^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,127}$`, Scope `^[a-z]{1,16}$`. Sonst entfällt der Eintrag. Subnetz über `netip.ParsePrefix` (kanonisiert), Gateway über `netip.ParseAddr`, ohne Zone und nur im Subnetz, sonst entfällt das Gateway bzw. das Subnetz.
+- **Rechte:** Nur lesend, **keine Erhöhung** nötig. Begründung: Die Liste ändert nichts am Host. Die Felder (Netzwerknamen, Treiber, Subnetze) zeigt jede angemeldete Sitzung bereits teilweise über die Container-Liste (Netzwerkname, IP), und Subnetze sind keine Geheimnisse. Container-Zuordnungen, Labels und Treiberoptionen, die mehr verraten könnten, bleiben im Helper. Gleiche Einstufung wie `GET /containers/json?all=true`.
+- **Rollback:** entfällt (nur lesend). **Audit:** keins, nur Änderungen werden auditiert. Fehler loggt der Helper als `docker proxy request failed`.
 
 ### `GET /v1/drives/smart` – SMART-Kurzstatus
 
