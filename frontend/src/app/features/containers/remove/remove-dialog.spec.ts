@@ -163,7 +163,8 @@ describe('RemoveDialog', () => {
     expect(items[0]).toContain('Dockpit-Sicherung von „jellyfin“');
     expect(items[0]).toMatch(/05\.12\.2026/);
     expect(items[1]).toContain('„jellyfin-dockpit-backup-1“');
-    expect(items[2]).toMatch(/\(1[.,]8\sMi?B\)/);
+    expect(items[2]).toMatch(/1[.,]8\sMi?B/);
+    expect(items[2].startsWith(de['remove.warning.writable_layer_lost'].split('{size}')[0])).toBe(true);
     expect(items).toContain(de['remove.warning.anonymous_volumes_orphaned']);
     expect(items.some((t) => t.includes('docker volume prune'))).toBe(true);
     expect(items).toContain(de['remove.warning.network_dependents'].replace('{names}', 'sidecar, vpn'));

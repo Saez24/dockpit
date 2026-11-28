@@ -80,7 +80,7 @@ describe('removeErrorInfo', () => {
 
   it('remove_refused: Projektname nur nach Compose-Regel, Swarm und ohne Befund', () => {
     const text = (violations: unknown) => removeErrorInfo(err(422, { error: 'remove_refused', violations }), 'preview', locale).text;
-    expect(text([{ code: 'compose_managed', project: 'media' }])).toBe('Dieser Container gehört zum Stack „media“. Entferne ihn über den Stack.');
+    expect(text([{ code: 'compose_managed', project: 'media' }])).toBe(de['remove.error.refused_project'].replace('{project}', 'media'));
     expect(text([{ code: 'compose_managed', project: 'Media<script>' }])).toBe(de['remove.error.refused_compose']);
     expect(text([{ code: 'compose_managed' }])).toBe(de['remove.error.refused_compose']);
     expect(text([{ code: 'swarm_managed' }])).toBe(de['remove.error.refused_swarm']);
