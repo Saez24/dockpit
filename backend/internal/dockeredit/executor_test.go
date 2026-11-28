@@ -744,3 +744,65 @@ func TestLockedContainerByLabel(t *testing.T) {
 		}
 	})
 }
+
+// hangingEngine blocks every container inspect until its context ends,
+// like a Docker daemon that accepted the connection but never answers.
+type hangingEngine struct{ *fakeEngine }
+
+func (hangingEngine) ContainerInspect(ctx context.Context, _ string, _ bool) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// TestLockedContainerBrokenJournal covers Elena's SOLL 1: with an
+// unreadable journal the open job IDs are unknown, so every container
+// carrying the job label stays locked; containers without the label are
+// still free.
+func TestLockedContainerBrokenJournal(t *testing.T) {
+	s, e, _ := newJobService(t, "")
+	labelled, plain := strings.Repeat("c", 64), strings.Repeat("d", 64)
+	e.put(labelled, map[string]any{"Id": labelled, "Name": "/half-created", "State": map[string]any{},
+		"Config": map[string]any{"Labels": map[string]any{JobLabel: "BBBBBBBBBBBBBBBBBBBBBB"}}, "HostConfig": map[string]any{}})
+	e.put(plain, map[string]any{"Id": plain, "Name": "/plain", "State": map[string]any{},
+		"Config": map[string]any{"Labels": map[string]any{}}, "HostConfig": map[string]any{}})
+
+	other := validCreateRecord()
+	other.JobID = "ZZZZZZZZZZZZZZZZZZZZZZ"
+	writeJournal(t, s.StateDir, "create-"+validCreateRecord().JobID+".json", other)
+	s.setJournals(s.store().journals())
+	if !s.stateBroken() {
+		t.Fatal("invalid create journal did not mark the state broken")
+	}
+	s.jobs.mu.Lock()
+	known := len(s.jobs.jobIDs)
+	s.jobs.mu.Unlock()
+	if known != 0 {
+		t.Fatalf("broken journal produced %d job IDs; the test needs an empty set", known)
+	}
+	if !s.LockedContainer(t.Context(), labelled) {
+		t.Error("container with a job label not locked while the journal is broken")
+	}
+	if s.LockedContainer(t.Context(), plain) {
+		t.Error("container without a job label locked while the journal is broken")
+	}
+	if s.LockedContainer(t.Context(), strings.Repeat("9", 64)) {
+		t.Error("unknown container locked while the journal is broken")
+	}
+}
+
+// TestLockedContainerInspectTimeout covers K-a: a hanging inspect ends
+// after lockInspectTimeout and counts as locked (fail closed).
+func TestLockedContainerInspectTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, e, _ := newJobService(t, "")
+		s.Engine = hangingEngine{e}
+		s.lockJob("AAAAAAAAAAAAAAAAAAAAAA")
+		start := time.Now()
+		if !s.LockedContainer(t.Context(), strings.Repeat("f", 64)) {
+			t.Error("hanging inspect did not lock")
+		}
+		if d := time.Since(start); d != lockInspectTimeout {
+			t.Errorf("LockedContainer returned after %v, want %v", d, lockInspectTimeout)
+		}
+	})
+}

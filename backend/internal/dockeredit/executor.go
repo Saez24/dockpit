@@ -217,19 +217,29 @@ func (s *Service) unlockJob(jobID string) {
 	delete(s.jobs.jobIDs, jobID)
 }
 
+// lockInspectTimeout bounds the Docker inspect of [Service.LockedContainer]
+// so a hanging Docker daemon cannot stall a lifecycle request (K-a).
+const lockInspectTimeout = 5 * time.Second
+
 // LockedContainer reports whether start, stop and restart of the container
 // with the full ID id must be refused: its ID is in the lock set ([Locked]),
 // or its io.dockpit.edit.job label names a running job or an open journal
 // entry (S-3). The label check covers the window between create and the
-// journal learning the new ID. Docker is asked only while a job is open; an
-// inspect error other than "not found" then counts as locked (fail closed).
+// journal learning the new ID. While the journal is unreadable (broken) the
+// open job IDs are unknown, so every container carrying the label counts as
+// locked. Docker is asked only while a job is open or the journal is broken;
+// an inspect error other than "not found" then counts as locked (fail
+// closed).
 func (s *Service) LockedContainer(ctx context.Context, id string) bool {
 	s.jobs.mu.Lock()
-	locked, open := s.jobs.ids[id], len(s.jobs.jobIDs) > 0
+	locked := s.jobs.ids[id]
+	open := len(s.jobs.jobIDs) > 0 || s.jobs.broken
 	s.jobs.mu.Unlock()
 	if locked || !open {
 		return locked
 	}
+	ctx, cancel := context.WithTimeout(ctx, lockInspectTimeout)
+	defer cancel()
 	st, err := s.liveState(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return false
@@ -244,7 +254,7 @@ func (s *Service) LockedContainer(ctx context.Context, id string) bool {
 	}
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
-	return s.jobs.jobIDs[job]
+	return s.jobs.broken || s.jobs.jobIDs[job]
 }
 
 func (s *Service) store() *stateStore {
