@@ -77,24 +77,38 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
 		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
-		editTail(ev)...)...)
+		append(editTail(ev), editNote(ev)...)...)...)
+}
+
+// editNote returns the note of a dockpitd edit event, only when set (the
+// remove operations, container-remove spec §11); other lines stay as they
+// were.
+func editNote(ev dockeredit.AuditEvent) []any {
+	if ev.Note == "" {
+		return nil
+	}
+	return []any{"note", ev.Note}
 }
 
 // editEventName is the event name after the "docker_" prefix: the create
-// operations (create_preview, create_apply_start, create_apply_end) keep
-// their own name, every other operation is "edit_<operation>"
-// (container-create spec §4).
+// operations (create_preview, create_apply_start, create_apply_end), the
+// checked start and the remove operations (remove_preview, remove_start,
+// remove) keep their own name, every other operation is
+// "edit_<operation>" (container-create spec §4, container-remove spec §11,
+// RM-13).
 func editEventName(ev dockeredit.AuditEvent) string {
-	if strings.HasPrefix(ev.Operation, "create_") || ev.Operation == "checked_start" {
+	switch {
+	case strings.HasPrefix(ev.Operation, "create_"), ev.Operation == "checked_start",
+		ev.Operation == "remove", strings.HasPrefix(ev.Operation, "remove_"):
 		return ev.Operation
 	}
 	return "edit_" + ev.Operation
 }
 
 // editTail returns the attributes from values_dropped to truncated shared
-// by both edit sinks. values_dropped is left out when zero (A3-2); kind and
-// the claimed duplicate template only when set, so edit lines stay as they
-// were. A claimed template is never verified (S-1).
+// by both edit sinks. values_dropped is left out when zero (A3-2); kind,
+// mounts and the claimed duplicate template only when set, so edit lines
+// stay as they were. A claimed template is never verified (S-1).
 func editTail(ev dockeredit.AuditEvent) []any {
 	var attrs []any
 	if ev.ValuesDropped > 0 {
@@ -111,6 +125,11 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	}
 	if ev.DuplicateOfClaimed != "" {
 		attrs = append(attrs, "duplicate_of_claimed", ev.DuplicateOfClaimed, "duplicate_of_verified", false)
+	}
+	// Mounts of the remove operations (RM-17): structured {kind, source,
+	// target}, bounded by Bound; left out when empty.
+	if len(ev.Mounts) > 0 || ev.MountsDropped > 0 {
+		attrs = append(attrs, "mounts", ev.Mounts, "mounts_dropped", ev.MountsDropped)
 	}
 	return append(attrs, "codes", ev.Codes, "codes_dropped", ev.CodesDropped,
 		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
