@@ -849,7 +849,7 @@
   "errors.remove_unavailable": "Entfernen ist derzeit nicht verfügbar. Versuche es später erneut.",
   "errors.remove_timeout": "Docker braucht länger als erwartet. Lade die Liste neu, um das Ergebnis zu sehen.",
   "edit.danger.removeLabel": "Entfernen",
-  "remove.expiresInTime": "Die Bestätigung gilt noch {time} min.",
+  "remove.expiresInTime": "Die Bestätigung gilt noch {time}.",
   "remove.expiresSoon": "Die Bestätigung läuft in 20 Sekunden ab.",
   "edit.danger.dirty": "Ungespeicherte Änderungen gehen verloren."
 }

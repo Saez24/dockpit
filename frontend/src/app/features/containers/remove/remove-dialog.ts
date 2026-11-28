@@ -142,7 +142,6 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
           <p class="keep-note" data-keep-note>{{ locale.t('remove.keepNote') }}</p>
         </div>
         <dl class="facts" data-facts>
-          <dt>{{ locale.t('remove.image') }}</dt><dd>{{ p().image || locale.t('common.noValue') }}</dd>
           <dt>{{ locale.t('remove.state') }}</dt>
           <dd>{{ stateText() }}@if (p().exitCode !== undefined) { · {{ locale.format('remove.exitCode', { code: p().exitCode! }) }} }</dd>
           @if (p().createdAt) { <dt>{{ locale.t('remove.createdAt') }}</dt><dd>{{ p().createdAt | date:'dd.MM.yyyy HH:mm' }}</dd> }
@@ -182,6 +181,7 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
           @empty { <dd class="muted">{{ locale.t('remove.none') }}</dd> }
           @if (p().impact.networksTruncated) { <dd class="muted" data-truncated>{{ truncatedText(p().impact.networks.length) }}</dd> }
 
+          <dt>{{ locale.t('remove.image') }}</dt><dd>{{ p().image || locale.t('common.noValue') }}</dd>
         </dl>
 
         <h3>{{ locale.t('remove.lost') }}</h3>

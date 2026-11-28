@@ -135,7 +135,6 @@ describe('RemoveDialog', () => {
     expect(c.querySelector('#rm-summary')!.textContent).toContain(de['remove.keepNote']);
     expect(c.querySelector('h2')!.textContent).toContain('jellyfin entfernen?');
     const facts = c.querySelector('[data-facts]')!.textContent!;
-    expect(facts).toContain('jellyfin/jellyfin:10.10');
     expect(facts).toContain(de['remove.state.exited']);
     expect(facts).toContain('Exit-Code 0');
     const kept = c.querySelector('[data-kept]')!.textContent!;
@@ -151,9 +150,10 @@ describe('RemoveDialog', () => {
     expect(call.textContent).toBe(`DELETE /v1.44/containers/${ID}?force=false&v=false`);
     expect(call.closest('details')!.open).toBe(false);
     expect(c.querySelector('[data-truncated]')).toBeNull();
-    expect(c.querySelector('[data-expiry]')!.textContent).toMatch(/[12]:\d\d min/);
-    expect(c.querySelector('[data-facts]')!.textContent!.match(/jellyfin\/jellyfin:10\.10/g)!.length).toBe(1);
-    expect(c.querySelector('[data-kept]')!.textContent).not.toContain('jellyfin/jellyfin');
+    expect(c.querySelector('[data-expiry]')!.textContent).toMatch(/[12]:\d\d\./);
+    // D-10: Image nur unter „Bleibt erhalten“, nicht im Faktenblock.
+    expect(c.querySelector('[data-kept]')!.textContent!.match(/jellyfin\/jellyfin:10\.10/g)!.length).toBe(1);
+    expect(c.querySelector('[data-facts]')!.textContent).not.toContain('jellyfin/jellyfin');
     expect(c.querySelector('.confirm-name')!.textContent).toBe('jellyfin');
     // D-3: Fokus auf dem Titel; das Namensfeld folgt per Tab.
     expect(document.activeElement).toBe(c.querySelector('h2'));
