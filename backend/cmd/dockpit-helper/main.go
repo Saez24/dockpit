@@ -147,20 +147,14 @@ func main() {
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	shutdownDone := make(chan struct{})
-	go func() {
-		defer close(shutdownDone)
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = hs.Shutdown(sctx) // open connections are cut after the timeout
-	}()
-	if err := hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+	// SIGTERM: stop accepting, let running requests finish (a checked
+	// start included, E-5), then wait for the pull jobs (E-2, IP-11).
+	if err := helperapi.Serve(ctx, hs, ln, helperapi.ShutdownGrace); err != nil {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			log.Fatal(err)
+		}
+		log.Print("shutdown grace expired; open requests were cut")
 	}
-	// Serve returns as soon as Shutdown starts; wait until every handler
-	// ended, so no pull can start after Wait (Elena E-2).
-	<-shutdownDone
 	pull.Wait()
 	log.Print("dockpit-helper beendet")
 }
