@@ -2,6 +2,8 @@
 
 Stand: umgesetzt (Isabel, Kilian) · Seit `cc055df` (Branch `feature/container-edit-page`) ist die Bearbeitung eine eigene Seite und kein Dialog mehr. Ersetzt das JSON-Textfeld in `frontend/src/app/features/containers/container-edit.ts` durch ein Formular über `EditSpec` (`backend/internal/dockeredit/spec.go`). Ablauf bleibt: Vorschau → Auswirkungen/maskierte Änderungen → Namen eintippen → Apply-Job → Ergebnis/Rollback. Diese Spec betrifft **nur Phase „Bearbeiten“** der Seite. Der Abschnitt „Abnahme (Isabel)“ beschreibt den früheren Dialog-Stand.
 
+**Neu 2026-11-28:** §13 „Kompaktes Layout“ (Nutzerfeedback „alles zu groß, Felder zu breit, zu wenig Rand, feste IP nicht auffindbar“). Die Umsetzung ist offen (Kilian). Bei Widerspruch gilt §13. Die betroffenen Stellen in §3, §4, §5 und §9 verweisen darauf.
+
 Vorbild ist Unraids „Container aktualisieren“ (Beschriftung links, Feld rechts, Hilfetext darunter, Listenzeilen mit Bearbeiten/Entfernen). Übernommen wird nur der Aufbau, nicht das Aussehen.
 
 ## 1. Grundsätze
@@ -29,13 +31,13 @@ Die Inhaltskarte der Seite nutzt `--r-lg` 22px. Dialoge (Leave-Dialog, Bestätig
 
 Die Bearbeitung ist eine lazy Route `/containers/:id/edit` hinter `authGuard` (seit `cc055df`). Es gibt keinen Vollbild-Dialog mehr.
 
-- **Spalte:** `.edit-page` ist zentriert und höchstens 960px breit. So erreicht die Listenbreite (`app-row-list`) die 880px des Mount-Rasters. Den Seitenrand liefert die Shell.
-- **Karte:** Der Inhalt steht in `.edit-body` (`--panel`, `1px solid var(--border)`, Radius `--r-lg`, Polster `--space-5`, unter 600px `--space-4`).
+- **Spalte:** `.edit-page` ist zentriert und höchstens **880px** breit (§13.1, vorher 960px). Den Seitenrand liefert die Shell.
+- **Karte:** Der Inhalt steht in `.edit-body` (`--panel`, `1px solid var(--border)`, Radius `--r-lg`). Das Polster hängt von der Spaltenbreite ab: 32/48px, 24/32px bzw. 16px (§13.1, vorher `--space-5`).
 - **Aktionsleiste:** `.edit-actions` klebt am unteren Rand (`position: sticky`), solange die Karte länger als der Viewport ist. Unter 600px liegt sie über der Safe Area und die Buttons teilen sich die Breite. Unter `forced-colors` und `prefers-reduced-transparency` ist sie opak.
 - **Verlassen:** `canDeactivate` (`confirmLeave`) fragt bei ungesichertem Entwurf mit dem Leave-Dialog (`shared/leave-dialog`, Texte `edit.leave.*`) nach. Der erste Button „Bleiben“ hat den Fokus, bei laufendem Job lautet er „Hier bleiben“ (`edit.leave.runningStay`). „Verwerfen“ ist destruktiv in `--bad`. Beim Schließen oder Neuladen des Tabs warnt `beforeunload`. Bei Wechsel der Rechte oder des Benutzers wird der Entwurf verworfen.
 - **Fehlerzustand:** Bei `404` oder ungültiger ID zeigt die Seite einen Fehlerzustand. `edit_unsupported` merkt sich `EditAvailability` bis zum Neuladen der App. Den Seitentitel setzt der `Title`-Service.
 
-Die Breakpoints sind **Container-Queries** auf `.edit-form` (`container-type: inline-size`), weil die Spaltenbreite nicht der Viewport ist. Das Mount-Raster misst `app-row-list`.
+Die Breakpoints sind **Container-Queries** auf `.edit-form` (`container-type: inline-size`), weil die Spaltenbreite nicht der Viewport ist. Das Mount-Raster misst `app-row-list`. Die Skizze unten zeigt den alten Stand, die aktuelle steht in §13.2.
 
 ```
 ┌ Titel: „Container bearbeiten: web“ ─────────── [JSON-Expertenmodus ○] ┐
@@ -54,29 +56,20 @@ Die Breakpoints sind **Container-Queries** auf `.edit-form` (`container-type: in
 ├────────────────────────────────────────────── [Schließen] [Vorschau] ┤
 ```
 
-| Containerbreite | Raster einer Feldzeile | Listen |
-|---|---|---|
-| ≥ 720px | `grid-template-columns: 12rem minmax(0, 1fr)`, `column-gap: var(--space-5)` | Kompakte Zeilen mit Spalten (§5) |
-| 600–719px | `10rem minmax(0, 1fr)` | wie oben, Host-IP/Host-Port umbrechen in zweite Zeile |
-| < 600px | eine Spalte, Beschriftung über dem Feld, `row-gap: var(--space-1)` | **Zeilen werden Karten** (§5.3) |
-
-- Unter einer Viewport-Breite von 600px füllt die Spalte die Breite, die Aktionsleiste bleibt unten sichtbar (sticky). Das frühere Vollbild des Dialogs (`edit-dialog--full`) entfällt.
-- Feldzeile: Beschriftung (`<label for>`, `font-weight: 500`, oben bündig mit dem Feldtext, `padding-top: var(--space-3)`) | Feld. Darunter in Spalte 2 Hilfetext, darunter Fehler. Abstand zwischen Feldzeilen `var(--space-4)`.
-- Feldbreiten: Kurze Werte (Ports, Zahlen, Einheiten, Rechte) höchstens `12ch`. Pfade, Image und Werte füllen die Spalte. Der Inhalt bleibt linksbündig, Zahlen stehen in `tabular-nums`.
-- Abschnittskopf: `<h3>` (1rem, 600), rechts daneben die Änderungszahl (muted, small). Oben trennt `1px solid var(--border)`, Abstand `var(--space-5)` davor (seit `a057c67`, vorher `--space-6`).
+**Ersetzt durch §13.2/§13.3:** Das Raster (Beschriftung rechtsbündig in `--ed-label-w`), die Feldbreiten nach Feldtyp, die Hilfetextbreite und die Abstände stehen in §13. Weiter gilt aus diesem Abschnitt: Unter einer Viewport-Breite von 600px füllt die Spalte die Breite, die Aktionsleiste bleibt unten sichtbar (sticky), das frühere Vollbild des Dialogs (`edit-dialog--full`) entfällt. Zahlen stehen in `tabular-nums`.
 
 ## 4. Abschnitte (Reihenfolge)
 
 Ein langer Scrollbereich ohne Tabs, damit kein Fehler versteckt liegt. Jeder Abschnitt ist ein `<section aria-labelledby>`.
 
 1. **Grunddaten**: Name (editierbar, Hinweis darunter: Umbenennen ändert den Containernamen), Image (`--font-mono`), Neustartrichtlinie (`mat-select`: no/always/unless-stopped/on-failure). „Max. Wiederholungen“ erscheint **nur** bei on-failure. Beim Wechsel weg von on-failure wird der Wert auf 0 gesetzt.
-2. **Netzwerk**: Modus als `mat-button-toggle-group` (bridge/none/custom/host). Nur bei `custom` erscheint die Liste „Netzwerke“ (Zeilen aufklappbar: Name, IPv4, IPv6, MAC, Aliase als eingebettete Unterliste). Bei `host` ist das Feld Hostname in „Erweitert“ gesperrt (§7).
+2. **Netzwerk**: Modus als `mat-button-toggle-group` (bridge/none/custom/host). Bei `custom` steht je Netzwerk ein **offener Block** mit Name, IPv4, IPv6, MAC und Aliasen im Raster. Die Adressfelder sind direkt sichtbar und nicht aufklappbar (§13.4, ersetzt die aufklappbaren Zeilen). Bei bridge/host/none erklärt eine Zeile „IP-Adresse“, warum keine feste Adresse möglich ist. Bei `host` ist das Feld Hostname in „Erweitert“ gesperrt (§7).
 3. **Mounts**: aufklappbare Zeilen. Typ (`mat-select` bind/volume/tmpfs) steuert die Felder:
    - bind: Host-Pfad, Ziel, Nur lesen. **Standard unter `/home/` (R1, Elena, seit `63dbcbd`):** Eine neue Bind-Zeile mit Host-Pfad unter `/home/` steht standardmäßig auf „Nur lesen“. Das gilt nur für neue Zeilen, nie für Zeilen aus dem Bestand. Solange der Nutzer das Kästchen nicht berührt hat, folgt es dem Standard in beide Richtungen. Danach bleibt seine Wahl erhalten. Den Schreibzugriff warnt weiter die Vorschau des Servers.
    - volume: Volume-Name, Ziel, Nur lesen
    - tmpfs: Ziel, Größe (MiB/GiB), Modus (oktal, z. B. `1777`)
    Nach einem Typwechsel bleiben die Eingaben der anderen Typen bis zum Verlassen der Seite im Speicher. Gesendet werden nur die Felder des gewählten Typs.
-4. **Ports**: kompakte Zeilen mit Container-Port, Protokoll (tcp/udp/sctp), Host-IP (optional) und Host-Port (leer = zufällig). Darunter der Schalter `publishAllPorts`.
+4. **Ports**: Zuerst die Feldzeile „Image-Ports“ mit dem Schalter `publishAllPorts`, darunter die Feldzeile „Veröffentlichte Ports“ mit kompakten Zeilen (Container-Port, Protokoll tcp/udp/sctp, Host-IP optional, Host-Port leer = zufällig). Siehe §13.5.
 5. **Variablen**: kompakte Zeilen mit Name und Wert. Der Wert ist ein Passwortfeld mit Anzeigen-Schalter (§5.4).
 6. **Labels**: kompakte Zeilen mit Schlüssel und Wert. Labels mit gesperrten Präfixen sind gesperrt (§7).
 7. **Geräte**: kompakte Zeilen mit Host-Pfad und Rechten (r/w/rw).
@@ -121,9 +114,10 @@ Leerzustand / Listenfehler
 | Templates | `rowEditor` (Pflicht), `rowSummary` (nur bei `expandable`) |
 
 - **compact** gilt für Ports, Variablen, Labels, Geräte, DNS-Listen, Gruppen, Capabilities, Argumente, Extra-Hosts und Ulimits. Ab 600px stehen die Felder nebeneinander. Über der ersten Zeile steht eine sichtbare Spaltenkopfzeile (`aria-hidden="true"`, die Felder tragen eigene Labels, §9).
-- **expandable** gilt für Mounts und Netzwerke. Die Zusammenfassung ist eine Zeile in `--font-mono`, z. B. `bind /mnt/user/web → /usr/share/nginx/html · nur lesen`. Der Bearbeiten-Button (`aria-expanded`, `aria-controls`) klappt den Editor **unter** der Zusammenfassung in derselben Zeile auf. Mehrere Zeilen dürfen gleichzeitig offen sein. Eine Zeile mit Fehler klappt automatisch auf.
-- Zeile: `background: var(--panel)`, `border: 1px solid var(--border)`, `border-radius: var(--r-md)`, `padding: var(--space-3) var(--space-4)`, Abstand zwischen Zeilen `var(--space-2)`.
-- Aktionen: `matIconButton`, 44×44px, rechts oben in der Zeile. Bei `compact` sind sie vertikal an der Feldmitte ausgerichtet.
+- **block** (neu, §13.4) gilt für Netzwerke: Jede Zeile ist ein offener Block aus Feldzeilen im Formularraster, ohne Zusammenfassung und ohne Aufklappen.
+- **expandable** gilt für Mounts (Netzwerke seit §13.4 `block`). Die Zusammenfassung ist eine Zeile in `--font-mono`, z. B. `bind /mnt/user/web → /usr/share/nginx/html · nur lesen`. Der Bearbeiten-Button (`aria-expanded`, `aria-controls`) klappt den Editor **unter** der Zusammenfassung in derselben Zeile auf. Mehrere Zeilen dürfen gleichzeitig offen sein. Eine Zeile mit Fehler klappt automatisch auf.
+- Zeile: **ersetzt durch §13.5.** Statt einzelner Karten (Fläche, Rahmen, Radius) gibt es eine Liste mit Haarlinien-Trennern. Nur eine aufgeklappte `expandable`-Zeile bekommt die Fläche `--hover`.
+- Aktionen: Text- bzw. Icon-Buttons in der Höhe `--ed-ctl` (Touch 44px, Maus 32px), rechts in der Zeile und an der Feldzeile ausgerichtet.
 
 ### 5.2 Zeilenzustände
 
@@ -176,7 +170,7 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
   - mehrzeilige Variablen (§5.4)
   - das ganze Formular bei `editable: false`: Ansicht nur lesend, keine Hinzufügen-/Entfernen-Buttons, Übersicht der Verletzungen oben, JSON-Modus nur lesend
 - **Deaktiviert** während `pending()` (Laden, Vorschau): über das Schema mit `disabled(p, () => pending())`, **nicht** mit nativem `disabled` (NG8022). Zusätzlich setzt das Formular `aria-busy="true"`.
-- **Leerzustand** einer Liste: eine muted Zeile ohne Rahmen über dem Hinzufügen-Button, z. B. „Keine Ports veröffentlicht“ (Text: Jelena). Ist `max` erreicht, bekommt der Hinzufügen-Button `aria-disabled="true"` (bleibt fokussierbar) und einen Hilfetext mit der Grenze.
+- **Leerzustand** einer Liste: muted Text ohne Rahmen, **in einer Zeile mit** dem Hinzufügen-Button und ohne Zähler (§13.5), z. B. „Keine Ports veröffentlicht“ (Text: Jelena). Ist `max` erreicht, bekommt der Hinzufügen-Button `aria-disabled="true"` (bleibt fokussierbar) und einen Hilfetext mit der Grenze.
 
 ## 8. JSON-Expertenmodus
 
@@ -188,7 +182,7 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 ## 9. Barrierefreiheit (WCAG 2.2 AA, Abnahmekriterien)
 
 1. **Beschriftung mit Kontext:** Jedes Feld hat ein Label. In Listen nennt das zugängliche Label die Zeile, z. B. „Wert von TZ“, „Host-Port für 80/tcp“, „Ziel von Mount 2“. Gleiches gilt für Icon-Buttons: „Variable TZ entfernen“, „Mount /data bearbeiten“. Sichtbare Spaltenköpfe ersetzen das nicht.
-2. **Zielgrößen (Nutzerentscheidung 2026-11-28):** Bei grobem Zeiger (Touch, auch Touch-Laptops) haben alle Buttons, Toggles, Icon-Buttons und Felder mindestens 44px Höhe. Kompakt mit 32px nur unter `@media (pointer: fine) and (not (any-pointer: coarse))`. Nie unter 24px (WCAG 2.5.8 einschließlich Abstand). Umgesetzt über die Modus-Variablen `--ed-*` und Material-Overrides in `container-edit-theme.scss`. Zwischen benachbarten Icon-Buttons liegen mindestens `var(--space-1)`.
+2. **Zielgrößen (Nutzerentscheidung 2026-11-28):** Bei grobem Zeiger (Touch, auch Touch-Laptops) haben alle Buttons, Toggles, Icon-Buttons und Felder mindestens 44px Höhe. Kompakt mit 32px nur unter `@media (pointer: fine) and (not (any-pointer: coarse))`. Nie unter 24px (WCAG 2.5.8 einschließlich Abstand). Umgesetzt über die Modus-Variablen `--ed-*` und Material-Overrides in `container-edit-theme.scss`. Zwischen benachbarten Icon-Buttons liegen mindestens `var(--space-1)`. Seit §13.3 gibt es drei Dichtestufen: Telefon/Tablet, Touch-Laptop und reine Maus. Die Zielgrößen bleiben dabei gleich, nur Schrift und Abstände unterscheiden sich.
 3. **Fehler:** `aria-invalid` und `aria-describedby` (Hilfe-ID + Fehler-ID) an jedem Feld. Zeilenfehler werden über `aria-describedby` am ersten Feld der Zeile erreicht. Die Fehlerübersicht steht in `role="alert"`.
 4. **Live-Region:** eine `aria-live="polite"`-Region je Seite (visually-hidden) für „Variable hinzugefügt (4 von 256)“, „Variable TZ entfernt“, „wiederhergestellt“ und „Modus gewechselt“. Nach dem Laden sagt sie den Containernamen an. Kein `aria-live` an Eingabefeldern.
 5. **Kontrast:** Text `--text`/`--muted` auf `--panel` ≥ 5,8:1, `--bad` auf `--panel` ≈ 5,1:1. **Eingabegrenzen:** `--border` (#263040) erreicht auf `--panel` nur ≈ 1,3:1 und verfehlt damit 1.4.11. Rahmen von Feldern, Selects und Zeilen-Fokus verwenden daher `--field-outline` (= `--muted`, ≈ 5,8:1) über `mat.form-field-overrides` (outlined-outline-color). `--border` bleibt nur für dekorative Trenner.
@@ -235,10 +229,281 @@ Jede Zeile wird zur Karte: Felder untereinander mit **sichtbaren** Beschriftunge
 
 - **Max/Elena:** Darf man gesperrte Labels (`com.docker.`/`io.dockpit.`) entfernen? `validator.labels` prüft nur vorhandene Schlüssel. Bis zur Klärung gibt es keinen Entfernen-Button.
 - **Elena:** Labels, Command/Entrypoint und `healthcheck.test` gelten im Backend als sensibel (`Sensitive()`), werden im Formular laut Freigabe aber nicht maskiert. Das bitte bestätigen.
-- **Gregor:** Liste vorhandener Docker-Netzwerke für ein Select statt Freitext. Optional, eigener Endpunkt.
+- **Gregor (aufgewertet durch §13.4):** Endpunkt mit den vorhandenen Docker-Netzwerken, einschließlich IPAM-Subnetz und Gateway. Er liefert das Select statt Freitext und den Subnetz-Hinweis an den Adressfeldern. Heute liefert `GET …/edit` (`EditInspection`, `frontend/src/app/core/api/edit-spec.ts`) für Netzwerke nur `name`, `aliases`, `ipv4Address`, `ipv6Address` und `macAddress`, also **weder Subnetz noch Gateway**.
 - **Kilian:** Komponente `shared/row-list/` mit eigener Spec (Hinzufügen/Entfernen/Wiederherstellen, Fokus, Live-Region, Zähler).
 
+## 13. Kompaktes Layout (2026-11-28)
+
+Auslöser ist das Nutzerfeedback mit Screenshots: „alles so groß, Input-Felder zu breit, links/rechts zu wenig Padding, wie lege ich meine eigene IP fest?“ Als Referenz für **Dichte und Struktur** dient Unraids „Container aktualisieren“. Die Optik wird nicht übernommen: keine Unterlinien-Felder, keine Doppelpunkte, keine Akzentfarbe für Hilfetexte. Der Apple-Stil, die Tokens `--ed-*` und die Zielgrößen (Entscheidung `d38c84c`: Touch 44px, Maus 32px, nie < 24px) bleiben.
+
+**Diagnose:** Im Screenshot sind die Felder 44–48px hoch und die Beschriftungen ~15px groß. Das sind die Werte des **Touch-Modus**. Der Browser des Nutzers meldet also `any-pointer: coarse`, etwa wegen eines Touchscreens oder einer Remote-Desktop- bzw. Linux-Eingabe. Damit ist der Touch-Modus der Normalfall dieses Nutzers. Deshalb muss auch er dichter werden, nicht nur der Maus-Modus (§13.3). Finn bitte prüfen: `matchMedia('(any-pointer: coarse)').matches` im Browser des Nutzers. Außerdem ist zu klären, ob ein Feld wirklich 44px misst oder ob 48px herauskommen (Infix-`min-height` oder Select-Pfeil, siehe Kommentar in `container-edit-theme.scss:131`).
+
+### 13.1 Seitenbreite, Rand, Karte
+
+| Wert | Neu | Alt | Begründung |
+|---|---|---|---|
+| `.edit-page` `max-inline-size` | **880px** | 960px | Ergibt mit dem neuen Polster eine Feldspalte von ≈ 35rem. Lange Felder sind dann so breit wie in Unraid (~576px), ohne dass eine eigene Grenze greifen muss. |
+| `.edit-body` Polster ab Seitenbreite 760px | `32px 48px` (block / inline) | 24px | Mehr Luft links und rechts, wie gewünscht. 48px ist kein `--space-*`-Wert, daher neuer Token `--ed-card-px`. |
+| Polster 600–759px | `24px 32px` | 24px | |
+| Polster < 600px | `16px` | 16px | unverändert |
+
+- `.edit-page` bekommt `container: edit-page / inline-size`. Das Polster schaltet per `@container edit-page (…)`, weil die Shell-Breite (Seitenleiste) nicht dem Viewport entspricht.
+- Neue Tokens an `.edit-page`: `--ed-card-pb` (32/24/16px) und `--ed-card-px` (48/32/16px). `.edit-body { padding: var(--ed-card-pb) var(--ed-card-px); }`.
+- **Die Karte bleibt.** Begründung: (1) Die Felder haben die Fläche `--bg`. Ihr Rahmen erreicht ≥ 3:1 nur auf `--panel` bzw. bei einer Fläche, die sich vom Hintergrund absetzt. Ohne Karte lägen Felder `--bg` auf Seite `--bg` und wären nur noch über die Kontur erkennbar. (2) Die schwebende, mattierte Aktionsleiste braucht eine ruhige Fläche, über der sie liegt. (3) Eine einzige gruppierte Fläche ist Apples „inset grouped“-Muster. Mehrere Karten je Abschnitt wären das Baukasten-Muster, das wir vermeiden.
+- Die Aktionsleiste hat dieselbe Breite wie die Karte (unverändert, sie liegt in `.edit-page`).
+- Die Inhaltsbreite bei 880px ist 880 − 2 − 96 = **782px**. Davon gehen ab: Label-Spalte 12rem (192px) und Spaltenabstand 24px. Es bleibt eine **Feldspalte von 566px ≈ 35,4rem**.
+
+### 13.2 Formularraster
+
+```
+┌ Karte (Polster 32/48) ───────────────────────────────────────────────────┐
+│ Grunddaten                                               1 Änderung  ↺   │
+│                 Name  [web______________________________]                │
+│                       Umbenennen ändert den Containernamen. (≤ 60ch)     │
+│                Image  [nginx:1.27_______________________]                │
+│             Neustart  [Unless stopped ▾]                                 │
+│ ──────────────────────────────────────────────────────────────────────── │
+│ Netzwerk                                                                 │
+│                Modus  [Bridge|Keins|Eigenes Netzwerk|Host]               │
+│              Netzwerk [proxy-net_______]                     [Trennen]   │
+│    IPv4-Adresse (opt.) [172.20.0.10_____]                                │
+│                       Leer lassen für automatische Vergabe. …           │
+│    IPv6-Adresse (opt.) [________________________]                        │
+│     MAC-Adresse (opt.) [________________]                                │
+│                 Aliase [+ Alias hinzufügen]                              │
+│                       [+ Weiteres Netzwerk verbinden]                    │
+│ ──────────────────────────────────────────────────────────────────────── │
+│ Ports                                                                    │
+│           Image-Ports ( ○) Automatisch veröffentlichen                   │
+│ Veröffentlichte Ports  Container  Protokoll  Host-IP      Host-Port      │
+│                       [80____]   [TCP ▾]    [________]   [8080__]  [✕]  │
+│                       Host-IP leer = alle Adressen …                     │
+│                       [+ Port hinzufügen]                                │
+│ ──────────────────────────────────────────────────────────────────────── │
+│ Variablen                                               (volle Breite)   │
+│  Name             Wert                                                   │
+│ [TZ_________]    [••••••••••••••••••••••••••••••]  [👁] [✕]              │
+│ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─  │
+│ [+ Variable hinzufügen]                                                  │
+│ ▸ Erweitert                                                              │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+**Entscheidung zur Beschriftung: rechtsbündig in einer festen Spalte, ohne Doppelpunkt.**
+- Rechtsbündig hält Label und Feld dicht beieinander. Bei Feldern mit fester, schmaler Breite (§13.2 Feldbreiten) würde ein linksbündiges Label mit großer Lücke vor kurzen Feldern stehen, und das Auge müsste springen. So arbeiten auch macOS-Formulare und Unraid. Der Nachteil, ein flatternder linker Rand der Labels, ist bei kurzen Labels (≤ 3 Wörter) gering.
+- Der Doppelpunkt fällt weg, denn Apple setzt in modernen Formularen keine. Raster und Abstand trennen Label und Wert genug.
+- Die Änderungsmarke (3px `--accent`) bleibt am linken Rand der Feldzeile. Sie markiert die ganze Zeile, nicht das Label.
+
+| Token / Regel | Wert |
+|---|---|
+| `--ed-label-w` | `12rem` (Container `.edit-form` ≥ 720px), `9rem` (600–719px) |
+| `.field-row` | `grid-template-columns: var(--ed-label-w) minmax(0, 1fr)`, `column-gap: var(--space-5)` (24px) |
+| Label (`> label`, `> .label`) | `text-align: end`, `text-wrap: balance`, `font-weight: 500`, Farbe `--text`, `padding-top: var(--ed-pad)`, `line-height: var(--ed-lh)` (unverändert, steht so auf der Textlinie des Felds) |
+| `.field` | `min-width: 0`, `max-inline-size: 36rem` |
+| Hilfetext `.hint` in `.field` | direkt unter dem Feld, `margin-top: var(--space-1)`, `max-inline-size: 60ch`, Farbe `--muted` (nicht Akzent, 3-Farben-Regel) |
+| Fehler | unter dem Hilfetext, gleiche Breitengrenze |
+| Abstand zwischen Feldzeilen | `--ed-gap`: Maus 8px, Touch 12px (unverändert) |
+| < 600px (Container) | eine Spalte, Label **linksbündig** über dem Feld, `row-gap: var(--space-1)`, `padding-top: 0`. Feldbreiten nach Typ bleiben als `max-inline-size`, höchstens 100%. |
+
+Feldbreiten nach Feldtyp: Klassen auf `mat-form-field`, alle als `inline-size: 100%` plus `max-inline-size`, damit sie auf schmalen Spalten schrumpfen.
+
+| Klasse | `max-inline-size` | Felder |
+|---|---|---|
+| (Standard, `.w-long`) | `36rem` (= Feldspalte) | Name, Image, Pfade (Host-Pfad, Ziel, Arbeitsverzeichnis), CMD-SHELL, Befehl- und Argumentwerte, Variablenwert |
+| `.w-mid` | `20rem` | Netzwerkname, Benutzer, Hostname, Volume-Name, Alias, Suchdomäne, Label-Schlüssel, Variablenname in Kartenform |
+| `.w-select` | `16rem` | Neustart, Mount-Typ, Logging-Treiber, Healthcheck-Testart, Capabilities |
+| `.w-addr` | `16rem` | IPv4, MAC, Host-IP, DNS-Server, Extra-Host-IP |
+| `.w-addr6` | `24rem` | IPv6. Längste Form 39 Zeichen in DM Mono: ≈ 300px bei 13px, ≈ 375px bei 16px. |
+| `.w-num` | `8rem` | Ports, Zahlen, Sekunden, Wiederholungen, Prozessanzahl, Rechte (`rw`), Signale (`SIGTERM`) |
+| `.unit` | `7rem` (fest) | Einheiten-Select neben `.w-num` (unverändert) |
+
+- Die vorhandenen Klassen gehen über: `.short` → `.w-num`, `.short-wide` → `.w-mid`. Die alte Regel `max-inline-size: 12ch` und `min-inline-size: 8rem` entfällt.
+- **„Wert aus dem Image“** (nullable Felder) gehört in die Feldspalte, nicht neben das Label, weil das Label jetzt rechtsbündig ist. Ist der Haken gesetzt, steht nur die Checkbox da, darunter der muted Text. Ohne Haken stehen Feld und Checkbox in einer Zeile (`.inline`, Feld `.grow` mit der Breitenklasse, Checkbox `auto`). Die Feldspalte bietet dafür Platz, weil die Felder nicht mehr die volle Breite füllen.
+- **Optionen für das Anwenden** kommen ebenfalls ins Raster: Feldzeile „Beim Anwenden“ mit der Checkbox „Sicherung behalten“, darunter Feldzeile „Wartezeit“ mit `.w-num` und dem Suffix „s“.
+
+### 13.3 Typografie und Dichte
+
+Es gibt **drei Dichtestufen** statt zwei. Die Zielgrößen bleiben unverändert, kleiner werden Schrift, Polster und Abstände.
+
+| Variable | Telefon/Tablet (Standard, `hover: none`) | **Touch-Laptop** (neu: `(hover: hover) and (any-pointer: coarse)`) | Maus (`(pointer: fine) and (not (any-pointer: coarse))`) |
+|---|---|---|---|
+| `--ed-ctl` (Feld-/Buttonhöhe) | 44px | 44px | 32px |
+| `--ed-pad` (Feldpolster vertikal) | 10px | 10px | 6px |
+| `--ed-field-px` (neu, Feldpolster horizontal) | 14px | 12px | 10px |
+| `--ed-fs` (Feldtext) | **16px** (bleibt: iOS zoomt bei Feldtext < 16px) | **14px** (vorher 16) | 13px |
+| `--ed-lh` | 24px | 24px | 20px |
+| `--ed-text` (Label, Fließtext, Buttons) | 15px | **14px** (vorher 15) | 13px |
+| `--ed-h3` (Abschnittstitel) | 16px | **15px** | **14px** (vorher 15) |
+| `--ed-hint` / `--ed-hint-lh` | 13 / 18px | **12 / 16px** | 12 / 16px |
+| `--ed-gap` | 12px | 12px | 8px |
+| `--ed-btn-px` | 18px | 16px | 14px |
+| `--ed-cb-pad` | 10px | 10px | 6px |
+
+- Reihenfolge in `container-edit-theme.scss`: zuerst die Standardwerte, dann `@media (hover: hover) and (any-pointer: coarse)`, dann die bestehende Maus-Query. Die beiden Queries schließen sich gegenseitig aus.
+- `--ed-field-px` wirkt über `.edit-page .mdc-text-field--outlined { padding-inline: var(--ed-field-px); }`. Ob `mat.form-field-overrides` dafür inzwischen einen Token hat, bitte per context7 prüfen. Wenn ja, den Token verwenden.
+- Feldtext in `--font-mono` (Name, Image, Pfade, Adressen) hat dieselbe Größe wie `--ed-fs`. DM Mono läuft breiter, deshalb sind die Breitenklassen darauf bemessen.
+- Gewichte: Label 500, Abschnittstitel 600, Hilfetext 400. Keine Großbuchstaben-Labels.
+
+### 13.4 Netzwerk: feste IP direkt sichtbar
+
+Problem: IPv4, IPv6 und MAC stecken heute im aufklappbaren Editor der Netzwerkzeile (`edit-network.ts:45-84`, Felder `textFields` Z. 100-105). Die Zusammenfassung zeigt nur den Namen, und dass sich dahinter Adressfelder verbergen, sieht man nicht.
+
+**Datenlage (geprüft):** `EditInspection` bzw. `NetworkAttachment` (`frontend/src/app/core/api/edit-spec.ts:57-68, 120-136`) liefert je Netzwerk nur `name`, `aliases`, `ipv4Address`, `ipv6Address` und `macAddress`. **Subnetz und Gateway kommen nicht mit**, und einen Endpunkt mit der Netzwerkliste gibt es nicht (§12). Bis dahin steht der Hinweis ohne Subnetz. Das Backend ist eine Folgeaufgabe (unten).
+
+**Verhalten nach Modus**
+
+| Modus | Unter dem Modus-Schalter |
+|---|---|
+| `custom` | je verbundenem Netzwerk ein offener Block (unten). Wechselt man auf `custom` und ist kein Netzwerk gemerkt (`stash` leer), wird automatisch **ein** leerer Block angelegt. Der Fokus geht auf dessen Feld „Netzwerk“. |
+| `bridge` | Feldzeile **„IP-Adresse“**: Wert als Text „Automatisch“ (`.value`, `--text`), darunter der Hinweis „Eine feste IP-Adresse ist nur in einem eigenen Netzwerk möglich.“ Darunter ein Textbutton „Eigenes Netzwerk verwenden“ (`matButton`). Er setzt den Modus auf `custom`, ab da gilt das Verhalten der ersten Zeile. Nicht bei `readOnly`. |
+| `host` | Feldzeile „IP-Adresse“: „Die des Servers“, Hinweis: „Im Host-Netzwerk nutzt der Container die Adressen des Servers.“ Kein Button. |
+| `none` | Feldzeile „IP-Adresse“: „Keine“, Hinweis: „Ohne Netzwerk hat der Container keine Adresse.“ Kein Button. |
+
+**Block je Netzwerk** (neuer `app-row-list`-Modus `block`):
+
+- Ein Block besteht aus Feldzeilen im selben Raster wie das restliche Formular. Er hat keine eigene Fläche, keinen Rahmen und keine Zusammenfassung und kann nicht zugeklappt werden.
+- `.row` im Modus `block`: `display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); padding: 0; background: none; border: 0; border-inline-start: 3px solid transparent` (die Änderungsmarke bleibt). Die Aktionen (Trennen / Wiederherstellen) stehen in Spalte 2, Zeile 1, also auf der Höhe des Felds „Netzwerk“.
+- Ab zwei Blöcken trennt sie eine Haarlinie `1px solid var(--border)` mit `padding-top: var(--space-4)` und `margin-top: var(--space-4)`. Bei einem Block gibt es keinen Trenner.
+- Die Label-Spalte im Block ist dieselbe `--ed-label-w` wie außen. Weil der Block kein Innenpolster hat, fluchten die Labels mit den übrigen Feldzeilen. Die Feldzeilen-Queries greifen innerhalb von `app-row-list` an dessen Container. Er ist um die Aktionsspalte schmaler, das Umschalten auf eine Spalte kommt dort also etwas früher. Das ist hinnehmbar.
+- Zugänglichkeit: Jeder Block ist `role="group"` mit `aria-label` = `itemLabel` („Netzwerk proxy-net“, leer: „Netzwerk 2“). Entfernt/neu/geändert wie §5.2, die Badges stehen in der Label-Spalte der ersten Feldzeile unter dem Label. Fokusführung wie §10 (Hinzufügen → Feld „Netzwerk“ des neuen Blocks).
+
+```html
+<!-- edit-network.ts, ersetzt Z. 43–86 -->
+@if (m.network.mode === 'custom') {
+  <app-row-list mode="block" labelledBy="es-network" [items]="f.network.networks" …
+      [addLabel]="locale.t(m.network.networks.length ? 'edit.form.network.addMore' : 'edit.form.network.add')"
+      [emptyText]="locale.t('edit.form.network.empty')">
+    <ng-template [appRowEditor]="f.network.networks" let-row let-v="value" let-describedBy="describedBy">
+      <div class="field-row">
+        <label [for]="v.rowId + '-name'">{{ locale.t('edit.form.network.name.label') }}</label>
+        <div class="field">
+          <mat-form-field class="w-mid" …><input matInput class="mono" [id]="v.rowId + '-name'" [formField]="row.name" …></mat-form-field>
+          <app-edit-field-errors … />
+        </div>
+      </div>
+      <div class="field-row">
+        <label [for]="v.rowId + '-ipv4Address'">{{ locale.t('edit.form.network.ipv4.label') }}</label>
+        <div class="field">
+          <mat-form-field class="w-addr" …><input matInput class="mono" inputmode="decimal" placeholder="172.20.0.10" …></mat-form-field>
+          <p class="hint" [id]="v.rowId + '-ipv4Address-help'">{{ ipHelp(v) }}</p>
+          <app-edit-field-errors … />
+        </div>
+      </div>
+      <!-- IPv6: .w-addr6, MAC: .w-addr, je mit Hilfe -->
+      <div class="field-row">
+        <span class="label" [id]="v.rowId + '-aliases'">{{ locale.t('edit.form.network.aliases.label') }}</span>
+        <div class="field">
+          <app-row-list [items]="row.aliases" [labelledBy]="v.rowId + '-aliases'" …>  <!-- compact, Feld .w-mid -->
+          </app-row-list>
+          <p class="hint">{{ locale.t('edit.help.network.aliases') }}</p>
+        </div>
+      </div>
+    </ng-template>
+  </app-row-list>
+} @else {
+  <div class="field-row">
+    <span class="label" id="ef-network-ip-label">{{ locale.t('edit.form.network.fixedIp.label') }}</span>
+    <div class="field" role="group" aria-labelledby="ef-network-ip-label" aria-describedby="ef-network-ip-help">
+      <p class="value">{{ locale.t('edit.form.network.fixedIp.value.' + m.network.mode) }}</p>
+      <p class="hint" id="ef-network-ip-help">{{ locale.t('edit.help.network.fixedIp.' + m.network.mode) }}</p>
+      @if (m.network.mode === 'bridge' && !ro) {
+        <button matButton type="button" (click)="useCustom()">{{ locale.t('edit.form.network.fixedIp.useCustom') }}</button>
+      }
+    </div>
+  </div>
+}
+```
+
+- `.value`: `padding-block: var(--ed-pad)`, `line-height: var(--ed-lh)`, `margin: 0`, damit der Text auf der Linie des Labels steht.
+- `useCustom()` setzt `f.network.mode` auf `custom` und ruft `modeChanged('custom')` auf. Danach Fokus wie in der Tabelle oben, Ansage „Modus gewechselt“ (§9.4).
+- Die Platzhalter sind nur Formatbeispiele und **ersetzen keine Labels**. Sie stehen in `--muted`: `172.20.0.10`, `fd00::10`, `02:42:ac:14:00:0a`.
+- `ipHelp(v)`: Heute heißt der Text: „Leer lassen für automatische Vergabe. Die Adresse muss im Subnetz des Netzwerks liegen.“ Mit dem Backend-Endpunkt: „Subnetz {subnet}. Leer lassen für automatische Vergabe.“ (`edit.help.network.ipv4.subnet`).
+- Fester Bestandteil des Hinweises bzw. der Fehlerzuordnung: Docker vergibt feste Adressen nur in Netzwerken mit **selbst festgelegtem Subnetz**. In einem eigenen Netzwerk ohne festgelegtes IPAM-Subnetz lehnt der Daemon die Adresse ab. Gregor bitte prüfen, mit welchem Code bzw. `path` diese Ablehnung heute in Vorschau oder Apply ankommt. Sie muss auf `network.networks[<name>].ipv4Address` abgebildet werden, Text durch Jelena.
+
+**Backend-Folgeaufgabe (Gregor, Review Elena):** `GET /api/docker/networks` (nur lesend, Admin-Session) mit `name`, `driver`, `scope`, `internal` und `ipam[] { subnet, gateway }` je Adressfamilie. Das Frontend nutzt den Endpunkt für (1) ein `mat-select` „Netzwerk“ statt Freitext (`.w-select`; ein unbekannter Name aus dem Bestand bleibt als Option erhalten), (2) den Subnetz-Hinweis, (3) eine Vorprüfung „liegt im Subnetz“ (nur Hinweis, der Server entscheidet) und (4) den Hinweis „Dieses Netzwerk hat kein festgelegtes Subnetz, feste Adressen sind nicht möglich“ mit gesperrten Adressfeldern.
+
+### 13.5 Ports und alle Zeilenlisten
+
+**Bug: verwaister Hinweis** in `edit-ports.ts:74`. Der Absatz `<p class="hint">` steht ohne Bedingung **unter** der Liste und hängt die drei Feldhilfen (`edit.help.port.container` + `.hostIp` + `.hostPort`) aneinander. Er erscheint also auch bei leerer Liste („Keine Ports veröffentlicht.“). Er hat keine `id` und ist mit keinem Feld verknüpft: Die `aria-describedby` von Host-IP und Host-Port (Z. 59, 68) zeigen nur auf `-err`. Daneben trägt `edit-ports.ts:79` mit `<span class="label"></span>` ein **leeres Label**. Deshalb hängt der Schalter „Ports aus dem Image veröffentlichen“ eingerückt und ohne Beschriftung in der Feldspalte.
+
+**Neue Anordnung des Abschnitts Ports:**
+
+1. Hinweise (`hints()`, unverändert).
+2. Feldzeile **„Image-Ports“**: Label `<span class="label" id="ef-publishAllPorts-label">`, im Feld `mat-slide-toggle` mit Text „Automatisch veröffentlichen“ (`<span id="ef-publishAllPorts-text">`) und `[aria-labelledby]="'ef-publishAllPorts-label ef-publishAllPorts-text'"`. Der Screenreader sagt dann „Image-Ports, Automatisch veröffentlichen, Schalter“. Darunter der Hilfetext (`ef-publishAllPorts-help`). Die Einstellung für den ganzen Abschnitt steht vorn, die Einzelheiten folgen.
+3. Feldzeile **„Veröffentlichte Ports“** (`<span class="label" id="el-ports-label">`, `labelledBy="el-ports-label"` statt `es-ports`). Die Liste steht in der Feldspalte (566px). Darunter steht **nur bei mindestens einer Zeile** der Hinweis `<p class="hint" id="el-ports-help">` mit einem Text (`edit.help.ports.list`, Jelena). Host-IP und Host-Port nehmen `el-ports-help` in ihre `aria-describedby` auf. Der Bereich 1–65535 ist ein Validierungsfehler und gehört nicht in den Hinweis.
+4. Listenfehler `el-ports-err` wie bisher.
+
+Spalten der Port-Zeile in der Feldspalte: `columnTemplate="6rem 7rem minmax(8rem, 1fr) 6rem"`. Bei der Maus sind das 96 + 112 + ≥ 128 + 96 + 3 × 12 + Aktion 32 + 12 ≈ 512px und passen in 566px. Bei Touch mit der 44er-Aktion sind es ≈ 524px. Zwischen 600 und 719px brechen Host-IP und Host-Port in eine zweite Zeile um (§Abnahme, Feinschliff).
+
+**Regel für alle Listen-Abschnitte:**
+- Hat ein Abschnitt **neben der Liste weitere Felder** (Ports, Netzwerk-Aliase, Healthcheck-Argumente, Ulimits in „Erweitert“), steht die Liste als **Feldzeile mit Label** im Raster.
+- Besteht ein Abschnitt **nur aus der Liste** (Mounts, Variablen, Labels, Geräte), nutzt sie die **volle Inhaltsbreite** (782px). Ihr Label ist der Abschnittstitel (`labelledBy` = Heading-ID, wie heute).
+- Mount-Raster: Weil die volle Breite jetzt 782px statt 880px ist, schaltet `mount-cols` schon ab einer Listenbreite von **720px** (vorher 880px) und nutzt `7rem minmax(10rem, 1fr) minmax(10rem, 1fr) 7rem`.
+
+**Kompakte Zeilen (`row-list.scss`, gilt für `compact` und zugeklappte `expandable`-Zeilen):**
+
+| Eigenschaft | Neu | Alt |
+|---|---|---|
+| `.list` `gap` | `0` | 8px |
+| `.row` Fläche, Rahmen, Radius | keine. Trenner `border-block-end: 1px solid var(--border)`, die erste Zeile zusätzlich `border-block-start`. | `--hover`, Rahmen, `--r-md` |
+| `.row` Polster | `var(--space-1) 0 var(--space-1) var(--space-2)` (4 / 0 / 4 / 8px) | `--ed-row-pad` |
+| Zeilenhöhe | `--ed-ctl` + 8px, also 40px (Maus) bzw. 52px (Touch) | 44 bzw. 56–60px + 8px Abstand |
+| Änderungsmarke | `border-inline-start: 3px solid var(--accent)` (neu/geändert), unverändert | |
+| Fehler | Marke links in `--bad` (Fehler schlägt Änderung), Fehlertext unter dem Feld. Der Rahmen um die Zeile entfällt. | Rahmen `--bad` |
+| Aufgeklappte `expandable`-Zeile | Fläche `--hover`, Radius `--r-sm`, Polster `var(--space-3)` | |
+| Spaltenkopf `.head` | 12px, `--muted`, 500, linkes Polster = 3px + `--space-2`, damit er mit den Feldern fluchtet | 13px |
+| Aktionen | Textbuttons in `--muted` mit Höhe `--ed-ctl` (unverändert), Hover `--hover` statt `--border` (die Zeile hat keine Fläche mehr) | |
+
+- **Leerzustand kompakt:** Bei leerer Liste entfällt der Zähler „0 / 128“. Leertext (muted) und „+ … hinzufügen“ stehen in **einer** Zeile (`display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap`). Der Zähler erscheint ab einer Zeile, rechts im Spaltenkopf (`margin-inline-start: auto`), und nicht mehr als eigene Zeile darüber.
+- Der Hinzufügen-Button bleibt die tonale Pille (`.add`) und steht linksbündig mit den Feldern.
+- Unter 600px bleiben die Karten (§5.3) unverändert. Dort sind Fläche und Rahmen sinnvoll, weil die Felder untereinander stehen.
+
+### 13.6 Abschnitte
+
+- Abschnittstitel `h3`: `--ed-h3` (14/15/16px), 600, `--text`, `letter-spacing: 0`. Keine Großbuchstaben.
+- Trennung: `section { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }` (32 / 16px, vorher 24 / 16). Der Abschnittskopf hat `margin-bottom: var(--space-3)` (vorher 8px). Der größere Abstand vor dem Trenner gliedert ruhiger als eine größere Schrift.
+- Abschnittskopf (Titel, „n Änderungen“, „Zurücksetzen“) steht über die volle Breite, linksbündig an der Kartenkante und nicht in der Label-Spalte.
+- `h4` in „Erweitert“ (Unterabschnitte): `--ed-text`, 600, `margin: var(--space-5) 0 var(--space-2)`. Die erste `h4` nach dem Panelkopf hat `margin-top: var(--space-3)`.
+- **„Erweitert“ bleibt zugeklappt** (wie Unraids „Mehr Einstellungen zeigen …“), Disclosure nach Abnahme a. Der Titel lautet neu „Weitere Einstellungen“ (Jelena entscheidet).
+- **Empfehlung, eigener Schritt nach §13.1–13.5:** **Labels** und **Geräte** ziehen als erste Unterabschnitte in „Weitere Einstellungen“ um, weil sie selten bearbeitet werden. Die Fehlerübersicht klappt das Panel bei Fehlern schon heute auf (§6). Die Änderungszahl des Panelkopfs zählt sie dann mit.
+
+### 13.7 Umsetzungsreihenfolge (Kilian)
+
+1. Tokens und Dichte: `container-edit-theme.scss` (drei Stufen, `--ed-field-px`, `--ed-label-w`, `--ed-card-*`).
+2. Seite und Raster: `container-edit.scss` (880px, Kartenpolster, rechtsbündige Labels, Breitenklassen, `.hint` 60ch, Abschnittsabstände). Die Klassen in allen `edit-*`-Templates umstellen.
+3. Zeilenliste: `shared/row-list/` (`.row` mit Haarlinien, Leerzustand in einer Zeile, Zähler im Kopf, Modus `block`).
+4. Ports: `edit-ports.ts` (Bug Z. 74, Z. 79, neue Reihenfolge).
+5. Netzwerk: `edit-network.ts` (Block-Modus, Zeile „IP-Adresse“ bei bridge/host/none, `useCustom()`, automatischer erster Block).
+6. Optional: Labels und Geräte nach „Weitere Einstellungen“.
+
+**Abnahme (Finn/Isabel):** Screenshots bei 1440 × 900 in beiden Zeigermodi (DevTools: Emulation `pointer: coarse`) und bei 390px. Die Feldspalte misst ≈ 566px, das Feld „Name“ ist ≤ 576px breit, Felder sind 32 bzw. 44px hoch (nicht 48). Kein verwaister Hinweis bei leeren Ports. Der Schalter „Image-Ports“ hat ein Label in der Label-Spalte. Die Felder IPv4, IPv6 und MAC sind bei `custom` ohne Klick sichtbar. Kein horizontaler Scroll bei 320px bzw. 200 % Zoom.
+
 ## Texte (Jelena)
+
+**Neu/geändert durch §13 (Entwurf Isabel, final durch Jelena):**
+
+| Schlüssel | Entwurf |
+|---|---|
+| `edit.form.network.fixedIp.label` | IP-Adresse |
+| `edit.form.network.fixedIp.value.bridge` / `.host` / `.none` | Automatisch / Die des Servers / Keine |
+| `edit.help.network.fixedIp.bridge` | Eine feste IP-Adresse ist nur in einem eigenen Netzwerk möglich. |
+| `edit.help.network.fixedIp.host` | Im Host-Netzwerk nutzt der Container die Adressen des Servers. |
+| `edit.help.network.fixedIp.none` | Ohne Netzwerk hat der Container keine Adresse. |
+| `edit.form.network.fixedIp.useCustom` | Eigenes Netzwerk verwenden |
+| `edit.form.network.name.label` | Netzwerk |
+| `edit.form.network.ipv4.label` / `.ipv6.label` / `.mac.label` | IPv4-Adresse (optional) / IPv6-Adresse (optional) / MAC-Adresse (optional) |
+| `edit.help.network.ipv4` / `.ipv6` | Leer lassen für automatische Vergabe. Die Adresse muss im Subnetz des Netzwerks liegen. |
+| `edit.help.network.ipv4.subnet` / `.ipv6.subnet` (nach Backend) | Subnetz {subnet}. Leer lassen für automatische Vergabe. |
+| `edit.help.network.mac` | Leer lassen für eine zufällige Adresse. |
+| `edit.form.network.add` / `edit.form.network.addMore` | Netzwerk verbinden / Weiteres Netzwerk verbinden |
+| `edit.row.network.remove` (Button sichtbar) | Trennen (aria: „Netzwerk {name} trennen“) |
+| Fehlertext für „Netzwerk ohne festgelegtes Subnetz“ | Dieses Netzwerk hat kein festgelegtes Subnetz. Feste Adressen sind darin nicht möglich. |
+| `edit.form.port.publishAll.group` (neu) | Image-Ports |
+| `edit.form.port.publishAll.label` (geändert) | Automatisch veröffentlichen |
+| `edit.form.ports.list.label` (neu) | Veröffentlichte Ports |
+| `edit.help.ports.list` (ersetzt die Kette aus `edit.help.port.container`/`.hostIp`/`.hostPort` unter der Liste) | Host-IP leer: alle Adressen des Servers. Host-Port leer: zufälliger Port. |
+| `edit.form.apply.group` / `edit.form.apply.wait.label` | Beim Anwenden / Wartezeit |
+| `edit.form.section.advanced` (geändert) | Weitere Einstellungen |
 
 _Platzhalter – Jelena ergänzt Labels, Hilfetexte, Leerzustände, Fehlermeldungen und Ansagen (`edit.form.*`)._
 
