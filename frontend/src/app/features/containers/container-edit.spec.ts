@@ -3,8 +3,10 @@ import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@a
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSelect } from '@angular/material/select';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import { of } from 'rxjs';
 import de from '../../../i18n/de.json';
 import type { EditSpec } from '../../core/api/edit-spec';
 import { AuthService } from '../../core/auth/auth.service';
@@ -12,6 +14,7 @@ import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { EDIT_JOB_POLL_MS } from '../../core/api/container-edit.service';
 import { ContainerEdit } from './container-edit';
+import { EditAvailability } from './edit-availability';
 import type { EditFormContext } from './edit/edit-form';
 import { fullSpec, GiB } from './edit/edit-spec.fixtures';
 
@@ -41,7 +44,9 @@ const PLAN = () => ({
 describe('ContainerEdit', () => {
   const user = signal<string | null>('admin');
   const elevated = signal(true);
-  const close = vi.fn();
+  /** Routenparameter `:id`; per Getter, damit `recreate` andere IDs prüfen kann. */
+  let routeId = 'short-id';
+  let navigate: ReturnType<typeof vi.spyOn>;
   const url = '/api/docker/containers/full-id/edit';
   let fixture: ComponentFixture<ContainerEdit>;
   let http: HttpTestingController;
@@ -81,6 +86,11 @@ describe('ContainerEdit', () => {
     return (fixture.componentInstance as unknown as { editForm: () => EditFormContext }).editForm();
   }
 
+  /** CanDeactivate wie der Router: `canLeave(nextUrl)` der Seite. */
+  function leaveGuard(nextUrl = '/containers') {
+    return fixture.componentInstance.canLeave(nextUrl);
+  }
+
   function disclosure(): HTMLButtonElement {
     return element.querySelector<HTMLButtonElement>('#es-advanced button[data-action="disclosure"]')!;
   }
@@ -117,25 +127,26 @@ describe('ContainerEdit', () => {
   beforeEach(async () => {
     user.set('admin');
     elevated.set(true);
-    close.mockClear();
+    routeId = 'short-id';
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        provideRouter([]),
         { provide: AuthService, useValue: { user, elevated } },
-        { provide: MAT_DIALOG_DATA, useValue: { id: 'short-id', name: 'web' } },
-        { provide: MatDialogRef, useValue: { close } },
+        { provide: ActivatedRoute, useValue: { snapshot: { get paramMap() { return convertToParamMap({ id: routeId }); } } } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
     });
     await TestBed.inject(LocaleService).init();
+    navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     fixture = TestBed.createComponent(ContainerEdit);
     http = TestBed.inject(HttpTestingController);
     element = fixture.nativeElement;
     fixture.detectChanges();
     http.expectOne('/api/docker/containers/short-id/edit').flush({
-      id: 'full-id', revision: 'rev', editable: true, violations: [], spec: inspectedSpec(),
+      id: 'full-id', name: 'web', revision: 'rev', editable: true, violations: [], spec: inspectedSpec(),
     });
     await render();
   });
@@ -166,21 +177,32 @@ describe('ContainerEdit', () => {
 
     user.set('other');
     fixture.detectChanges();
-    expect(close).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith('/containers');
     expect(element.textContent).not.toContain('Vorgang job');
   });
 
-  it('Host ist die Flex-Hülle: Kopf, ein Scroller und Fuß als direkte Kinder', () => {
-    expect(element.classList).toContain('edit-shell');
-    expect(element.querySelector(':scope > .edit-title')).not.toBeNull();
-    expect(element.querySelector(':scope > mat-dialog-content.edit-body')).not.toBeNull();
-    expect(element.querySelector(':scope > mat-dialog-actions')).not.toBeNull();
-    expect(element.children).toHaveLength(3);
+  it('Seite: Zurück-Link, Überschrift mit Name, Karte und Aktionsleiste; kein Dialog-Markup', () => {
+    expect(element.classList).toContain('edit-page');
+    const back = element.querySelector<HTMLAnchorElement>(':scope > .edit-head a.back-link')!;
+    expect(back.getAttribute('href')).toBe('/containers');
+    expect(back.textContent).toContain(de['edit.page.back']);
+    const heading = element.querySelector<HTMLElement>('.edit-head h2#edit-heading')!;
+    expect(heading.textContent!.trim()).toBe(fmt('edit.title', { name: 'web' }));
+    expect(heading.tabIndex).toBe(-1);
+    expect(element.querySelector(':scope > .edit-body')).not.toBeNull();
+    expect(element.querySelector(':scope > .edit-actions [data-action="preview"]')).not.toBeNull();
+    expect(element.querySelector('mat-dialog-content, mat-dialog-actions, [mat-dialog-title]')).toBeNull();
+  });
+
+  it('setzt den Seitentitel mit Containername und stellt ihn beim Verlassen wieder her', () => {
+    expect(document.title).toBe(fmt('edit.page.docTitle', { title: fmt('edit.title', { name: 'web' }) }));
+    fixture.destroy();
+    expect(document.title).not.toContain(fmt('edit.title', { name: 'web' }));
   });
 
   it('Apple-Stil: Primär gefüllt, Schließen/Zurück mit Kontur, Zurücksetzen und JSON als Text-Button', async () => {
     expect(button(de['edit.preview']).classList).toContain('mat-mdc-unelevated-button');
-    expect(button(de['common.close']).classList).toContain('mat-mdc-outlined-button');
+    expect(button(de['common.cancel']).classList).toContain('mat-mdc-outlined-button');
     expect(jsonSwitch().classList).toContain('mat-mdc-button');
     input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
     const reset = element.querySelector<HTMLButtonElement>('app-edit-basics .reset')!;
@@ -524,9 +546,9 @@ describe('ContainerEdit', () => {
     req.flush(PLAN());
   });
 
-  it('fokussiert nach dem Laden das Feld „Name“', async () => {
+  it('fokussiert beim Seitenaufruf die Überschrift', async () => {
     await render();
-    expect(document.activeElement?.id).toBe('ef-name');
+    expect(document.activeElement?.id).toBe('edit-heading');
   });
 
   it('„Erweitert“ ist zugeklappt und lädt erst beim Aufklappen', async () => {
@@ -769,16 +791,16 @@ describe('ContainerEdit', () => {
     expect(element.querySelector('#ef-name')).not.toBeNull();
     elevated.set(false);
     fixture.detectChanges();
-    expect(close).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith('/containers');
     expect(element.querySelector('#ef-name')).toBeNull();
   });
   describe('Ablauf nach der Vorschau und Sonderfälle', () => {
     const jobUrl = '/api/docker/edit-jobs/job';
 
-    /** Neuer Dialog mit eigener Antwort auf die Inspektion. */
+    /** Seite neu aufrufen, mit eigener Antwort auf die Inspektion. */
     async function recreate(respond: (req: TestRequest) => void) {
       fixture.destroy();
-      close.mockClear();
+      navigate.mockClear();
       fixture = TestBed.createComponent(ContainerEdit);
       element = fixture.nativeElement;
       fixture.detectChanges();
@@ -793,14 +815,15 @@ describe('ContainerEdit', () => {
       input(element.querySelector<HTMLInputElement>('input[data-confirm-name]')!, 'web');
     }
 
+    /** Sekundärbutton der Aktionsleiste („Abbrechen“ bzw. „Zur Container-Liste“). */
     function closeButton() {
-      return button(de['common.close']);
+      return element.querySelector<HTMLButtonElement>('.edit-actions [data-action="leave"]')!;
     }
 
     it.each([
       ['502', (req: TestRequest) => req.flush({ error: 'internal' }, { status: 502, statusText: 'Bad Gateway' })],
       ['Netzwerkfehler', (req: TestRequest) => req.error(new ProgressEvent('error'))],
-    ])('Apply mit %s: Ergebnis unsicher, keine neue Vorschau, Schließen meldet refresh', async (_, fail) => {
+    ])('Apply mit %s: Ergebnis unsicher, keine neue Vorschau, zurück zur Liste ohne Rückfrage', async (_, fail) => {
       await toConfirm();
       button(de['edit.apply']).click();
       fail(http.expectOne({ method: 'POST', url: url + '/apply' }));
@@ -808,11 +831,13 @@ describe('ContainerEdit', () => {
       expect(element.querySelector('[role="alert"]')!.textContent).toContain(de['edit.applyUncertain']);
       expect(button(de['edit.preview'])).toBeUndefined();
       expect(button(de['edit.apply'])).toBeUndefined();
+      expect(closeButton().textContent!.trim()).toBe(de['edit.page.back']);
       closeButton().click();
-      expect(close).toHaveBeenCalledWith('refresh');
+      expect(navigate).toHaveBeenCalledWith('/containers');
+      expect(leaveGuard()).toBe(true);
     });
 
-    it('Apply mit 4xx: nicht unsicher, neue Vorschau möglich, Schließen ohne refresh', async () => {
+    it('Apply mit 4xx: nicht unsicher, neue Vorschau möglich, „Abbrechen“ bleibt', async () => {
       await toConfirm();
       button(de['edit.apply']).click();
       http.expectOne({ method: 'POST', url: url + '/apply' })
@@ -820,8 +845,9 @@ describe('ContainerEdit', () => {
       await render();
       expect(element.textContent).not.toContain(de['edit.applyUncertain']);
       expect(button(de['edit.preview']).disabled).toBe(false);
+      expect(closeButton().textContent!.trim()).toBe(de['common.cancel']);
       closeButton().click();
-      expect(close).toHaveBeenCalledWith(undefined);
+      expect(navigate).toHaveBeenCalledWith('/containers');
     });
 
     it('abgelaufene Vorschau: kein Apply-Request, Hinweis, neue Vorschau möglich', async () => {
@@ -854,8 +880,11 @@ describe('ContainerEdit', () => {
       expect(element.textContent).toContain(de['edit.applied']);
       await vi.advanceTimersByTimeAsync(EDIT_JOB_POLL_MS * 3);
       http.expectNone(jobUrl);
+      expect(closeButton().disabled).toBe(false);
+      expect(closeButton().textContent!.trim()).toBe(de['edit.page.back']);
+      expect(leaveGuard()).toBe(true);
       closeButton().click();
-      expect(close).toHaveBeenCalledWith('refresh');
+      expect(navigate).toHaveBeenCalledWith('/containers');
     });
 
     it('Job-Status 404: Hinweis und „Status erneut abrufen“', async () => {
@@ -872,11 +901,12 @@ describe('ContainerEdit', () => {
       expect(button(de['edit.retryStatus'])).toBeUndefined();
     });
 
-    it('Benutzerwechsel im Formular verwirft den Entwurf und schließt', () => {
+    it('Benutzerwechsel im Formular verwirft den Entwurf und verlässt die Seite ohne Rückfrage', () => {
       input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
       user.set('other');
       fixture.detectChanges();
-      expect(close).toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith('/containers');
+      expect(leaveGuard()).toBe(true);
       expect(element.querySelector('#ef-name')).toBeNull();
       expect(element.querySelector('[data-action="json"]')).toBeNull();
       expect(button(de['edit.preview'])).toBeUndefined();
@@ -889,7 +919,7 @@ describe('ContainerEdit', () => {
       fixture.detectChanges();
       req.flush(PLAN());
       await render();
-      expect(close).toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith('/containers');
       expect(element.querySelector('input[data-confirm-name]')).toBeNull();
       expect(element.textContent).not.toContain(de['confirm.previewTitle']);
     });
@@ -900,7 +930,7 @@ describe('ContainerEdit', () => {
         fixture.detectChanges();
         req.flush({ id: 'full-id', revision: 'rev', editable: true, violations: [], spec: inspectedSpec() });
       });
-      expect(close).toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith('/containers');
       expect(element.querySelector('#ef-name')).toBeNull();
       expect(element.innerHTML).not.toContain(SECRET);
     });
@@ -975,12 +1005,103 @@ describe('ContainerEdit', () => {
     it.each([
       [501, 'unsupported'],
       [503, 'unavailable'],
-    ] as const)('Inspektion mit edit_unsupported (%i): kein Formular, Schließen meldet %s', async (status, result) => {
+    ] as const)('Inspektion mit edit_unsupported (%i): Fehlerzustand mit Zurück-Link, Liste erfährt %s', async (status, result) => {
       await recreate((req) => req.flush({ error: 'edit_unsupported' }, { status, statusText: 'x' }));
       expect(element.querySelector('#ef-name')).toBeNull();
       expect(element.querySelector('[role="alert"]')).not.toBeNull();
-      closeButton().click();
-      expect(close).toHaveBeenCalledWith(result);
+      expect(element.querySelector('.edit-body .load-failed a')!.getAttribute('href')).toBe('/containers');
+      expect(element.querySelector('.edit-actions')).toBeNull();
+      const availability = TestBed.inject(EditAvailability);
+      expect(availability.unavailable()).toBe(result === 'unavailable');
+      expect(availability.unsupported().has('short-id')).toBe(result === 'unsupported');
+    });
+
+    it('unbekannte ID (404): verständlicher Fehlerzustand mit Zurück-Link, Überschrift ohne Namen', async () => {
+      await recreate((req) => req.flush({ error: 'not_found' }, { status: 404, statusText: 'Not Found' }));
+      expect(element.querySelector('[role="alert"]')!.textContent).toContain(de['edit.page.notFound']);
+      expect(element.querySelector('#edit-heading')!.textContent!.trim()).toBe(de['edit.page.titleLoading']);
+      expect(element.querySelector('.edit-body .load-failed a')!.textContent).toContain(de['edit.page.back']);
+      expect(element.querySelector('.edit-actions')).toBeNull();
+      expect(leaveGuard()).toBe(true);
+    });
+
+    it('ungültige ID: kein Request, gleicher Fehlerzustand', async () => {
+      fixture.destroy();
+      routeId = '../../auth/logout';
+      fixture = TestBed.createComponent(ContainerEdit);
+      element = fixture.nativeElement;
+      await render();
+      http.expectNone(() => true);
+      expect(element.querySelector('[role="alert"]')!.textContent).toContain(de['edit.page.notFound']);
+      expect(element.querySelector('.load-failed a')).not.toBeNull();
+    });
+
+    describe('Verlassen (CanDeactivate)', () => {
+      let open: ReturnType<typeof vi.spyOn>;
+      let answer: boolean;
+
+      beforeEach(() => {
+        answer = false;
+        open = vi.spyOn(TestBed.inject(MatDialog), 'open')
+          .mockImplementation(() => ({ afterClosed: () => of(answer) }) as never);
+      });
+
+      it('ohne Änderungen: ohne Rückfrage', () => {
+        expect(leaveGuard()).toBe(true);
+        expect(open).not.toHaveBeenCalled();
+      });
+
+      it('mit Änderungen: fragt nach; „Weiter bearbeiten“ bleibt, „Verwerfen“ verlässt', async () => {
+        input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+        await expect(leaveGuard()).resolves.toBe(false);
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open.mock.calls[0][1]).toMatchObject({
+          data: {
+            title: de['edit.leave.title'], body: fmt('edit.leave.body', { name: 'web' }),
+            stayLabel: de['edit.leave.stay'], leaveLabel: de['edit.leave.discard'],
+          },
+        });
+        answer = true;
+        await expect(leaveGuard()).resolves.toBe(true);
+      });
+
+      it('geänderter JSON-Text zählt als Änderung', async () => {
+        jsonSwitch().click();
+        await render();
+        input(jsonArea(), '{}');
+        await expect(leaveGuard()).resolves.toBe(false);
+        expect(open).toHaveBeenCalledTimes(1);
+      });
+
+      it('Abmeldung bzw. Sitzungsende (Ziel /login): ohne Rückfrage', () => {
+        input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+        expect(leaveGuard('/login')).toBe(true);
+        expect(open).not.toHaveBeenCalled();
+      });
+
+      it('laufender Job: Hinweis, dass der Vorgang auf dem Server weiterläuft', async () => {
+        await toConfirm();
+        button(de['edit.apply']).click();
+        http.expectOne({ method: 'POST', url: url + '/apply' }).flush({ jobId: 'job' });
+        const job = await vi.waitFor(() => http.expectOne(jobUrl));
+        await expect(leaveGuard()).resolves.toBe(false);
+        expect(open.mock.calls[0][1]).toMatchObject({
+          data: { title: de['edit.leave.runningTitle'], leaveLabel: de['edit.leave.runningLeave'] },
+        });
+        job.flush({ outcome: 'applied', message: '' });
+        await render();
+        expect(leaveGuard()).toBe(true);
+      });
+
+      it('beforeunload: verhindert Neuladen nur mit Änderungen', () => {
+        const clean = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(clean);
+        expect(clean.defaultPrevented).toBe(false);
+        input(element.querySelector<HTMLInputElement>('#ef-image')!, 'nginx:2');
+        const dirty = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(dirty);
+        expect(dirty.defaultPrevented).toBe(true);
+      });
     });
   });
 });

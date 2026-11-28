@@ -1,14 +1,14 @@
-import { Component, computed, DestroyRef, inject, Injector, linkedSignal, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, linkedSignal, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { MatDialog } from '@angular/material/dialog';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { exhaustMap, firstValueFrom } from 'rxjs';
+import { exhaustMap } from 'rxjs';
 import { MatMenuModule } from '@angular/material/menu';
+import { Router } from '@angular/router';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { containersResource, reloadEvery } from '../../core/api/resources';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
-import type { ContainerEditData, ContainerEditResult } from './container-edit';
+import { EditAvailability } from './edit-availability';
 import { Bar } from '../../shared/bar/bar';
 import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
 
@@ -255,7 +255,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 })
 export class Containers {
   private readonly api = inject(ApiService);
-  private readonly injector = inject(Injector);
+  private readonly router = inject(Router);
+  private readonly availability = inject(EditAvailability);
   private readonly destroyRef = inject(DestroyRef);
   private readonly confirm = inject(ConfirmService);
   protected readonly locale = inject(LocaleService);
@@ -288,16 +289,15 @@ export class Containers {
   });
 
   /**
-   * Fehler einer Aktion (Start/Stopp/Neustart, Dialog nicht ladbar). Wird **nicht** vom
+   * Fehler einer Aktion (Start/Stopp/Neustart, Dialog bzw. Bearbeitungsseite nicht ladbar). Wird **nicht** vom
    * Refresh gelöscht – nur durch eine erfolgreiche Folgeaktion oder „Meldung schließen“.
    */
   protected readonly actionError = signal('');
   protected readonly busy = signal(false);
-  private readonly editUnavailable = signal(false);
-  private readonly unsupportedContainers = signal<ReadonlySet<string>>(new Set());
 
+  /** Von der Bearbeitungsseite gemeldet (`edit_unsupported`): Menüeintrag gesperrt. */
   protected editBlocked(c: ContainerInfo): boolean {
-    return this.editUnavailable() || this.unsupportedContainers().has(c.id);
+    return this.availability.unavailable() || this.availability.unsupported().has(c.id);
   }
 
   constructor() {
@@ -340,34 +340,12 @@ export class Containers {
 
   protected async edit(c: ContainerInfo) {
     if (this.busy() || c.composeProject || this.editBlocked(c)) return;
-    this.busy.set(true);
     try {
-      const { ContainerEdit } = await import('./container-edit');
-      if (this.destroyRef.destroyed) return;
-      const ref = this.injector.get(MatDialog).open<InstanceType<typeof ContainerEdit>,
-        ContainerEditData, ContainerEditResult>(ContainerEdit, {
-        data: { id: c.id, name: this.containerName(c) },
-        // Spec container-edit-form §3: breiter Dialog, unter 600 px Vollbild.
-        ...(globalThis.matchMedia?.('(max-width: 599.98px)').matches
-          ? { width: '100dvw', height: '100dvh', maxWidth: '100dvw', maxHeight: '100dvh', panelClass: ['app-dialog', 'edit-dialog', 'edit-dialog--full'] }
-          : {
-              width: 'min(960px, calc(100vw - 32px))', maxWidth: '100vw',
-              // Feste Höhe: genau ein Scroller (.edit-body) statt Surface und Inhalt (Spec §3).
-              height: 'min(880px, calc(100dvh - 48px))', maxHeight: 'calc(100dvh - 48px)',
-              panelClass: ['app-dialog', 'edit-dialog'],
-            }),
-      });
-      const unregister = this.destroyRef.onDestroy(() => ref.close());
-      const result = await firstValueFrom(ref.afterClosed());
-      if (this.destroyRef.destroyed) return;
-      unregister();
-      if (result === 'unavailable') this.editUnavailable.set(true);
-      if (result === 'unsupported') this.unsupportedContainers.update((ids) => new Set([...ids, c.id]));
-      if (result === 'refresh') this.list.reload();
+      // Eigene Seite (lazy Chunk); beim Zurückkommen lädt die Liste neu.
+      await this.router.navigate(['/containers', c.id, 'edit']);
     } catch (error) {
+      // Chunk nicht ladbar (Netz, neue Version): Meldung in der Liste.
       if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
-    } finally {
-      this.busy.set(false);
     }
   }
 

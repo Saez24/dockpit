@@ -1,64 +1,65 @@
-// Bearbeiten-Dialog (Spec docs/specs/container-edit-form.md §3–§9).
-// ViewEncapsulation.None: alle Regeln sind unter .edit-dialog / .edit-shell / .edit-title / .edit-body
-// gebunden und erreichen so auch das Overlay (Surface, Felder der Abschnittskomponenten).
+// Seite „Container bearbeiten“ (Spec docs/specs/container-edit-form.md §3–§9).
+// ViewEncapsulation.None: alle Regeln sind unter .edit-page / .edit-body gebunden und erreichen so
+// die Felder der Abschnittskomponenten.
 // Größen über --ed-* (Touch 44/16 px, Maus 32/13 px) und Material-Overrides: container-edit-theme.scss.
 
-// ── Scroll-Modell: genau ein Scroller (.edit-body) ──────────────────────────────
-// Material begrenzt mat-dialog-content auf 65vh und lässt die Surface selbst scrollen; der Host
-// <ng-component> ist kein Flex-Container. Ergebnis war doppeltes Scrollen. Hier: Surface fest,
-// Host als Flex-Spalte, Kopf und Fuß fix, nur der Inhalt scrollt (overscroll bleibt drin).
-.edit-dialog .mat-mdc-dialog-surface {
-  overflow: hidden;
+// ── Zentrierte Spalte: Kopf, Karte, sticky Aktionsleiste ─────────────────────────
+// Seitenrand kommt aus der Shell (main, mobil 16 px); die Spalte füllt darunter die volle Breite.
+.edit-page {
+  display: block;
+  max-inline-size: 840px;
+  margin-inline: auto;
+}
+// Fokus nie unter der sticky Aktionsleiste (WCAG 2.4.11): Platz beim Scrollen zum Fokusziel.
+html:has(.edit-page .edit-actions) {
+  scroll-padding-block-end: 112px;
 }
 
-.edit-shell {
-  display: flex;
-  flex-direction: column;
-  block-size: 100%;
-  min-block-size: 0;
+.edit-head {
+  margin-bottom: var(--space-4);
+}
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--ed-ctl);
+  margin-inline-start: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  border-radius: var(--r-sm);
+  color: var(--accent);
+  font-size: var(--ed-text);
+  text-decoration: none;
 
-  > .edit-title,
-  > .mat-mdc-dialog-actions {
+  &:hover {
+    background: var(--hover);
+  }
+  svg {
+    inline-size: 18px;
+    block-size: 18px;
     flex: none;
   }
-  > .mat-mdc-dialog-content.edit-body {
-    flex: 1 1 auto;
-    min-block-size: 0;
-    max-block-size: none;
-    padding-inline: 20px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
-    // Fokus nie direkt am Rand des Scrollers (2.4.11); Kopf und Fuß liegen außerhalb.
-    scroll-padding-block: var(--space-4);
-    // Containing Block für absolut positionierte Kinder (z. B. .visually-hidden-Liveregion):
-    // sonst ragen sie aus dem Scroller und machen die (verborgene) Surface scrollbar.
-    position: relative;
-  }
-  > .mat-mdc-dialog-actions {
-    padding: 12px 20px;
-    border-block-start: 1px solid var(--border);
-  }
 }
 
-// ── Kopf: Titel und JSON-Schalter in einer Zeile, Hinweis darunter (≤ ~96 px) ──
+// Titel und JSON-Schalter in einer Zeile, Hinweis darunter über die volle Breite.
 .edit-title {
-  // Raster: Titel (bricht in sich um) | Schalter; Hinweis darunter über die volle Breite.
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--space-3);
   row-gap: var(--space-1);
-  padding: 16px 20px 12px;
+  margin-top: var(--space-2);
 
-  // Material-Titel ohne eigenes Polster und ohne 40px-Baseline-Strebe; Zeile trägt der Kopf.
-  > .mat-mdc-dialog-title {
+  > h2 {
+    // Größe wie die übrigen Seitentitel (global h2), nur dichter gesetzt.
     margin: 0;
-    padding: 0;
+    font-weight: 600;
+    letter-spacing: -0.3px;
+    line-height: 1.25;
     overflow-wrap: anywhere;
 
-    &::before {
-      display: none;
+    // Programmatischer Fokus beim Seitenaufruf: kein Ring (tabindex=-1, nicht per Tab erreichbar).
+    &:focus {
+      outline: none;
     }
   }
   > .edit-title-note {
@@ -74,6 +75,54 @@
   button[aria-pressed='true'] {
     background: var(--accent-bg);
     color: var(--accent);
+  }
+}
+
+// Inhalt als Karte (Apple-Gruppe): Fläche --panel, Radius --r-lg.
+.edit-body {
+  padding: var(--space-5);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+
+  > :first-child {
+    margin-top: 0;
+  }
+  > :last-child {
+    margin-bottom: 0;
+  }
+}
+
+// Aktionsleiste: klebt am unteren Rand, solange die Karte länger als der Viewport ist.
+.edit-actions {
+  position: sticky;
+  inset-block-end: var(--space-4);
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+@media (max-width: 599.98px) {
+  .edit-body {
+    padding: var(--space-4);
+  }
+  .edit-actions {
+    inset-block-end: max(var(--space-2), env(safe-area-inset-bottom));
+    padding: var(--space-3);
+
+    .mat-mdc-button-base {
+      flex: 1 1 auto;
+      margin: 0;
+    }
   }
 }
 
@@ -124,11 +173,6 @@
   .hint {
     color: var(--muted);
     margin-top: var(--space-1);
-  }
-  // mat-dialog-content färbt Text in --muted (supporting-text-color); Überschriften in --text.
-  h3,
-  h4 {
-    color: var(--text);
   }
   h3 {
     font-size: var(--ed-h3);
@@ -325,31 +369,9 @@
   }
 }
 
-// Vollbild unter 600px Viewport (Klasse beim Öffnen, containers.ts): gleiches Scroll-Modell.
-.edit-dialog--full {
-  .mat-mdc-dialog-surface {
-    border-radius: 0;
-  }
-  .edit-shell {
-    > .edit-title {
-      padding: var(--space-4);
-    }
-    > .mat-mdc-dialog-actions {
-      flex-wrap: wrap;
-      gap: var(--space-2);
-      padding-block-end: max(var(--space-3), env(safe-area-inset-bottom));
-
-      .mat-mdc-button-base {
-        min-block-size: 44px;
-        margin: 0;
-      }
-    }
-  }
-}
-
-// Hoher Kontrast: Trennlinie über den Aktionen bleibt als Systemfarbe sichtbar.
+// Hoher Kontrast: Rahmen der Aktionsleiste bleibt als Systemfarbe sichtbar.
 @media (forced-colors: active) {
-  .edit-shell > .mat-mdc-dialog-actions {
-    border-block-start-color: CanvasText;
+  .edit-actions {
+    border-color: CanvasText;
   }
 }
