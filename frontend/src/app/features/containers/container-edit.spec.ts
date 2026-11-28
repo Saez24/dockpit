@@ -705,7 +705,7 @@ describe('ContainerEdit', () => {
   it('sr-Text „geändert“ an Neustart, Wiederholungen und „Alle Ports veröffentlichen“', async () => {
     const changed = (key: string) => de['edit.form.changed.aria'].replace('{field}', de[key as keyof typeof de]);
     const hidden = () => Array.from(element.querySelectorAll('.visually-hidden')).map((e) => e.textContent!.trim());
-    expect(hidden()).not.toContain(changed('edit.form.port.publishAll.label'));
+    expect(hidden()).not.toContain(changed('edit.form.port.publishAll.group'));
     expect(hidden()).not.toContain(changed('edit.form.restart.label'));
     formContext().model.update((m) => ({ ...m, restartPolicy: { name: 'always', maximumRetryCount: null } }));
     await render();
@@ -719,7 +719,37 @@ describe('ContainerEdit', () => {
     await render();
     expect(hidden()).not.toContain(changed('edit.form.restart.label'));
     expect(hidden()).toContain(changed('edit.form.restart.retries.label'));
-    expect(hidden()).toContain(changed('edit.form.port.publishAll.label'));
+    expect(hidden()).toContain(changed('edit.form.port.publishAll.group'));
+  });
+
+  it('Ports: Listenhinweis nur bei Zeilen, per aria-describedby an Host-IP und Host-Port', async () => {
+    const port = formContext().model().ports[0];
+    const help = element.querySelector('#el-ports-help')!;
+    expect(help.textContent!.trim()).toBe(de['edit.help.ports.list']);
+    for (const field of ['hostIp', 'hostPort']) {
+      expect(element.querySelector(`[id="${port.rowId}-${field}"]`)!.getAttribute('aria-describedby')).toContain('el-ports-help');
+    }
+    expect(element.querySelector('app-edit-ports ul')!.getAttribute('aria-labelledby')).toBe('el-ports-label');
+    expect(element.querySelector('#el-ports-label')!.textContent!.trim()).toBe(de['edit.form.ports.list.label']);
+
+    formContext().model.update((m) => ({ ...m, ports: [] }));
+    await render();
+    expect(element.querySelector('#el-ports-help')).toBeNull();
+    const ports = element.querySelector('app-edit-ports')!;
+    expect(ports.textContent).toContain(de['edit.form.ports.empty']);
+    expect(ports.textContent).not.toContain(de['edit.help.ports.list']);
+  });
+
+  it('Schalter „Image-Ports“ steht mit Label in der Label-Spalte', () => {
+    const toggle = element.querySelector<HTMLButtonElement>('#ef-publishAllPorts button[role="switch"]')!;
+    expect(toggle.getAttribute('aria-labelledby')).toBe('ef-publishAllPorts-label ef-publishAllPorts-text');
+    expect(toggle.getAttribute('aria-describedby')).toContain('ef-publishAllPorts-help');
+    const row = toggle.closest('.field-row')!;
+    expect(row.querySelector(':scope > .label')!.textContent!.trim()).toBe(de['edit.form.port.publishAll.group']);
+    expect(element.querySelector('#ef-publishAllPorts-text')!.textContent!.trim()).toBe(de['edit.form.port.publishAll.label']);
+    // Erst die Einstellung für den Abschnitt, dann die Liste.
+    const list = element.querySelector('#el-ports')!;
+    expect(row.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('Healthcheck-Argument mit ungültigem Text: aria-invalid und Fehler an der Zeile', async () => {
