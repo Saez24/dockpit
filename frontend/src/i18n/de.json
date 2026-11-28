@@ -190,7 +190,7 @@
   "edit.help.network.ipv6.subnet": "Subnetz: {subnet}. Leer lassen für automatische Vergabe.",
   "edit.help.network.unknown": "Dieses Netzwerk fehlt auf dem Server oder ist nicht wählbar.",
   "edit.help.network.listUnavailable": "Netzwerkliste nicht verfügbar. Gib den Namen von Hand ein.",
-  "edit.form.network.noneAvailable": "Noch kein eigenes Docker-Netzwerk. Lege zuerst eines an.",
+  "edit.form.network.noneAvailable": "Noch kein eigenes Docker-Netzwerk. Lege eines an, z. B. mit „docker network create“.",
   "edit.form.network.fixedIp.label": "IP-Adresse",
   "edit.form.network.fixedIp.value.bridge": "Automatisch",
   "edit.form.network.fixedIp.value.host": "Die des Servers",
