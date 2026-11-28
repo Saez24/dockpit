@@ -24,8 +24,10 @@ func findTemperatureSensors(sys string) temperatureSensors {
 		for _, input := range inputs {
 			label := strings.ToLower(readFirstLine(strings.TrimSuffix(input, "_input") + "_label"))
 			switch {
+			// k10temp before Zen (families 10h–16h) exposes a single temp1
+			// without a label; Zen and later always label their sensors.
 			case driver == "coretemp" && strings.HasPrefix(label, "package id "),
-				driver == "k10temp" && (label == "tdie" || label == "tctl"),
+				driver == "k10temp" && (label == "tdie" || label == "tctl" || label == ""),
 				driver == "zenpower" && label == "tdie",
 				driver == "acpitz" && label == "cpu":
 				sensors.cpu = append(sensors.cpu, newReader(input, 32))
