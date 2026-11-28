@@ -20,3 +20,36 @@ func TestHardwareTemperatures(t *testing.T) {
 		t.Fatalf("unexpected temperatures JSON: %s", got)
 	}
 }
+
+// TestLegacyK10tempTemperature mirrors an AMD A6-6310 (family 16h): k10temp
+// reports temp1 without a label, acpitz has no label either and stays unused.
+func TestLegacyK10tempTemperature(t *testing.T) {
+	sys := t.TempDir()
+	w(sys, "class/hwmon/hwmon0/name", "acpitz\n")
+	w(sys, "class/hwmon/hwmon0/temp1_input", "51000\n")
+	w(sys, "class/hwmon/hwmon3/name", "fam15h_power\n")
+	w(sys, "class/hwmon/hwmon4/name", "k10temp\n")
+	w(sys, "class/hwmon/hwmon4/temp1_input", "51125\n")
+
+	sensors := findTemperatureSensors(sys)
+	defer sensors.close()
+	if got := string(sensors.sample().appendJSON(nil)); got != `,"temperatures":{"cpuC":51.1}` {
+		t.Fatalf("unexpected temperatures JSON: %s", got)
+	}
+}
+
+// TestZenK10tempIgnoresUnlabeledExtras keeps Zen CPUs on Tctl only.
+func TestZenK10tempIgnoresUnlabeledExtras(t *testing.T) {
+	sys := t.TempDir()
+	w(sys, "class/hwmon/hwmon0/name", "k10temp\n")
+	w(sys, "class/hwmon/hwmon0/temp1_label", "Tctl\n")
+	w(sys, "class/hwmon/hwmon0/temp1_input", "48000\n")
+	w(sys, "class/hwmon/hwmon0/temp3_label", "Tccd1\n")
+	w(sys, "class/hwmon/hwmon0/temp3_input", "60000\n")
+
+	sensors := findTemperatureSensors(sys)
+	defer sensors.close()
+	if got := string(sensors.sample().appendJSON(nil)); got != `,"temperatures":{"cpuC":48.0}` {
+		t.Fatalf("unexpected temperatures JSON: %s", got)
+	}
+}
