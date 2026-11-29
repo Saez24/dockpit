@@ -231,7 +231,7 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 		if !n.Create {
 			continue
 		}
-		path := "networks." + n.Key
+		path := stackResourcePath("networks", n.Key)
 		for _, subnet := range n.subnets() {
 			if code := stackSubnetCode(subnet); code != "" {
 				res.findings = append(res.findings, StackFinding{Code: code, Path: path})
@@ -280,7 +280,7 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 		if vs := exempt(&baseline{}, v.out); len(vs) != 0 {
 			var out []StackFinding
 			for _, violation := range vs {
-				out = append(out, StackFinding{Code: violation.Code, Path: path + "." + violation.Path})
+				out = append(out, StackFinding{Code: violation.Code, Path: path + "." + stackLabelsPath(n.Labels, violation.Path)})
 			}
 			return nil, out, nil
 		}
@@ -325,7 +325,7 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 
 // newStackNetworkPlan describes a project network that apply creates.
 func newStackNetworkPlan(stack, key string, n StackNetwork) (*stackNetworkPlan, []StackFinding, error) {
-	path := "networks." + key
+	path := stackResourcePath("networks", key)
 	plan := &stackNetworkPlan{
 		Key: key, Name: n.Name, Project: true, Create: true, Driver: "bridge", Scope: "local",
 		Internal: n.Internal, EnableIPv6: n.EnableIPv6, Pools: []IPAMPool{},

@@ -35,15 +35,17 @@ func (s *Service) planStackVolume(ctx context.Context, stack string, spec stackV
 	invalid := func(code string) *Error {
 		return editErr(ErrCodeStackInvalid, nil, violation(code, path))
 	}
-	if !ValidStackName(stack) || !validKey ||
-		!reVolumeName.MatchString(spec.name) || (!spec.external && spec.name != stack+"_"+spec.key) {
+	if !validKey { // the raw key never enters the path (ST-27, D3 review F8)
+		return nil, invalid("volume_key_invalid")
+	}
+	if !ValidStackName(stack) || !reVolumeName.MatchString(spec.name) || (!spec.external && spec.name != stack+"_"+spec.key) {
 		return nil, invalid(CodeInvalidValue)
 	}
 	v := &validator{}
 	v.labels(spec.labels, policyOrNone(s.Policy))
 	if findings := exempt(&baseline{}, v.out); len(findings) != 0 {
 		for i := range findings {
-			findings[i].Path = path + "." + findings[i].Path
+			findings[i].Path = path + "." + stackLabelsPath(spec.labels, findings[i].Path)
 		}
 		return nil, editErr(ErrCodePolicy, nil, findings...)
 	}

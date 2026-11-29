@@ -1150,3 +1150,48 @@ func TestAuditStackApplyManyPaths(t *testing.T) {
 		t.Errorf("keepBackup = %v, paths dropped %d", ev.Values["keepBackup"], ev.PathsDropped)
 	}
 }
+
+// ST-T-72 (stack spec §6.2, §11.2 step 3; D3 review F6): with a deployed
+// stack, a hand-edited compose.yaml or deployed.yaml is a storage fault.
+// Preview with the revision get reports (the new file hash) and apply with a
+// nonce previewed before the edit both answer stack_storage_invalid, never
+// stack_revision_conflict; get then reports the stack broken, and apply
+// writes neither applying.yaml nor a journal and makes no Docker write.
+func TestStackTamperedFilesAreStorageFaults(t *testing.T) {
+	for _, file := range []string{stackDraftFile, stackDeployedFile} {
+		t.Run(file, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newApplyFixture(t)
+				f.deployFirst(t)
+				nonce := f.previewNonce(t)
+				path := stackTestPath(f.s, testStackName, file)
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeStackFixture(t, path, string(data)+"# edited by hand\n")
+
+				details, err := f.s.GetStack(testStackName)
+				if err != nil || details.State != "broken" || details.Draft == nil {
+					t.Fatalf("GetStack = (%+v, %v), want state broken with draft", details, err)
+				}
+				f.rev = details.Draft.Revision
+				if _, err := f.preview(t); !isCode(err, ErrCodeStackStorage) {
+					t.Errorf("preview with get revision = %v, want %s", err, ErrCodeStackStorage)
+				}
+				if _, _, err := f.apply(t, nonce); !isCode(err, ErrCodeStackStorage) {
+					t.Errorf("apply with old nonce = %v, want %s", err, ErrCodeStackStorage)
+				}
+				if calls := f.ae.callLog(); len(calls) != 0 {
+					t.Errorf("Docker writes after a storage fault: %q", calls)
+				}
+				if stackFileExists(t, f.s, stackApplyingFile) || len(openStackJournals(t, f.s)) != 0 {
+					t.Error("applying.yaml or journal written")
+				}
+				if details, err := f.s.GetStack(testStackName); err != nil || details.State != "broken" {
+					t.Errorf("GetStack after apply = (%+v, %v), want state broken", details, err)
+				}
+			})
+		})
+	}
+}
