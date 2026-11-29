@@ -332,13 +332,13 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ⏳ **D Stacks** – nächste Phase (Branch `feature/stack-apply`; Spec `docs/specs/stack-apply.md`, Lars; Review Elena 2026-11-28: freigegeben mit Bedingungen SA-1–SA-18, in der Spec eingearbeitet; Phasen §23, Entscheidungen U1–U7/E1–E9 §24): eigener Hauptmenüpunkt „Stacks“ neben „Container“; `/stacks` Liste, `/stacks/:name` YAML-Editor. Compose-Teilmenge (b), geparst mit `go.yaml.in/yaml/v3` nur im Helper; Ablage `/var/lib/dockpit-helper/stacks`.
     - Kernentscheidungen: Modell A – der Helper übersetzt die Teilmenge selbst in Engine-API-Aufrufe (je Dienst ein `EditSpec` mit denselben Prüfungen wie beim Einzelcontainer), kein `docker compose`-Binary. Keine Interpolation und keine `.env` in D; Apply ganz oder gar nicht mit Journal und Rollback. Grenzen 64 Stacks, 16 Dienste je Stack, 256 KiB YAML. Netzwerke nur Treiber `bridge`, Subnetz privat und ohne Überschneidung mit Host-Adressen und -Routen (SA-1); API unter `/api/docker/stacks`.
     - ✅ D1 Backend `internal/stackspec`: YAML-Härtung, Compose-Teilmenge, Übersetzung in `EditSpec`, Abhängigkeitsreihenfolge und Befunde mit Position. yaml/v3 v3.0.6 gepinnt und aus dem Abhängigkeitsgraphen von `dockpitd` ausgeschlossen. Elena-Review, Fuzz- und Korpus-Gates bestanden. Der Compose-Abgleich des Beispielkorpus bleibt Teil der VM-Prüfung.
-    - ⏳ D2 Backend Ablage + Helper-Ops `list`, `status`, `get`, `save`, `discard`.
+    - ✅ D2 Backend: Stack-Ablage, Helper-Ops `list`, `status`, `get`, `save` und zweistufiges `discard`, Engine-Labelabfragen, Kollisionsschutz und Audit. Elena-Review bestanden. ST-T-68a prüft SA-19 über `jobs.run` mit echtem Edit-Job und modelliertem Apply-Job (D4) sowie mit Datei- und Journalresten. D3 folgt.
     - ⏳ D3 Backend `validate`, `preview` (Baseline, `BuildStack`, Nonce `Kind=stack`).
     - ⏳ D4 Backend `apply`-Job (Journal v3, Rollback, Recovery, Netzwerke/Volumes).
     - ⏳ D5 Backend `dockpitd`-Routen, Body-Limits, Projektion, Audit; `API.md`.
     - ⏳ D6 Frontend Liste, Editor, Vorschau/Bestätigung, Fortschritt; `FRONTEND.md`.
     - ⏳ D7 Packaging/Doku `debian/copyright`, `lintian`, `INSTALL.md`, VM-Tests.
-    - Gates (Elena): vor D1 SA-3/4/5/8/9/13/14 · vor D3/D4 SA-1/2/6/7/10/11/12/17 · bis D5 SA-15/16/18 · Release: `govulncheck` ohne erreichbare Befunde, Fuzz grün, VM-Tests ST-T-40–49.
+    - Gates (Elena): vor D1 SA-3/4/5/8/9/13/14 · D2 SA-19/ST-T-68a nachgewiesen; ST-T-68b in D4 · vor D3/D4 SA-1/2/6/7/10/11/12/17 · bis D5 SA-15/16/18 · Release: `govulncheck` ohne erreichbare Befunde, Fuzz grün, VM-Tests ST-T-40–49.
     - Vor D6 empfohlen: RM-18 + RC-8 als eigener Edit-PR (siehe „Offen aus Phase C“), nötig für den Verweis von Bearbeiten auf den Stack.
   - **E** Import und Down von Stacks.
   - **F später:** Netzwerke verwalten, Registry-Auth, CodeMirror als Editor.
