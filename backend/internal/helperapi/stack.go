@@ -272,6 +272,9 @@ func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 		audit.Values[prefix+".container"] = [2]string{svc.OldID, svc.ContainerName}
 		audit.Values[prefix+".image"] = [2]string{"", svc.Image + "@" + svc.ImageID}
 		for _, c := range svc.Changes {
+			// Every changed path like edit, sensitive ones too; values
+			// only where AuditValue allows.
+			audit.Paths = append(audit.Paths, prefix+"."+c.Path)
 			if dockeredit.AuditValue(c) {
 				audit.Values[prefix+"."+c.Path] = [2]string{c.Old, c.New}
 			}
@@ -283,6 +286,7 @@ func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 	for _, v := range result.VolumesCreated {
 		audit.Paths = append(audit.Paths, "volumes."+v)
 	}
+	dockeredit.StackAuditValuePaths(audit)
 }
 
 func auditFindings(audit *dockeredit.AuditEvent, findings []dockeredit.StackFinding) {
@@ -424,6 +428,12 @@ func stackError(w http.ResponseWriter, audit *dockeredit.AuditEvent, err error) 
 			writeEdit(w, status, stackErrorBody{Error: classified.Code, StackFailure: classified.Stack})
 			return
 		}
+	}
+	// Unmapped codes and unclassified errors: details only in the log.
+	if classified != nil && classified.Err != nil {
+		log.Printf("stack %s: %v", classified.Code, classified.Err)
+	} else if classified == nil && err != nil {
+		log.Printf("stack: %v", err)
 	}
 	if audit != nil {
 		audit.Outcome = "unavailable"

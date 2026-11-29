@@ -15,6 +15,16 @@ import (
 // start and mount check is still checked or stopped (Elena E-5).
 const ShutdownGrace = dockeredit.CheckedStartBudget + 5*time.Second
 
+// StopBudget is the whole time from SIGTERM to the process exit: request
+// shutdown (at most ShutdownGrace) and the wait for a stack job to record
+// its interruption (stack spec §11.8). It stays below TimeoutStopSec=70s of
+// packaging/dockpit-helper.service, so systemd never kills the helper
+// while the journal is written.
+const StopBudget = 66 * time.Second
+
+// StopDeadline is the exit deadline for a SIGTERM received at sigterm.
+func StopDeadline(sigterm time.Time) time.Time { return sigterm.Add(StopBudget) }
+
 // Serve runs hs on ln until ctx ends, then shuts it down and returns only
 // after every request finished or grace expired. Unlike http.Server.Serve
 // it never returns while handlers still run, so the caller may tear down

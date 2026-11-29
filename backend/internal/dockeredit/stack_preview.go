@@ -275,7 +275,7 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	}
 	digest, err := plan.digest() // step 16
 	if err != nil {
-		return nil, editErr(ErrCodeUnsupported, err)
+		return nil, editErr(ErrCodeInternal, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, stackContextErr(ctx, err)

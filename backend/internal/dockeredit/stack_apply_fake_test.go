@@ -26,6 +26,8 @@ type fakeApplyEngine struct {
 	unhealthy map[string]bool
 	// healthy services report health "healthy" after start.
 	healthy map[string]bool
+	// onNetCreated may change a network Docker just created (D4-4).
+	onNetCreated func(n *StackNetworkInfo)
 }
 
 func newFakeApplyEngine(base *fakeStackEngine) *fakeApplyEngine {
@@ -144,6 +146,9 @@ func (e *fakeApplyEngine) NetworkCreate(_ context.Context, body *NetworkCreateBo
 			subnet, e.assign = e.assign[0], e.assign[1:]
 		}
 		n.IPAM.Config = []IPAMPool{{Subnet: subnet}}
+	}
+	if e.onNetCreated != nil {
+		e.onNetCreated(n)
 	}
 	e.nets[body.Name] = n
 	return n.ID, nil

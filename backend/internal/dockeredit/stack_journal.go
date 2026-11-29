@@ -47,7 +47,7 @@ var (
 	stackSvcPhases  = []string{PhasePrepared, PhaseRestartDisabled, PhaseOldStopped, PhaseOldRenamed, PhaseNewCreated, PhaseNewStarted, PhaseVerified, PhaseRollingBack, serviceRolledBack}
 	stackSvcIntents = []string{"", intentRestart, intentStop, intentRename, intentCreate, intentStart, intentStartExisting, intentVerify, intentRollback}
 	stackActions    = []string{StackActionCreate, StackActionUnchanged, StackActionStart, StackActionReplace}
-	stackJobCodes   = []string{"", ErrCodeStackStorage, "timeout", CodeNetworkSubnetOverlap, CodeNetworkHostOverlap, CodeNetworkNotPrivate, CodeNetworkIPv6Subnet, CodeInvalidValue}
+	stackJobCodes   = []string{"", ErrCodeStackStorage, "timeout", CodeNetworkSubnetOverlap, CodeNetworkHostOverlap, CodeNetworkNotPrivate, CodeNetworkIPv6Subnet, CodeNetworkConfigChanged, CodeInvalidValue}
 )
 
 // StackJournal is the version 3 journal of a stack apply job, stored as

@@ -39,11 +39,6 @@ import (
 	"github.com/Saez24/dockpit/internal/sysmon"
 )
 
-// stackStopWait is how long the helper waits for a stack job to record its
-// interruption after the HTTP shutdown; ShutdownGrace (56 s) plus this stays
-// below TimeoutStopSec=70s of the unit.
-const stackStopWait = 10 * time.Second
-
 const (
 	codeFile = "/run/dockpit/setup-code"
 	certFile = "/var/lib/dockpit/tls/cert.pem"
@@ -110,6 +105,13 @@ func main() {
 	// and write their end audit record first (image-pull spec §11, IP-11).
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	// sigterm receives the time of the signal; every shutdown wait is
+	// measured from it (helperapi.StopDeadline).
+	sigterm := make(chan time.Time, 1)
+	go func() {
+		<-ctx.Done()
+		sigterm <- time.Now()
+	}()
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
 	pull.Start(ctx)
 	srv.Pull, srv.PullAudit = pull, journalAudit.HelperPull
@@ -170,9 +172,14 @@ func main() {
 		log.Print("shutdown grace expired; open requests were cut")
 	}
 	if srv.Edit != nil {
-		// Within TimeoutStopSec=70s: the stack job writes its interrupted
-		// journal entry before the process ends.
-		wctx, cancel := context.WithTimeout(context.Background(), stackStopWait)
+		// A running stack job finishes its current Docker call and writes
+		// its interrupted journal entry; the wait ends at SIGTERM + 66 s,
+		// below TimeoutStopSec=70s (§11.8).
+		at := time.Now()
+		if ctx.Err() != nil {
+			at = <-sigterm // sent right after the signal
+		}
+		wctx, cancel := context.WithDeadline(context.Background(), helperapi.StopDeadline(at))
 		if !srv.Edit.WaitStackJobs(wctx) {
 			log.Print("stack job still running at exit; recovery takes over")
 		}

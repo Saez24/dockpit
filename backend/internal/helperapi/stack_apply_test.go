@@ -1,10 +1,16 @@
 package helperapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,5 +96,61 @@ func TestStackHelperApplyAndJob(t *testing.T) {
 	}
 	if after := expiry(); !after.Equal(before) {
 		t.Errorf("status polling extended the grant: %v -> %v (IP-1)", before, after)
+	}
+}
+
+// D4-1: the preview audit lists every changed path, the sensitive label
+// path included, but never its value; values survive Bound.
+func TestAuditStackPreviewPaths(t *testing.T) {
+	const secret = "SECRET_LABEL_VALUE"
+	ev := &dockeredit.AuditEvent{Operation: "stack_preview", Kind: dockeredit.KindStack}
+	auditStackPreview(ev, &dockeredit.StackPreviewResult{
+		Services: []dockeredit.StackServicePreview{{
+			Service: "app", Action: "replace", OldID: strings.Repeat("a", 64), ContainerName: "media-app-1",
+			Image: "alpine:3.20", ImageID: "sha256:" + strings.Repeat("b", 64),
+			Changes: []dockeredit.Change{
+				{Path: "labels.example.note", New: secret, Sensitive: true},
+				{Path: "restartPolicy", Old: "no", New: "always"},
+			},
+		}},
+		NetworksCreated: []dockeredit.StackNetworkCreated{{Name: "media_default", Subnets: []string{"10.50.1.0/24"}}},
+	})
+	ev.Bound()
+	for _, p := range []string{"services.app.labels.example.note", "services.app.restartPolicy", "services.app.container", "networks.media_default"} {
+		if !slices.Contains(ev.Paths, p) {
+			t.Errorf("paths %v miss %s", ev.Paths, p)
+		}
+	}
+	if ev.Values["services.app.restartPolicy"] != [2]string{"no", "always"} || ev.Values["networks.media_default"][1] != "10.50.1.0/24" ||
+		ev.Values["services.app.container"][1] != "media-app-1" {
+		t.Errorf("values = %v", ev.Values)
+	}
+	if b, _ := json.Marshal(ev); strings.Contains(string(b), secret) {
+		t.Error("audit contains the label value")
+	}
+}
+
+// D4-5: an unmapped code answers a generic 500 and logs the cause.
+func TestStackErrorUnmappedLogs(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	w := httptest.NewRecorder()
+	audit := &dockeredit.AuditEvent{}
+	stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInternal, Err: errors.New("hash stack plan: detail")})
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "detail") || audit.Outcome != "unavailable" {
+		t.Errorf("response = %d %s, outcome %q", w.Code, w.Body.String(), audit.Outcome)
+	}
+	if !strings.Contains(buf.String(), "hash stack plan: detail") {
+		t.Errorf("log = %q", buf.String())
+	}
+}
+
+// D4-2: the shutdown deadline counts from SIGTERM and stays below
+// TimeoutStopSec=70s; the request grace fits into it.
+func TestStopDeadline(t *testing.T) {
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	if got := StopDeadline(at).Sub(at); got != StopBudget || got >= 70*time.Second || ShutdownGrace >= StopBudget {
+		t.Errorf("StopDeadline - SIGTERM = %v, grace %v", got, ShutdownGrace)
 	}
 }

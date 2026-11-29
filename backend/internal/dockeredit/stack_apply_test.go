@@ -1,6 +1,7 @@
 package dockeredit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"maps"
@@ -1010,6 +1011,109 @@ func TestStackApplyKeepBackup(t *testing.T) {
 		list, _ := f.s.store().backups()
 		if old == nil || !strings.HasPrefix(old.Name, "/media-app-1-dockpit-bak-") || len(list) != 1 || list[0].BackupID != appOld {
 			t.Errorf("backup = %+v, list %+v", old, list)
+		}
+	})
+}
+
+// D4-1: apply_start lists every changed path, sensitive ones included,
+// but never a label or env value; apply_end names old and new container
+// per service and the subnets Docker assigned.
+func TestStackApplyAuditPaths(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const secret = "SECRET_LABEL_VALUE"
+		f := newApplyFixture(t)
+		appOld := f.deployFirst(t)
+		app := f.def.Services["app"]
+		app.Spec.Labels = map[string]string{"example.note": secret}
+		f.def.Services["app"] = app
+		f.save(t, testStackYAML+"# label\n")
+		jobID, ev, err := f.apply(t, f.previewNonce(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.s.Wait()
+		ev.Bound()
+		if !slices.Contains(ev.Paths, "services.app.labels.example.note") || !slices.Contains(ev.Paths, "services.app.env.TZ") {
+			t.Errorf("apply_start paths = %v", ev.Paths)
+		}
+		end := f.a.find("stack_apply_end")
+		last := end[len(end)-1]
+		last.Bound()
+		appNew := f.ae.byService(t, "app")
+		if last.JobID != jobID || last.Values["services.app.container"] != [2]string{appOld, appNew} ||
+			last.Values["services.web.container"] != [2]string{"", f.ae.byService(t, "web")} {
+			t.Errorf("apply_end containers = %v", last.Values)
+		}
+		if subnets := last.Values["networks.media_backend"][1]; subnets == "" || subnets != f.ae.nets["media_backend"].IPAM.Config[0].Subnet {
+			t.Errorf("apply_end subnets = %q", subnets)
+		}
+		for _, e := range append(f.a.evs, *ev) {
+			if b, _ := json.Marshal(e); strings.Contains(string(b), secret) {
+				t.Errorf("audit %s contains the label value", e.Operation)
+			}
+		}
+	})
+}
+
+// D4-2: after Interrupt (SIGTERM) apply answers busy, keeps the nonce and
+// starts no job.
+func TestStackApplyAfterInterrupt(t *testing.T) {
+	f := newApplyFixture(t)
+	nonce := f.previewNonce(t)
+	f.s.Interrupt()
+	if _, _, err := f.apply(t, nonce); !isCode(err, ErrCodeBusy) {
+		t.Fatalf("apply after Interrupt = %v, want busy", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if !f.s.WaitStackJobs(ctx) || len(openStackJournals(t, f.s)) != 0 || len(f.ae.callLog()) != 0 {
+		t.Error("a job started after Interrupt")
+	}
+	if _, err := f.s.Nonces.Take(nonce, f.user, testGrant, KindStack, testStackName, f.s.now()); err != nil {
+		t.Errorf("nonce consumed by the refused apply: %v", err)
+	}
+}
+
+// D4-4: after networks/create the network must match the request exactly;
+// otherwise it is removed at once and the job rolls back.
+func TestStackApplyCreatedNetworkMismatch(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		edit func(n *StackNetworkInfo)
+	}{
+		{"compose network label", func(n *StackNetworkInfo) { n.Labels[composeNetworkLabel] = "other" }},
+		{"extra label", func(n *StackNetworkInfo) { n.Labels["x"] = "y" }},
+		{"internal", func(n *StackNetworkInfo) { n.Internal = true }},
+		{"option", func(n *StackNetworkInfo) {
+			n.Options = map[string]string{"com.docker.network.bridge.enable_ip_masquerade": "false"}
+		}},
+		{"foreign bridge name", func(n *StackNetworkInfo) { n.Options = map[string]string{bridgeNameOption: "docker0"} }},
+		{"gateway outside", func(n *StackNetworkInfo) { n.IPAM.Config[0].Gateway = "10.98.0.1" }},
+		{"declared gateway changed", func(n *StackNetworkInfo) { n.IPAM.Config[0].Gateway = "10.50.1.2" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newApplyFixture(t)
+				n := f.def.Networks["default"]
+				n.IPAM = []StackIPAM{{Subnet: netipPrefix("10.50.1.0/24"), Gateway: netipPrefix("10.50.1.1/32").Addr()}}
+				f.def.Networks["default"] = n
+				f.ae.onNetCreated = tt.edit
+				_, st := f.run(t)
+				if *st.Outcome != OutcomeRolledBack || st.Code != CodeNetworkConfigChanged {
+					t.Fatalf("status = %+v", st)
+				}
+				if len(f.ae.nets) != 0 {
+					t.Error("mismatching network not removed")
+				}
+			})
+		})
+	}
+	// Docker's own bridge name for the network is accepted.
+	synctest.Test(t, func(t *testing.T) {
+		f := newApplyFixture(t)
+		f.ae.onNetCreated = func(n *StackNetworkInfo) { n.Options = map[string]string{bridgeNameOption: "br-" + n.ID[:12]} }
+		if _, st := f.run(t); *st.Outcome != OutcomeApplied {
+			t.Errorf("own bridge name: status = %+v", st)
 		}
 	})
 }

@@ -90,7 +90,10 @@ type stackJob struct {
 	dockerRoot string
 	started    time.Time
 	netIDs     map[string]string
-	current    string
+	// assigned are the subnets Docker reported for each created network
+	// in the post-create check (apply_end audit).
+	assigned map[string][]string
+	current  string
 }
 
 // Interrupt stops running stack jobs and recoveries after their current
@@ -210,6 +213,22 @@ func (s *Service) applyStack(ctx context.Context, user string, grant [sha256.Siz
 	}
 	release = sync.OnceFunc(release)
 	defer release()
+	// SA-10: after SIGTERM no new job starts. The WaitGroup slot is
+	// reserved under jobs.mu, so WaitStackJobs (called after Interrupt)
+	// never races with an Add.
+	s.jobs.mu.Lock()
+	if s.jobs.stopped {
+		s.jobs.mu.Unlock()
+		return "", editErr(ErrCodeBusy, errors.New("helper is shutting down"))
+	}
+	s.jobs.stackWG.Add(1)
+	s.jobs.mu.Unlock()
+	started := false
+	defer func() {
+		if !started {
+			s.jobs.stackWG.Done()
+		}
+	}()
 	// 1: nonce first, then the byte-exact name.
 	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grant, KindStack, name, s.now())
 	if err != nil || plan.Stack == nil || plan.Name != name || req.ConfirmName != name {
@@ -225,7 +244,7 @@ func (s *Service) applyStack(ctx context.Context, user string, grant [sha256.Siz
 		s.jobs.run.Unlock()
 		return "", err
 	}
-	s.jobs.stackWG.Add(1)
+	started = true
 	s.jobs.wg.Go(func() {
 		defer s.jobs.stackWG.Done()
 		s.runStackJob(j)
@@ -295,7 +314,7 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	}
 	digest, err := fresh.digest()
 	if err != nil {
-		return nil, editErr(ErrCodeUnsupported, err)
+		return nil, editErr(ErrCodeInternal, err)
 	}
 	if digest != nonce.PlanHash {
 		return nil, editErr(ErrCodeConflict, errors.New("stack plan changed since preview"))
@@ -366,7 +385,7 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	auditStackApply(ev, rec, fresh, nonce.KeepBackup)
 	j := &stackJob{
 		rec: rec, plan: fresh, deps: map[string]map[string]string{}, wait: time.Duration(nonce.WaitSeconds) * time.Second,
-		dockerRoot: info.DockerRootDir, started: time.Now(), netIDs: map[string]string{},
+		dockerRoot: info.DockerRootDir, started: time.Now(), netIDs: map[string]string{}, assigned: map[string][]string{},
 	}
 	for svc, sd := range def.Services {
 		j.deps[svc] = maps.Clone(sd.DependsOn)
@@ -426,6 +445,9 @@ func auditStackApply(ev *AuditEvent, r *StackJournal, p *stackPlan, keep bool) {
 		ev.Values[prefix+".image"] = [2]string{"", sp.Image + "@" + sp.ImageID}
 		if sp.chk != nil && sp.Action != StackActionUnchanged {
 			for _, c := range sp.chk.changes {
+				// Every changed path is audited like edit (chk.paths()),
+				// sensitive ones too; values only where AuditValue allows.
+				ev.Paths = append(ev.Paths, prefix+"."+c.Path)
 				if AuditValue(c) {
 					ev.Values[prefix+"."+c.Path] = [2]string{c.Old, c.New}
 				}
@@ -451,12 +473,32 @@ func auditStackApply(ev *AuditEvent, r *StackJournal, p *stackPlan, keep bool) {
 	}
 	ev.Values[WarnRollbackDataCompat] = [2]string{"", strings.Join(compat, ",")}
 	ev.Values["keepBackup"] = [2]string{"", fmt.Sprint(keep)}
-	// Bound keeps only values whose path is listed in Paths.
+	StackAuditValuePaths(ev)
+}
+
+// StackAuditValuePaths lists every value path of ev in ev.Paths, because
+// [AuditEvent.Bound] keeps only values whose path is listed there.
+func StackAuditValuePaths(ev *AuditEvent) {
 	for _, k := range slices.Sorted(maps.Keys(ev.Values)) {
 		if !slices.Contains(ev.Paths, k) {
 			ev.Paths = append(ev.Paths, k)
 		}
 	}
+}
+
+// auditStackEnd adds to apply_end the old and new container ID per
+// service and the subnets Docker assigned to created networks (§16).
+func auditStackEnd(ev *AuditEvent, j *stackJob) {
+	ev.Values = map[string][2]string{}
+	for _, sv := range j.rec.Services {
+		if sv.OldID != "" || sv.NewID != "" {
+			ev.Values["services."+sv.Service+".container"] = [2]string{sv.OldID, sv.NewID}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(j.assigned)) {
+		ev.Values["networks."+name] = [2]string{"", strings.Join(j.assigned[name], ",")}
+	}
+	StackAuditValuePaths(ev)
 }
 
 func stackStatusServices(r *StackJournal) []StackJobService {
@@ -680,11 +722,13 @@ func (s *Service) endStack(j *stackJob, outcome, msg string, fail stackFailure, 
 	if fail.service != "" && step != "" {
 		step = fail.service + ":" + step
 	}
-	s.audit(AuditEvent{
+	end := AuditEvent{
 		Operation: "stack_apply_end", Kind: KindStack, Outcome: outcome, User: r.User, JobID: r.JobID, Name: r.Stack,
 		Revision: r.Revision, Step: step, Note: joinNotes(append([]string{r.Code}, notes...)...),
 		DurationMS: time.Since(j.started).Milliseconds(),
-	})
+	}
+	auditStackEnd(&end, j)
+	s.audit(end)
 	now := s.now()
 	s.jobs.mu.Lock()
 	if st, ok := s.jobs.stackStatus[r.JobID]; ok {
@@ -899,9 +943,8 @@ func (s *Service) stackNetworkPostcheck(ctx context.Context, j *stackJob, n *sta
 	if err != nil {
 		return "", err
 	}
-	if info.ID != id || info.Name != n.Name || info.Driver != "bridge" || info.Labels[JobLabel] != j.rec.JobID ||
-		info.Labels[composeProjectLabel] != j.rec.Stack || info.Labels[dockpitStackLabel] != j.rec.Stack {
-		return "", errors.New("created network differs from the plan")
+	if code := stackCreatedNetworkCode(info, n, j.rec.JobID, id); code != "" {
+		return code, nil
 	}
 	var got []netip.Prefix
 	v6 := false
@@ -912,6 +955,7 @@ func (s *Service) stackNetworkPostcheck(ctx context.Context, j *stackJob, n *sta
 		}
 		got = append(got, p)
 		v6 = v6 || p.Addr().Is6()
+		j.assigned[n.Name] = append(j.assigned[n.Name], p.String())
 	}
 	if len(got) == 0 {
 		return CodeInvalidValue, nil
@@ -946,6 +990,47 @@ func (s *Service) stackNetworkPostcheck(ctx context.Context, j *stackJob, n *sta
 		}
 	}
 	return "", nil
+}
+
+// stackCreatedNetworkCode compares the created network exactly with the
+// create body (D4-4): identity, driver, all labels as sent, Internal,
+// EnableIPv6, no options except Docker's own bridge name, and for every
+// declared pool the same gateway and IP range. Assigned gateways must lie
+// inside their subnet. A difference is network_config_changed.
+func stackCreatedNetworkCode(info *StackNetworkInfo, n *stackNetworkPlan, jobID, id string) string {
+	want, err := stackNetworkBody(n, jobID)
+	if err != nil || info.ID != id || info.Name != n.Name || info.Driver != "bridge" || info.Scope != "local" && info.Scope != "" ||
+		!maps.Equal(info.Labels, want.Labels) || info.Internal != n.Internal || info.EnableIPv6 != n.EnableIPv6 ||
+		info.IPAM.Driver != "" && info.IPAM.Driver != "default" {
+		return CodeNetworkConfigChanged
+	}
+	for k, v := range info.Options {
+		if k != bridgeNameOption || v != "br-"+id[:12] {
+			return CodeNetworkConfigChanged
+		}
+	}
+	declared := map[string]NetworkCreatePool{}
+	for _, p := range want.IPAM.Config {
+		declared[p.Subnet] = p
+	}
+	for _, pool := range info.IPAM.Config {
+		subnet, err := netip.ParsePrefix(pool.Subnet)
+		if err != nil {
+			return CodeInvalidValue
+		}
+		if d, ok := declared[subnet.String()]; ok {
+			if d.Gateway != "" && pool.Gateway != d.Gateway || d.IPRange != "" && pool.IPRange != d.IPRange {
+				return CodeNetworkConfigChanged
+			}
+		}
+		if pool.Gateway != "" {
+			gw, err := netip.ParseAddr(pool.Gateway)
+			if err != nil || !validStackGateway(subnet, gw) {
+				return CodeNetworkConfigChanged
+			}
+		}
+	}
+	return ""
 }
 
 // removeJobNetwork is the only network removal (ST-29, SA-12 b): a full
