@@ -221,8 +221,7 @@ func TestEditCreateEvent(t *testing.T) {
 	}
 }
 
-// TestEditEventNames is the regression test of RM-13: the remove
-// operations get their own names and kind, every existing name stays.
+// TestEditEventNames covers the existing audit names (RM-13) and the stack operations.
 func TestEditEventNames(t *testing.T) {
 	tests := []struct {
 		op, kind, web, helper string
@@ -242,6 +241,12 @@ func TestEditEventNames(t *testing.T) {
 		{"remove_preview", "remove", "docker_remove_preview", "helper_docker_remove_preview"},
 		{"remove_start", "remove", "docker_remove_start", "helper_docker_remove_start"},
 		{"remove", "remove", "docker_remove", "helper_docker_remove"},
+		{"stack_get", "stack", "docker_stack_get", "helper_docker_stack_get"},
+		{"stack_save", "stack", "docker_stack_save", "helper_docker_stack_save"},
+		{"stack_discard_preview", "stack", "docker_stack_discard_preview", "helper_docker_stack_discard_preview"},
+		{"stack_discard", "stack", "docker_stack_discard", "helper_docker_stack_discard"},
+		{"recover", "stack", "docker_stack_recover", "helper_docker_stack_recover"},
+		{"denied", "stack", "docker_stack_denied", "helper_docker_stack_denied"},
 	}
 	for _, tt := range tests {
 		lines := sinks(t, dockeredit.AuditEvent{Operation: tt.op, Kind: tt.kind, Outcome: "success"})
@@ -281,6 +286,29 @@ func TestRemoveEventFields(t *testing.T) {
 	for sink, line := range sinks(t, dockeredit.AuditEvent{Operation: "preview", Outcome: "success"}) {
 		if strings.Contains(string(line), `"mounts"`) || (sink == "Edit" && strings.Contains(string(line), `"note"`)) {
 			t.Errorf("%s: new fields on an edit line: %s", sink, line)
+		}
+	}
+}
+
+// TestStackEventFields covers the helper request ID and revision fields from §16.
+func TestStackEventFields(t *testing.T) {
+	ev := dockeredit.AuditEvent{
+		Operation: "stack_save", Kind: dockeredit.KindStack, Outcome: "success",
+		Name: "media", User: "anna", RequestID: "request-1",
+		Revision: strings.Repeat("a", 43), DeployedRevision: strings.Repeat("b", 43),
+	}
+	line := sinks(t, ev)["HelperEdit"]
+	var got map[string]any
+	if err := json.Unmarshal(line, &got); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"audit": "helper_docker_stack_save", "kind": "stack", "outcome": "success",
+		"name": ev.Name, "request_id": ev.RequestID,
+		"revision": ev.Revision, "deployed_revision": ev.DeployedRevision,
+	} {
+		if got[key] != want {
+			t.Errorf("helper audit %s = %q, want %q", key, got[key], want)
 		}
 	}
 }

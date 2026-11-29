@@ -174,6 +174,7 @@ func (ev *AuditEvent) boundScalars() {
 		{&ev.ContainerID, maxAuditIDLen}, {&ev.NewID, maxAuditIDLen}, {&ev.JobID, maxAuditIDLen},
 		{&ev.ImageIDOld, maxAuditIDLen}, {&ev.ImageIDNew, maxAuditIDLen},
 		{&ev.Step, maxAuditStepLen}, {&ev.Note, maxAuditNoteLen},
+		{&ev.RequestID, maxAuditIDLen}, {&ev.Revision, 43}, {&ev.DeployedRevision, 43},
 		{&ev.Name, maxAuditNameLen}, {&ev.BackupName, maxAuditNameLen},
 		{&ev.ImageOld, maxAuditImageLen}, {&ev.ImageNew, maxAuditImageLen},
 	} {

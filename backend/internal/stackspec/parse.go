@@ -14,7 +14,6 @@ import (
 )
 
 var (
-	stackName   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	serviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,27}$`)
 )
 
@@ -37,7 +36,7 @@ type Service struct {
 
 // ValidName reports whether a project name can be used for a Dockpit stack.
 func ValidName(name string) bool {
-	return stackName.MatchString(name) && !dockeredit.ReservedName(name)
+	return dockeredit.ValidStackName(name)
 }
 
 // Parse translates one stack file in the context of its requested name.
@@ -85,6 +84,17 @@ func (g Gate) Acquire(ctx context.Context) (parseStack func([]byte, string) (*St
 	}
 }
 
+// Findings returns only the bounded diagnostics for the draft save path.
+func (g Gate) Findings(ctx context.Context, raw []byte, name string) ([]Finding, bool) {
+	parse, release, ok := g.Acquire(ctx)
+	if !ok {
+		return nil, false
+	}
+	defer release()
+	_, findings := parse(raw, name)
+	return findings, true
+}
+
 // parse guards the isolated decoder, including any unexpected library panic.
 func parse(raw []byte, name string, log *slog.Logger, decode func([]byte) (*yaml.Node, Finding)) (stack *Stack, findings []Finding) {
 	defer func() {
@@ -92,17 +102,20 @@ func parse(raw []byte, name string, log *slog.Logger, decode func([]byte) (*yaml
 			if log != nil {
 				log.Error("stack parser panic", "stacktrace", string(debug.Stack()))
 			}
-			stack, findings = nil, []Finding{{Code: "yaml_syntax"}}
+			stack, findings = nil, []Finding{{Code: "yaml_syntax", Structural: true}}
 		}
 	}()
 	if f := inputFinding(raw); f.Code != "" {
+		f.Structural = true
 		return nil, []Finding{f}
 	}
 	if f := flowFinding(raw); f.Code != "" {
+		f.Structural = true
 		return nil, []Finding{f}
 	}
 	root, f := decode(raw)
 	if f.Code != "" {
+		f.Structural = true
 		return nil, []Finding{f}
 	}
 	p := &parser{}

@@ -198,7 +198,7 @@ func TestGateAndDecoderBoundary(t *testing.T) {
 	stack, findings := parse([]byte(basic), "demo", nil, func([]byte) (*yaml.Node, Finding) {
 		panic("sentinel secret")
 	})
-	if stack != nil || !reflect.DeepEqual(findings, []Finding{{Code: "yaml_syntax"}}) {
+	if stack != nil || !reflect.DeepEqual(findings, []Finding{{Code: "yaml_syntax", Structural: true}}) {
 		t.Fatalf("panic was not converted to a generic finding: %+v", findings)
 	}
 	for range 2 {

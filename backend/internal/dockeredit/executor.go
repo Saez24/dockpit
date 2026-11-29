@@ -289,6 +289,11 @@ func (s *Service) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	stacks, stackErr := openStackStore(st, s.log())
+	if stackErr != nil {
+		s.log().Error("stack storage unavailable", "error", stackErr)
+	}
+	s.stacks = stacks
 	recs, jerr := st.journals()
 	s.jobs.mu.Lock()
 	s.jobs.state, s.jobs.ctx = st, ctx

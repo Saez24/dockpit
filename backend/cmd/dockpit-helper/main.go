@@ -35,6 +35,7 @@ import (
 	"github.com/Saez24/dockpit/internal/pam"
 	"github.com/Saez24/dockpit/internal/rapl"
 	"github.com/Saez24/dockpit/internal/setup"
+	"github.com/Saez24/dockpit/internal/stackspec"
 	"github.com/Saez24/dockpit/internal/sysmon"
 )
 
@@ -115,6 +116,7 @@ func main() {
 			editLog.Error("container edit disabled: state directory unusable", "error", err)
 		}
 		srv.Edit = edit
+		srv.StackParse = stackspec.NewGate(editLog).Findings
 	}
 
 	if err := prepareSocket(*sock, gid); err != nil {

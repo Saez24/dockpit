@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -21,19 +22,8 @@ const (
 	maxFindings = 200
 )
 
-// Finding describes a rejected field or a notice using source coordinates.
-// RelatedLine identifies the first occurrence of a duplicate mapping key.
-type Finding struct {
-	Code        string `json:"code"`
-	Path        string `json:"path"`
-	Line        int    `json:"line"`
-	Column      int    `json:"column"`
-	Service     string `json:"service,omitempty"`
-	RelatedLine int    `json:"relatedLine,omitempty"`
-}
-
-// Advisory reports whether the finding permits use of the parsed stack.
-func (f Finding) Advisory() bool { return f.Code == "version_obsolete" }
+// Finding is the shared stack diagnostic with source coordinates.
+type Finding = dockeredit.StackFinding
 
 type parser struct {
 	findings []Finding

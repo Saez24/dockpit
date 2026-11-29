@@ -90,17 +90,15 @@ func editNote(ev dockeredit.AuditEvent) []any {
 	return []any{"note", ev.Note}
 }
 
-// editEventName is the event name after the "docker_" prefix: the create
-// operations (create_preview, create_apply_start, create_apply_end), the
-// checked start and the remove operations (remove_preview, remove_start,
-// remove) keep their own name, every other operation is
-// "edit_<operation>" (container-create spec §4, container-remove spec §11,
-// RM-13).
+// editEventName selects the operation name after the "docker_" prefix.
+// Edit names are kept for legacy operations (RM-13).
 func editEventName(ev dockeredit.AuditEvent) string {
 	switch {
 	case strings.HasPrefix(ev.Operation, "create_"), ev.Operation == "checked_start",
 		ev.Operation == "remove", strings.HasPrefix(ev.Operation, "remove_"):
 		return ev.Operation
+	case ev.Kind == dockeredit.KindStack:
+		return "stack_" + strings.TrimPrefix(ev.Operation, "stack_")
 	}
 	return "edit_" + ev.Operation
 }
@@ -116,6 +114,14 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	}
 	if ev.Kind != "" {
 		attrs = append(attrs, "kind", ev.Kind)
+	}
+	if ev.Kind == dockeredit.KindStack {
+		if ev.Revision != "" {
+			attrs = append(attrs, "revision", ev.Revision)
+		}
+		if ev.DeployedRevision != "" {
+			attrs = append(attrs, "deployed_revision", ev.DeployedRevision)
+		}
 	}
 	if ev.Action != "" {
 		attrs = append(attrs, "action", ev.Action)
@@ -146,6 +152,9 @@ func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
 		"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
 		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
 		editTail(ev)...)
+	if ev.Kind == dockeredit.KindStack && ev.RequestID != "" {
+		attrs = append(attrs, "request_id", ev.RequestID)
+	}
 	a.edit(ev, "helper_docker_"+editEventName(ev), append(attrs,
 		"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
 		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)...)

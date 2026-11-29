@@ -103,6 +103,9 @@ type Service struct {
 	// timeout (RM-15).
 	removeGate previewGate
 	sizeSkip   sizeSuspension
+	stacks     *stackStore
+	stackList  stackListCache
+	stackSaves stackSaveRate
 }
 
 func (s *Service) now() time.Time {
@@ -231,22 +234,33 @@ func (s *Service) load(ctx context.Context, user, id string) (*current, error) {
 	return cur, nil
 }
 
+var errEngineUnsupported = errors.New("unsupported docker engine")
+
 // supported checks API version and rootless mode (spec §2, §5.2).
 func (s *Service) supported(ctx context.Context) (EngineInfo, error) {
-	v, err := s.Engine.Version(ctx)
+	info, err := s.checkEngineSupport(ctx)
 	if err != nil {
 		return EngineInfo{}, engineErr(err)
 	}
+	return info, nil
+}
+
+// checkEngineSupport distinguishes an unsupported daemon from an I/O error.
+func (s *Service) checkEngineSupport(ctx context.Context) (EngineInfo, error) {
+	v, err := s.Engine.Version(ctx)
+	if err != nil {
+		return EngineInfo{}, err
+	}
 	if !apiSupported(v) {
-		return EngineInfo{}, editErr(ErrCodeUnsupported, fmt.Errorf("docker api %s (min %s)", v.APIVersion, v.MinAPIVersion))
+		return EngineInfo{}, fmt.Errorf("%w: api %s (min %s)", errEngineUnsupported, v.APIVersion, v.MinAPIVersion)
 	}
 	info, err := s.Engine.Info(ctx)
 	if err != nil {
-		return EngineInfo{}, engineErr(err)
+		return EngineInfo{}, err
 	}
 	for _, o := range info.SecurityOptions {
 		if strings.Contains(o, "rootless") {
-			return EngineInfo{}, editErr(ErrCodeUnsupported, errors.New("rootless docker"))
+			return EngineInfo{}, fmt.Errorf("%w: rootless", errEngineUnsupported)
 		}
 	}
 	return info, nil
@@ -405,13 +419,16 @@ type AuditEvent struct {
 	// Kind is "create" for create operations and recoveries of create
 	// jobs, "remove" for the remove operations, empty for edit
 	// (container-create spec §6.2, container-remove spec §11).
-	Kind        string `json:",omitempty"`
-	Outcome     string
-	User        string
-	ContainerID string
-	NewID       string
-	JobID       string
-	BackupName  string
+	Kind             string `json:",omitempty"`
+	RequestID        string `json:",omitempty"`
+	Revision         string `json:",omitempty"`
+	DeployedRevision string `json:",omitempty"`
+	Outcome          string
+	User             string
+	ContainerID      string
+	NewID            string
+	JobID            string
+	BackupName       string
 	// TriggerUser is the admin of the original job (recover, backup_cleanup).
 	TriggerUser string
 	// Step is the failed step of a job; Note a fixed hint such as

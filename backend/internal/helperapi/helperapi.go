@@ -249,6 +249,9 @@ type Server struct {
 	SMART func(context.Context) map[string]drivesmart.Reading
 	// DockerProxy exposes the fixed Docker operation catalog (optional).
 	DockerProxy http.Handler
+	// StackParse is provided by the helper binary so dockpitd's socket
+	// client never links the YAML decoder.
+	StackParse func(context.Context, []byte, string) ([]dockeredit.StackFinding, bool)
 	// DockerAudit receives the authenticated actor, validated container and outcome.
 	DockerAudit func(action, outcome, user, container string)
 	// Edit implements the container edit operations (optional; nil keeps
@@ -319,6 +322,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /v1/setup/create", s.handleSetupCreate)
 	}
 	if s.DockerProxy != nil {
+		s.registerStackRoutes(mux)
 		mux.HandleFunc("GET /containers/", s.handleDocker)
 		mux.HandleFunc("POST /containers/{id}/{action}", s.handleDocker)
 		// Remove routes exist with the Docker proxy even when the edit
