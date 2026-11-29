@@ -606,7 +606,7 @@ Bekanntes Risiko (E8, akzeptiert): Ein neuer Dienst kann während der Laufprüfu
 
 `phase` ∈ `prepared`, `networks`, `volumes`, `services`, `committing`, `committed`, `rolling_back`. `outcome` ∈ `null`, `applied`, `rolled_back`, `rollback_failed`, `interrupted` (§11.8). Nach einem Rollback bleibt `phase=rolling_back` stehen, auch wenn `outcome` gesetzt ist. `currentService` nennt dann den Dienst, der den Rollback ausgelöst hat (leer, wenn kein Dienst beteiligt war).
 
-**`step` (D4-6):** der fehlgeschlagene Schritt, leer ohne Fehler. Werte nur aus einem festen Katalog: alle Journal-Intents (§11.5) sowie `network_check`, `network_verify`, `check_binds`, `commit` und `unknown`. `dockpitd` setzt `step` auf eine Whitelist (wie `code`, §14). Ein unbekannter Wert ergibt `502 docker_error`.
+**`step` (D4-6):** der fehlgeschlagene Schritt, leer ohne Fehler. Werte nur aus einem festen Katalog: alle Journal-Intents (§11.5) sowie `network_check`, `network_verify`, `check_binds`, `commit` und `unknown`. Dazu kommen die Phasennamen `networks`, `volumes` und `services`. Der Helper setzt sie, wenn er das Journal beim Phasenwechsel nicht schreiben kann (D5-3, von Elena am 2026-11-29 akzeptiert). Der Katalog bleibt fest und fail closed. Maßgeblich ist `backend/internal/dockeredit/stack_catalog.go`. `dockpitd` setzt `step` auf eine Whitelist (wie `code`, §14). Ein unbekannter Wert ergibt `502 docker_error`.
 
 **Abfrage ohne Verlängerung:** Die Helper-Route `GET /v1/docker/stack-jobs/{jobId}` prüft die Erhöhung mit `peek()` und verlängert sie nicht (wie `RequireElevatedNoExtend` in `dockpitd`, §15). Ein unbekannter Job und der Job eines anderen Benutzers ergeben dieselbe Antwort `404 not_found`. Dienstphasen wie Edit-Spec §3.4 bzw. Create-Spec §5.1. `message` aus festem Katalog. Die Meldung bei `rolled_back` lautet sinngemäß: „Stack wurde nicht bereitgestellt, alle Dienste wurden zurückgesetzt. Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste.“ Sie wird nur angezeigt, wenn mindestens ein Dienst mit `rollback_data_compat` bereits gestartet war, sonst ohne den zweiten Satz (E8, Text Jelena). `notes` ⊂ {`backup_not_removed`, `backup_not_listed`, `network_kept`, `volumes_created_kept`, `image_changed`}. Bei Laufzeitfehlern `exitCode` und `lastState` des gescheiterten Dienstes wie Create-Spec §5.4.
 
@@ -777,6 +777,13 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 | **Nie** | YAML-Inhalt, Env- und Labelwerte, `command`, `entrypoint`, `healthcheck.test`, Token, Nonces |
 
 `get` wird auditiert, weil der Entwurf Geheimnisse enthalten kann (wie Edit-`inspect`).
+
+**Audit-Spur für `apply` (D5-2, Elena 2026-11-29):**
+- Maßgeblich sind die Helper-Einträge `helper_docker_stack_apply_start` und `helper_docker_stack_apply_end`. Nur sie enthalten Plan, Dienste und Pfade nach der Tabelle oben.
+- `dockpitd` kennt nur die Nonce, nicht den Plan. Es schreibt `docker_stack_apply_start` deshalb nur mit Name, `jobId` und Ergebnis.
+- `docker_stack_apply_end` in `dockpitd` heißt „vom Browser gesehen“. Er entsteht einmal, wenn eine Statusabfrage einen Endzustand sieht. `dockpitd` merkt sich dafür die letzten 64 Job-IDs im Speicher. Felder: `job`, `outcome`, `step`, `codes`, `note`.
+- Der Eintrag kann fehlen (Polling beendet) oder nach einem Neustart von `dockpitd` doppelt vorkommen. Zugeordnet wird über `jobId`.
+- Statusabfragen auf `stack-jobs` werden in `dockpitd` nicht auditiert (D5-5, akzeptiert).
 
 ## 17. Frontend (Vertrag, Details Kilian, Isabel, Jelena)
 
@@ -963,7 +970,7 @@ RM-18 (Edit-Erkennung über `StackManaged`) als kleiner, eigener Edit-PR vor D6 
 | vor D1 | SA-3, SA-4, SA-5, SA-8, SA-9, SA-13, SA-14 in der Spec eingearbeitet | eingearbeitet (diese Fassung); im Code mit D1 nachzuweisen (ST-T-18, 19, 50–55) |
 | vor D2 | SA-19 (`discard` unter `jobs.run`, ST-38; Verzeichnis-Identität ST-39 wird mit D4 umgesetzt) | in der Spec eingearbeitet (Nachprüfung); Nachweis ST-T-68a in D2, ST-T-68b in D4 |
 | vor D3/D4 | SA-1, SA-2, SA-6, SA-7, SA-10, SA-11, SA-12, SA-17; aus der Nachprüfung SA-1.1, SA-1.2, SA-8.1, SA-10.1, SA-10.2 | in der Spec eingearbeitet; Nachweis mit D2–D4 (ST-T-54, 56–64, 69–71). In D4 nachgewiesen: SA-1, SA-10, SA-11, SA-12, SA-19, ST-T-68b (Elena-Freigabe 2026-11-29) |
-| bis D5 | SA-15, SA-16, SA-18 | in der Spec eingearbeitet; Nachweis bis D5 (ST-T-65–67) |
+| bis D5 | SA-15, SA-16, SA-18 | nachgewiesen: SA-15/SA-16 mit den Helper-Tests ST-T-66/65, SA-18 in D5 mit ST-T-67 (Elena 2026-11-29) |
 | Release | `govulncheck` ohne erreichbare Befunde, Fuzz grün, VM-Tests ST-T-40 bis ST-T-49 | offen; `govulncheck` am 2026-11-29 ohne Befund, vor dem Release wiederholen |
 
 Die Zuordnung SA-n → Abschnitt steht in §26. `discard` (U2) gehört zu D2 (Ablage), Test ST-T-68.
@@ -1026,10 +1033,10 @@ Urteil: **freigegeben mit Bedingungen**, Modell A freigegeben. Korrektur: ST-3 u
 | SA-12 | – | Recovery: (a) Netzwerk ohne ID im Journal finden, (b) `DELETE` nur mit 64-hex-ID nach Inspect, (c) `stack.json` aus dem Journal | §7.1 ST-29, §11.5 ST-35 | ST-T-62, 63, 64 | D3/D4 |
 | SA-13 | – | String-Form von `command`/`entrypoint` nur mit einzelnen Leerzeichen, ohne Metazeichen und anderen Whitespace | §4.2 ST-21 | ST-T-51, ST-T-16 | D1 |
 | SA-14 | – | Interpolations-Scan auch über Mapping-Schlüssel | §4.6 ST-10 | ST-T-52, `FuzzInterpolationScan` | D1 |
-| SA-15 | – | Alias `<dienst>` nur in Projektnetzwerken, Vorschau zeigt Aliase je Netzwerk | §4.2 ST-23, §10.2, §17 | ST-T-66 | D5 |
-| SA-16 | – | `stacks/` beim Start prüfen (root, 0700, kein Symlink, sonst `stack_unavailable`), Temp-Dateien nur nach Regex und regulär, `stack_limit` unter `stacks.mu` über alle Verzeichnisse | §6.2 ST-28 | ST-T-65 | D5 |
+| SA-15 | – | Alias `<dienst>` nur in Projektnetzwerken, Vorschau zeigt Aliase je Netzwerk | §4.2 ST-23, §10.2, §17 | ST-T-66 | D5: nachgewiesen (Helper-Test ST-T-66, Elena 2026-11-29) |
+| SA-16 | – | `stacks/` beim Start prüfen (root, 0700, kein Symlink, sonst `stack_unavailable`), Temp-Dateien nur nach Regex und regulär, `stack_limit` unter `stacks.mu` über alle Verzeichnisse | §6.2 ST-28 | ST-T-65 | D5: nachgewiesen (Helper-Test ST-T-65, Elena 2026-11-29) |
 | SA-17 | – | Dienstcontainer nur mit `project` **und** `io.dockpit.stack` gleich dem Stack-Namen und Service-Label, sonst `stack_state_ambiguous`; zusätzlicher Filter nach `io.dockpit.stack` | §9 Schritt 8 ST-30, §12 | ST-T-58 | D3/D4 |
-| SA-18 | – | 1600-KiB-Limit erst nach `Require`/`RequireElevated`, höchstens 2 große Bodies gleichzeitig, Projektion von `get` prüft YAML | §15 ST-37 | ST-T-67 | D5 |
+| SA-18 | – | 1600-KiB-Limit erst nach `Require`/`RequireElevated`, höchstens 2 große Bodies gleichzeitig, Projektion von `get` prüft YAML | §15 ST-37 | ST-T-67 | D5: nachgewiesen in D5 (ST-T-67, Elena 2026-11-29) |
 
 **Nachprüfung (Elena, 2026-11-28): Freigabe.** Die drei Präzisierungen aus §25 (kanonisierter `hostNetHash`, Prüfung des zugeteilten Subnetzes nach `create` mit `network_ipv6_requires_subnet`, selbst gesetzte Budgets) sind angenommen. Nachbesserungen:
 
@@ -1067,7 +1074,7 @@ Urteil: **freigegeben mit Bedingungen**, Modell A freigegeben. Korrektur: ST-3 u
 | ID | Befund | Status |
 |---|---|---|
 | D4-1, D4-2, D4-4, D4-5 | Review-Befunde | geschlossen (Fix-Commit 522e027) |
-| D4-3 | Status-Polling nach 15 min Leerlauf der Erhöhung: `dockpitd` und Frontend beenden das Polling bei `403` und zeigen „Verwaltungszugriff abgelaufen“ | offen, D5 |
+| D4-3 | Status-Polling nach 15 min Leerlauf der Erhöhung: `dockpitd` und Frontend beenden das Polling bei `403` und zeigen „Verwaltungszugriff abgelaufen“ | Backend-Teil erledigt in D5 (`RequireElevatedNoExtend`, Helper-`403` → `RejectElevation`, Test `TestStackJobPollingExpires`). Frontend-Teil (Polling beenden, „Verwaltungszugriff abgelaufen“) offen für D6 |
 | D4-6 | Spec-Abgleich: `step` im Jobstatus, Audit `timeout`/`apply_start`/`apply_end`, Shutdown-Stopp, Rollback-Budget, neue Codes, Netzabgleich nach `create`, §9 Schritt 5, `peek()` | erledigt mit dieser Fassung (§9, §11.2, §11.3, §11.4, §11.6–§11.8, §14, §16, §25) |
 | D4-7 | Hinweis: `stacks.mu` wird während der Docker-Prüfung bis 25 s gehalten | gewollt (ST-33), kein Handlungsbedarf |
 | D4-8 | Reihenfolge der Audit-Pfade bei mehr als 256 Einträgen: die Zusammenfassung mit höchstens 42 Pfaden steht zuerst | geschlossen (`d072a74`; Elena 2026-11-29, ohne neue Befunde) |
@@ -1077,6 +1084,17 @@ Urteil: **freigegeben mit Bedingungen**, Modell A freigegeben. Korrektur: ST-3 u
 
 - Weitere reservierte Labels an bestehenden Projektnetzen werden toleriert, das ist akzeptiert.
 - Die Engine-Aufrufe `POST /networks/create`, `DELETE /networks/{id}` und `POST /volumes/create` sind freigegeben: fester Body, Löschen nur im Rollback und nur per ID nach Inspect (ST-29).
+
+**Befundliste D5-Review (Elena, 2026-11-29), Urteil: D5 freigegeben mit Auflagen:**
+
+| ID | Befund | Status |
+|---|---|---|
+| D5-1 | `largeBody` muss beim Erhöhungs-Token fail closed sein | geschlossen (`6ef092c`) |
+| D5-2 | Audit-Spur für `apply`: maßgeblich sind die Helper-Einträge, `dockpitd` schreibt nur Name, `jobId`, Ergebnis und „vom Browser gesehen“ | in der Spec nachgezogen (§16) |
+| D5-3 | `step` enthält auch `networks`, `volumes`, `services` (Journal beim Phasenwechsel nicht schreibbar) | akzeptiert, Spec nachgezogen (§11.6) |
+| D5-4 | Request-ID an den Helper durchreichen | offen, eigener Roadmap-Punkt; betrifft alle Helper-Routen |
+| D5-5 | Statusabfragen auf `stack-jobs` werden in `dockpitd` nicht auditiert | akzeptiert (§16) |
+| D5-6 | Auflage für D6: sensible `changes` standardmäßig maskiert, nur Text-Binding, nichts in Storage, URL oder globalem Store | offen, Pflicht in D6 |
 
 ## Quellen
 
