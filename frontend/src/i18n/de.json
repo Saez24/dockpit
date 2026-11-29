@@ -546,6 +546,7 @@
   "edit.form.env.multiline": "Der Wert hat mehrere Zeilen. Bearbeite ihn im JSON-Expertenmodus.",
   "errors.edit_in_progress": "Der Container wird gerade bearbeitet.",
   "errors.edit_unsupported": "Die Container-Bearbeitung ist für diese Konfiguration nicht verfügbar.",
+  "errors.yaml_invalid": "Das YAML ist fehlerhaft. Die Befunde zeigen, wo.",
   "errors.policy_violation": "Die Konfiguration verstößt gegen die Container-Richtlinie.",
   "errors.compose_managed": "Dieser Container wird von Docker Compose verwaltet.",
   "errors.image_missing": "Das angegebene Image ist lokal nicht vorhanden.",
