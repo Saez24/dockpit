@@ -246,7 +246,11 @@ Hinweis: Compose selbst parst mit yaml/v3. Dieselbe Bibliothek mindert Unterschi
 
 **Befund-Format** (für `validate`, `preview`, `save`): `{code, path, line, column, service?}`. Werte aus dem YAML erscheinen **nie** in Befunden (nur Pfad und Position), damit Geheimnisse aus `environment` nicht in Antworten, Logs oder Audit gelangen.
 
-**ST-27 Pfade in Befunden (SA-9):** `path` ≤ 256 Zeichen. Er besteht aus festen Bestandteilen (`services`, `ports`, `environment` …) und Segmenten aus dem YAML. Ein Segment aus dem YAML wird nur übernommen, wenn es seine Regel erfüllt: allgemein `^[A-Za-z0-9_.-]{1,64}$`, bei Label-Schlüsseln `reLabelKey`, bei Env-Namen `reEnvName` (`dockeredit/spec.go`), jeweils zusätzlich höchstens 64 Zeichen. Sonst wird es durch `[#n]` ersetzt, die Position des Eintrags im Mapping (0-basiert). Listeneinträge erscheinen **immer** per Index (`environment[3]`), nie mit ihrem Inhalt, weil `KEY=VALUE` in der Listenform den Wert enthält. Damit kann ein Geheimnis, das als unbekannter Schlüssel oder als Listeneintrag geschrieben wurde, nicht über den Pfad abfließen.
+**ST-27 Pfade in Befunden (SA-9):** `path` ≤ 256 Zeichen. Er besteht aus festen Bestandteilen (`services`, `ports`, `environment` …) und Segmenten aus dem YAML. Ein Segment aus dem YAML wird nur übernommen, wenn es seine Regel erfüllt: allgemein `^[A-Za-z0-9_.-]{1,64}$`, bei Label-Schlüsseln `reLabelKey`, bei Env-Namen `reEnvName` (`dockeredit/spec.go`), jeweils zusätzlich höchstens 64 Zeichen. Sonst wird es durch `[#n]` ersetzt (0-basiert). Für `n` gilt (D3F-3, Elena 2026-11-29): Beim Parsen des YAML ist `n` die Position im Mapping. Bei Mapping-Schlüsseln, die als Go-Map ankommen (Labels von Diensten, Netzwerken und Volumes in den Befunden aus `dockeredit`), ist `n` die Position in den nach Bytes sortierten Schlüsseln. Bei Listen ist `n` der echte Index. Listeneinträge erscheinen **immer** per Index (`environment[3]`), nie mit ihrem Inhalt, weil `KEY=VALUE` in der Listenform den Wert enthält.
+
+**Ausnahme: geprüfte Listenschlüssel (D3F-4, Elena 2026-11-29).** Befunde aus `dockeredit` nennen Listeneinträge über ihren Schlüssel: `mounts[<target>]`, `devices[<path>]`, `extraHosts[<host>]`, ebenso `network.networks[<name>]`, `capAdd`/`capDrop[<cap>]` und `ulimits[<name>]`. Das ist erlaubt. Der Schlüssel ist ein bereits geprüfter Teil ohne Wertanteil: Ziel im Container, Gerätepfad, Hostname, Name. Nie erscheinen Quelle eines Mounts, IP eines `extra_hosts`-Eintrags oder `KEY=VALUE`. Ist der Schlüssel länger als 64 Zeichen, steht `[#n]` mit dem Listenindex (F9). Code: `dockeredit/stack_paths.go` `stackServicePath`, `stackKeySegment`.
+
+Damit kann ein Geheimnis, das als unbekannter Schlüssel oder als Listeneintrag geschrieben wurde, nicht über den Pfad abfließen.
 
 **Abhängigkeit:** `go.yaml.in/yaml/v3`, derzeit v3.0.6 (Modul-Proxy, 2026-11-28), in `go.mod` gepinnt, `go.sum` eingecheckt, `govulncheck ./...` ohne erreichbare Befunde, nur von `internal/stackspec` importiert (ST-2). Lizenz (MIT und Apache-2.0) in `debian/copyright` (§20).
 
@@ -279,7 +283,7 @@ Hinweis: Compose selbst parst mit yaml/v3. Dieselbe Bibliothek mindert Unterschi
   - **Wann geprüft:** beim Start des Helpers für jeden Stack und bei jeder Operation, die YAML liest (`get`, `save` mit und ohne Basisrevision, `discard`, `preview`, später der Prüfschritt von `apply`). Das Ergebnis wird je Stack gemerkt (`broken`), ein Wechsel invalidiert den Listen-Cache. `list` und `status` lesen nach SA-7 kein YAML und verlassen sich auf diesen gemerkten Zustand, eine Abweichung nach dem Start zeigen sie daher erst, nachdem eine YAML-lesende Operation sie bemerkt hat.
   - **Ergebnis je Operation:** `get` liefert `state=broken` mit dem gelesenen Entwurf (Revision = Hash der Datei), außer bei einem unsicheren Eintrag (Symlink, falscher Besitzer oder Modus) → `409 stack_storage_invalid`. `status` → `409 stack_storage_invalid`. `save` mit Basisrevision, `discard` und `preview` → `409 stack_storage_invalid`. `save` ohne Basisrevision auf einem vorhandenen, defekten Stack → `409 stack_storage_invalid` statt `stack_exists`.
   - **Abgebrochenes `save`:** `save` schreibt erst `compose.yaml`, dann `stack.json`. Ein Abbruch zwischen beiden Umbenennungen hinterlässt einen neuen Entwurf mit alter `draftRevision` und wird genau durch diesen Abgleich erkannt. Der Helper repariert das nicht selbst (wie ST-28), Abhilfe in `INSTALL.md`.
-  - **Abweichung im Code (offen, §25):** `preview` meldet eine nicht passende `draftRevision` derzeit als `409 stack_revision_conflict` statt `stack_storage_invalid`, markiert den Stack aber trotzdem als `broken`. Eine abweichende `deployedRevision` ergibt dort korrekt `stack_storage_invalid`.
+  - **Code in `preview` und `apply` (entschieden, Elena D3-F6, §25):** Passt der Hash von `compose.yaml` nicht zu `draftRevision`, melden beide `409 stack_storage_invalid` und markieren den Stack als `broken`. Das deutet auf einen Eingriff in die Ablage hin, nicht auf eine parallele Bearbeitung. Dasselbe gilt für eine abweichende `deployedRevision`. `stack_revision_conflict` bleibt dem Fall vorbehalten, dass die Revision des Clients nicht zu `draftRevision` passt.
 - **Fremde Einträge** in `stacks/` (Name passt nicht zur Regex, Symlink, Datei statt Verzeichnis) werden in der Liste nicht gezeigt, einmal je Lauf im Helper-Log gemeldet und **nicht** angefasst. Anders als beim Journal blockieren sie nicht alles, denn sie steuern keine Wiederherstellung.
 - **Grenzen** (Nutzerentscheidung U5): höchstens 64 Stacks (`stack_limit`), YAML ≤ 256 KiB je Datei. Belegter Platz damit ≤ 64 × 3 × 256 KiB. **Zählung (SA-16):** unter `stacks.mu`, gezählt werden **alle** Unterverzeichnisse von `stacks/`, auch solche ohne `stack.json` oder mit fremdem Namen. Ein halb angelegter Stack kann die Grenze also nicht umgehen.
 - **Keine Revisionshistorie** (Nutzerentscheidung U1): nur Entwurf und bereitgestellte Fassung.
@@ -430,7 +434,7 @@ Gesamtbudget `StackPreviewBudget = 25 s` (die `dockpitd`-Frist für Stack-Vorsch
 | 2 | Body strikt, `waitSeconds` 10–120 | `400` · `422 invalid_input` |
 | 3 | `stackGate` | `429 rate_limited` |
 | 4 | `!stateBroken()`, Ablage und `stack.json` gültig | `409 busy` · `409 stack_storage_invalid` |
-| 5 | `revision` == `draftRevision`. Ein Datei-Hash ≠ `draftRevision` ist ein Ablagefehler nach §6.2 und fällt schon in Schritt 4 (`409 stack_storage_invalid`, Stack `broken`; entschieden, §25) | `409 stack_revision_conflict` |
+| 5 | `revision` (Client) == `draftRevision`. Eine Abweichung heißt: Der Entwurf wurde inzwischen geändert. Ein Datei-Hash ≠ `draftRevision` ist dagegen ein Ablagefehler nach §6.2 und fällt schon in Schritt 4 (`409 stack_storage_invalid`, Stack `broken`; Elena D3-F6, §25) | `409 stack_revision_conflict` |
 | 6 | `supported()` (API, Rootless, `DockerRootDir`) | `422 stack_unsupported` |
 | 7 | Parsen, Härtung, Teilmenge (§4, §5) | `422 stack_invalid` mit `findings` |
 | 8 | Projektzustand lesen nach **ST-30** (SA-17): Container, Netzwerke und Volumes werden **zweimal** gesucht, mit dem Filter `com.docker.compose.project=<name>` und mit dem Filter `io.dockpit.stack=<name>`. Ein Dienstcontainer zählt nur, wenn `com.docker.compose.project`, `io.dockpit.stack` **beide** byte-gleich dem Stack-Namen sind **und** `com.docker.compose.service` einen gültigen Dienstnamen trägt. Ressourcen mit nur einem der beiden Labels, mit abweichendem Wert, ohne Service-Label oder mit Swarm-Labels → `stack_state_ambiguous`. Ressourcen mit Projektlabel und ganz ohne `io.dockpit.stack` → `stack_name_foreign`. Mehr als ein Container je Dienst → `stack_state_ambiguous` | `409` mit Code |
@@ -531,7 +535,7 @@ Wie Edit-Spec §6.1 mit diesen Abweichungen:
 0a. Parse-Platz belegen (ST-26, SA-8.1), höchstens 2 s warten, sonst `429 rate_limited` **ohne** Nonce-Verbrauch. Der Platz wird nach Schritt 3 freigegeben, auf allen Pfaden per `defer`.
 1. Nonce entnehmen (`Kind=stack`, Stack-Name), `confirmName` byte-genau gleich dem Stack-Namen, sonst `403 denied`. Die Namenseingabe ist **immer** Pflicht, auch ohne ersetzenden Dienst (wie Create).
 2. `!stateBroken()`, `jobs.run.TryLock()` → sonst `409 busy`.
-3. **ST-33 Ein Puffer (SA-11):** `compose.yaml` wird **einmal** unter `stacks.mu` vollständig in den Speicher gelesen (≤ 256 KiB, über den Root). SHA-256 dieses Puffers muss der Revision der Nonce entsprechen, sonst `409 stack_revision_conflict`. Plan und `applying.yaml` entstehen ausschließlich aus genau diesem Puffer. Der Job liest `compose.yaml` **nie wieder**. Danach wird der Plan aus dem Puffer und dem aktuellen Docker- und Host-Stand neu berechnet (alle Schritte aus §9 ab 6, Parse hinter dem Semaphor aus ST-26) und der Digest verglichen → `409 conflict`.
+3. **ST-33 Ein Puffer (SA-11):** `compose.yaml` wird **einmal** unter `stacks.mu` vollständig in den Speicher gelesen (≤ 256 KiB, über den Root). Zuerst muss SHA-256 dieses Puffers `draftRevision` aus `stack.json` entsprechen, sonst `409 stack_storage_invalid` und Stack `broken` (Ablagefehler, §6.2, Elena D3-F6). Danach muss `draftRevision` der Revision der Nonce entsprechen, sonst `409 stack_revision_conflict` (Entwurf seit der Vorschau geändert). Plan und `applying.yaml` entstehen ausschließlich aus genau diesem Puffer. Der Job liest `compose.yaml` **nie wieder**. Danach wird der Plan aus dem Puffer und dem aktuellen Docker- und Host-Stand neu berechnet (alle Schritte aus §9 ab 6, Parse hinter dem Semaphor aus ST-26) und der Digest verglichen → `409 conflict`.
    Lässt sich der Plan-Digest nicht berechnen (Programm- oder Serialisierungsfehler), folgt `500 internal` ohne Docker-Schreibaufruf.
 4. Alle `oldId` und gefundenen Projektcontainer gegen `Locked()`/`LockedContainer()` prüfen → `409 edit_in_progress`; danach in die Sperrmenge aufnehmen.
 4a. **Verzeichnis-Identität (ST-39, SA-19):** Der Prüfschritt öffnet das Stack-Verzeichnis über den Root von `stacks/` und den Namen und hält `(st_dev, st_ino)` im Plan und im Journal (`dirDev`, `dirIno`).
@@ -703,11 +707,11 @@ Feste Whitelist in `dockpitd` (wie RM-6). Jede andere Kombination wird zu `502 d
 | 403 | `elevation_required`, `denied` | bestehend |
 | 404 | `stack_not_found` *(neu)* | Stack existiert nicht |
 | 409 | `stack_exists` *(neu)* | Anlegen eines vorhandenen Namens |
-| 409 | `stack_revision_conflict` *(neu)* | Entwurf wurde inzwischen geändert |
+| 409 | `stack_revision_conflict` *(neu)* | Entwurf wurde inzwischen geändert: Die Revision des Clients (bzw. der Nonce) passt nicht zu `draftRevision` (parallele Bearbeitung) |
 | 409 | `stack_name_foreign` *(neu)* | Compose-Projekt mit diesem Namen existiert ohne Dockpit (Import: Phase E) |
 | 409 | `stack_state_ambiguous` *(neu)* | mehrere Container je Dienst |
 | 409 | `stack_service_state` *(neu)*, + `service`, `state` | Dienst `paused`, `restarting`, `removing`, `dead` |
-| 409 | `stack_storage_invalid` *(neu)* | Ablage des Stacks unbrauchbar, unerwarteter Eintrag bei `discard`, Stack-Verzeichnis während eines Jobs ersetzt (ST-39); im Jobstatus als `code` |
+| 409 | `stack_storage_invalid` *(neu)* | Ablage des Stacks unbrauchbar (u. a. Hash des Entwurfs passt nicht zu `draftRevision` oder Hash von `deployed.yaml` nicht zu `deployedRevision`, §6.2), unerwarteter Eintrag bei `discard`, Stack-Verzeichnis während eines Jobs ersetzt (ST-39); im Jobstatus als `code` |
 | 409 | `stack_deployed` *(neu)* | `discard` für einen Stack, der bereitgestellt wurde oder Docker-Ressourcen hat (§8.4) |
 | 404 | `not_found` *(neu für Stack-Jobs)* | unbekannter Job bzw. Job eines anderen Benutzers, beides mit derselben Antwort (§11.6) |
 | 409 | `busy`, `conflict`, `port_in_use` | bestehend; `busy` auch nach SIGTERM ohne Nonce-Verbrauch (§11.8) |
@@ -716,7 +720,7 @@ Feste Whitelist in `dockpitd` (wie RM-6). Jede andere Kombination wird zu `502 d
 | 422 | `yaml_invalid` *(neu)*, + `findings` | Größe, Kodierung, Syntax, Verschachtelung |
 | 422 | `stack_invalid` *(neu)*, + `findings` | Teilmenge, Härtung ab Stufe 4, Bezüge, Netzwerke, Volumes |
 | 422 | `stack_limit` *(neu)* | mehr als 64 Stacks |
-| 422 | `stack_unsupported` *(neu)* | API < 1.44, Rootless, `dockerd` in fremdem Namespace, Netlink nicht lesbar |
+| 422 | `stack_unsupported` *(neu)* | API < 1.44, Rootless, `dockerd` in fremdem Namespace, Netlink nicht lesbar, unbrauchbare Docker-Antwort (Image-Inspect). Letzteres kommt im Code derzeit als `503 docker_unavailable` (D3F-2, offen, §26) |
 | 422 | `stack_budget_exceeded` *(neu)*, + `estimatedSeconds`, `budgetSeconds` | Worst-Case-Dauer des Jobs oder des Rollbacks über dem Budget (ST-31, SA-10) |
 | 422 | `policy_violation`, `invalid_input`, `image_missing` (+ `missingImages`), `no_changes` | bestehend, `findings` je Dienst |
 | 429 | `rate_limited`, `too_many_confirmations` | bestehend |
@@ -932,6 +936,7 @@ Unit-Tests ohne Docker und ohne root, tabellengetrieben, Fake-Engine. Alle mit `
 | ST-T-69 | SA-1.1: Netlink-Fixture mit `blackhole 10.50.0.0/16`, `unreachable fd12::/48`, `prohibit 192.168.50.0/24`; geklonte IPv6-Route (`RTM_F_CLONED`) und `ff00::/8`-Route kommen hinzu bzw. fallen weg; dasselbe Präfix in `main` und `local` | Überschneidung → `network_subnet_host_overlap` ×3; `hostNetHash` unverändert bei geklonten und Multicast-Routen und bei Dubletten |
 | ST-T-70 | SA-1.2: Fake-Docker teilt nach `create` `100.64.0.0/24`, ein Host-Präfix, ein Subnetz eines bestehenden Netzwerks bzw. zweimal dasselbe Subnetz für zwei Projektnetzwerke ohne `ipam` zu | Jobstatus-`code` `network_subnet_not_private` / `network_subnet_host_overlap` / `network_subnet_overlap` / `network_subnet_overlap`; Netzwerk jeweils sofort entfernt, Rollback |
 | ST-T-71 | SA-8.1: Parse-Semaphor voll (2 laufende `validate`), dann `apply` | `429 rate_limited` nach 2 s, Nonce unverbraucht; anschließendes `apply` mit derselben Nonce gelingt; Job und Recovery rufen `stackspec.Parse` nie auf (Zähler) |
+| ST-T-72 | Elena D3-F6, §6.2: Stack bereitgestellt. (a) `compose.yaml` von Hand geändert, `draftRevision` alt; (b) `deployed.yaml` von Hand geändert, `deployedRevision` alt. Je Fall `preview` mit der Revision aus `get` und `apply` mit gültiger Nonce aus einer Vorschau vor der Änderung | `409 stack_storage_invalid` in allen vier Fällen, nie `stack_revision_conflict`; Stack danach `broken` (`get` liefert `state=broken`); `apply` schreibt weder `applying.yaml` noch ein Journal und ruft Docker nicht schreibend auf |
 | ST-T-39 | `dockpitd`: Whitelist, Projektion mit manipulierten Helper-Antworten (ID, Pfad mit NUL, unbekannter Code), Body-Limits, `stack-jobs` ohne Verlängerung der Erhöhung (16 min Polling → `elevation_required`), YAML nie im Log, Mux ohne Konflikte | – |
 
 ### 22.3 Integration (Wegwerf-VMs Debian 13 mit `docker.io` 26.1 und Debian 12 mit Docker CE 29.x; nicht auf dem Entwicklerrechner)
@@ -1027,7 +1032,7 @@ Urteil: **freigegeben mit Bedingungen**, Modell A freigegeben. Korrektur: ST-3 u
 | SA-6 | – | alle reservierten Präfixe aus `OldLabels` entfernen, `label_reserved` nie ausgenommen, `BuildStack` fail closed, Create-Baseline bei `unsupported_field`, `compose_managed` nur bei beiden Labels gleich dem Stack, Swarm abgelehnt | §7.2, §9.1 ST-32 | ST-T-57, ST-T-30 | D3/D4 |
 | SA-7 | – | `configHash`/`imageId` je Dienst in `stack.json`, `list`/`status` ohne Parse und Host-Zugriff, Single-Flight, Cache ≥ 2 s | §6.2, §8, §12 ST-36, §11.5 | ST-T-59 | D3/D4 |
 | SA-8 | – | Parse-Semaphor (2), `recover()`, nie unter `jobs.run` außer Apply-Prüfschritt, Korpus-Regression 200 ms/64 MiB, Bibliotheksgrenze 10 000 bestätigt, Vorab-Scan nur billig | §5 Stufen 2–3 ST-26, §8 | ST-T-55, Fuzz-Regression | D1 |
-| SA-9 | – | Pfadsegmente nur nach Regex, sonst `[#n]`; Listen per Index | §5 ST-27 | ST-T-18 (erweitert), `FuzzFindingPath` | D1 |
+| SA-9 | – | Pfadsegmente nur nach Regex, sonst `[#n]`; Listen per Index, außer geprüften Listenschlüsseln ohne Wertanteil (D3F-4) | §5 ST-27 | ST-T-18 (erweitert), `FuzzFindingPath` | D1 |
 | SA-10 | – | Worst-Case-Dauer in der Vorschau (`stack_budget_exceeded`), Rollback auf `WithoutCancel` mit eigenem Budget, nach SIGTERM keine neuen Schritte, Shutdown-Texte korrigiert (`TimeoutStopSec=70s`) | §9 Schritt 15a, §11.4 ST-34, §11.7 ST-31, §11.8 | ST-T-60 | D3/D4 |
 | SA-11 | – | ein Puffer unter `stacks.mu`, Hash = Nonce-Revision, Job liest die Datei nie wieder; Commit-Read-Modify-Write; Digest ohne veränderliche Werte | §10.2, §11.2 ST-33, §11.3 Schritt 4, ST-20 Regel 9 | ST-T-61 | D3/D4 |
 | SA-12 | – | Recovery: (a) Netzwerk ohne ID im Journal finden, (b) `DELETE` nur mit 64-hex-ID nach Inspect, (c) `stack.json` aus dem Journal | §7.1 ST-29, §11.5 ST-35 | ST-T-62, 63, 64 | D3/D4 |
@@ -1067,7 +1072,22 @@ Urteil: **freigegeben mit Bedingungen**, Modell A freigegeben. Korrektur: ST-3 u
 | – | `docker_unavailable` statt `edit_unsupported` | geschlossen in D4 |
 | – | Pfadkürzung | geschlossen in D4 |
 | N1, N2 | Hinweise aus D3 | geschlossen in D4 |
-| F6–F10 | weder Elena noch Gregor können sie rekonstruieren | **nicht nachweisbar, nicht als geschlossen zu werten.** Das ursprüngliche D3-Reviewprotokoll wird beim Nutzer angefragt |
+| F6 | Datei-Hash ≠ `draftRevision` ergibt `409 stack_storage_invalid` statt `stack_revision_conflict` (§6.2, §9, §11.2, ST-T-72) | geschlossen in acfabe6 (D3-Nachtrag, Elena 2026-11-29) |
+| F7 | Roher Netzwerkschlüssel im Befundpfad | geschlossen in acfabe6 (D3-Nachtrag, Elena 2026-11-29) |
+| F8 | Ungültiger Volume-Schlüssel ergibt `volume_key_invalid` | geschlossen in acfabe6 (D3-Nachtrag, Elena 2026-11-29) |
+| F9 | Pfadsegmente ≤ 64 Zeichen, sonst `[#n]` (ST-27) | geschlossen in acfabe6 (D3-Nachtrag, Elena 2026-11-29) |
+| F10 | Fehler bei Docker-I/O ergeben `503 docker_unavailable` | geschlossen in acfabe6 (D3-Nachtrag, Elena 2026-11-29) |
+
+Quelle F6–F10: Elenas D3-Reviewprotokoll vom 2026-11-29, aus einer früheren Sitzung wiedergefunden. Die frühere Einstufung „nicht nachweisbar“ ist damit aufgehoben.
+
+**Nachprüfung D3-Nachtrag (Elena, 2026-11-29):**
+
+| ID | Befund | Status |
+|---|---|---|
+| D3F-1 | Spec führte F6–F10 als „nicht nachweisbar“ | geschlossen (diese Fassung, §26) |
+| D3F-2 | Inhaltsfehler (kaputtes Image-JSON, ungültige Image-ID) und Host-Fehler im Stack-Pfad kommen als `503 docker_unavailable` statt `422 stack_unsupported` | **offen**, Fix Gregor im nächsten Stack-Schritt (§14) |
+| D3F-3 | Bedeutung von `n` in `[#n]`: sortierte Schlüssel bei Go-Maps, echter Index bei Listen | geschlossen (ST-27) |
+| D3F-4 | Befundpfade mit `mounts[<target>]`, `devices[<path>]`, `extraHosts[<host>]` | geschlossen über die Ausnahme in ST-27, keine Codeänderung |
 
 **Befundliste D4-Review (Elena, 2026-11-29), Urteil: D4 freigegeben:**
 

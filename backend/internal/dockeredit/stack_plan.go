@@ -98,7 +98,7 @@ func (c *stackChecked) fail(code string, fs ...StackFinding) {
 		c.failCode = code
 	}
 	for _, f := range fs {
-		f.Path = boundStackPath(f.Path)
+		f.Path = boundStackPath(capStackPathSegments(f.Path))
 		c.findings = append(c.findings, f)
 	}
 }
@@ -261,7 +261,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 			if len(e.Violations) == 0 {
 				return nil, e
 			}
-			res.fail(e.Code, serviceFindings(name, e.Violations)...)
+			res.fail(e.Code, serviceFindings(name, &sv.spec, e.Violations)...)
 			continue
 		}
 		sv.chk = chk
@@ -299,12 +299,12 @@ func stackFindings(err error, path string) ([]StackFinding, string, bool) {
 	return out, e.Code, true
 }
 
-func serviceFindings(service string, vs []Violation) []StackFinding {
+func serviceFindings(service string, spec *EditSpec, vs []Violation) []StackFinding {
 	out := make([]StackFinding, 0, len(vs))
 	for _, v := range vs {
 		p := "services." + service
 		if v.Path != "" {
-			p += "." + v.Path
+			p += "." + stackServicePath(spec, v.Path)
 		}
 		out = append(out, StackFinding{Code: v.Code, Path: p, Service: service})
 	}
