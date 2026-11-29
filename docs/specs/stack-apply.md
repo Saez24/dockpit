@@ -1070,8 +1070,8 @@ Urteil: **freigegeben mit Bedingungen**, Modell A freigegeben. Korrektur: ST-3 u
 | D4-3 | Status-Polling nach 15 min Leerlauf der Erhöhung: `dockpitd` und Frontend beenden das Polling bei `403` und zeigen „Verwaltungszugriff abgelaufen“ | offen, D5 |
 | D4-6 | Spec-Abgleich: `step` im Jobstatus, Audit `timeout`/`apply_start`/`apply_end`, Shutdown-Stopp, Rollback-Budget, neue Codes, Netzabgleich nach `create`, §9 Schritt 5, `peek()` | erledigt mit dieser Fassung (§9, §11.2, §11.3, §11.4, §11.6–§11.8, §14, §16, §25) |
 | D4-7 | Hinweis: `stacks.mu` wird während der Docker-Prüfung bis 25 s gehalten | gewollt (ST-33), kein Handlungsbedarf |
-| D4-8 | Reihenfolge der Audit-Pfade bei mehr als 256 Einträgen | in Arbeit (Gregor) |
-| N-1 | Interrupt synchron vor `WaitStackJobs` | in Arbeit (Gregor) |
+| D4-8 | Reihenfolge der Audit-Pfade bei mehr als 256 Einträgen: die Zusammenfassung mit höchstens 42 Pfaden steht zuerst | geschlossen (`d072a74`; Elena 2026-11-29, ohne neue Befunde) |
+| N-1 | Interrupt synchron vor `WaitStackJobs` | geschlossen (`d072a74`; Elena 2026-11-29, ohne neue Befunde) |
 
 **Entscheidungen Elena (D4):**
 
