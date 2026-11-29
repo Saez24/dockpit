@@ -18,7 +18,7 @@ Ohne gültige Session antwortet **jeder** nicht öffentliche Pfad unter `/api/` 
 
 - **CSRF:** Mit Session braucht jede nicht-GET-Anfrage den Header `X-CSRF-Token: <csrfToken>` (aus `login`/`me`/`elevate`). Fehlt er oder ist er falsch → `403 forbidden`.
 - **Cross-Origin-Schutz:** Browser-Anfragen mit `Sec-Fetch-Site: cross-site|same-site` oder fremdem `Origin` werden abgewiesen (`403 forbidden`), auch für öffentliche Endpunkte.
-- **JSON-Bodies:** `Content-Type: application/json` ist Pflicht (`415 unsupported_media_type`), höchstens 4 KiB, genau ein JSON-Wert, **unbekannte Felder sind ein Fehler** (`400 bad_request`).
+- **JSON-Bodies:** `Content-Type: application/json` ist Pflicht (`415 unsupported_media_type`), höchstens 4 KiB, genau ein JSON-Wert, **unbekannte Felder sind ein Fehler** (`400 bad_request`). Die 4-KiB-Grenze gilt global für jede Anfrage, bevor Sitzung oder Verwaltungszugriff geprüft sind. Größere Bodies gibt es nur nach beiden Prüfungen: Bearbeiten/Anlegen-Vorschau (256 KiB) sowie Stack speichern und prüfen (1600 KiB, siehe [Stacks](#stacks)).
 - POSTs ohne Body (logout, drop-elevation, Container-Aktionen) senden keinen Body.
 
 ### Fehlerformat
@@ -98,6 +98,16 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/images/pull/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Image laden: Jobstatus |
 | `GET /api/docker/images/pull/{jobId}/stream` | Verwaltungszugriff (ohne Verlängerung) | Image laden: Fortschritt (SSE) |
 | `POST /api/docker/images/pull/{jobId}/cancel` | Verwaltungszugriff | Image laden: abbrechen |
+| `GET /api/docker/stacks` | Session | Stacks: Liste mit Dienststatus und nicht verwalteten Compose-Projekten ([Abschnitt](#stacks)) |
+| `GET /api/docker/stacks/{name}/status` | Session | Stacks: Dienststatus eines Stacks |
+| `GET /api/docker/stacks/{name}` | Verwaltungszugriff | Stacks: Entwurf (YAML) und Metadaten laden |
+| `PUT /api/docker/stacks/{name}` | Verwaltungszugriff | Stacks: Entwurf anlegen oder speichern |
+| `POST /api/docker/stacks/{name}/validate` | Verwaltungszugriff | Stacks: YAML prüfen, ohne zu speichern |
+| `POST /api/docker/stacks/{name}/preview` | Verwaltungszugriff | Stacks: Vorschau des gespeicherten Entwurfs mit Nonce |
+| `POST /api/docker/stacks/{name}/apply` | Verwaltungszugriff | Stacks: Bereitstellung als Job starten |
+| `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | Stacks: Verwerfen eines nie bereitgestellten Entwurfs prüfen, Nonce |
+| `POST /api/docker/stacks/{name}/discard` | Verwaltungszugriff | Stacks: nie bereitgestellten Entwurf verwerfen |
+| `GET /api/docker/stack-jobs/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Stacks: Jobstatus |
 
 `{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
@@ -563,6 +573,109 @@ Entfernt einen einzelnen, **gestoppten** Container (`exited`, `created` oder `de
 Fehler haben die Form `{"error":"<code>","message":"…"}`; `message` ist ein fester deutscher Text ohne Docker-Rohtext, das Frontend verzweigt nur über `error`. Bei `remove_refused` enthält `violations[]` Einträge `{"code":"compose_managed","project":"media"}` oder `{"code":"swarm_managed"}`. `project` erscheint nur, wenn der Labelwert die Compose-Projektnamensregel `^[a-z0-9][a-z0-9_-]{0,62}$` erfüllt; die Ablehnung bleibt auch ohne `project`.
 
 **Audit:** `dockpitd` schreibt `docker_remove_preview` und `docker_remove` (Ende), der Helper `helper_docker_remove_preview`, `helper_docker_remove_start` (synchron vor dem `DELETE`) und `helper_docker_remove`. Ein `remove_start` ohne zugehöriges `remove` zeigt einen Helper-Absturz während des Aufrufs an; der Ist-Zustand steht dann in Docker. Felder: Benutzer, Container-ID, Name, `image_old`, `image_id_old`, `mounts` (`{kind, source, target}` mit `kind` ∈ `bind`, `volume`, `anon`), `codes` (Befunde und Warnungen, nie der Compose-Projektname), `outcome` (u. a. `success`, `removed`, `already_gone`, `denied`, `not_stopped`, `refused`, `locked`, `busy`, `conflict`, `unsupported`, `unavailable`, `rate_limited`, `timeout`, `docker_error`), `note` (`name_mismatch`, `docker_conflict`, `verified_after_timeout`, `removal_in_progress`, `outcome_unknown`, `backup_list_stale`). Nie im Audit: Nonce, Token, eingetippter Name, Env-/Labelwerte, Docker-Rohtexte. Das Erfolgs-Audit des Helpers kommt bei `204` intern im Header `X-Dockpit-Edit-Audit-Event`; `dockpitd` reicht ihn nie an den Browser weiter.
+
+### Stacks
+
+Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Spec: [stack-apply.md](specs/stack-apply.md) §15. `dockpitd` parst **kein** YAML: Es prüft Name, Größe und Kodierung, leitet strikt dekodierte Bodies neu serialisiert an den Helper weiter (eigener Helper-Client, Timeout 30 s) und prüft jede Antwort (Projektion). Alle Antworten `Cache-Control: no-store`. Schreibende Routen verlangen zusätzlich `X-CSRF-Token` und eine zulässige Origin.
+
+`{name}`: `^[a-z0-9][a-z0-9_-]{0,31}$`, ohne `-dockpit-bak-` (Compose-Projektnamensregel, sonst `400 bad_request`, der Helper wird nicht gefragt). `{jobId}`: `^[A-Za-z0-9_-]{22}$` (sonst `400 bad_request`).
+
+| Route | Zugriff | Request | Erfolg |
+|---|---|---|---|
+| `GET /api/docker/stacks` | Session | – | `200` Liste (unten) |
+| `GET /api/docker/stacks/{name}/status` | Session | – | `200` ein Listeneintrag |
+| `GET /api/docker/stacks/{name}` | Verwaltungszugriff | – | `200` Entwurf und Metadaten |
+| `PUT /api/docker/stacks/{name}` | Verwaltungszugriff | ≤ 1600 KiB, `{"yaml": "<≤ 256 KiB>", "baseRevision": "<43 Zeichen oder leer>"}` | `200 {"revision", "findings"}` |
+| `POST /api/docker/stacks/{name}/validate` | Verwaltungszugriff | ≤ 1600 KiB, `{"yaml": "<≤ 256 KiB>"}` | `200 {"valid", "findings", "missingImages"}` |
+| `POST /api/docker/stacks/{name}/preview` | Verwaltungszugriff | ≤ 1 KiB, `{"revision": "<43>", "waitSeconds": 10…120, "keepBackup": false}` | `200` Vorschau mit Nonce |
+| `POST /api/docker/stacks/{name}/apply` | Verwaltungszugriff | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<name>"}` | `202 {"jobId"}` |
+| `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | **kein Body** | `200 {"name", "revision", "size", "savedAt", "savedBy", "confirmNonce", "expiresAt"}` |
+| `POST /api/docker/stacks/{name}/discard` | Verwaltungszugriff | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<name>"}` | `204` ohne Body |
+| `GET /api/docker/stack-jobs/{jobId}` | Verwaltungszugriff **ohne Verlängerung** | – | `200` Jobstatus |
+
+**Bodies:** `Content-Type: application/json` (sonst `415`), genau ein JSON-Wert, keine unbekannten Felder, keine doppelten Schlüssel, gültiges UTF-8. Das YAML-Feld darf höchstens 256 KiB lang sein (nach dem Dekodieren). Verstöße → `400 invalid_input`. `waitSeconds` außerhalb 10…120 → `422 invalid_input` mit `findings: [{"code":"invalid_value","path":"request"}]`.
+
+**Große Bodies (SA-18, ST-37):** Die Grenze von 1600 KiB für `save` und `validate` gilt erst **nach** Sitzungs- und Erhöhungsprüfung; davor gilt die globale Grenze von 4 KiB. Ohne Sitzung (`401`) oder ohne Verwaltungszugriff (`403`) wird der Body nicht gelesen. Höchstens **zwei** große Bodies werden in `dockpitd` gleichzeitig gelesen und an den Helper weitergereicht; jede weitere `save`- oder `validate`-Anfrage erhält sofort `429 rate_limited` mit `Retry-After: 2`. Dazu kommen die Limits des Helpers (`save` 20/min je Benutzer, `validate` und `preview` gemeinsam 1 gleichzeitig je Benutzer, 6/min).
+
+**Liste (`GET /api/docker/stacks`):**
+
+```json
+{
+  "stacks": [
+    {
+      "name": "media", "state": "ok", "deployed": true, "draftDiffersFromDeployed": false,
+      "lastOutcome": "applied", "applying": false,
+      "services": [
+        { "service": "app", "containerName": "media-app-1", "image": "ghcr.io/x/app:2.1",
+          "state": "running", "health": "healthy", "sync": "in_sync" }
+      ],
+      "orphanedServices": 0
+    }
+  ],
+  "unmanagedProjects": ["nextcloud"],
+  "dockerUnavailable": true
+}
+```
+
+- Nur Namen, Zustände, Anzahlen und Image-Referenzen; keine IDs, Ports, Mounts, Labels oder Env (E7). `dockerUnavailable` fehlt, wenn Docker erreichbar war; sonst haben alle Stacks `services: []`.
+- `state` ∈ `ok`, `broken`. `lastOutcome` ∈ leer, `applied`, `rolled_back`, `rollback_failed`, `interrupted`. Dienst-`state` ∈ `running`, `exited`, `created`, `paused`, `restarting`, `removing`, `dead`, `missing`; `health` ∈ `healthy`, `unhealthy`, `starting`, `none`; `sync` ∈ `in_sync`, `drift`, `unknown`. `image` ist leer, wenn nur eine lokale Image-ID bekannt ist.
+- Höchstens 64 Stacks, 16 Dienste je Stack, 64 `unmanagedProjects` (Compose-Projektnamensregel RM-4).
+
+**Entwurf (`GET /api/docker/stacks/{name}`):** `{"name", "draft": {"yaml", "revision", "savedAt", "savedBy"}, "deployed": {"revision", "deployedAt", "deployedBy"} | null, "draftDiffersFromDeployed", "state", "lastOutcome"}`. Das bereitgestellte YAML wird nicht geliefert. `draft` kann bei `state: "broken"` fehlen. Der Entwurf kann Geheimnisse enthalten: Er bleibt im Speicher der Editor-Komponente, nie in `localStorage`, URL oder globalem Store (E5). `dockpitd` prüft das YAML der Antwort (gültiges UTF-8, ≤ 256 KiB), sonst `502 docker_error`.
+
+**Befunde (`findings[]`):** `{"code", "path", "line", "column", "service"?, "relatedLine"?}`. `code` aus der festen Liste der Spec §14 (Texte `stackFindings.<code>` in `de.json`), `path` ≤ 256 Byte ohne Steuerzeichen, `line`/`column` ab 1, `0` ohne Position. Befunde beim Speichern blockieren nur bei `422 yaml_invalid` (Struktur, Stufen 1–3); spätere Befunde werden zurückgegeben, der Entwurf ist trotzdem gespeichert. `version_obsolete` ist ein Hinweis.
+
+**Vorschau (`200`):** wie Spec §10.2: `confirmNonce`, `expiresAt` (2 min, einmalig), `confirmName`, `stack`, `revision`, `order`, `services[]` mit `service`, `containerName`, `action` (`create`, `unchanged`, `start`, `replace`), `oldId` (64 hex, nicht bei `create`), `image`, `imageId`, `changes`, `adjustments`, `networks[{name, project, aliases}]`, `impact` (nur bei `replace`), `warnings`; dazu `keepBackup`, `estimatedSeconds`, `budgetSeconds`, `networksCreated[{name, subnets}]`, `volumesCreated`, `orphanedServices[{service, containerId, name}]`, `warnings` (`orphaned_services`) und `calls` (≤ 512 Zeilen). Dienst-Warnungen: `rollback_data_compat` (je Dienst sichtbar zeigen, E8), `healthcheck_start_period_exceeds_wait`, `diff_unavailable` sowie die Warnungen aus Bearbeiten und Anlegen. Sensible Werte stehen nur in `changes` mit `sensitive: true` und werden maskiert angezeigt.
+
+**Jobstatus (`GET /api/docker/stack-jobs/{jobId}`):**
+
+```json
+{
+  "jobId": "…", "kind": "stack", "stack": "media",
+  "phase": "services", "outcome": null, "currentService": "app",
+  "services": [{ "service": "app", "action": "replace", "phase": "new_started" }],
+  "code": "", "message": "Stack wird bereitgestellt.", "step": "", "notes": []
+}
+```
+
+- `phase` ∈ `prepared`, `networks`, `volumes`, `services`, `committing`, `committed`, `rolling_back`. `outcome` ∈ `null`, `applied`, `rolled_back`, `rollback_failed`, `interrupted`. Dienst-`phase` wie beim Bearbeiten, zusätzlich `rolled_back`.
+- `step` (fehlgeschlagener Schritt, sonst leer oder fehlend) aus festem Katalog: `network_create`, `volume_create`, `service`, `commit_backups`, `commit_deployed`, `commit_metadata`, `commit`, `rollback`, `disable_restart`, `stop_old`, `rename_old`, `create_new`, `start_new`, `start_existing`, `verify_new`, `network_check`, `network_verify`, `check_binds`, `unknown`, außerdem `networks`, `volumes`, `services` (Journal beim Phasenwechsel nicht schreibbar). `code` ∈ leer, `stack_storage_invalid`, `timeout`, `network_subnet_overlap`, `network_subnet_host_overlap`, `network_subnet_not_private`, `network_ipv6_requires_subnet`, `network_config_changed`, `invalid_value`. `notes` ⊂ `backup_not_removed`, `backup_not_listed`, `network_kept`, `volumes_created_kept`, `image_changed`. `message` ist ein fester deutscher Text. Bei Laufzeitfehlern zusätzlich `exitCode` und `lastState` (`created`, `exited`, `restarting`, `unhealthy`).
+- **Polling:** Die Oberfläche fragt jede Sekunde ab. Die Abfrage **verlängert den Verwaltungszugriff nicht** (IP-1). Läuft er ab (15 min ohne ändernde Aktion), antwortet die Route `403 elevation_required`, ohne den Helper zu fragen; lehnt der Helper die Freigabe ab, verwirft `dockpitd` sie lokal und antwortet ebenso. Die Oberfläche **beendet dann das Polling** und zeigt „Verwaltungszugriff abgelaufen“ (D4-3). Der Job läuft im Helper weiter; nach erneuter Erhöhung kann der Status wieder abgefragt werden, solange der Helper ihn aufbewahrt (16 Jobs, 1 h).
+- Ein unbekannter Job und der Job eines anderen Benutzers ergeben dasselbe `404 not_found`.
+
+**Projektion (wie RM-10):** `dockpitd` übernimmt nur bekannte Felder und prüft sie: Codes nur aus der Whitelist unten und aus der Befundliste, Stack-, Dienst- und Containernamen nach ihren Regeln, IDs `^[a-f0-9]{64}$`, Image-IDs `^sha256:[a-f0-9]{64}$`, Image-Referenzen nach der Referenzgrammatik, Subnetze als CIDR, Pfade und Aufrufzeilen gültiges UTF-8 ohne Steuerzeichen, Listen innerhalb der Grenzen der Spec §8 (16 Dienste, 8 Netzwerke, 32 Volumes, 512 Aufrufe, 1024 Befunde). Im Jobstatus werden `phase`, `outcome`, `code`, `step`, `message`, `notes`, Dienstphasen und Aktionen gegen feste Kataloge geprüft. Jede Abweichung → `502 docker_error`, Details nur im Server-Log.
+
+**Fehler** (feste Whitelist, jede andere Kombination → `502 docker_error`):
+
+| Status | `error` | Bedeutung |
+|---|---|---|
+| 400 | `bad_request` | `{name}` oder `{jobId}` ungültig |
+| 400 | `invalid_input` | Body ungültig, zu groß oder YAML > 256 KiB / kein gültiges UTF-8 |
+| 403 | `elevation_required` | Verwaltungszugriff fehlt oder abgelaufen (auch vom Helper; dann verwirft `dockpitd` die Freigabe) |
+| 403 | `denied` | Bestätigung ungültig oder abgelaufen |
+| 404 | `stack_not_found` | Stack existiert nicht |
+| 404 | `not_found` | Job unbekannt oder gehört einem anderen Benutzer |
+| 409 | `stack_exists` | Anlegen (`baseRevision` leer) eines vorhandenen Namens |
+| 409 | `stack_revision_conflict` | Entwurf wurde inzwischen geändert |
+| 409 | `stack_name_foreign` | Compose-Projekt dieses Namens existiert ohne Dockpit (Import: Phase E) |
+| 409 | `stack_state_ambiguous` | mehrere Container je Dienst |
+| 409 | `stack_service_state` | Dienst ist `paused`, `restarting`, `removing` oder `dead`; zusätzlich `service` und `state` |
+| 409 | `stack_storage_invalid` | Ablage des Stacks unbrauchbar |
+| 409 | `stack_deployed` | Verwerfen eines bereitgestellten Stacks oder eines Stacks mit Docker-Ressourcen |
+| 409 | `busy`, `conflict`, `port_in_use`, `edit_in_progress` | anderer Vorgang läuft (`busy` mit `Retry-After: 2`), Plan hat sich geändert, Port belegt, Container gesperrt |
+| 422 | `yaml_invalid`, `stack_invalid` | Struktur- bzw. Inhaltsfehler, mit `findings` |
+| 422 | `stack_limit`, `stack_unsupported` | mehr als 64 Stacks bzw. Docker-API < 1.44, Rootless oder Netlink nicht lesbar |
+| 422 | `stack_budget_exceeded` | geschätzte Dauer über dem Budget; zusätzlich `estimatedSeconds`, `budgetSeconds` |
+| 422 | `policy_violation`, `invalid_input`, `image_missing`, `no_changes` | Container-Richtlinie (mit `findings`), Eingabe, fehlende Images (mit `missingImages[{service, ref}]`), nichts zu tun |
+| 429 | `rate_limited`, `too_many_confirmations` | Limit von `dockpitd` oder Helper, `Retry-After: 2` |
+| 500 | `internal` | Programmfehler im Helper |
+| 502 | `docker_error`, `helper_unavailable` | ungültige oder unbekannte Helper-Antwort bzw. Helper nicht erreichbar |
+| 503 | `stack_unavailable` | Edit-Modul oder Stack-Ablage im Helper aus, oder älterer Helper ohne Stack-Routen |
+| 503 | `docker_unavailable` | Docker nicht erreichbar |
+
+Fehler haben die Form `{"error":"<code>"}` plus die genannten Zusatzfelder; es gibt keine `message`. Das Frontend verzweigt nur über `error` (Texte `errors.<code>` in `de.json`).
+
+**Audit:** `dockpitd` schreibt `docker_stack_get`, `docker_stack_save`, `docker_stack_validate`, `docker_stack_preview`, `docker_stack_apply_start`, `docker_stack_apply_end`, `docker_stack_discard_preview` und `docker_stack_discard` mit Benutzer, Request-ID, Stack-Name (nur nach der Namensprüfung), `outcome` (`success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `rate_limited`, `unavailable`, `budget_exceeded`, `discarded`, bei `apply_end` `applied`, `rolled_back`, `rollback_failed`, `interrupted`), `revision`/`deployed_revision` und Befunden als `codes` und `paths`. `preview` protokolliert je Dienst Aktion, Container und Image sowie die geänderten Pfade (Werte nur, wo sie nicht sensibel sind), angelegte Netzwerke mit Subnetzen und Volumes. `apply_start` trägt die Job-ID. `apply_end` schreibt `dockpitd` einmal je Job, sobald eine Statusabfrage einen Endzustand sieht, mit `job`, `outcome`, `step` (`<dienst>:<schritt>`), `codes` und `note`; Container-IDs, zugeteilte Subnetze und Dauer stehen im `helper_docker_stack_apply_end` des Helpers, der unabhängig vom Polling immer geschrieben wird. Statusabfragen selbst werden nicht protokolliert. **Nie** im Audit oder Log: YAML, Env- und Labelwerte, `command`, `entrypoint`, `healthcheck.test`, Token, Nonces.
 
 ---
 

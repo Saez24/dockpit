@@ -254,16 +254,16 @@ func (s *Server) handleStackPreview(w http.ResponseWriter, r *http.Request, audi
 		return
 	}
 	audit.Outcome = "success"
-	auditStackPreview(audit, result)
+	AuditStackPreview(audit, result)
 	if !writeStackJSON(w, result, maxStackPreviewResponse) {
 		audit.Outcome = "invalid"
 	}
 }
 
-// auditStackPreview records per service the action, container and image
+// AuditStackPreview records per service the action, container and image
 // and only the privilege-relevant changes of M3, never env or label values,
 // command, entrypoint or health check test (stack spec §16).
-func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPreviewResult) {
+func AuditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPreviewResult) {
 	audit.Values = map[string][2]string{}
 	var changed []string
 	for _, svc := range result.Services {

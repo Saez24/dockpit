@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 )
@@ -131,6 +133,40 @@ func crossOrigin(log *slog.Logger, next http.Handler) http.Handler {
 		httpjson.Error(w, http.StatusForbidden, httpjson.CodeForbidden)
 	}))
 	return cop.Handler(next)
+}
+
+// defaultBodyLimit is the global request body limit of dockpitd (API.md:
+// "höchstens 4 KiB"). Routes with larger bodies lift it only after the
+// session and elevation checks via largeBody (stack spec ST-37, SA-18).
+const defaultBodyLimit = 4 << 10
+
+type rawBodyKey struct{}
+
+// limitBodies caps every request body at defaultBodyLimit before any
+// handler, including the session and elevation checks, can read it. The
+// unwrapped body stays in the context for largeBody only.
+func limitBodies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw := r.Body
+		r2 := r.WithContext(context.WithValue(r.Context(), rawBodyKey{}, raw))
+		r2.Body = http.MaxBytesReader(w, raw, defaultBodyLimit)
+		next.ServeHTTP(w, r2)
+	})
+}
+
+// largeBody returns the request body limited to n bytes instead of
+// defaultBodyLimit. It is the only exception to the global limit and is
+// meant for handlers behind auth.Require and auth.RequireElevated, before
+// anything else has read the body. It fails closed (D5-1): without the
+// elevation token RequireElevated puts into the context, or without
+// limitBodies in the chain, it keeps the body as it is, so the limit can
+// only shrink, never grow.
+func largeBody(w http.ResponseWriter, r *http.Request, n int64) io.Reader {
+	raw, ok := r.Context().Value(rawBodyKey{}).(io.ReadCloser)
+	if !ok || auth.ElevationTokenFrom(r.Context()) == "" {
+		raw = r.Body
+	}
+	return http.MaxBytesReader(w, raw, n)
 }
 
 // captureWriter swallows the body of ServeMux's plain-text 404/405 responses.

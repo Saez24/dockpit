@@ -247,6 +247,15 @@ func TestEditEventNames(t *testing.T) {
 		{"stack_discard", "stack", "docker_stack_discard", "helper_docker_stack_discard"},
 		{"recover", "stack", "docker_stack_recover", "helper_docker_stack_recover"},
 		{"denied", "stack", "docker_stack_denied", "helper_docker_stack_denied"},
+		// dockpitd's stack events (stack spec §16).
+		{"get", "stack", "docker_stack_get", "helper_docker_stack_get"},
+		{"save", "stack", "docker_stack_save", "helper_docker_stack_save"},
+		{"validate", "stack", "docker_stack_validate", "helper_docker_stack_validate"},
+		{"preview", "stack", "docker_stack_preview", "helper_docker_stack_preview"},
+		{"apply_start", "stack", "docker_stack_apply_start", "helper_docker_stack_apply_start"},
+		{"apply_end", "stack", "docker_stack_apply_end", "helper_docker_stack_apply_end"},
+		{"discard_preview", "stack", "docker_stack_discard_preview", "helper_docker_stack_discard_preview"},
+		{"discard", "stack", "docker_stack_discard", "helper_docker_stack_discard"},
 	}
 	for _, tt := range tests {
 		lines := sinks(t, dockeredit.AuditEvent{Operation: tt.op, Kind: tt.kind, Outcome: "success"})
@@ -309,6 +318,24 @@ func TestStackEventFields(t *testing.T) {
 	} {
 		if got[key] != want {
 			t.Errorf("helper audit %s = %q, want %q", key, got[key], want)
+		}
+	}
+}
+
+// TestStackStepOnlyOnStackEvents: the web sink writes step for stack
+// events (apply_end, stack spec §16) and leaves edit lines unchanged.
+func TestStackStepOnlyOnStackEvents(t *testing.T) {
+	for _, tt := range []struct {
+		kind string
+		want bool
+	}{{dockeredit.KindStack, true}, {"", false}, {dockeredit.KindCreate, false}} {
+		line := sinks(t, dockeredit.AuditEvent{Operation: "apply_end", Kind: tt.kind, Outcome: "rolled_back", Step: "app:start_new"})["Edit"]
+		var got map[string]any
+		if err := json.Unmarshal(line, &got); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := got["step"]; ok != tt.want || (ok && got["step"] != "app:start_new") {
+			t.Errorf("kind %q: step = %v, want present %v", tt.kind, got["step"], tt.want)
 		}
 	}
 }

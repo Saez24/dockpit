@@ -63,6 +63,8 @@ type Server struct {
 	pullStreams pullStreamGate
 	pullPoll    time.Duration // status poll interval of pull streams (1 s)
 	removeWait  time.Duration // deadline of a remove request (removeDeadline)
+	stackBodies chan struct{} // large-body slots of save and validate (ST-37)
+	stackEnds   stackEnds     // jobs whose apply_end dockpitd audited
 	closeOnce   sync.Once
 	shutdownCh  chan struct{}
 }
@@ -71,7 +73,8 @@ type Server struct {
 func New(d Deps) *Server {
 	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, edit: d.Edit, hub: d.Hub,
 		disks: d.Disks, sysCfg: d.Sysmon, log: d.Logger, proxies: d.Proxies, web: d.Web,
-		shutdownCh: make(chan struct{}), pullPoll: time.Second, removeWait: removeDeadline}
+		shutdownCh: make(chan struct{}), pullPoll: time.Second, removeWait: removeDeadline,
+		stackBodies: make(chan struct{}, stackLargeBodies)}
 	s.static = sync.OnceValue(func() sysmon.Static { return sysmon.ReadStatic(s.sysCfg) })
 	return s
 }
@@ -81,7 +84,8 @@ func New(d Deps) *Server {
 func (s *Server) CloseStreams() { s.closeOnce.Do(func() { close(s.shutdownCh) }) }
 
 // Handler returns the complete handler chain:
-// request ID → recover/access log → security headers → cross-origin protection → routes.
+// request ID → recover/access log → security headers → cross-origin protection →
+// global body limit (4 KiB) → routes.
 func (s *Server) Handler() http.Handler {
 	protected := http.NewServeMux() // session required (plus CSRF token for non-GET)
 	protected.HandleFunc("POST /api/auth/logout", s.auth.Logout)
@@ -104,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 
 	s.registerEditRoutes(protected)
 	s.registerPullRoutes(protected)
+	s.registerStackRoutes(protected)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -121,7 +126,7 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 
-	return withRequestInfo(s.proxies, observe(s.log, securityHeaders(crossOrigin(s.log, root))))
+	return withRequestInfo(s.proxies, observe(s.log, securityHeaders(crossOrigin(s.log, limitBodies(root)))))
 }
 
 // ---- System ----
