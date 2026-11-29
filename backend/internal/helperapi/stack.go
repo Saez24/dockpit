@@ -265,6 +265,7 @@ func (s *Server) handleStackPreview(w http.ResponseWriter, r *http.Request, audi
 // command, entrypoint or health check test (stack spec §16).
 func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPreviewResult) {
 	audit.Values = map[string][2]string{}
+	var changed []string
 	for _, svc := range result.Services {
 		prefix := "services." + svc.Service
 		audit.Codes = append(audit.Codes, svc.Action)
@@ -274,7 +275,7 @@ func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 		for _, c := range svc.Changes {
 			// Every changed path like edit, sensitive ones too; values
 			// only where AuditValue allows.
-			audit.Paths = append(audit.Paths, prefix+"."+c.Path)
+			changed = append(changed, prefix+"."+c.Path)
 			if dockeredit.AuditValue(c) {
 				audit.Values[prefix+"."+c.Path] = [2]string{c.Old, c.New}
 			}
@@ -286,7 +287,7 @@ func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 	for _, v := range result.VolumesCreated {
 		audit.Paths = append(audit.Paths, "volumes."+v)
 	}
-	dockeredit.StackAuditValuePaths(audit)
+	dockeredit.StackAuditValuePaths(audit, changed...)
 }
 
 func auditFindings(audit *dockeredit.AuditEvent, findings []dockeredit.StackFinding) {

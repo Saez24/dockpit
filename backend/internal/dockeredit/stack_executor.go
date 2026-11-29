@@ -436,7 +436,7 @@ func stackDataCompat(sp *stackServicePlan) bool {
 func auditStackApply(ev *AuditEvent, r *StackJournal, p *stackPlan, keep bool) {
 	ev.JobID, ev.Name = r.JobID, r.Stack
 	ev.Values = map[string][2]string{}
-	var compat []string
+	var compat, changed []string
 	for i := range p.Services {
 		sp := &p.Services[i]
 		prefix := "services." + sp.Service
@@ -447,7 +447,7 @@ func auditStackApply(ev *AuditEvent, r *StackJournal, p *stackPlan, keep bool) {
 			for _, c := range sp.chk.changes {
 				// Every changed path is audited like edit (chk.paths()),
 				// sensitive ones too; values only where AuditValue allows.
-				ev.Paths = append(ev.Paths, prefix+"."+c.Path)
+				changed = append(changed, prefix+"."+c.Path)
 				if AuditValue(c) {
 					ev.Values[prefix+"."+c.Path] = [2]string{c.Old, c.New}
 				}
@@ -473,17 +473,38 @@ func auditStackApply(ev *AuditEvent, r *StackJournal, p *stackPlan, keep bool) {
 	}
 	ev.Values[WarnRollbackDataCompat] = [2]string{"", strings.Join(compat, ",")}
 	ev.Values["keepBackup"] = [2]string{"", fmt.Sprint(keep)}
-	StackAuditValuePaths(ev)
+	StackAuditValuePaths(ev, changed...)
 }
 
-// StackAuditValuePaths lists every value path of ev in ev.Paths, because
-// [AuditEvent.Bound] keeps only values whose path is listed there.
-func StackAuditValuePaths(ev *AuditEvent) {
-	for _, k := range slices.Sorted(maps.Keys(ev.Values)) {
-		if !slices.Contains(ev.Paths, k) {
-			ev.Paths = append(ev.Paths, k)
+// StackAuditValuePaths orders ev.Paths for [AuditEvent.Bound], which keeps
+// only the first MaxAuditPaths paths and only values whose path it kept
+// (D4-8): first the summary values (container and image per service,
+// networks, keepBackup, rollback_data_compat), then the other value paths,
+// then the paths already in ev.Paths and last the changed paths.
+func StackAuditValuePaths(ev *AuditEvent, changed ...string) {
+	keys := slices.Sorted(maps.Keys(ev.Values))
+	summary := func(k string) bool {
+		return k == "keepBackup" || k == WarnRollbackDataCompat || strings.HasPrefix(k, "networks.") ||
+			strings.HasPrefix(k, "services.") && (strings.HasSuffix(k, ".container") || strings.HasSuffix(k, ".image"))
+	}
+	out := make([]string, 0, len(keys)+len(ev.Paths)+len(changed))
+	for _, k := range keys {
+		if summary(k) {
+			out = append(out, k)
 		}
 	}
+	for _, k := range keys {
+		if !summary(k) {
+			out = append(out, k)
+		}
+	}
+	out = append(append(out, ev.Paths...), changed...)
+	seen := make(map[string]bool, len(out))
+	ev.Paths = slices.DeleteFunc(out, func(p string) bool {
+		dup := seen[p]
+		seen[p] = true
+		return dup
+	})
 }
 
 // auditStackEnd adds to apply_end the old and new container ID per

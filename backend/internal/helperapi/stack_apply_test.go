@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -152,5 +153,31 @@ func TestStopDeadline(t *testing.T) {
 	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	if got := StopDeadline(at).Sub(at); got != StopBudget || got >= 70*time.Second || ShutdownGrace >= StopBudget {
 		t.Errorf("StopDeadline - SIGTERM = %v, grace %v", got, ShutdownGrace)
+	}
+}
+
+// D4-8: the summary values of the preview audit survive Bound even with
+// more than MaxAuditPaths changed paths.
+func TestAuditStackPreviewManyPaths(t *testing.T) {
+	var changes []dockeredit.Change
+	for i := range dockeredit.MaxAuditPaths + 50 {
+		changes = append(changes, dockeredit.Change{Path: fmt.Sprintf("labels.k%03d", i), New: "v", Sensitive: true})
+	}
+	ev := &dockeredit.AuditEvent{Operation: "stack_preview", Kind: dockeredit.KindStack}
+	auditStackPreview(ev, &dockeredit.StackPreviewResult{
+		Services: []dockeredit.StackServicePreview{{
+			Service: "app", Action: "replace", OldID: strings.Repeat("a", 64), ContainerName: "media-app-1",
+			Image: "alpine:3.20", ImageID: "sha256:" + strings.Repeat("b", 64), Changes: changes,
+		}},
+		NetworksCreated: []dockeredit.StackNetworkCreated{{Name: "media_default", Subnets: []string{"10.50.1.0/24"}}},
+	})
+	ev.Bound()
+	for _, k := range []string{"services.app.container", "services.app.image", "networks.media_default"} {
+		if _, ok := ev.Values[k]; !ok {
+			t.Errorf("value %s dropped by Bound", k)
+		}
+	}
+	if ev.PathsDropped == 0 {
+		t.Error("test did not exceed MaxAuditPaths")
 	}
 }

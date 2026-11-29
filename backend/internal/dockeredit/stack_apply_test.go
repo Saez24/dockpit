@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -1116,4 +1117,36 @@ func TestStackApplyCreatedNetworkMismatch(t *testing.T) {
 			t.Errorf("own bridge name: status = %+v", st)
 		}
 	})
+}
+
+// D4-8: with more than MaxAuditPaths changed paths the summary values of
+// apply_start survive Bound: container and image per service, networks,
+// keepBackup and rollback_data_compat.
+func TestAuditStackApplyManyPaths(t *testing.T) {
+	var changes []Change
+	for i := range MaxAuditPaths + 50 {
+		changes = append(changes, Change{Path: fmt.Sprintf("labels.k%03d", i), New: "v", Sensitive: true})
+	}
+	p := &stackPlan{Networks: []stackNetworkPlan{{Name: "media_default", Create: true, Pools: []IPAMPool{{Subnet: "10.50.1.0/24"}}}}}
+	for _, name := range []string{"app", "db"} {
+		p.Services = append(p.Services, stackServicePlan{
+			Service: name, Action: StackActionReplace, OldID: strings.Repeat("a", 64), ContainerName: "media-" + name + "-1",
+			Image: "alpine:3.20", ImageID: jfImg, Spec: &EditSpec{}, chk: &checked{changes: changes},
+		})
+	}
+	ev := &AuditEvent{Operation: "stack_apply_start", Kind: KindStack}
+	auditStackApply(ev, validStackJournal(), p, true)
+	if len(ev.Paths) <= MaxAuditPaths {
+		t.Fatalf("only %d paths; the test needs more than %d", len(ev.Paths), MaxAuditPaths)
+	}
+	ev.Bound()
+	for _, k := range []string{"services.app.container", "services.app.image", "services.db.container", "services.db.image",
+		"networks.media_default", "keepBackup", WarnRollbackDataCompat} {
+		if _, ok := ev.Values[k]; !ok {
+			t.Errorf("value %s dropped by Bound (paths %d, dropped %d)", k, len(ev.Paths), ev.PathsDropped)
+		}
+	}
+	if ev.Values["keepBackup"][1] != "true" || ev.PathsDropped == 0 {
+		t.Errorf("keepBackup = %v, paths dropped %d", ev.Values["keepBackup"], ev.PathsDropped)
+	}
 }

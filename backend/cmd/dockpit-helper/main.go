@@ -179,6 +179,9 @@ func main() {
 		if ctx.Err() != nil {
 			at = <-sigterm // sent right after the signal
 		}
+		// Interrupt is idempotent; calling it here makes the D4-2 guarantee
+		// independent of the signal goroutine's scheduling.
+		srv.Edit.Interrupt()
 		wctx, cancel := context.WithDeadline(context.Background(), helperapi.StopDeadline(at))
 		if !srv.Edit.WaitStackJobs(wctx) {
 			log.Print("stack job still running at exit; recovery takes over")
