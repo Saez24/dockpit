@@ -270,10 +270,12 @@ func stackFiles(root *os.Root, meta *stackMetadata) (applying bool, err error) {
 	return true, nil
 }
 
+var errStackDraftRevision = errors.New("stack draft revision mismatch")
+
 // checkStackRevisions verifies the content of both stored revisions.
 func checkStackRevisions(root *os.Root, meta *stackMetadata, draft []byte) error {
 	if stackRevision(draft) != meta.DraftRevision {
-		return errors.New("stack draft revision mismatch")
+		return errStackDraftRevision
 	}
 	if meta.DeployedRevision != "" {
 		data, err := readStackFile(root, stackDeployedFile, maxStackYAML)

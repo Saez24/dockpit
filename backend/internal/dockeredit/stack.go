@@ -29,6 +29,8 @@ const (
 	ErrCodeStackExists      = "stack_exists"
 	ErrCodeStackRevision    = "stack_revision_conflict"
 	ErrCodeStackForeign     = "stack_name_foreign"
+	ErrCodeStackAmbiguous   = "stack_state_ambiguous"
+	ErrCodeStackInvalid     = "stack_invalid"
 	ErrCodeStackLimit       = "stack_limit"
 	ErrCodeStackDeployed    = "stack_deployed"
 	ErrCodeStackUnsupported = "stack_unsupported"
@@ -75,13 +77,13 @@ func DecodeStackSave(r io.Reader) (*StackSaveRequest, error) {
 	return &StackSaveRequest{YAML: *wire.YAML, BaseRevision: wire.BaseRevision}, nil
 }
 
-// stackSaveRate enforces twenty saves per user in any one-minute interval.
-type stackSaveRate struct {
+// stackRate limits each user's requests in a rolling one-minute interval.
+type stackRate struct {
 	mu    sync.Mutex
 	users map[string][]time.Time
 }
 
-func (rate *stackSaveRate) allow(user string, now time.Time) bool {
+func (rate *stackRate) allow(user string, now time.Time, limit int) bool {
 	rate.mu.Lock()
 	defer rate.mu.Unlock()
 	if rate.users == nil {
@@ -97,7 +99,7 @@ func (rate *stackSaveRate) allow(user string, now time.Time) bool {
 	for len(times) > 0 && !times[0].After(cutoff) {
 		times = times[1:]
 	}
-	if len(times) >= 20 {
+	if len(times) >= limit {
 		return false
 	}
 	rate.users[user] = append(times, now)
@@ -109,7 +111,7 @@ func (s *Service) StackAvailable() bool { return s != nil && s.stacks != nil }
 
 // BeginStackSave applies the rate and journal gates before the YAML parser.
 func (s *Service) BeginStackSave(user string) error {
-	if !s.stackSaves.allow(user, s.now()) {
+	if !s.stackSaves.allow(user, s.now(), 20) {
 		return editErr(ErrCodeRateLimited, nil)
 	}
 	if !s.StackAvailable() {

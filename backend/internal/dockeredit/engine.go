@@ -303,6 +303,7 @@ type VolumeInfo struct {
 	Name    string            `json:"Name"`
 	Driver  string            `json:"Driver"`
 	Options map[string]string `json:"Options"`
+	Labels  map[string]string `json:"Labels"`
 }
 
 // APIVersionAtLeast reports whether the "major.minor" API version have is

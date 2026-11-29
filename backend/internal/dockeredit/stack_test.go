@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ type fakeStackEngine struct {
 	containersByLabel []StackContainer
 	networksByLabel   []StackResource
 	volumesByLabel    []StackResource
+	networkList       []StackNetworkInfo
 	listFailure       error
 	listCalls         atomic.Int32
 	listHook          func(context.Context)
@@ -56,6 +58,10 @@ func (e *fakeStackEngine) NetworksByLabel(_ context.Context, filters ...string) 
 
 func (e *fakeStackEngine) VolumesByLabel(_ context.Context, filters ...string) ([]StackResource, error) {
 	return filterStackResources(e.volumesByLabel, filters[0]), nil
+}
+
+func (e *fakeStackEngine) NetworkList(context.Context) ([]StackNetworkInfo, error) {
+	return slices.Clone(e.networkList), nil
 }
 
 func filterStackResources(resources []StackResource, filter string) []StackResource {

@@ -30,6 +30,10 @@ func (stackRouteEngine) VolumesByLabel(context.Context, ...string) ([]dockeredit
 	return nil, nil
 }
 
+func (stackRouteEngine) NetworkList(context.Context) ([]dockeredit.StackNetworkInfo, error) {
+	return []dockeredit.StackNetworkInfo{}, nil
+}
+
 const stackRoute = "/v1/docker/stacks"
 
 func stackRouteRequest(t *testing.T, h http.Handler, uid uint32, method, path, token, body string) *httptest.ResponseRecorder {
@@ -79,6 +83,7 @@ func TestStackRoutesUnavailableAndPeerBoundary(t *testing.T) {
 	for _, route := range []struct{ method, suffix string }{
 		{"GET", ""}, {"GET", "/media"}, {"GET", "/media/status"},
 		{"PUT", "/media"}, {"POST", "/media/discard/preview"}, {"POST", "/media/discard"},
+		{"POST", "/media/validate"}, {"POST", "/media/preview"},
 	} {
 		w := stackRouteRequest(t, h, uid, route.method, stackRoute+route.suffix, "", "")
 		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"stack_unavailable"`) {

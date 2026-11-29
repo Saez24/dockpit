@@ -61,6 +61,9 @@ type Error struct {
 	// State is the blocking container state of container_not_stopped
 	// (running, paused, restarting, removing); empty otherwise.
 	State string
+	// Stack carries the structured details of a stack validate or preview
+	// failure (stack spec §14); nil for every other operation.
+	Stack *StackFailure
 	Err   error
 }
 
@@ -94,6 +97,9 @@ type Service struct {
 	// Audit receives the asynchronous audit events (apply_end, recover,
 	// backup_cleanup). Synchronous events are returned to the caller.
 	Audit func(AuditEvent)
+	// StackParse parses drafts for stack validate and preview. The helper
+	// wires the stackspec parse gate; nil answers stack_unavailable.
+	StackParse StackParser
 
 	Nonces NonceStore
 	gate   previewGate
@@ -101,11 +107,12 @@ type Service struct {
 	// removeGate bounds remove previews like gate bounds edit previews
 	// (container-remove spec §4); sizeSkip suspends the size query after a
 	// timeout (RM-15).
-	removeGate previewGate
-	sizeSkip   sizeSuspension
-	stacks     *stackStore
-	stackList  stackListCache
-	stackSaves stackSaveRate
+	removeGate  previewGate
+	sizeSkip    sizeSuspension
+	stacks      *stackStore
+	stackList   stackListCache
+	stackSaves  stackRate
+	stackChecks stackCheckGate
 }
 
 func (s *Service) now() time.Time {
@@ -639,6 +646,25 @@ func editBaseline(id string, cur *current) *baseline {
 // [exempt] (container-create spec §4.2, M-3). The returned checked is
 // filled as far as the checks got, also on error.
 func (s *Service) checkSpec(ctx context.Context, user string, b *baseline, spec *EditSpec) (*checked, *Error) {
+	return s.checkSpecIn(ctx, user, b, spec, nil)
+}
+
+// specContext is the host and engine state shared by the services of one
+// stack plan (stack spec §9 step 11): one fresh bindEnv, one container list,
+// one port scan and the planned networks of §9.2. A nil context makes
+// checkSpecIn read everything itself, as edit and create do.
+type specContext struct {
+	env        *BindEnv
+	containers []ContainerSummary
+	hostPorts  PortSet
+	addrs      []netip.Addr
+	// networks are the planned and external networks by engine name.
+	// Only these may be attached; new ones have no ID yet.
+	networks map[string]*stackNetworkPlan
+}
+
+// checkSpecIn is checkSpec with an optional shared context.
+func (s *Service) checkSpecIn(ctx context.Context, user string, b *baseline, spec *EditSpec, sc *specContext) (*checked, *Error) {
 	chk := &checked{}
 	pol := policyOrNone(s.Policy)
 	fs := checkFields(spec, pol, hostState{NumCPU: s.Host.NumCPU()})
@@ -659,12 +685,26 @@ func (s *Service) checkSpec(ctx context.Context, user string, b *baseline, spec 
 			chk.changes[i].Old = ""
 		}
 	}
-	if len(chk.changes) == 0 && b.Kind != KindCreate {
-		return chk, editErr(ErrCodeNoChanges, nil)
+	// Only a single-container edit rejects an unchanged spec; create has
+	// no old state and a stack decides per service from the config hash
+	// (stack spec §10.1). Any other kind is a programming error.
+	switch b.Kind {
+	case KindEdit:
+		if len(chk.changes) == 0 {
+			return chk, editErr(ErrCodeNoChanges, nil)
+		}
+	case KindCreate, KindStack:
+	default:
+		return chk, editErr(ErrCodeInvalid, fmt.Errorf("unknown baseline kind %q", b.Kind))
 	}
-	all, err := s.Engine.ContainerList(ctx)
-	if err != nil {
-		return chk, engineErr(err)
+	var all []ContainerSummary
+	if sc != nil {
+		all = sc.containers
+	} else {
+		var err error
+		if all, err = s.Engine.ContainerList(ctx); err != nil {
+			return chk, engineErr(err)
+		}
 	}
 	host := hostState{NumCPU: s.Host.NumCPU(), Containers: all, Reserved: s.Reserved}
 	if vs := exempt(b, checkNameInUse(spec, pol, host)); len(vs) > 0 {
@@ -672,28 +712,26 @@ func (s *Service) checkSpec(ctx context.Context, user string, b *baseline, spec 
 	}
 
 	chk.imageRef = spec.Image
-	imgRaw, err := s.Engine.ImageInspect(ctx, spec.Image)
-	if errors.Is(err, ErrNotFound) {
-		return chk, editErr(ErrCodeImageMissing, err)
-	}
-	if err != nil {
-		return chk, engineErr(err)
-	}
-	newImg, err := ParseImage(imgRaw)
-	if err != nil || !reImageID.MatchString(newImg.ID) {
-		return chk, editErr(ErrCodeUnsupported, fmt.Errorf("image id: %w", err))
+	newImg, imageFailure := s.inspectLocalImage(ctx, spec.Image)
+	if imageFailure != nil {
+		return chk, imageFailure
 	}
 	chk.imageID = newImg.ID
 	chk.image = newImg
 
 	// Host checks on the new spec with fresh mountinfo.
-	env, err := s.bindEnv(ctx, user, b.DockerRootDir)
-	if err != nil {
-		var e *Error
-		if !errors.As(err, &e) {
-			e = editErr(ErrCodeUnsupported, err)
+	var env *BindEnv
+	if sc != nil {
+		env = sc.env
+	} else {
+		var err error
+		if env, err = s.bindEnv(ctx, user, b.DockerRootDir); err != nil {
+			var e *Error
+			if !errors.As(err, &e) {
+				e = editErr(ErrCodeUnsupported, err)
+			}
+			return chk, e
 		}
-		return chk, e
 	}
 	chk.env = env
 	mv, binds := CheckMounts(env, spec, s.volumeLookup(ctx, &chk.vols))
@@ -704,13 +742,21 @@ func (s *Service) checkSpec(ctx context.Context, user string, b *baseline, spec 
 		mv = append(mv, violation(CodeDeviceType, "devices"))
 	}
 	chk.devAdj = devAdj
-	nv, netIDs := s.checkNetworks(ctx, spec, nil)
+	var nv []Violation
+	var netIDs map[string]string
+	if sc != nil {
+		nv, netIDs = checkPlannedNetworks(spec, sc)
+	} else {
+		nv, netIDs = s.checkNetworks(ctx, spec, nil)
+	}
 	chk.netIDs = netIDs
 	mv = append(mv, nv...)
 	if len(mv) > 0 {
 		return chk, editErr(ErrCodePolicy, nil, mv...)
 	}
-	if host.HostPorts, err = s.Host.Ports(); err != nil {
+	if sc != nil {
+		host.HostPorts = sc.hostPorts
+	} else if host.HostPorts, err = s.Host.Ports(); err != nil {
 		return chk, editErr(ErrCodeUnsupported, err)
 	}
 	if pv := exempt(b, checkPortsInUse(spec, pol, host)); len(pv) > 0 {
