@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 )
@@ -154,13 +155,15 @@ func limitBodies(next http.Handler) http.Handler {
 }
 
 // largeBody returns the request body limited to n bytes instead of
-// defaultBodyLimit. It is the only exception to the global limit: call it
-// only in handlers behind auth.Require and auth.RequireElevated, before
-// anything else has read the body. Without limitBodies in the chain it
-// keeps the body as it is, so the limit can only shrink, never grow.
+// defaultBodyLimit. It is the only exception to the global limit and is
+// meant for handlers behind auth.Require and auth.RequireElevated, before
+// anything else has read the body. It fails closed (D5-1): without the
+// elevation token RequireElevated puts into the context, or without
+// limitBodies in the chain, it keeps the body as it is, so the limit can
+// only shrink, never grow.
 func largeBody(w http.ResponseWriter, r *http.Request, n int64) io.Reader {
 	raw, ok := r.Context().Value(rawBodyKey{}).(io.ReadCloser)
-	if !ok {
+	if !ok || auth.ElevationTokenFrom(r.Context()) == "" {
 		raw = r.Body
 	}
 	return http.MaxBytesReader(w, raw, n)

@@ -433,25 +433,36 @@ func TestStackLargeBodies(t *testing.T) {
 	}
 }
 
-// TestLimitBodies: the global limit holds for every handler, largeBody
-// lifts it to its own limit only.
+// TestLimitBodies: the global limit holds for every handler; largeBody
+// lifts it to its own limit only with an elevation token in the context
+// (D5-1), otherwise the 4 KiB stay.
 func TestLimitBodies(t *testing.T) {
+	e := newStackEnv(t)
+	elevated := func(h http.Handler) http.Handler { return e.srv.auth.Require(e.srv.auth.RequireElevated(h)) }
+	plain := func(h http.Handler) http.Handler { return h }
 	for _, tt := range []struct {
 		name string
+		wrap func(http.Handler) http.Handler
 		read func(http.ResponseWriter, *http.Request) io.Reader
 		want int
 	}{
-		{"default", func(_ http.ResponseWriter, r *http.Request) io.Reader { return r.Body }, defaultBodyLimit},
-		{"large", func(w http.ResponseWriter, r *http.Request) io.Reader { return largeBody(w, r, 10000) }, 10000},
+		{"default", plain, func(_ http.ResponseWriter, r *http.Request) io.Reader { return r.Body }, defaultBodyLimit},
+		{"default elevated", elevated, func(_ http.ResponseWriter, r *http.Request) io.Reader { return r.Body }, defaultBodyLimit},
+		{"large without token", plain, func(w http.ResponseWriter, r *http.Request) io.Reader { return largeBody(w, r, 10000) }, defaultBodyLimit},
+		{"large session only", e.srv.auth.Require, func(w http.ResponseWriter, r *http.Request) io.Reader { return largeBody(w, r, 10000) }, defaultBodyLimit},
+		{"large elevated", elevated, func(w http.ResponseWriter, r *http.Request) io.Reader { return largeBody(w, r, 10000) }, 10000},
 	} {
-		var n int
+		n := -1
 		var err error
-		h := limitBodies(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := limitBodies(tt.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var b []byte
 			b, err = io.ReadAll(tt.read(w, r))
 			n = len(b)
-		}))
-		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", 20000))))
+		})))
+		r := httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", 20000)))
+		r.AddCookie(e.s.cookie)
+		r.Header.Set("X-CSRF-Token", e.s.csrf)
+		h.ServeHTTP(httptest.NewRecorder(), r)
 		if n != tt.want {
 			t.Errorf("%s: read %d bytes, want %d", tt.name, n, tt.want)
 		}
