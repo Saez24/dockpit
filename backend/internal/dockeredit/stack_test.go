@@ -333,9 +333,13 @@ func TestStackDiscardAgainstJobsAndJournals(t *testing.T) {
 				writeStackFixture(t, stackTestPath(s, testStackName, stackApplyingFile), testStackYAML)
 				want = ErrCodeStackDeployed
 			case "interrupted journal":
-				job := strings.Repeat("A", 22)
-				writeStackFixture(t, filepath.Join(s.StateDir, journalDirName, "stack-"+job+".json"),
-					`{"version":3,"kind":"stack","jobId":"`+job+`","stack":"media","phase":"interrupted"}`)
+				rec := validStackJournal()
+				rec.Outcome = OutcomeInterrupted
+				data, err := json.Marshal(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeStackFixture(t, filepath.Join(s.StateDir, journalDirName, "stack-"+rec.JobID+".json"), string(data))
 				want = ErrCodeStackDeployed
 			case "broken journal directory":
 				journal := filepath.Join(s.StateDir, journalDirName)

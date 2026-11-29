@@ -57,6 +57,9 @@ type stepError struct {
 	step string
 	msg  string
 	note string // fixed audit note, e.g. image_changed
+	// code is a fixed status code of a stack job step, e.g.
+	// network_subnet_overlap (stack spec §14); empty otherwise.
+	code string
 	err  error
 }
 
@@ -137,6 +140,19 @@ type jobManager struct {
 	crash func(point string) bool
 	// backoff is the first rollback retry delay (0 = 1 s).
 	backoff time.Duration
+
+	// stop is closed by Interrupt (SIGTERM); stack jobs and recoveries
+	// start no new step afterwards (stack spec §11.8).
+	stop    chan struct{}
+	stopped bool
+	// stackStatus holds the stack job table; stackWG counts running
+	// stack jobs for WaitStackJobs.
+	stackStatus map[string]*StackJobStatus
+	stackWG     sync.WaitGroup
+	// stackBudget and stackRollbackBudget replace the stack budgets
+	// when set (test seams for ST-T-60).
+	stackBudget         time.Duration
+	stackRollbackBudget time.Duration
 }
 
 // job is one running replacement, owned by its goroutine.
@@ -294,16 +310,23 @@ func (s *Service) open(ctx context.Context) error {
 		s.log().Error("stack storage unavailable", "error", stackErr)
 	}
 	s.stacks = stacks
-	recs, jerr := st.journals()
+	recs, stackRecs, jerr := st.allJournals()
 	s.jobs.mu.Lock()
 	s.jobs.state, s.jobs.ctx = st, ctx
 	s.jobs.mu.Unlock()
-	s.setJournals(recs, jerr)
+	s.setAllJournals(recs, stackRecs, jerr)
 	return nil
 }
 
-// setJournals records the open journal entries and locks their IDs.
+// setJournals records the open edit and create journal entries and locks
+// their IDs.
 func (s *Service) setJournals(recs []*JournalRecord, err error) {
+	s.setAllJournals(recs, nil, err)
+}
+
+// setAllJournals records every open journal entry, stack journals
+// included, and locks their container and job IDs (stack spec §13).
+func (s *Service) setAllJournals(recs []*JournalRecord, stacks []*StackJournal, err error) {
 	if err != nil {
 		s.log().Error("edit journal unreadable; container edit blocked until fixed", "error", err)
 	}
@@ -311,9 +334,13 @@ func (s *Service) setJournals(recs []*JournalRecord, err error) {
 		s.lockIDs(r.OldID, r.NewID)
 		s.lockJob(r.JobID)
 	}
+	for _, r := range stacks {
+		s.lockIDs(r.containerIDs()...)
+		s.lockJob(r.JobID)
+	}
 	s.jobs.mu.Lock()
 	s.jobs.broken = err != nil
-	s.jobs.open = len(recs)
+	s.jobs.open = len(recs) + len(stacks)
 	s.jobs.mu.Unlock()
 }
 
@@ -764,21 +791,31 @@ func (s *Service) liveState(ctx context.Context, id string) (*liveState, error) 
 // exists, otherwise running for the last 10 s, and the mountinfo check of
 // every bind passed.
 func (s *Service) verify(ctx context.Context, j *job, wait time.Duration) error {
+	return s.verifyRun(ctx, j.rec.JobID, j.rec.NewID, j.plan.Binds, wait, 0)
+}
+
+// verifyRun is verify for the container id with the bind identities of a
+// plan. restartBase is the expected RestartCount; -1 takes the first value
+// read, for a container that existed before the job (stack action start).
+func (s *Service) verifyRun(ctx context.Context, jobID, id string, binds map[string]Identity, wait time.Duration, restartBase int) error {
 	deadline := time.Now().Add(wait)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var since time.Time
 	startedAt := ""
 	for {
-		st, err := s.liveState(ctx, j.rec.NewID)
+		st, err := s.liveState(ctx, id)
+		if err == nil && restartBase < 0 {
+			restartBase = st.RestartCount
+		}
 		switch {
 		case errors.Is(err, ErrNotFound):
 			return &stepError{step: intentVerify, msg: msgNotReady, err: err}
 		case err != nil:
-			s.log().Warn("edit verify: inspect failed", "job", j.rec.JobID, "error", err)
+			s.log().Warn("edit verify: inspect failed", "job", jobID, "error", err)
 		case !st.State.Running && !st.State.Restarting:
 			return &stepError{step: intentVerify, msg: fmt.Sprintf(msgExited, st.State.ExitCode), err: errors.New("new container exited")}
-		case st.State.Running && !st.State.Restarting && st.RestartCount == 0:
+		case st.State.Running && !st.State.Restarting && st.RestartCount == restartBase:
 			if st.State.StartedAt != startedAt {
 				startedAt, since = st.State.StartedAt, time.Now()
 			}
@@ -788,7 +825,7 @@ func (s *Service) verify(ctx context.Context, j *job, wait time.Duration) error 
 				ready = st.State.Health.Status == "healthy"
 			}
 			if ready {
-				ok, err := s.verifyMounts(ctx, j, st)
+				ok, err := s.verifyMountsOf(ctx, id, binds, st)
 				if err != nil {
 					return &stepError{step: intentVerify, msg: msgBinds, err: err}
 				}
@@ -813,8 +850,8 @@ func (s *Service) verify(ctx context.Context, j *job, wait time.Duration) error 
 // verifyMounts compares every bind mount inside the running container with
 // the identity of the plan. ok=false without error means the PID changed
 // while reading (reuse guard); the check then counts as not passed yet.
-func (s *Service) verifyMounts(ctx context.Context, j *job, st *liveState) (bool, error) {
-	if len(j.plan.Binds) == 0 {
+func (s *Service) verifyMountsOf(ctx context.Context, id string, binds map[string]Identity, st *liveState) (bool, error) {
+	if len(binds) == 0 {
 		return true, nil
 	}
 	if st.State.Pid <= 0 {
@@ -824,11 +861,11 @@ func (s *Service) verifyMounts(ctx context.Context, j *job, st *liveState) (bool
 	if err != nil {
 		return false, fmt.Errorf("read container mountinfo: %w", err)
 	}
-	again, err := s.liveState(ctx, j.rec.NewID)
+	again, err := s.liveState(ctx, id)
 	if err != nil || again.State.Pid != st.State.Pid || again.State.StartedAt != st.State.StartedAt {
 		return false, nil
 	}
-	for target, want := range j.plan.Binds {
+	for target, want := range binds {
 		m, ok := tbl.MountFor(target)
 		if !ok || m.MountPoint != target || m.Identity() != want {
 			return false, fmt.Errorf("bind %s: identity %v, want %v", target, m.Identity(), want)
@@ -1073,15 +1110,15 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 	}
 	e := s.Engine
 	steps := []rollbackStep{
-		{"check_old", func(c context.Context) error {
+		{name: "check_old", fn: func(c context.Context) error {
 			_, err := s.liveState(c, r.OldID)
 			if errors.Is(err, ErrNotFound) {
 				return permanentError{fmt.Errorf("old container gone, keeping the new one: %w", err)}
 			}
 			return err
 		}},
-		{"remove_new", func(c context.Context) error { return s.removeNew(c, r, force) }},
-		{"rename_old", func(c context.Context) error {
+		{name: "remove_new", fn: func(c context.Context) error { return s.removeNew(c, r, force) }},
+		{name: "rename_old", fn: func(c context.Context) error {
 			st, err := s.liveState(c, r.OldID)
 			if err != nil {
 				return err
@@ -1094,7 +1131,7 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 			}
 			return errors.New("old container carries an unexpected name")
 		}},
-		{"restore_restart", func(c context.Context) error {
+		{name: "restore_restart", fn: func(c context.Context) error {
 			st, err := s.liveState(c, r.OldID)
 			if err != nil {
 				return err
@@ -1105,7 +1142,7 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 			}
 			return e.ContainerSetRestart(c, r.OldID, want)
 		}},
-		{"start_old", func(c context.Context) error {
+		{name: "start_old", fn: func(c context.Context) error {
 			st, err := s.liveState(c, r.OldID)
 			if err != nil || !r.OldWasRunning || st.State.Running {
 				return err
@@ -1113,19 +1150,21 @@ func (s *Service) rollback(ctx context.Context, r *JournalRecord) error {
 			return e.ContainerStart(c, r.OldID)
 		}},
 	}
-	return s.retrySteps(ctx, r, steps)
+	return s.retrySteps(ctx, r.JobID, steps)
 }
 
 // rollbackStep is one idempotent step of a rollback.
 type rollbackStep struct {
 	name string
 	fn   func(context.Context) error
+	// timeout bounds one attempt; 0 means 30 s.
+	timeout time.Duration
 }
 
 // retrySteps runs steps in order; each is retried up to 3 times with
 // backoff unless it fails permanently. The first failing step ends the run
 // as a stepError named after it.
-func (s *Service) retrySteps(ctx context.Context, r *JournalRecord, steps []rollbackStep) error {
+func (s *Service) retrySteps(ctx context.Context, jobID string, steps []rollbackStep) error {
 	backoff := s.jobs.backoff
 	if backoff <= 0 {
 		backoff = time.Second
@@ -1136,13 +1175,17 @@ func (s *Service) retrySteps(ctx context.Context, r *JournalRecord, steps []roll
 			if attempt > 0 {
 				_ = sleepCtx(ctx, backoff<<(attempt-1)) // ctx never ends here
 			}
-			c, cancel := context.WithTimeout(ctx, 30*time.Second)
+			timeout := st.timeout
+			if timeout <= 0 {
+				timeout = 30 * time.Second
+			}
+			c, cancel := context.WithTimeout(ctx, timeout)
 			err = st.fn(c)
 			cancel()
 			if err == nil {
 				break
 			}
-			s.log().Warn("edit rollback step failed", "job", r.JobID, "step", st.name, "attempt", attempt+1, "error", err)
+			s.log().Warn("edit rollback step failed", "job", jobID, "step", st.name, "attempt", attempt+1, "error", err)
 			var p permanentError
 			if errors.As(err, &p) {
 				break
@@ -1196,9 +1239,9 @@ func (s *Service) removeNew(ctx context.Context, r *JournalRecord, force bool) e
 // recoverAll finishes or rolls back every open journal entry (§6.3). The
 // job lock is held. It reports whether Docker was unreachable.
 func (s *Service) recoverAll(ctx context.Context) bool {
-	recs, err := s.store().journals()
-	s.setJournals(recs, err)
-	if err != nil || len(recs) == 0 {
+	recs, stacks, err := s.store().allJournals()
+	s.setAllJournals(recs, stacks, err)
+	if err != nil || len(recs)+len(stacks) == 0 {
 		return false
 	}
 	if _, err := s.Engine.Version(ctx); err != nil {
@@ -1208,6 +1251,14 @@ func (s *Service) recoverAll(ctx context.Context) bool {
 	retry := false
 	for _, r := range recs {
 		if s.recoverOne(ctx, r) {
+			retry = true
+		}
+	}
+	for _, r := range stacks {
+		if s.interrupted() {
+			break // SA-10.1: no new step after SIGTERM
+		}
+		if s.recoverStack(ctx, r) {
 			retry = true
 		}
 	}

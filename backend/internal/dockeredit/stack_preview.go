@@ -64,10 +64,9 @@ func (s *Service) stackPreviewDraft(name, revision string) ([]byte, error) {
 	defer root.Close()
 	meta, draft, err := st.load(root, name)
 	s.observeStack(name, err)
-	if errors.Is(err, errStackDraftRevision) {
-		return nil, editErr(ErrCodeStackRevision, nil)
-	}
 	if err != nil {
+		// A draft whose hash differs from draftRevision is a storage fault,
+		// not a revision conflict (stack spec §6.2, Nachtrag 2026-11-29).
 		return nil, editErr(ErrCodeStackStorage, err)
 	}
 	if revision != meta.DraftRevision {
@@ -178,6 +177,11 @@ func (s *Service) parseStackDraft(ctx context.Context, raw []byte, name string) 
 // state, without saving, nonce or jobs.run (stack spec §8.3, E3). Content
 // problems are a result with valid=false, missing images only a hint.
 func (s *Service) ValidateStack(ctx context.Context, user, name, yaml string) (*StackValidateResult, error) {
+	result, err := s.validateStack(ctx, user, name, yaml)
+	return result, stackEditErr(err)
+}
+
+func (s *Service) validateStack(ctx context.Context, user, name, yaml string) (*StackValidateResult, error) {
 	if !s.StackAvailable() {
 		return nil, editErr(ErrCodeStackUnavailable, nil)
 	}
@@ -218,6 +222,11 @@ func (s *Service) ValidateStack(ctx context.Context, user, name, yaml string) (*
 // plan and returns a nonce of kind stack bound to user, grant, stack name,
 // revision, plan digest, waitSeconds and keepBackup (stack spec §9, §10).
 func (s *Service) PreviewStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackPreviewRequest) (*StackPreviewResult, error) {
+	result, err := s.previewStack(ctx, user, grant, name, req)
+	return result, stackEditErr(err)
+}
+
+func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackPreviewRequest) (*StackPreviewResult, error) {
 	if !s.StackAvailable() {
 		return nil, editErr(ErrCodeStackUnavailable, nil)
 	}
@@ -280,6 +289,19 @@ func (s *Service) PreviewStack(ctx context.Context, user string, grant [sha256.S
 	}
 	result.ConfirmNonce, result.ExpiresAt = nonce, expiry
 	return result, nil
+}
+
+// stackEditErr replaces edit_unsupported from helpers shared with edit and
+// create by docker_unavailable: §14 has no edit_unsupported for stacks, and
+// there it only means an unusable Docker answer (D3 review).
+func stackEditErr(err error) error {
+	var e *Error
+	if errors.As(err, &e) && e.Code == ErrCodeUnsupported {
+		c := *e
+		c.Code = ErrCodeDockerUnavailable
+		return &c
+	}
+	return err
 }
 
 // stackContextErr maps an exhausted preview budget to a fixed code; Docker

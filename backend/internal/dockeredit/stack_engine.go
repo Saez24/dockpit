@@ -40,6 +40,9 @@ type StackNetworkInfo struct {
 	} `json:"IPAM"`
 	Options map[string]string `json:"Options"`
 	Labels  map[string]string `json:"Labels"`
+	// Containers is set by GET /networks/{id} only; a rollback removes a
+	// network only while it is empty (ST-29).
+	Containers map[string]json.RawMessage `json:"Containers"`
 }
 
 // StackContainer contains the list fields needed for stack inventory.

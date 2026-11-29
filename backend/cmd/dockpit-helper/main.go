@@ -39,6 +39,11 @@ import (
 	"github.com/Saez24/dockpit/internal/sysmon"
 )
 
+// stackStopWait is how long the helper waits for a stack job to record its
+// interruption after the HTTP shutdown; ShutdownGrace (56 s) plus this stays
+// below TimeoutStopSec=70s of the unit.
+const stackStopWait = 10 * time.Second
+
 const (
 	codeFile = "/run/dockpit/setup-code"
 	certFile = "/var/lib/dockpit/tls/cert.pem"
@@ -117,7 +122,13 @@ func main() {
 		}
 		srv.Edit = edit
 		gate := stackspec.NewGate(editLog)
-		srv.StackParse, edit.StackParse = gate.Findings, gate.Definition
+		srv.StackParse, edit.StackParse, edit.StackAcquire = gate.Findings, gate.Definition, gate.Acquire
+		// SIGTERM: a stack apply job finishes its current Docker call and
+		// starts no new step; its journal stays (stack spec §11.8).
+		go func() {
+			<-ctx.Done()
+			edit.Interrupt()
+		}()
 	}
 
 	if err := prepareSocket(*sock, gid); err != nil {
@@ -157,6 +168,15 @@ func main() {
 			log.Fatal(err)
 		}
 		log.Print("shutdown grace expired; open requests were cut")
+	}
+	if srv.Edit != nil {
+		// Within TimeoutStopSec=70s: the stack job writes its interrupted
+		// journal entry before the process ends.
+		wctx, cancel := context.WithTimeout(context.Background(), stackStopWait)
+		if !srv.Edit.WaitStackJobs(wctx) {
+			log.Print("stack job still running at exit; recovery takes over")
+		}
+		cancel()
 	}
 	pull.Wait()
 	log.Print("dockpit-helper beendet")

@@ -136,6 +136,21 @@ func AuditValue(c Change) bool {
 	if c.Sensitive {
 		return false
 	}
+	// Stack audit paths (stack spec §16): services.<service>.<edit path>,
+	// the container and image per service, created networks with their
+	// subnets and the apply_start summary values.
+	if rest, ok := strings.CutPrefix(c.Path, "services."); ok {
+		service, sub, ok := strings.Cut(rest, ".")
+		if !ok || !reStackService.MatchString(service) || Sensitive(sub) {
+			return false
+		}
+		if sub == "container" {
+			return true
+		}
+		c.Path = sub
+	} else if c.Path == WarnRollbackDataCompat || c.Path == "keepBackup" || strings.HasPrefix(c.Path, "networks.") {
+		return true
+	}
 	for _, p := range auditValuePrefixes {
 		if strings.HasPrefix(c.Path, p) {
 			return true

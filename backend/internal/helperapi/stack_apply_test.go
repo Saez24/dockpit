@@ -1,0 +1,94 @@
+package helperapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Saez24/dockpit/internal/dockeredit"
+)
+
+// TestStackHelperApplyAndJob covers elevation, strict bodies, the nonce
+// check and the fixed errors of apply, and the job status route with
+// peek() elevation, user binding and denied-only audit (§8, §11.6).
+func TestStackHelperApplyAndJob(t *testing.T) {
+	const uid = 123
+	var events []dockeredit.AuditEvent
+	edit := newStackRouteService(t, t.TempDir())
+	edit.StackAcquire = func(ctx context.Context) (func([]byte, string) (*dockeredit.StackDefinition, []dockeredit.StackFinding), func(), bool) {
+		return nil, nil, false
+	}
+	s := &Server{
+		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: edit,
+		ElevateAuthorize: func(u string) bool { return u == "admin" },
+		EditAudit:        func(ev dockeredit.AuditEvent) { events = append(events, ev) },
+	}
+	h := s.Handler()
+	token, ok := s.elevations.issue("admin", time.Now())
+	if !ok {
+		t.Fatal("grant refused")
+	}
+	nonce := strings.Repeat("N", 22)
+	body := `{"confirmNonce":"` + nonce + `","confirmName":"media"}`
+	for _, tt := range []struct {
+		name, token, body, contentType, want string
+		status                               int
+		outcome                              string
+	}{
+		{"unelevated", "", body, "", "elevation_required", http.StatusForbidden, "denied"},
+		{"wrong type", token, body, "text/plain", "invalid_input", http.StatusUnsupportedMediaType, "invalid"},
+		{"unknown field", token, `{"confirmNonce":"` + nonce + `","confirmName":"media","x":1}`, "", "invalid_input", http.StatusBadRequest, "invalid"},
+		{"short nonce", token, `{"confirmNonce":"abc","confirmName":"media"}`, "", "invalid_input", http.StatusBadRequest, "invalid"},
+		{"oversize", token, body + strings.Repeat(" ", dockeredit.MaxApplyBody), "", "invalid_input", http.StatusBadRequest, "invalid"},
+		// Parse slots busy: 429 before the nonce is looked at (SA-8.1).
+		{"parse slots busy", token, body, "", "rate_limited", http.StatusTooManyRequests, "rate_limited"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			events = nil
+			w := stackCheckRequest(t, h, uid, stackRoute+"/media/apply", tt.token, tt.body, tt.contentType)
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+				t.Fatalf("apply = %d %s, want %d %s", w.Code, w.Body.String(), tt.status, tt.want)
+			}
+			if len(events) != 1 || events[0].Outcome != tt.outcome || events[0].Kind != dockeredit.KindStack {
+				t.Fatalf("audit = %+v", events)
+			}
+			if b, _ := json.Marshal(events[0]); strings.Contains(string(b), nonce) {
+				t.Error("audit contains the nonce")
+			}
+		})
+	}
+	// With a free slot the unknown nonce is denied.
+	edit.StackAcquire = func(ctx context.Context) (func([]byte, string) (*dockeredit.StackDefinition, []dockeredit.StackFinding), func(), bool) {
+		return func([]byte, string) (*dockeredit.StackDefinition, []dockeredit.StackFinding) { return nil, nil }, func() {}, true
+	}
+	if w := stackCheckRequest(t, h, uid, stackRoute+"/media/apply", token, body, ""); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"denied"`) {
+		t.Errorf("apply with unknown nonce = %d %s", w.Code, w.Body.String())
+	}
+
+	jobs := "/v1/docker/stack-jobs/"
+	events = nil
+	if w := stackRouteRequest(t, h, uid, "GET", jobs+"short", token, ""); w.Code != http.StatusNotFound || len(events) != 0 {
+		t.Errorf("invalid job id = %d, audit %v", w.Code, events)
+	}
+	if w := stackRouteRequest(t, h, uid, "GET", jobs+strings.Repeat("A", 22), "", ""); w.Code != http.StatusForbidden || len(events) != 1 || events[0].Outcome != "denied" {
+		t.Errorf("unelevated status = %d, audit %+v", w.Code, events)
+	}
+	events = nil
+	expiry := func() time.Time {
+		s.elevations.mu.Lock()
+		defer s.elevations.mu.Unlock()
+		return s.elevations.grants[sha256.Sum256([]byte(token))].expires
+	}
+	before := expiry()
+	time.Sleep(2 * time.Millisecond)
+	if w := stackRouteRequest(t, h, uid, "GET", jobs+strings.Repeat("A", 22), token, ""); w.Code != http.StatusNotFound || len(events) != 0 {
+		t.Errorf("unknown job = %d %s, audit %v", w.Code, w.Body.String(), events)
+	}
+	if after := expiry(); !after.Equal(before) {
+		t.Errorf("status polling extended the grant: %v -> %v (IP-1)", before, after)
+	}
+}

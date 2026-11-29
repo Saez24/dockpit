@@ -112,10 +112,34 @@ type stackNetworkResult struct {
 	findings []StackFinding
 }
 
-// planStackNetworks applies stack spec §4.4 and ST-20 rules 1-7 and 9 to the
-// declared networks without modifying Docker. Findings are content problems
-// (stack_invalid); an error means the state could not be read.
-func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (*stackNetworkResult, error) {
+// stackSubnetPools are the parsed IPAM subnets of one Docker network.
+type stackSubnetPools struct {
+	id    string
+	pools []netip.Prefix
+}
+
+// stackSubnetState is a fresh read of every Docker subnet and the host
+// prefixes for ST-20 rules 5 and 6. The job reads it again right before each
+// network create and after it (§11.3 step 1, SA-1.2).
+type stackSubnetState struct {
+	docker []stackSubnetPools
+	host   stackHostNetworks
+}
+
+// all returns every Docker subnet except those of the network except.
+func (st *stackSubnetState) all(except string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, n := range st.docker {
+		if except == "" || n.id != except {
+			out = append(out, n.pools...)
+		}
+	}
+	return out
+}
+
+// readStackSubnets lists all networks (GET /networks) and the host
+// addresses and routes. Routes of Docker's own bridges are left to rule 6.
+func (s *Service) readStackSubnets(ctx context.Context) (*stackSubnetState, error) {
 	engine, ok := s.Engine.(StackEngine)
 	if !ok {
 		return nil, editErr(ErrCodeDockerUnavailable, errors.New("engine without stack catalogue"))
@@ -128,8 +152,8 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 	if err != nil {
 		return nil, editErr(ErrCodeDockerUnavailable, err)
 	}
+	state := &stackSubnetState{}
 	bridges := make(map[string][]netip.Prefix)
-	var docker []netip.Prefix
 	for _, n := range all {
 		var pools []netip.Prefix
 		for _, pool := range n.IPAM.Config {
@@ -143,7 +167,7 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 			}
 			pools = append(pools, p.Masked())
 		}
-		docker = append(docker, pools...)
+		state.docker = append(state.docker, stackSubnetPools{id: n.ID, pools: pools})
 		if n.Driver != "bridge" {
 			continue
 		}
@@ -163,6 +187,19 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 		}
 		return nil, editErr(ErrCodeStackUnsupported, err)
 	}
+	state.host = host
+	return state, nil
+}
+
+// planStackNetworks applies stack spec §4.4 and ST-20 rules 1-7 and 9 to the
+// declared networks without modifying Docker. Findings are content problems
+// (stack_invalid); an error means the state could not be read.
+func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (*stackNetworkResult, error) {
+	state, err := s.readStackSubnets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	host, docker := state.host, state.all("")
 	res := &stackNetworkResult{hostHash: hex.EncodeToString(host.hash[:])}
 	pol := policyOrNone(s.Policy)
 	names := make(map[string]string, len(def.Networks))
@@ -174,7 +211,7 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 		// e.g. default and an external network named <stack>_default.
 		name := def.Networks[key].Name
 		if _, dup := names[name]; dup {
-			res.findings = append(res.findings, StackFinding{Code: CodeNetworkNameConflict, Path: "networks." + key})
+			res.findings = append(res.findings, StackFinding{Code: CodeNetworkNameConflict, Path: stackResourcePath("networks", key)})
 			continue
 		}
 		names[name] = key
@@ -220,7 +257,7 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 
 // planStackNetwork plans one declared network.
 func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n StackNetwork, pol *Policy) (*stackNetworkPlan, []StackFinding, error) {
-	path := "networks." + key
+	path := stackResourcePath("networks", key)
 	invalid := func(code string) (*stackNetworkPlan, []StackFinding, error) {
 		return nil, []StackFinding{{Code: code, Path: path}}, nil
 	}

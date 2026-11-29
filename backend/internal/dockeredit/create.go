@@ -641,8 +641,8 @@ func (s *Service) rollbackCreate(ctx context.Context, r *JournalRecord) error {
 	if s.crashAt("phase:" + PhaseRollingBack) {
 		return errCrash
 	}
-	return s.retrySteps(ctx, r, []rollbackStep{
-		{"remove_new", func(c context.Context) error { return s.removeNew(c, r, force) }},
+	return s.retrySteps(ctx, r.JobID, []rollbackStep{
+		{name: "remove_new", fn: func(c context.Context) error { return s.removeNew(c, r, force) }},
 	})
 }
 

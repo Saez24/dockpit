@@ -83,9 +83,14 @@ func TestStackRoutesUnavailableAndPeerBoundary(t *testing.T) {
 	for _, route := range []struct{ method, suffix string }{
 		{"GET", ""}, {"GET", "/media"}, {"GET", "/media/status"},
 		{"PUT", "/media"}, {"POST", "/media/discard/preview"}, {"POST", "/media/discard"},
-		{"POST", "/media/validate"}, {"POST", "/media/preview"},
+		{"POST", "/media/validate"}, {"POST", "/media/preview"}, {"POST", "/media/apply"},
+		{"GET", "/../stack-jobs/" + strings.Repeat("A", 22)},
 	} {
-		w := stackRouteRequest(t, h, uid, route.method, stackRoute+route.suffix, "", "")
+		path := stackRoute + route.suffix
+		if strings.HasPrefix(route.suffix, "/../") {
+			path = "/v1/docker" + strings.TrimPrefix(route.suffix, "/..")
+		}
+		w := stackRouteRequest(t, h, uid, route.method, path, "", "")
 		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"stack_unavailable"`) {
 			t.Errorf("%s %s = %d %s", route.method, route.suffix, w.Code, w.Body.String())
 		}
