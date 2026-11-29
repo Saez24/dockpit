@@ -19,11 +19,33 @@ type StackEngine interface {
 	ContainersByLabel(ctx context.Context, labels ...string) ([]StackContainer, error)
 	NetworksByLabel(ctx context.Context, labels ...string) ([]StackResource, error)
 	VolumesByLabel(ctx context.Context, labels ...string) ([]StackResource, error)
+	// NetworkList lists every network with its IPAM pools. Stack planning
+	// needs all subnets to rule out overlaps (ST-20 rule 6).
+	NetworkList(ctx context.Context) ([]StackNetworkInfo, error)
+}
+
+// StackNetworkInfo is the Dockpit-owned subset of a network in GET /networks
+// and GET /networks/{name}.
+type StackNetworkInfo struct {
+	ID         string `json:"Id"`
+	Name       string `json:"Name"`
+	Driver     string `json:"Driver"`
+	Scope      string `json:"Scope"`
+	Internal   bool   `json:"Internal"`
+	EnableIPv6 bool   `json:"EnableIPv6"`
+	Attachable bool   `json:"Attachable"`
+	IPAM       struct {
+		Driver string     `json:"Driver"`
+		Config []IPAMPool `json:"Config"`
+	} `json:"IPAM"`
+	Options map[string]string `json:"Options"`
+	Labels  map[string]string `json:"Labels"`
 }
 
 // StackContainer contains the list fields needed for stack inventory.
 type StackContainer struct {
 	ID      string            `json:"Id"`
+	Names   []string          `json:"Names"`
 	ImageID string            `json:"ImageID"`
 	State   string            `json:"State"`
 	Status  string            `json:"Status"`
@@ -72,6 +94,16 @@ func (e *HTTPEngine) NetworksByLabel(ctx context.Context, labels ...string) ([]S
 	}
 	var result []StackResource
 	err = e.getLabelList(ctx, "/networks"+query, &result)
+	if err == nil && result == nil {
+		err = fmt.Errorf("%w: invalid network list", ErrEngine)
+	}
+	return result, err
+}
+
+// NetworkList lists all networks (GET /networks without filters).
+func (e *HTTPEngine) NetworkList(ctx context.Context) ([]StackNetworkInfo, error) {
+	var result []StackNetworkInfo
+	err := e.getLabelList(ctx, "/networks", &result)
 	if err == nil && result == nil {
 		err = fmt.Errorf("%w: invalid network list", ErrEngine)
 	}

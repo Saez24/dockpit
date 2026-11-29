@@ -51,6 +51,9 @@ type Plan struct {
 	Volumes    []PlannedVolume
 	Binds      map[string]Identity
 	CreateBody []byte
+	// Stack is the checked stack plan (Kind stack only). ContainerID and
+	// Name hold the stack name, PlanHash its digest (stack spec §10.2).
+	Stack *stackPlan
 }
 
 // PlannedVolume records a named volume as seen in the preview (M4).

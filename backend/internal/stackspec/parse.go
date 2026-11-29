@@ -18,21 +18,13 @@ var (
 )
 
 // Stack is the project configuration without engine state or system labels.
-type Stack struct {
-	Name     string
-	Services map[string]Service
-	Networks map[string]Network
-	Volumes  map[string]Volume
-	Order    []string
-}
+// It is the planner's input type, see [dockeredit.StackDefinition].
+type Stack = dockeredit.StackDefinition
 
 // Service is the translated container configuration and its dependency rules.
-// The generated service alias is added by the engine builder only for
+// The generated service alias is added by the planner only for
 // project-owned networks. Explicit aliases are already in Spec.
-type Service struct {
-	Spec      dockeredit.EditSpec
-	DependsOn map[string]string
-}
+type Service = dockeredit.StackService
 
 // ValidName reports whether a project name can be used for a Dockpit stack.
 func ValidName(name string) bool {
@@ -82,6 +74,18 @@ func (g Gate) Acquire(ctx context.Context) (parseStack func([]byte, string) (*St
 			return parse(raw, name, g.log, decodeDocument)
 		}, func() { <-parseSlots }, true
 	}
+}
+
+// Definition parses a draft for validate and preview under a parse slot.
+// It satisfies [dockeredit.StackParser].
+func (g Gate) Definition(ctx context.Context, raw []byte, name string) (*Stack, []Finding, bool) {
+	parse, release, ok := g.Acquire(ctx)
+	if !ok {
+		return nil, nil, false
+	}
+	defer release()
+	stack, findings := parse(raw, name)
+	return stack, findings, true
 }
 
 // Findings returns only the bounded diagnostics for the draft save path.

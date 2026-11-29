@@ -23,30 +23,13 @@ var (
 )
 
 // Network describes a project network or a reference to an existing network.
-type Network struct {
-	Name       string
-	Driver     string
-	External   bool
-	Internal   bool
-	EnableIPv6 bool
-	IPAM       []IPAMConfig
-	Labels     map[string]string
-}
+type Network = dockeredit.StackNetwork
 
 // IPAMConfig describes one explicitly configured address family.
-type IPAMConfig struct {
-	Subnet  netip.Prefix
-	Gateway netip.Addr
-	IPRange netip.Prefix
-}
+type IPAMConfig = dockeredit.StackIPAM
 
 // Volume describes a local project volume or a reference to an existing volume.
-type Volume struct {
-	Name     string
-	Driver   string
-	External bool
-	Labels   map[string]string
-}
+type Volume = dockeredit.StackVolume
 
 func (p *parser) networks(at location, s *Stack) {
 	if len(at.Content)/2 > 8 {

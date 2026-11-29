@@ -1,0 +1,387 @@
+package dockeredit
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"time"
+)
+
+// MaxStackPreviewBody bounds the JSON options for reading a saved draft.
+const MaxStackPreviewBody = 1024
+
+// StackPreviewRequest selects a saved draft and deployment options.
+type StackPreviewRequest struct {
+	Revision    string `json:"revision"`
+	WaitSeconds int    `json:"waitSeconds"`
+	KeepBackup  bool   `json:"keepBackup"`
+}
+
+// DecodeStackPreview reads and validates the bounded preview options.
+func DecodeStackPreview(r io.Reader) (*StackPreviewRequest, error) {
+	var wire struct {
+		Revision    string          `json:"revision"`
+		WaitSeconds int             `json:"waitSeconds"`
+		KeepBackup  json.RawMessage `json:"keepBackup"`
+	}
+	if err := decodeStrict(r, MaxStackPreviewBody, &wire); err != nil {
+		return nil, err
+	}
+	backup := string(wire.KeepBackup)
+	if backup != "" && backup != "true" && backup != "false" {
+		return nil, fmt.Errorf("%w: keepBackup must be a boolean", ErrSpec)
+	}
+	if !reStackRevision.MatchString(wire.Revision) || wire.WaitSeconds < 10 || wire.WaitSeconds > 120 {
+		return nil, editErr(ErrCodeInvalid, nil)
+	}
+	return &StackPreviewRequest{Revision: wire.Revision, WaitSeconds: wire.WaitSeconds, KeepBackup: backup == "true"}, nil
+}
+
+// stackPreviewDraft snapshots the checked draft under the storage lock.
+// Planning can use the returned bytes without holding the lock across Docker calls.
+func (s *Service) stackPreviewDraft(name, revision string) ([]byte, error) {
+	if !s.StackAvailable() {
+		return nil, editErr(ErrCodeStackUnavailable, nil)
+	}
+	if !ValidStackName(name) || !reStackRevision.MatchString(revision) {
+		return nil, editErr(ErrCodeInvalid, nil)
+	}
+	if s.stateBroken() {
+		return nil, editErr(ErrCodeBusy, nil)
+	}
+	st := s.stacks
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	root, err := st.open(name)
+	if err != nil {
+		return nil, stackOpenError(err)
+	}
+	defer root.Close()
+	meta, draft, err := st.load(root, name)
+	s.observeStack(name, err)
+	if errors.Is(err, errStackDraftRevision) {
+		return nil, editErr(ErrCodeStackRevision, nil)
+	}
+	if err != nil {
+		return nil, editErr(ErrCodeStackStorage, err)
+	}
+	if revision != meta.DraftRevision {
+		return nil, editErr(ErrCodeStackRevision, nil)
+	}
+	return draft, nil
+}
+
+// MaxStackValidateBody is the body limit of validate, the same as save.
+const MaxStackValidateBody = MaxStackSaveBody
+
+// DecodeStackValidate strictly reads {"yaml": "..."}.
+func DecodeStackValidate(r io.Reader) (string, error) {
+	var wire struct {
+		YAML *string `json:"yaml"`
+	}
+	if err := decodeStrict(r, MaxStackValidateBody, &wire); err != nil {
+		return "", err
+	}
+	if wire.YAML == nil || len(*wire.YAML) > maxStackYAML {
+		return "", fmt.Errorf("%w: stack validate fields", ErrSpec)
+	}
+	return *wire.YAML, nil
+}
+
+// StackValidateResult is the validate response (stack spec §8.3).
+type StackValidateResult struct {
+	Valid         bool                `json:"valid"`
+	Findings      []StackFinding      `json:"findings"`
+	MissingImages []StackMissingImage `json:"missingImages"`
+}
+
+// StackPreviewResult is the preview response (stack spec §10.2).
+type StackPreviewResult struct {
+	ConfirmNonce     string                `json:"confirmNonce"`
+	ExpiresAt        time.Time             `json:"expiresAt"`
+	ConfirmName      string                `json:"confirmName"`
+	Stack            string                `json:"stack"`
+	Revision         string                `json:"revision"`
+	Order            []string              `json:"order"`
+	Services         []StackServicePreview `json:"services"`
+	KeepBackup       bool                  `json:"keepBackup"`
+	EstimatedSeconds int                   `json:"estimatedSeconds"`
+	BudgetSeconds    int                   `json:"budgetSeconds"`
+	NetworksCreated  []StackNetworkCreated `json:"networksCreated"`
+	VolumesCreated   []string              `json:"volumesCreated"`
+	OrphanedServices []StackOrphan         `json:"orphanedServices"`
+	Warnings         []string              `json:"warnings"`
+	Calls            []string              `json:"calls"`
+}
+
+// StackServicePreview is one service of the preview.
+type StackServicePreview struct {
+	Service       string                `json:"service"`
+	ContainerName string                `json:"containerName"`
+	Action        string                `json:"action"`
+	OldID         string                `json:"oldId,omitempty"`
+	Image         string                `json:"image"`
+	ImageID       string                `json:"imageId"`
+	Changes       []Change              `json:"changes"`
+	Adjustments   []Adjustment          `json:"adjustments"`
+	Networks      []StackServiceNetwork `json:"networks"`
+	Impact        *StackServiceImpact   `json:"impact,omitempty"`
+	Warnings      []string              `json:"warnings"`
+}
+
+// StackServiceNetwork shows the aliases actually set per network (SA-15).
+type StackServiceNetwork struct {
+	Name    string   `json:"name"`
+	Project bool     `json:"project"`
+	Aliases []string `json:"aliases"`
+}
+
+// StackServiceImpact is the impact of replacing a service container.
+type StackServiceImpact struct {
+	Downtime                 bool              `json:"downtime"`
+	WritableLayerBytes       *int64            `json:"writableLayerBytes"`
+	WritableLayerLost        bool              `json:"writableLayerLost"`
+	AnonymousVolumesKept     []AnonymousVolume `json:"anonymousVolumesKept"`
+	AnonymousVolumesDetached []AnonymousVolume `json:"anonymousVolumesDetached"`
+}
+
+// StackNetworkCreated is a project network that apply creates.
+type StackNetworkCreated struct {
+	Name    string   `json:"name"`
+	Subnets []string `json:"subnets"`
+}
+
+// parseStackDraft runs step 7 behind the parse slots (ST-26).
+func (s *Service) parseStackDraft(ctx context.Context, raw []byte, name string) (*StackDefinition, []StackFinding, error) {
+	if s.StackParse == nil {
+		return nil, nil, editErr(ErrCodeStackUnavailable, nil)
+	}
+	def, findings, ok := s.StackParse(ctx, raw, name)
+	if !ok {
+		return nil, nil, editErr(ErrCodeRateLimited, nil)
+	}
+	if findings == nil {
+		findings = []StackFinding{}
+	}
+	if def != nil && def.Name != name {
+		return nil, nil, editErr(ErrCodeInvalid, errors.New("parser returned another stack"))
+	}
+	return def, findings, nil
+}
+
+// ValidateStack checks a YAML body like the preview up to the policy and host
+// state, without saving, nonce or jobs.run (stack spec §8.3, E3). Content
+// problems are a result with valid=false, missing images only a hint.
+func (s *Service) ValidateStack(ctx context.Context, user, name, yaml string) (*StackValidateResult, error) {
+	if !s.StackAvailable() {
+		return nil, editErr(ErrCodeStackUnavailable, nil)
+	}
+	if !ValidStackName(name) {
+		return nil, editErr(ErrCodeInvalid, nil)
+	}
+	ctx, release, err := s.beginStackCheck(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	info, err := s.stackEngineInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	def, findings, err := s.parseStackDraft(ctx, []byte(yaml), name)
+	if err != nil {
+		return nil, err
+	}
+	result := &StackValidateResult{Findings: findings, MissingImages: []StackMissingImage{}}
+	if def == nil {
+		return result, nil
+	}
+	checked, err := s.checkStack(ctx, user, def, info, true)
+	if err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	result.Findings = append(result.Findings, checked.findings...)
+	result.MissingImages = append(result.MissingImages, checked.missing...)
+	result.Valid = len(checked.findings) == 0
+	for _, f := range findings {
+		result.Valid = result.Valid && f.Advisory()
+	}
+	return result, nil
+}
+
+// PreviewStack checks the saved draft against Docker and the host, stores the
+// plan and returns a nonce of kind stack bound to user, grant, stack name,
+// revision, plan digest, waitSeconds and keepBackup (stack spec §9, §10).
+func (s *Service) PreviewStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackPreviewRequest) (*StackPreviewResult, error) {
+	if !s.StackAvailable() {
+		return nil, editErr(ErrCodeStackUnavailable, nil)
+	}
+	if req == nil || !ValidStackName(name) || req.WaitSeconds < 10 || req.WaitSeconds > 120 {
+		return nil, editErr(ErrCodeInvalid, nil)
+	}
+	ctx, release, err := s.beginStackCheck(ctx, user) // step 3
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	draft, err := s.stackPreviewDraft(name, req.Revision) // steps 4, 5
+	if err != nil {
+		return nil, err
+	}
+	info, err := s.stackEngineInfo(ctx) // step 6
+	if err != nil {
+		return nil, err
+	}
+	def, findings, err := s.parseStackDraft(ctx, draft, name) // step 7
+	if err != nil {
+		return nil, err
+	}
+	if def == nil {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
+	}
+	checked, err := s.checkStack(ctx, user, def, info, false) // steps 8-13
+	if err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	if len(checked.missing) != 0 {
+		return nil, stackErr(ErrCodeImageMissing, nil, &StackFailure{MissingImages: checked.missing})
+	}
+	if checked.failCode != "" {
+		return nil, stackErr(checked.failCode, nil, &StackFailure{Findings: checked.findings})
+	}
+	plan, err := buildStackPlan(def, req.Revision, checked) // step 14
+	if err != nil {
+		return nil, err
+	}
+	result := s.stackPreviewResult(ctx, def, plan, checked, req) // step 15
+	forward, rollback := stackBudget(plan, req.WaitSeconds)      // step 15a
+	result.EstimatedSeconds, result.BudgetSeconds = forward, StackJobBudgetSeconds
+	if forward > StackJobBudgetSeconds || rollback > StackRollbackBudgetSeconds {
+		return nil, stackErr(ErrCodeStackBudget, nil, &StackFailure{EstimatedSeconds: forward, BudgetSeconds: StackJobBudgetSeconds})
+	}
+	digest, err := plan.digest() // step 16
+	if err != nil {
+		return nil, editErr(ErrCodeUnsupported, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	nonce, expiry, err := s.Nonces.Issue(&Plan{
+		Kind: KindStack, User: user, GrantHash: grant, ContainerID: name, Name: name, Revision: req.Revision,
+		PlanHash: digest, KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds, Stack: plan,
+	}, s.now())
+	if err != nil {
+		return nil, editErr(ErrCodeTooManyNonces, err)
+	}
+	result.ConfirmNonce, result.ExpiresAt = nonce, expiry
+	return result, nil
+}
+
+// stackContextErr maps an exhausted preview budget to a fixed code; Docker
+// calls cancelled by the budget must not surface as their own failure.
+func stackContextErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return editErr(ErrCodeDockerUnavailable, fmt.Errorf("stack check budget: %w", err))
+	}
+	return err
+}
+
+// stackPreviewResult projects the plan without env or label values except
+// in changes marked sensitive (stack spec §10.2).
+func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, plan *stackPlan, c *stackChecked, req *StackPreviewRequest) *StackPreviewResult {
+	r := &StackPreviewResult{
+		ConfirmName: def.Name, Stack: def.Name, Revision: plan.Revision, Order: slices.Clone(plan.Order),
+		Services: []StackServicePreview{}, KeepBackup: req.KeepBackup, NetworksCreated: []StackNetworkCreated{},
+		VolumesCreated: []string{}, OrphanedServices: plan.Orphans, Warnings: []string{},
+		Calls: stackCalls(plan, req.KeepBackup, req.WaitSeconds),
+	}
+	project := map[string]bool{}
+	for _, n := range plan.Networks {
+		project[n.Name] = n.Project
+		if n.Create {
+			created := StackNetworkCreated{Name: n.Name, Subnets: []string{}}
+			for _, p := range n.subnets() {
+				created.Subnets = append(created.Subnets, p.String())
+			}
+			r.NetworksCreated = append(r.NetworksCreated, created)
+		}
+	}
+	for _, v := range plan.Volumes {
+		if !v.Exists {
+			r.VolumesCreated = append(r.VolumesCreated, v.Name)
+		}
+	}
+	if len(plan.Orphans) != 0 {
+		r.Warnings = append(r.Warnings, WarnOrphanedServices)
+	}
+	for _, sp := range plan.Services {
+		sv := StackServicePreview{
+			Service: sp.Service, ContainerName: sp.ContainerName, Action: sp.Action, OldID: sp.OldID,
+			Image: sp.Image, ImageID: sp.ImageID, Changes: []Change{}, Adjustments: []Adjustment{},
+			Networks: []StackServiceNetwork{}, Warnings: warnings(sp.Spec, sp.chk.env),
+		}
+		for _, a := range sp.Spec.Network.Networks {
+			aliases := slices.Clone(a.Aliases)
+			if aliases == nil {
+				aliases = []string{}
+			}
+			sv.Networks = append(sv.Networks, StackServiceNetwork{Name: a.Name, Project: project[a.Name], Aliases: aliases})
+		}
+		if sp.Action == StackActionCreate || sp.Action == StackActionReplace {
+			sv.Adjustments = markSensitive(slices.Clone(sp.chk.devAdj))
+			if sp.old != nil && sp.old.diffUnavailable {
+				sv.Warnings = append(sv.Warnings, WarnDiffUnavailable)
+			} else if sp.chk.changes != nil {
+				sv.Changes = sp.chk.changes
+			}
+		}
+		if sp.Action == StackActionReplace {
+			sv.Adjustments = append(markSensitive(slices.Clone(sp.old.adjustments)), sv.Adjustments...)
+			impact := &StackServiceImpact{Downtime: sp.old.running, WritableLayerBytes: s.stackWritableLayer(ctx, sp.OldID)}
+			impact.WritableLayerLost = impact.WritableLayerBytes == nil || *impact.WritableLayerBytes > 0
+			impact.AnonymousVolumesKept, impact.AnonymousVolumesDetached = splitAnon(sp.old.anon, sp.Spec)
+			sv.Impact = impact
+			if slices.ContainsFunc(sp.Spec.Mounts, func(m Mount) bool { return m.Type == "volume" || m.Type == "bind" }) {
+				sv.Warnings = append(sv.Warnings, WarnRollbackDataCompat)
+			}
+		}
+		if sp.Action != StackActionUnchanged {
+			for _, target := range slices.Sorted(maps.Keys(def.Services[sp.Service].DependsOn)) {
+				if def.Services[sp.Service].DependsOn[target] != "service_healthy" {
+					continue
+				}
+				spec := def.Services[target].Spec
+				var image *ImageConfig
+				if i := slices.IndexFunc(c.services, func(x *stackServiceCheck) bool { return x.name == target }); i >= 0 {
+					image = c.services[i].image
+				}
+				if _, start := effectiveHealthcheck(&spec, image); start > int64(req.WaitSeconds)*int64(time.Second) &&
+					!slices.Contains(sv.Warnings, WarnHealthStartPeriod) {
+					sv.Warnings = append(sv.Warnings, WarnHealthStartPeriod)
+				}
+			}
+		}
+		r.Services = append(r.Services, sv)
+	}
+	return r
+}
+
+// stackWritableLayer reads SizeRw within the remaining preview budget,
+// keeping two seconds for the plan itself; nil if unknown (step 15).
+func (s *Service) stackWritableLayer(ctx context.Context, id string) *int64 {
+	if deadline, ok := ctx.Deadline(); ok {
+		left := time.Until(deadline) - 2*time.Second
+		if left < time.Second {
+			return nil
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, left)
+		defer cancel()
+	}
+	return s.writableLayer(ctx, id)
+}

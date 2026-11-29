@@ -116,7 +116,8 @@ func main() {
 			editLog.Error("container edit disabled: state directory unusable", "error", err)
 		}
 		srv.Edit = edit
-		srv.StackParse = stackspec.NewGate(editLog).Findings
+		gate := stackspec.NewGate(editLog)
+		srv.StackParse, edit.StackParse = gate.Findings, gate.Definition
 	}
 
 	if err := prepareSocket(*sock, gid); err != nil {

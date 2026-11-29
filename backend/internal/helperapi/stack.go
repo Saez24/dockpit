@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -19,6 +20,8 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/docker/stacks/{name}/status", s.handleStackStatus)
 	mux.HandleFunc("GET /v1/docker/stacks/{name}", s.stackElevated("stack_get", s.handleStackGet))
 	mux.HandleFunc("PUT /v1/docker/stacks/{name}", s.stackElevated("stack_save", s.handleStackSave))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/validate", s.stackElevated("stack_validate", s.handleStackValidate))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/preview", s.stackElevated("stack_preview", s.handleStackPreview))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/discard/preview", s.stackElevated("stack_discard_preview", s.handleStackDiscardPreview))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/discard", s.stackElevated("stack_discard", s.handleStackDiscard))
 }
@@ -140,6 +143,98 @@ func (s *Server) handleStackSave(w http.ResponseWriter, r *http.Request, audit *
 	}
 }
 
+// Response limits of validate and preview (stack spec §8, ST-16).
+const (
+	maxStackValidateResponse = 256 << 10
+	maxStackPreviewResponse  = 2 << 20
+)
+
+func (s *Server) handleStackValidate(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, _ [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	yaml, err := dockeredit.DecodeStackValidate(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackValidateBody))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid, Err: err})
+		return
+	}
+	result, err := s.Edit.ValidateStack(r.Context(), audit.User, audit.Name, yaml)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	auditFindings(audit, result.Findings)
+	audit.Outcome = "success"
+	if !result.Valid {
+		audit.Outcome = "invalid"
+	}
+	if !writeStackJSON(w, result, maxStackValidateResponse) {
+		audit.Outcome = "invalid"
+	}
+}
+
+func (s *Server) handleStackPreview(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, grant [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	req, err := dockeredit.DecodeStackPreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackPreviewBody))
+	var outOfRange *dockeredit.Error
+	if errors.As(err, &outOfRange) {
+		// Well-formed body with a value outside its range: 422 (§9 step 2).
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid, Stack: &dockeredit.StackFailure{
+			Findings: []dockeredit.StackFinding{{Code: dockeredit.CodeInvalidValue, Path: "request"}},
+		}})
+		return
+	}
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid, Err: err})
+		return
+	}
+	audit.Revision = req.Revision
+	result, err := s.Edit.PreviewStack(r.Context(), audit.User, grant, audit.Name, req)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	audit.Outcome = "success"
+	auditStackPreview(audit, result)
+	if !writeStackJSON(w, result, maxStackPreviewResponse) {
+		audit.Outcome = "invalid"
+	}
+}
+
+// auditStackPreview records per service the action, container and image
+// and only the privilege-relevant changes of M3, never env or label values,
+// command, entrypoint or health check test (stack spec §16).
+func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPreviewResult) {
+	audit.Values = map[string][2]string{}
+	for _, svc := range result.Services {
+		prefix := "services." + svc.Service
+		audit.Codes = append(audit.Codes, svc.Action)
+		audit.Paths = append(audit.Paths, prefix)
+		audit.Values[prefix+".container"] = [2]string{svc.OldID, svc.ContainerName}
+		audit.Values[prefix+".image"] = [2]string{"", svc.Image + "@" + svc.ImageID}
+		for _, c := range svc.Changes {
+			if dockeredit.AuditValue(c) {
+				audit.Values[prefix+"."+c.Path] = [2]string{c.Old, c.New}
+			}
+		}
+	}
+	for _, n := range result.NetworksCreated {
+		audit.Values["networks."+n.Name] = [2]string{"", strings.Join(n.Subnets, ",")}
+	}
+	for _, v := range result.VolumesCreated {
+		audit.Paths = append(audit.Paths, "volumes."+v)
+	}
+}
+
+func auditFindings(audit *dockeredit.AuditEvent, findings []dockeredit.StackFinding) {
+	for _, f := range findings {
+		audit.Codes = append(audit.Codes, f.Code)
+		audit.Paths = append(audit.Paths, f.Path)
+	}
+}
+
 func (s *Server) handleStackDiscardPreview(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, grant [sha256.Size]byte) {
 	if !emptyBody(w, r) {
 		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
@@ -222,6 +317,24 @@ var stackFailures = map[string]stackFailure{
 	dockeredit.ErrCodeTooManyNonces:     {http.StatusTooManyRequests, "rate_limited"},
 	dockeredit.ErrCodeStackUnavailable:  {http.StatusServiceUnavailable, "unavailable"},
 	dockeredit.ErrCodeDockerUnavailable: {http.StatusServiceUnavailable, "unavailable"},
+	// Validate and preview (stack spec §9, §14).
+	dockeredit.ErrCodeStackAmbiguous:    {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodeStackServiceState: {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodeConflict:          {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodePortInUse:         {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodeStackInvalid:      {http.StatusUnprocessableEntity, "invalid"},
+	dockeredit.ErrCodePolicy:            {http.StatusUnprocessableEntity, "policy_violation"},
+	dockeredit.ErrCodeImageMissing:      {http.StatusUnprocessableEntity, "invalid"},
+	dockeredit.ErrCodeNoChanges:         {http.StatusUnprocessableEntity, "invalid"},
+	dockeredit.ErrCodeStackBudget:       {http.StatusUnprocessableEntity, "budget_exceeded"},
+	dockeredit.ErrCodeUnsupported:       {http.StatusUnprocessableEntity, "unavailable"},
+}
+
+// stackErrorBody is the error response of the stack routes. Only the
+// structured, value-free details of [dockeredit.StackFailure] are added.
+type stackErrorBody struct {
+	Error string `json:"error"`
+	*dockeredit.StackFailure
 }
 
 func stackError(w http.ResponseWriter, audit *dockeredit.AuditEvent, err error) {
@@ -237,7 +350,18 @@ func stackError(w http.ResponseWriter, audit *dockeredit.AuditEvent, err error) 
 			if classified.Code == dockeredit.ErrCodeBusy || failure.status == http.StatusTooManyRequests {
 				w.Header().Set("Retry-After", "2")
 			}
-			writeEdit(w, failure.status, editErrorBody{Error: classified.Code})
+			status := failure.status
+			if classified.Code == dockeredit.ErrCodeInvalid && classified.Stack != nil {
+				status = http.StatusUnprocessableEntity // findings of step 11
+			}
+			if audit != nil && classified.Stack != nil {
+				auditFindings(audit, classified.Stack.Findings)
+				for _, m := range classified.Stack.MissingImages {
+					audit.Codes = append(audit.Codes, dockeredit.ErrCodeImageMissing)
+					audit.Paths = append(audit.Paths, "services."+m.Service)
+				}
+			}
+			writeEdit(w, status, stackErrorBody{Error: classified.Code, StackFailure: classified.Stack})
 			return
 		}
 	}
