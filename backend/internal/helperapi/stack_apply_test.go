@@ -105,7 +105,7 @@ func TestStackHelperApplyAndJob(t *testing.T) {
 func TestAuditStackPreviewPaths(t *testing.T) {
 	const secret = "SECRET_LABEL_VALUE"
 	ev := &dockeredit.AuditEvent{Operation: "stack_preview", Kind: dockeredit.KindStack}
-	auditStackPreview(ev, &dockeredit.StackPreviewResult{
+	AuditStackPreview(ev, &dockeredit.StackPreviewResult{
 		Services: []dockeredit.StackServicePreview{{
 			Service: "app", Action: "replace", OldID: strings.Repeat("a", 64), ContainerName: "media-app-1",
 			Image: "alpine:3.20", ImageID: "sha256:" + strings.Repeat("b", 64),
@@ -164,7 +164,7 @@ func TestAuditStackPreviewManyPaths(t *testing.T) {
 		changes = append(changes, dockeredit.Change{Path: fmt.Sprintf("labels.k%03d", i), New: "v", Sensitive: true})
 	}
 	ev := &dockeredit.AuditEvent{Operation: "stack_preview", Kind: dockeredit.KindStack}
-	auditStackPreview(ev, &dockeredit.StackPreviewResult{
+	AuditStackPreview(ev, &dockeredit.StackPreviewResult{
 		Services: []dockeredit.StackServicePreview{{
 			Service: "app", Action: "replace", OldID: strings.Repeat("a", 64), ContainerName: "media-app-1",
 			Image: "alpine:3.20", ImageID: "sha256:" + strings.Repeat("b", 64), Changes: changes,

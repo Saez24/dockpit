@@ -148,7 +148,7 @@ func (s *Server) editPreview(w http.ResponseWriter, r *http.Request, ev *dockere
 	if !editMediaType(w, r, ev) {
 		return nil
 	}
-	req, err := dockeredit.DecodePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxPreviewBody+1))
+	req, err := dockeredit.DecodePreview(largeBody(w, r, dockeredit.MaxPreviewBody+1))
 	if err != nil {
 		invalidEditBody(w, ev)
 		return nil
@@ -210,7 +210,7 @@ func (s *Server) createPreview(w http.ResponseWriter, r *http.Request, ev *docke
 	if !editMediaType(w, r, ev) {
 		return nil
 	}
-	req, err := dockeredit.DecodeCreatePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxPreviewBody+1))
+	req, err := dockeredit.DecodeCreatePreview(largeBody(w, r, dockeredit.MaxPreviewBody+1))
 	if err != nil {
 		invalidEditBody(w, ev)
 		return nil

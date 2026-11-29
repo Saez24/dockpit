@@ -77,7 +77,16 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 		"job", ev.JobID, "new_id", ev.NewID, "image_old", ev.ImageOld, "image_new", ev.ImageNew,
 		"image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
 		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
-		append(editTail(ev), editNote(ev)...)...)...)
+		append(editTail(ev), append(editNote(ev), stackStep(ev)...)...)...)...)
+}
+
+// stackStep returns the failed step of a dockpitd stack event (apply_end,
+// stack spec §16), only when set; other lines stay as they were.
+func stackStep(ev dockeredit.AuditEvent) []any {
+	if ev.Kind != dockeredit.KindStack || ev.Step == "" {
+		return nil
+	}
+	return []any{"step", ev.Step}
 }
 
 // editNote returns the note of a dockpitd edit event, only when set (the
