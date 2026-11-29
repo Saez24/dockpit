@@ -97,7 +97,37 @@ func (c *stackChecked) fail(code string, fs ...StackFinding) {
 	if c.failCode == "" {
 		c.failCode = code
 	}
-	c.findings = append(c.findings, fs...)
+	for _, f := range fs {
+		f.Path = boundStackPath(f.Path)
+		c.findings = append(c.findings, f)
+	}
+}
+
+// maxStackFindingPath is the path limit dockpitd's projection enforces
+// (stack spec §15).
+const maxStackFindingPath = 256
+
+// boundStackPath cuts a finding path to at most 256 bytes at a segment
+// boundary, so a long label key or network name can never make the whole
+// response fail the projection (D3 review: Pfadkürzung in Befunden).
+func boundStackPath(p string) string {
+	if len(p) <= maxStackFindingPath {
+		return p
+	}
+	cut := p[:maxStackFindingPath]
+	if i := strings.LastIndexAny(cut, ".["); i > 0 {
+		return cut[:i]
+	}
+	return strings.ToValidUTF8(cut, "")
+}
+
+// stackResourcePath is the finding path of a top-level network or volume
+// key. A key that fails its pattern never enters a path (D3 review N1).
+func stackResourcePath(kind, key string) string {
+	if !reStackResourceKey.MatchString(key) {
+		return kind
+	}
+	return kind + "." + key
 }
 
 // stackVolumeDigest is a planned volume as it enters the plan digest.
@@ -167,18 +197,21 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 	}
 	env, err := s.bindEnv(ctx, user, info.DockerRootDir)
 	if err != nil {
-		return nil, err
+		// mountinfo or the account database could not be read: the host
+		// cannot be checked, which §14 reports as stack_unsupported.
+		return nil, editErr(ErrCodeStackUnsupported, err)
 	}
 	volumeNames := make(map[string]bool, len(def.Volumes))
 	for _, key := range slices.Sorted(maps.Keys(def.Volumes)) {
 		v := def.Volumes[key]
+		path := stackResourcePath("volumes", key)
 		if volumeNames[v.Name] { // two keys for one engine volume
-			res.fail(ErrCodeStackInvalid, StackFinding{Code: "volume_name_conflict", Path: "volumes." + key})
+			res.fail(ErrCodeStackInvalid, StackFinding{Code: "volume_name_conflict", Path: path})
 			continue
 		}
 		volumeNames[v.Name] = true
 		plan, err := s.planStackVolume(ctx, def.Name, stackVolumeSpec{key: key, name: v.Name, external: v.External, labels: v.Labels}, env)
-		if fs, code, ok := stackFindings(err, "volumes."+key); ok {
+		if fs, code, ok := stackFindings(err, path); ok {
 			res.fail(code, fs...)
 			continue
 		}
@@ -314,6 +347,7 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 	if err != nil {
 		return nil, nil, editErr(ErrCodeDockerUnavailable, err)
 	}
+	old.stopTimeout = stackStopTimeout(raw)
 	in, err := ParseInspect(raw)
 	if err != nil {
 		old.diffUnavailable = true
@@ -328,9 +362,6 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 		return nil, nil, editErr(ErrCodeStackAmbiguous, errors.New("stack container labels changed"))
 	}
 	old.revision, old.state, old.running = in.Revision, in.State.Status, in.State.Running
-	if in.Config.StopTimeout != nil {
-		old.stopTimeout = min(max(*in.Config.StopTimeout, 0), 300)
-	}
 	imgRaw, err := s.Engine.ImageInspect(ctx, in.ImageID)
 	if errors.Is(err, ErrNotFound) {
 		old.diffUnavailable = true
@@ -367,6 +398,24 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 	return &baseline{
 		Kind: KindStack, ContainerID: row.ID, Spec: &spec, OldLabels: spec.Labels, DockerRootDir: dockerRoot,
 	}, old, nil
+}
+
+// stackStopTimeout reads Config.StopTimeout without the full inspect
+// parser. Docker's default is 10 s; an unreadable value counts as the
+// maximum, so the time budget is never underestimated (D3 review F5).
+func stackStopTimeout(raw []byte) int {
+	var in struct {
+		Config struct {
+			StopTimeout *int `json:"StopTimeout"`
+		} `json:"Config"`
+	}
+	if json.Unmarshal(raw, &in) != nil {
+		return maxStopTimeout
+	}
+	if in.Config.StopTimeout == nil {
+		return 10
+	}
+	return min(max(*in.Config.StopTimeout, 0), maxStopTimeout)
 }
 
 // stackWideFindings is step 12: host ports and container names across

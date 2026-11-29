@@ -44,7 +44,7 @@ func (s *Service) cleanup(ctx context.Context) {
 		s.log().Error("backup cleanup skipped: backup list unreadable", "error", err)
 		return
 	}
-	recs, err := st.journals()
+	recs, stacks, err := st.allJournals()
 	if err != nil {
 		s.log().Error("backup cleanup skipped: journal unreadable", "error", err)
 		return
@@ -54,6 +54,11 @@ func (s *Service) cleanup(ctx context.Context) {
 		open[r.OldID] = true
 		if r.NewID != "" {
 			open[r.NewID] = true
+		}
+	}
+	for _, r := range stacks {
+		for _, id := range r.containerIDs() {
+			open[id] = true
 		}
 	}
 	if len(list) >= maxBackups*8/10 {

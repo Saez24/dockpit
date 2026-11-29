@@ -157,26 +157,44 @@ Phase D legt **Projektnetzwerke** an oder nutzt **bestehende** (`external`). Die
 3. **IPv6:** nur ULA `fc00::/7`, Präfixlänge /48 bis /64. Ein globales Subnetz (GUA) oder `enable_ipv6: true` mit einem IPv6-Subnetz außerhalb von `fc00::/7` → `network_subnet_not_private`. `enable_ipv6: true` ohne IPv6-Eintrag in `ipam.config` → `network_ipv6_requires_subnet`. Sonst würde Docker aus seinem Standard-Pool zuteilen, und dieser Pool kann vom Admin auf GUA gesetzt sein (`default-address-pools`).
 4. **Gateway und Bereich:** `gateway` liegt im Subnetz und ist weder Netzadresse noch (IPv4) Broadcast-Adresse. `ip_range` ist ein maskiertes Präfix innerhalb des Subnetzes. Sonst `invalid_value`.
 5. **Keine Überschneidung mit dem Host:** Der Helper liest per Netlink (`AF_NETLINK`, in der Unit bereits erlaubt, Edit-Spec §4 `macvlan`) alle Adressen (`RTM_GETADDR`) und alle Routen aller Tabellen (`RTM_GETROUTE`, ohne Default-Routen `0.0.0.0/0` und `::/0`, ohne Routen von Docker-Bridges, die bereits über bestehende Docker-Netzwerke erfasst sind). Überschneidet sich das Subnetz mit einer Adresse oder Route → `network_subnet_host_overlap`. **Routen der Typen `blackhole`, `unreachable` und `prohibit`** (`RTN_BLACKHOLE`, `RTN_UNREACHABLE`, `RTN_PROHIBIT`) zählen ausdrücklich als Überschneidung (SA-1.1), denn der Admin hat das Präfix damit bewusst belegt. Kann Netlink nicht gelesen werden → `stack_unsupported` (fail closed).
-6. **Keine Überschneidung mit Docker:** mit den IPAM-Subnetzen bestehender Docker-Netzwerke → `network_subnet_overlap`.
+6. **Keine Überschneidung mit Docker:** mit den IPAM-Subnetzen **aller** bestehenden Docker-Netzwerke, nicht nur denen des Stacks (ungefiltertes `GET /networks`, §7.1) → `network_subnet_overlap`. Ein nicht parsebares Subnetz in dieser Liste → `stack_unsupported` (fail closed, es könnte eine Überschneidung verdecken).
 7. **Keine Überschneidung im Stack:** zwei Netzwerke desselben Stacks → `network_subnet_overlap`.
 8. **Ohne `ipam.config`:** Docker teilt ein Subnetz aus seinem Pool zu, und dieses Subnetz ist erst nach dem Anlegen bekannt. Der Job liest das zugeteilte Subnetz unmittelbar nach `POST /networks/create` per `GET /networks/{id}` und prüft Regeln 2, 3, 5, 6 und 7 nachträglich. Regel 7 betrifft zwei Projektnetzwerke ohne `ipam`, deren zugeteilte Subnetze sich überschneiden, verglichen mit allen in diesem Job bereits angelegten Netzwerken. Bei einem Verstoß entfernt er das gerade angelegte Netzwerk sofort (Bedingungen aus §11.4, ST-29) und rollt zurück. Status und Audit tragen den **tatsächlichen** Code der verletzten Regel (SA-1.2): `network_subnet_not_private` (Regeln 2, 3), `network_subnet_host_overlap` (Regel 5) oder `network_subnet_overlap` (Regeln 6, 7).
 9. **Digest und erneute Prüfung:** Ein SHA-256 über die sortierten, kanonisierten Präfixe der Adressen und Routen des Hosts geht in den Plan-Digest ein (`hostNetHash`). Nicht eingerechnet werden Werte, die sich ohne Bedeutung für Überschneidungen ändern: temporäre IPv6-Adressen (`IFA_F_TEMPORARY`), Link-Local-Präfixe (`169.254.0.0/16`, `fe80::/10`), Routen mit `RTM_F_CLONED` (IPv6-Exceptions und Routen-Cache), Multicast-Routen (`ff00::/8`, `224.0.0.0/4`, Typ `RTN_MULTICAST`), Lebensdauern, Metriken und Interface-Indizes. Doppelte Einträge (dasselbe Präfix aus mehreren Tabellen oder Interfaces) werden vor dem Hashen entfernt (SA-1.1). So bleibt der Digest stabil gegenüber Privacy-Adressen (SA-11). Für die Prüfung in Regel 5 gelten dieselben Ausschlüsse, außer dass `blackhole`/`unreachable`/`prohibit` immer zählen. **Unmittelbar vor jedem `POST /networks/create`** liest der Job Adressen und Routen erneut und prüft Regeln 5–7. Eine Abweichung des Hashes allein ist kein Fehler (Leases ändern sich), wohl aber ein neuer Verstoß → Rollback.
 
 Hinweis: Regel 9 macht den Plan-Digest nicht instabil, weil `hostNetHash` in `apply` (§11.2 Schritt 3) neu berechnet und verglichen wird. Weicht er ab, folgt `409 conflict`, und der Nutzer lädt die Vorschau neu. Das ist gewollt: Ändern sich Adressen oder Routen des Hosts zwischen Vorschau und Bestätigung, soll der Nutzer die Vorschau sehen, die zum aktuellen Netz passt.
 
-Ein Projektnetzwerk `<stack>_<schlüssel>`, das schon existiert, wird nur weiterverwendet, wenn es die Labels `com.docker.compose.project=<stack>`, `com.docker.compose.network=<schlüssel>` und `io.dockpit.stack=<stack>` trägt und Treiber, `internal`, `enable_ipv6` und Subnetze dem YAML entsprechen. Andernfalls ergibt sich `network_name_conflict` bzw. `network_config_changed`. Ein geändertes Projektnetzwerk wird in Phase D **nicht** neu angelegt (Ersatz trennt alle Container, Phase E).
+**Bestehende Projektnetzwerke (fail closed, Nachtrag 2026-11-29, Elena F1–F4 aus D3).** Ein Projektnetzwerk `<stack>_<schlüssel>`, das schon existiert, wird nur weiterverwendet, wenn alle drei Stufen bestehen. Geprüft wird in dieser Reihenfolge, der erste Verstoß beendet die Prüfung des Netzwerks:
+
+1. **Identität → sonst `network_name_conflict`:** Die Systemlabels haben exakt die Werte `com.docker.compose.project=<stack>`, `com.docker.compose.network=<schlüssel>` und `io.dockpit.stack=<stack>` (byte-gleicher Vergleich). Es gibt kein Swarm-Label (`com.docker.swarm.*`, `com.docker.stack.namespace`), und `Id` erfüllt `^[a-f0-9]{64}$`. Weitere reservierte Labels (z. B. `io.dockpit.edit.job` des anlegenden Jobs, §7.1) werden **toleriert** und gehen nicht in den Vergleich ein. Sonst wäre ein von Dockpit selbst angelegtes Netzwerk nie wiederverwendbar.
+2. **Konfiguration → sonst `network_config_changed`:** `Driver=bridge`, `Scope=local`, `internal` und `enable_ipv6` wie im YAML, **IPAM-Treiber leer oder `default`**, Nutzerlabels (alle Labels ohne reservierte Präfixe) exakt gleich den YAML-Labels, `Options` leer oder nur `com.docker.network.bridge.name`, Subnetze gleich den deklarierten (ohne `ipam.config` gilt jedes von Docker zugeteilte Subnetz als passend).
+3. **Subnetze → sonst Code der Regel:** Die vorhandenen Subnetze erfüllen ST-20 Regeln 1–3, auch wenn sie von Docker zugeteilt wurden.
+
+Ein bestehendes Projektnetzwerk wird gegen Regeln 5 und 6 nicht erneut geprüft (es ist selbst Teil der Docker-Liste), nimmt aber als Vergleich an Regel 7 für neu anzulegende Netzwerke teil. Ein geändertes Projektnetzwerk wird in Phase D **nicht** neu angelegt (Ersatz trennt alle Container, Phase E).
+
+**`external`:** Projektschlüssel (`driver`, `internal`, `enable_ipv6`, `ipam`, `labels`) neben `external: true` → `key_unsupported` (Parser; der Helper prüft das als zweite Schicht erneut). Das Netzwerk muss die Regeln aus Edit-Spec §4 (`NetworkEditable`) erfüllen, sonst `network_unsupported`.
+
+**Doppelte Engine-Namen (fail closed):** Bilden zwei Schlüssel auf denselben Engine-Namen ab, etwa `default` und ein `external`-Netzwerk mit `name: <stack>_default` oder zwei `external`-Einträge mit gleichem `name`, ist der Plan mehrdeutig. Der in sortierter Reihenfolge zweite Schlüssel ergibt `network_name_conflict` (Pfad `networks.<schlüssel>`) und wird nicht weiter geplant.
 
 ### 4.5 Volumes (`volumes:` oben)
 
 | Schlüssel | Regel |
 |---|---|
 | `external: true` | Volume muss existieren, `Driver=local`, Optionen leer oder `type=none,o=bind,device=…` mit vollen Bind-Regeln (Edit-Spec §5.2), sonst `volume_external_missing` bzw. `volume_driver_unsupported`. `name` erlaubt (ST-24). Schlüssel nach ST-24 |
-| `name` | nur mit `external: true` |
-| `driver` | nur `local` oder fehlend |
-| `labels` | wie Dienst-Labels |
+| `name` | nur mit `external: true` (sonst `key_unsupported`); ohne `name` ist der Engine-Name bei `external` der Schlüssel |
+| `driver` | nur `local` oder fehlend, sonst `key_unsupported` |
+| `labels` | wie Dienst-Labels; neben `external: true` → `key_unsupported` (Parser), im Helper als zweite Schicht `invalid_value` |
 | `driver_opts` und alle anderen | `key_unsupported` |
 
-Projekt-Volumes heißen `<stack>_<schlüssel>`. Existiert eines bereits, wird es nur mit den Labels `com.docker.compose.project=<stack>`, `com.docker.compose.volume=<schlüssel>` und `io.dockpit.stack=<stack>`, `Driver=local` und ohne Optionen weiterverwendet, sonst `volume_name_conflict`. Fehlende Projekt-Volumes legt der Job **vorab ausdrücklich** an (§11.3), damit sie die Labels tragen. Implizites Anlegen durch `containers/create` würde sie ohne Labels erzeugen.
+Projekt-Volumes heißen `<stack>_<schlüssel>`. Existiert eines bereits, wird es nur weiterverwendet, wenn (Nachtrag 2026-11-29, Elena F1–F4 aus D3, fail closed):
+
+- die Systemlabels exakt die Werte `com.docker.compose.project=<stack>`, `com.docker.compose.volume=<schlüssel>` und `io.dockpit.stack=<stack>` haben, kein Swarm-Label vorhanden ist (wie §4.4),
+- `Driver=local` gilt und `Options` leer ist,
+- die Nutzerlabels (ohne reservierte Präfixe) exakt den YAML-Labels entsprechen.
+
+Jeder Verstoß ergibt `volume_name_conflict`. Anders als bei Netzwerken gibt es keinen eigenen Code für geänderte Konfiguration: Ein Volume lässt sich nicht ohne Datenverlust ersetzen, abweichende Labels sind daher ein Konflikt. Fehlende Projekt-Volumes legt der Job **vorab ausdrücklich** an (§11.3), damit sie die Labels tragen. Implizites Anlegen durch `containers/create` würde sie ohne Labels erzeugen.
+
+**Doppelte Volume-Namen (fail closed, Nachtrag 2026-11-29):** Bilden zwei Top-Level-Schlüssel auf denselben Engine-Namen ab, etwa `data` und ein `external`-Volume mit `name: <stack>_data` oder zwei `external`-Einträge mit gleichem `name`, ergibt der in sortierter Reihenfolge zweite Schlüssel `volume_name_conflict` (Pfad `volumes.<schlüssel>`, Antwort `422 stack_invalid`) und wird nicht weiter geplant. Sonst könnte derselbe Engine-Name zugleich als Projekt- und als externes Volume mit unterschiedlichen Regeln gelten.
 
 ### 4.6 Interpolation, `.env`, `extends`, `include`
 
@@ -257,6 +275,11 @@ Hinweis: Compose selbst parst mit yaml/v3. Dieselbe Bibliothek mindert Unterschi
 - Zugriff ausschließlich über `os.Root` auf `stacks/` und darin `OpenRoot(<name>)`. Der Name wird **vor** jedem Zugriff gegen die Regex geprüft. Keine Symlinks: Jeder Eintrag wird mit `Lstat` im Root geprüft (reguläre Datei bzw. Verzeichnis, Besitzer root, keine Schreibrechte für Gruppe oder andere), sonst `stack_storage_invalid` für diesen Stack.
 - **Atomar schreiben:** temporäre Datei `.tmp-<16 hex>` im selben Verzeichnis, `fsync`, `rename`, `fsync` des Verzeichnisses (wie Journal). **Aufräumen von Temp-Dateien (SA-16):** nur über den Root des jeweiligen Stack-Verzeichnisses, nur Einträge, die `^\.tmp-[0-9a-f]{16}$` erfüllen **und** laut `Lstat` reguläre Dateien sind. Alles andere bleibt liegen und wird gemeldet.
 - `stack.json` (strikt dekodiert, Version 1): `version`, `name`, `createdAt`, `createdBy`, `draftRevision`, `draftSavedAt`, `draftSavedBy`, `deployedRevision`, `deployedAt`, `deployedBy`, `lastJobId`, `lastOutcome` und **`deployedServices`** (SA-7): Liste `{service, containerName, configHash (64 hex), imageId (sha256:<64 hex>), image (Referenz)}` der zuletzt bereitgestellten Dienste. Der Eintrag entsteht beim Commit und ist die einzige Grundlage für `list` und `status` (§12). Jedes Feld wird beim Lesen gegen seine Regex geprüft. Höchstens 16 Einträge. Revision = base64url(SHA-256 der YAML-Bytes). Ungültige Metadaten oder eine Revision, die nicht zur Datei passt → Stack `broken`, nur `get` und Liste (mit Zustand `broken`), alle anderen Operationen `409 stack_storage_invalid` (fail closed, Abhilfe von Hand in `INSTALL.md`).
+- **Revisionsabgleich (Nachtrag 2026-11-29, Stand D3):** Die Ablageprüfung eines Stacks besteht aus vier Teilen: `stack.json` strikt dekodiert und validiert, `compose.yaml` lesbar, `deployed.yaml` vorhanden **genau dann**, wenn `deployedRevision` gesetzt ist (Größen ≤ 256 KiB, auch `applying.yaml`), und die Revisionen stimmen: SHA-256 von `compose.yaml` = `draftRevision` und, falls bereitgestellt, SHA-256 von `deployed.yaml` = `deployedRevision`. Jede Abweichung ist ein Ablagefehler, kein Revisionskonflikt.
+  - **Wann geprüft:** beim Start des Helpers für jeden Stack und bei jeder Operation, die YAML liest (`get`, `save` mit und ohne Basisrevision, `discard`, `preview`, später der Prüfschritt von `apply`). Das Ergebnis wird je Stack gemerkt (`broken`), ein Wechsel invalidiert den Listen-Cache. `list` und `status` lesen nach SA-7 kein YAML und verlassen sich auf diesen gemerkten Zustand, eine Abweichung nach dem Start zeigen sie daher erst, nachdem eine YAML-lesende Operation sie bemerkt hat.
+  - **Ergebnis je Operation:** `get` liefert `state=broken` mit dem gelesenen Entwurf (Revision = Hash der Datei), außer bei einem unsicheren Eintrag (Symlink, falscher Besitzer oder Modus) → `409 stack_storage_invalid`. `status` → `409 stack_storage_invalid`. `save` mit Basisrevision, `discard` und `preview` → `409 stack_storage_invalid`. `save` ohne Basisrevision auf einem vorhandenen, defekten Stack → `409 stack_storage_invalid` statt `stack_exists`.
+  - **Abgebrochenes `save`:** `save` schreibt erst `compose.yaml`, dann `stack.json`. Ein Abbruch zwischen beiden Umbenennungen hinterlässt einen neuen Entwurf mit alter `draftRevision` und wird genau durch diesen Abgleich erkannt. Der Helper repariert das nicht selbst (wie ST-28), Abhilfe in `INSTALL.md`.
+  - **Abweichung im Code (offen, §25):** `preview` meldet eine nicht passende `draftRevision` derzeit als `409 stack_revision_conflict` statt `stack_storage_invalid`, markiert den Stack aber trotzdem als `broken`. Eine abweichende `deployedRevision` ergibt dort korrekt `stack_storage_invalid`.
 - **Fremde Einträge** in `stacks/` (Name passt nicht zur Regex, Symlink, Datei statt Verzeichnis) werden in der Liste nicht gezeigt, einmal je Lauf im Helper-Log gemeldet und **nicht** angefasst. Anders als beim Journal blockieren sie nicht alles, denn sie steuern keine Wiederherstellung.
 - **Grenzen** (Nutzerentscheidung U5): höchstens 64 Stacks (`stack_limit`), YAML ≤ 256 KiB je Datei. Belegter Platz damit ≤ 64 × 3 × 256 KiB. **Zählung (SA-16):** unter `stacks.mu`, gezählt werden **alle** Unterverzeichnisse von `stacks/`, auch solche ohne `stack.json` oder mit fremdem Namen. Ein halb angelegter Stack kann die Grenze also nicht umgehen.
 - **Keine Revisionshistorie** (Nutzerentscheidung U1): nur Entwurf und bereitgestellte Fassung.
@@ -275,12 +298,15 @@ Verwendete Endpunkte (abschließend), zusätzlich zu Edit und Create:
 |---|---|---|
 | Container des Projekts | `GET /containers/json?all=true&filters={"label":["com.docker.compose.project=<name>"]}` | list, status, preview, apply |
 | Netzwerke/Volumes des Projekts, Kollision | `GET /networks?filters={"label":["com.docker.compose.project=<name>"]}`, `GET /volumes?filters={…}` | save (anlegen), preview, apply |
+| Alle Netzwerke: Subnetz-Überschneidung (ST-20 Regel 6) und Bridge-Namen für Regel 5 (Nachtrag 2026-11-29) | `GET /networks` **ohne Filter** | validate, preview, apply (Prüfschritt §11.2 und vor jedem `create`) |
 | Netzwerk lesen (Subnetze, Container, Labels) | `GET /networks/{name-oder-id}` | preview, apply (nach `create`, ST-20 Regel 8), Rollback |
 | Netzwerke dieses Jobs finden (Recovery) | `GET /networks?filters={"label":["io.dockpit.edit.job=<jobId>","com.docker.compose.project=<name>"]}` | Recovery |
 | Netzwerk anlegen | `POST /networks/create` | apply |
 | Netzwerk entfernen | `DELETE /networks/{id}`, **nur im Rollback**. **ST-29 (SA-12 b):** `{id}` ist immer eine volle ID `^[a-f0-9]{64}$`, **nie** ein Name. Unmittelbar vorher liest ein `GET /networks/{id}` das Netzwerk: Es trägt `io.dockpit.edit.job=<jobId>` dieses Jobs und `com.docker.compose.project=<name>`, `Containers` ist leer, und `Id` ist byte-gleich. Sonst wird nichts entfernt, Hinweis `network_kept`. Die Funktion prüft die ID selbst mit `checkID` (wie RM-3) | Rollback |
 | Volume anlegen | `POST /volumes/create` | apply |
 | Container | wie Edit-Spec §2 und Create-Spec §3 (`update` nur `RestartPolicy`, `stop`, `rename`, `create`, `start`, `json`, `DELETE ?v=false`) | apply |
+
+**Ungefiltertes `GET /networks` (Nachtrag 2026-11-29):** Der einzige Docker-Aufruf von Stacks ohne Label-Filter. Grund: ST-20 Regel 6 muss gegen **alle** Docker-Netzwerke prüfen, auch gegen fremde Projekte und von Hand angelegte Netze. Rein lesend, keine neue Fähigkeit. Antwort ≤ 16 MiB (`maxContainerList`), ausgewertet werden nur `Id`, `Name`, `Driver`, `Scope`, `Internal`, `EnableIPv6`, `Attachable`, `IPAM.Driver`, `IPAM.Config[]`, `Options` und `Labels`. Jedes nicht leere `IPAM.Config[].Subnet` muss `netip.ParsePrefix` bestehen, sonst `422 stack_unsupported` (fail closed). Docker nicht erreichbar → `503 docker_unavailable`. Aus derselben Liste stammen die Bridge-Interfaces der `bridge`-Netzwerke (`Options["com.docker.network.bridge.name"]`, sonst `br-<erste 12 Zeichen der ID>`): Ihre Host-Routen zählen nicht für Regel 5, weil ihre Subnetze schon über Regel 6 erfasst sind.
 
 **Netlink (nicht Docker):** `RTM_GETADDR` und `RTM_GETROUTE` (alle Tabellen) über einen `AF_NETLINK`-Socket, nur lesend, für ST-20. Die Helper-Unit erlaubt `AF_NETLINK` bereits (`RestrictAddressFamilies=AF_UNIX AF_NETLINK`), Capabilities sind dafür nicht nötig.
 
@@ -404,7 +430,7 @@ Gesamtbudget `StackPreviewBudget = 25 s` (die `dockpitd`-Frist für Stack-Vorsch
 | 2 | Body strikt, `waitSeconds` 10–120 | `400` · `422 invalid_input` |
 | 3 | `stackGate` | `429 rate_limited` |
 | 4 | `!stateBroken()`, Ablage und `stack.json` gültig | `409 busy` · `409 stack_storage_invalid` |
-| 5 | `revision` == `draftRevision` und == SHA-256 der Datei | `409 stack_revision_conflict` |
+| 5 | `revision` == `draftRevision`. Ein Datei-Hash ≠ `draftRevision` ist ein Ablagefehler nach §6.2 und fällt schon in Schritt 4 (`409 stack_storage_invalid`, Stack `broken`; entschieden, §25) | `409 stack_revision_conflict` |
 | 6 | `supported()` (API, Rootless, `DockerRootDir`) | `422 stack_unsupported` |
 | 7 | Parsen, Härtung, Teilmenge (§4, §5) | `422 stack_invalid` mit `findings` |
 | 8 | Projektzustand lesen nach **ST-30** (SA-17): Container, Netzwerke und Volumes werden **zweimal** gesucht, mit dem Filter `com.docker.compose.project=<name>` und mit dem Filter `io.dockpit.stack=<name>`. Ein Dienstcontainer zählt nur, wenn `com.docker.compose.project`, `io.dockpit.stack` **beide** byte-gleich dem Stack-Namen sind **und** `com.docker.compose.service` einen gültigen Dienstnamen trägt. Ressourcen mit nur einem der beiden Labels, mit abweichendem Wert, ohne Service-Label oder mit Swarm-Labels → `stack_state_ambiguous`. Ressourcen mit Projektlabel und ganz ohne `io.dockpit.stack` → `stack_name_foreign`. Mehr als ein Container je Dienst → `stack_state_ambiguous` | `409` mit Code |
@@ -501,11 +527,12 @@ Ein Container im Zustand `paused`, `restarting`, `removing` oder `dead` → `409
 
 Wie Edit-Spec §6.1 mit diesen Abweichungen:
 
-0. Erhöhung vor Nonce (F-2b). `s.Edit != nil`.
+0. Erhöhung vor Nonce (F-2b). `s.Edit != nil`. Ist der Helper unterbrochen (SIGTERM empfangen, §11.8), antwortet `apply` mit `409 busy`, **ohne** die Nonce zu verbrauchen.
 0a. Parse-Platz belegen (ST-26, SA-8.1), höchstens 2 s warten, sonst `429 rate_limited` **ohne** Nonce-Verbrauch. Der Platz wird nach Schritt 3 freigegeben, auf allen Pfaden per `defer`.
 1. Nonce entnehmen (`Kind=stack`, Stack-Name), `confirmName` byte-genau gleich dem Stack-Namen, sonst `403 denied`. Die Namenseingabe ist **immer** Pflicht, auch ohne ersetzenden Dienst (wie Create).
 2. `!stateBroken()`, `jobs.run.TryLock()` → sonst `409 busy`.
 3. **ST-33 Ein Puffer (SA-11):** `compose.yaml` wird **einmal** unter `stacks.mu` vollständig in den Speicher gelesen (≤ 256 KiB, über den Root). SHA-256 dieses Puffers muss der Revision der Nonce entsprechen, sonst `409 stack_revision_conflict`. Plan und `applying.yaml` entstehen ausschließlich aus genau diesem Puffer. Der Job liest `compose.yaml` **nie wieder**. Danach wird der Plan aus dem Puffer und dem aktuellen Docker- und Host-Stand neu berechnet (alle Schritte aus §9 ab 6, Parse hinter dem Semaphor aus ST-26) und der Digest verglichen → `409 conflict`.
+   Lässt sich der Plan-Digest nicht berechnen (Programm- oder Serialisierungsfehler), folgt `500 internal` ohne Docker-Schreibaufruf.
 4. Alle `oldId` und gefundenen Projektcontainer gegen `Locked()`/`LockedContainer()` prüfen → `409 edit_in_progress`; danach in die Sperrmenge aufnehmen.
 4a. **Verzeichnis-Identität (ST-39, SA-19):** Der Prüfschritt öffnet das Stack-Verzeichnis über den Root von `stacks/` und den Namen und hält `(st_dev, st_ino)` im Plan und im Journal (`dirDev`, `dirIno`).
 5. `applying.yaml` atomar aus dem Puffer schreiben, Journal `prepared`, Audit `stack_apply_start` (nennt alle Dienste mit Aktion und die Dienste mit `rollback_data_compat`, E8), `202 {"jobId"}`.
@@ -516,7 +543,7 @@ Wie Edit-Spec §6.1 mit diesen Abweichungen:
 
 | # | Phase | Inhalt |
 |---|---|---|
-| 1 | `networks` | Je fehlendem Projektnetzwerk: Netlink-Prüfung nach ST-20 Regeln 5–7 **unmittelbar davor**, Intent mit Netzwerkname ins Journal, `POST /networks/create`, ID ins Journal, dann `GET /networks/{id}` und Prüfung des tatsächlichen Subnetzes (ST-20 Regel 8) |
+| 1 | `networks` | Je fehlendem Projektnetzwerk: Netlink-Prüfung nach ST-20 Regeln 5–7 **unmittelbar davor**, Intent mit Netzwerkname ins Journal, `POST /networks/create`, ID ins Journal, dann `GET /networks/{id}` und Prüfung des tatsächlichen Subnetzes (ST-20 Regel 8). **Exakter Abgleich mit dem gesendeten Body (D4):** `Labels`, `Internal`, `EnableIPv6`, Treiber, `Scope`, IPAM (Treiber, Subnetze, Gateways, IP-Ranges) und `Options` (zulässig ist nur der von Docker gesetzte Schlüssel für den Bridge-Namen `br-<id12>`). Bei einer Abweichung: `network_config_changed`, das Netzwerk wird sofort über die ID entfernt (ST-29), danach Rollback |
 | 2 | `volumes` | Je fehlendem Projekt-Volume: Intent, `POST /volumes/create`. Existiert es inzwischen ohne passende Labels → Fehler → Rollback |
 | 3 | `services` | Dienste in `order`. `unchanged`: nichts. `start`: geprüfter Start (Bind-Prüfung vor/nach Start) und Laufprüfung wie Schritt 6 der Edit-Spec. `create`: Create-Spec §5.1 Schritte 1–3. `replace`: Edit-Spec §6.2 Schritte 1–6 (Restart-Policy aus, Stopp, Umbenennen in `<name>-dockpit-bak-<8hex>`, Image-ID erneut prüfen (M-4), `create`, `start`, Laufprüfung mit mountinfo). Ein Dienst gilt erst als fertig, wenn er `verified` ist. Ein abhängiger Dienst mit `service_healthy` startet erst danach, mit `service_started` sobald der Vorgänger läuft. **Warten auf `service_healthy` (SA-10.2):** höchstens `waitSeconds` des Ziel-Dienstes ab dessen Start, auch wenn sein `start_period` länger ist. Ist das Ziel bis dahin nicht `healthy`, folgt ein Rollback mit `msgNotReady` und dem Ziel-Dienst. Die Vorschau warnt mit `healthcheck_start_period_exceeds_wait`, wenn `start_period` > `waitSeconds` ist |
 | 4 | `committing` | **Vor jedem Schreiben** in das Stack-Verzeichnis (`applying.yaml` löschen oder umbenennen, `deployed.yaml`, `stack.json`) öffnet der Job das Verzeichnis **neu** über den Root von `stacks/` und den Namen und vergleicht `(st_dev, st_ino)` mit `dirDev`/`dirIno` aus dem Prüfschritt (ST-39). Bei einer Abweichung oder einem fehlenden Verzeichnis folgt `stack_storage_invalid`: vor dem ersten Commit-Schreiben ein Rollback nach §11.4, danach kein weiterer Commit-Schritt; Ergebnis `rollback_failed` mit `code=stack_storage_invalid`, das Journal bleibt, und bis zur Prüfung durch den Admin gilt `409 busy` (Abhilfe in `INSTALL.md`). Dasselbe gilt für das Löschen von `applying.yaml` im Rollback und für die Recovery. Je ersetztem Dienst: Sicherung entfernen (`DELETE ?v=false&force=false`) bzw. mit `keepBackup` in `backups.json` (Edit-Spec §6.4). Dann unter `stacks.mu`: `applying.yaml` → `deployed.yaml` (rename), anschließend **Read-Modify-Write** von `stack.json` (frisch lesen, nur `deployed*`, `deployedServices`, `lastJobId`, `lastOutcome` ändern, atomar schreiben), damit ein paralleles `save` (`draft*`) nicht überschrieben wird (SA-11). Die Werte für `deployedServices` stehen im Journal (SA-12 c) |
@@ -544,7 +571,7 @@ Unterbrechung: Ein ersetzter Dienst ist von seinem Stopp bis `verified` nicht er
 - `start`: Stopp-Timeout des Containers + 15 s
 - je Netzwerk: 20 s
 
-Die Summe ist auf 30 min begrenzt. Liegt sie darüber, lehnt die Vorschau mit `stack_budget_exceeded` ab (ST-31). Wird das Budget im Lauf überschritten, endet der Job mit `rollback_failed`, und das Journal bleibt für die Recovery stehen.
+Zur Summe kommt ein Grundwert von 30 s (D4). Das Budget ist auf 30 min begrenzt. Liegt es darüber, lehnt die Vorschau mit `stack_budget_exceeded` ab (ST-31). Wird das Budget im Lauf überschritten, endet der Job mit `rollback_failed`, und das Journal bleibt für die Recovery stehen.
 
 Bekanntes Risiko (E8, akzeptiert): Ein neuer Dienst kann während der Laufprüfung Daten in Volumes verändern, etwa durch eine Datenbankmigration. Der Rollback startet dann die alte Version auf migrierten Daten. Dasselbe gilt schon für Edit. Bei Stacks betrifft es mehrere Dienste. Gegenmaßnahmen:
 - Die Vorschau zeigt bei `replace` mit benannten Volumes oder Binds die Warnung `rollback_data_compat` je Dienst gut sichtbar.
@@ -573,19 +600,23 @@ Bekanntes Risiko (E8, akzeptiert): Ein neuer Dienst kann während der Laufprüfu
   "currentService": "app",
   "services": [{ "service": "db", "action": "unchanged", "phase": "verified" },
                { "service": "app", "action": "replace", "phase": "new_started" }],
-  "code": "", "message": "", "notes": []
+  "code": "", "message": "", "step": "", "notes": []
 }
 ```
 
-`phase` ∈ `prepared`, `networks`, `volumes`, `services`, `committing`, `committed`, `rolling_back`. `outcome` ∈ `null`, `applied`, `rolled_back`, `rollback_failed`, `interrupted` (§11.8). Dienstphasen wie Edit-Spec §3.4 bzw. Create-Spec §5.1. `message` aus festem Katalog. Die Meldung bei `rolled_back` lautet sinngemäß: „Stack wurde nicht bereitgestellt, alle Dienste wurden zurückgesetzt. Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste.“ Sie wird nur angezeigt, wenn mindestens ein Dienst mit `rollback_data_compat` bereits gestartet war, sonst ohne den zweiten Satz (E8, Text Jelena). `notes` ⊂ {`backup_not_removed`, `backup_not_listed`, `network_kept`, `volumes_created_kept`, `image_changed`}. Bei Laufzeitfehlern `exitCode` und `lastState` des gescheiterten Dienstes wie Create-Spec §5.4.
+`phase` ∈ `prepared`, `networks`, `volumes`, `services`, `committing`, `committed`, `rolling_back`. `outcome` ∈ `null`, `applied`, `rolled_back`, `rollback_failed`, `interrupted` (§11.8). Nach einem Rollback bleibt `phase=rolling_back` stehen, auch wenn `outcome` gesetzt ist. `currentService` nennt dann den Dienst, der den Rollback ausgelöst hat (leer, wenn kein Dienst beteiligt war).
+
+**`step` (D4-6):** der fehlgeschlagene Schritt, leer ohne Fehler. Werte nur aus einem festen Katalog: alle Journal-Intents (§11.5) sowie `network_check`, `network_verify`, `check_binds`, `commit` und `unknown`. `dockpitd` setzt `step` auf eine Whitelist (wie `code`, §14). Ein unbekannter Wert ergibt `502 docker_error`.
+
+**Abfrage ohne Verlängerung:** Die Helper-Route `GET /v1/docker/stack-jobs/{jobId}` prüft die Erhöhung mit `peek()` und verlängert sie nicht (wie `RequireElevatedNoExtend` in `dockpitd`, §15). Ein unbekannter Job und der Job eines anderen Benutzers ergeben dieselbe Antwort `404 not_found`. Dienstphasen wie Edit-Spec §3.4 bzw. Create-Spec §5.1. `message` aus festem Katalog. Die Meldung bei `rolled_back` lautet sinngemäß: „Stack wurde nicht bereitgestellt, alle Dienste wurden zurückgesetzt. Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste.“ Sie wird nur angezeigt, wenn mindestens ein Dienst mit `rollback_data_compat` bereits gestartet war, sonst ohne den zweiten Satz (E8, Text Jelena). `notes` ⊂ {`backup_not_removed`, `backup_not_listed`, `network_kept`, `volumes_created_kept`, `image_changed`}. Bei Laufzeitfehlern `exitCode` und `lastState` des gescheiterten Dienstes wie Create-Spec §5.4.
 
 ### 11.7 Zeitbudget (ST-31, SA-10)
 
 | Element | Wert |
 |---|---|
 | Je Dienst | Edit-Spec §6.2 (Stopp ≤ 315 s, `waitSeconds` ≤ 120 s, übrige Aufrufe ≤ 30 s) |
-| Gesamter Job (vorwärts) | 45 min, danach Abbruch mit Rollback (`timeout`) |
-| Rollback | eigenes Budget nach ST-34, ≤ 30 min |
+| Gesamter Job (vorwärts) | 45 min, danach Abbruch mit Rollback (Ergebnis `rolled_back` mit `code=timeout`, §16) |
+| Rollback | eigenes Budget auf `context.WithoutCancel`: Grundwert 30 s **zusätzlich** zur ST-34-Summe, höchstens 30 min. Bei Überschreitung `rollback_failed`; danach wird nur noch mit `force=false` entfernt |
 | `apply`-Prüfschritt | ≤ 25 s (wie Vorschau) |
 
 **Worst-Case-Berechnung in der Vorschau:** Summe über alle Aktionen:
@@ -603,7 +634,7 @@ Der Job hält `jobs.run` bis zum Endzustand. Bearbeiten, Anlegen, Entfernen, gep
 
 Die Helper-Unit setzt `TimeoutStopSec=70s` (`packaging/dockpit-helper.service`), der Helper `ShutdownGrace` = 56 s (`helperapi/serve.go`). Ein vollständiger Rollback eines Stacks passt **nicht** in dieses Fenster. Deshalb gilt bei SIGTERM:
 
-1. Der laufende Docker-Aufruf wird zu Ende geführt (er hat seinen eigenen Timeout ≤ 30 s; ein laufender Stopp ist auf `ShutdownGrace` begrenzt).
+1. Der laufende Docker-Aufruf wird zu Ende geführt (er hat seinen eigenen Timeout ≤ 30 s). Ein laufender Stopp (bis 300 s) wird **nicht** auf `ShutdownGrace` gekürzt. Der Helper wartet höchstens 66 s ab SIGTERM (unter `TimeoutStopSec=70s`). Ist der Aufruf bis dahin nicht fertig, beendet systemd den Prozess, und die Recovery übernimmt über den Journal-Intent (§11.5). Nach der Unterbrechung antwortet `apply` mit `409 busy`, ohne die Nonce zu verbrauchen (§11.2 Schritt 0).
 2. Danach beginnt **kein** neuer Schritt, weder vorwärts noch Rollback.
 3. Das Ergebnis des letzten Aufrufs wird ins Journal geschrieben (fsync). Das Journal bleibt stehen, `outcome=interrupted`, Audit `stack_apply_end` mit `interrupted`.
 4. Beim nächsten Start übernimmt die Recovery (§11.5): vor `committing` Rollback, in `committing` Abschluss.
@@ -678,7 +709,10 @@ Feste Whitelist in `dockpitd` (wie RM-6). Jede andere Kombination wird zu `502 d
 | 409 | `stack_service_state` *(neu)*, + `service`, `state` | Dienst `paused`, `restarting`, `removing`, `dead` |
 | 409 | `stack_storage_invalid` *(neu)* | Ablage des Stacks unbrauchbar, unerwarteter Eintrag bei `discard`, Stack-Verzeichnis während eines Jobs ersetzt (ST-39); im Jobstatus als `code` |
 | 409 | `stack_deployed` *(neu)* | `discard` für einen Stack, der bereitgestellt wurde oder Docker-Ressourcen hat (§8.4) |
-| 409 | `busy`, `conflict`, `edit_in_progress`, `port_in_use` | bestehend |
+| 404 | `not_found` *(neu für Stack-Jobs)* | unbekannter Job bzw. Job eines anderen Benutzers, beides mit derselben Antwort (§11.6) |
+| 409 | `busy`, `conflict`, `port_in_use` | bestehend; `busy` auch nach SIGTERM ohne Nonce-Verbrauch (§11.8) |
+| 409 | `edit_in_progress` *(neu für Stacks)* | Container des Plans ist von einem anderen Vorgang gesperrt (§11.2 Schritt 4) |
+| 500 | `internal` | Programmfehler, etwa Plan-Digest nicht berechenbar (§11.2 Schritt 3) oder Systemlabel in `BuildStack` (ST-T-57) |
 | 422 | `yaml_invalid` *(neu)*, + `findings` | Größe, Kodierung, Syntax, Verschachtelung |
 | 422 | `stack_invalid` *(neu)*, + `findings` | Teilmenge, Härtung ab Stufe 4, Bezüge, Netzwerke, Volumes |
 | 422 | `stack_limit` *(neu)* | mehr als 64 Stacks |
@@ -692,7 +726,7 @@ Feste Whitelist in `dockpitd` (wie RM-6). Jede andere Kombination wird zu `502 d
 
 **Neue Befundcodes** (in `findings`; jeder braucht `stackFindings.<code>`): `yaml_too_large`, `yaml_encoding` (auch für die Zeichen aus ST-25, mit Position), `yaml_empty`, `yaml_too_deep`, `yaml_syntax`, `yaml_multi_document`, `yaml_too_many_nodes`, `yaml_anchor`, `yaml_alias`, `yaml_merge_key`, `yaml_tag`, `yaml_complex_key`, `yaml_duplicate_key`, `findings_truncated`, `type_invalid`, `key_unsupported`, `required_missing`, `service_limit`, `service_name_invalid`, `project_name_mismatch`, `version_obsolete` (Hinweis), `container_name_duplicate`, `command_string_unsupported` (ST-21), `env_passthrough_unsupported`, `env_duplicate`, `label_duplicate`, `extra_host_duplicate`, `invalid_value`, `interpolation_unsupported`, `network_mode_unsupported`, `bind_relative`, `anonymous_volume_unsupported`, `volume_unknown`, `value_conflict`, `privileged_forbidden`, `pull_policy_unsupported`, `depends_on_unknown`, `depends_on_cycle`, `depends_on_condition_unsupported`, `depends_on_requires_healthcheck`, `network_unknown`, `network_external_missing`, `network_driver_unsupported`, `network_name_conflict`, `network_config_changed`, `network_subnet_overlap` (ST-20 Regeln 6, 7; auch als Jobstatus-`code` nach `create`, SA-1.2), `network_subnet_host_overlap` (ST-20 Regel 5; auch Jobstatus-`code`), `network_subnet_not_private`, `network_ipv6_requires_subnet`, `network_key_invalid`, `volume_key_invalid`, `volume_external_missing`, `volume_name_conflict`. Dazu kommen alle bestehenden Codes aus `violation.go`.
 
-**Neue Fehlercodes außerhalb von `findings`, die das Frontend als `errors.<code>` braucht:** `stack_not_found`, `stack_exists`, `stack_revision_conflict`, `stack_name_foreign`, `stack_state_ambiguous`, `stack_service_state`, `stack_storage_invalid`, `stack_deployed`, `yaml_invalid`, `stack_invalid`, `stack_limit`, `stack_unsupported`, `stack_budget_exceeded`, `stack_unavailable`. Jobstatus zusätzlich: `outcome=interrupted`.
+**Neue Fehlercodes außerhalb von `findings`, die das Frontend als `errors.<code>` braucht:** `stack_not_found`, `stack_exists`, `stack_revision_conflict`, `stack_name_foreign`, `stack_state_ambiguous`, `stack_service_state`, `stack_storage_invalid`, `stack_deployed`, `yaml_invalid`, `stack_invalid`, `stack_limit`, `stack_unsupported`, `stack_budget_exceeded`, `stack_unavailable`, `edit_in_progress`, `not_found`. Jobstatus zusätzlich: `outcome=interrupted`, als `code` unter anderem `network_config_changed` (Abgleich nach `networks/create`, §11.3 Schritt 1), `timeout` (§11.7), die Netzwerkcodes aus SA-1.2 und `stack_storage_invalid`, dazu das Feld `step` (Katalog §11.6). `dockpitd` setzt `code` und `step` auf eine Whitelist; `de.json` braucht je Code und Schritt einen Eintrag.
 
 **Neue Warnungen:** `orphaned_services`, `diff_unavailable`, `rollback_data_compat`, `healthcheck_start_period_exceeds_wait` (SA-10.2), sowie die bestehenden Warnungen aus Edit und Create je Dienst.
 
@@ -737,9 +771,9 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 | `findings` | nur Codes und Pfade, nie Werte |
 | je Dienst | Aktion, Containername, `oldId`/`newId`, Image-Referenz und Image-ID alt → neu, privilegrelevante Werte nach M3 (Mounts, `capAdd`/`capDrop`, Geräte, Netzwerkmodus und Netzwerke, Ports, `user`, `securityOpt`, `restartPolicy`, privilegiert wirkende Label-**Schlüssel**), begrenzt mit `Bound()` |
 | Netzwerke/Volumes | angelegte Namen, Subnetze |
-| Ergebnis | `success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `rate_limited`, `unavailable`, `budget_exceeded`, `applied`, `rolled_back`, `rollback_failed`, `interrupted`, `timeout`, `discarded` |
-| `apply_start` | zusätzlich die Liste der Dienste mit `rollback_data_compat` und `keepBackup` (E8) |
-| `jobId`, Dauer, fehlgeschlagener Dienst und Schritt | `apply_end` |
+| Ergebnis | `success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `rate_limited`, `unavailable`, `budget_exceeded`, `applied`, `rolled_back`, `rollback_failed`, `interrupted`, `discarded`. `timeout` ist **kein** eigenes Ergebnis: Überschreitet der Job sein Budget, lautet das Ergebnis `rolled_back` mit `code=timeout` (D4-6) |
+| `apply_start` | zusätzlich die Liste der Dienste mit `rollback_data_compat` und `keepBackup` (E8); die Aktion je Dienst als `<dienst>:<aktion>`; alle geänderten Pfade als `services.<dienst>.<pfad>` (nur Pfade, Werte nur, wo sie nicht sensibel sind, nach M3) |
+| `apply_end` | `jobId`, Dauer, fehlgeschlagener Dienst und Schritt (`step`, §11.6), `code`; je Dienst `services.<dienst>.container=[oldId,newId]`; je angelegtem Netzwerk `networks.<name>` mit den von Docker zugeteilten Subnetzen |
 | **Nie** | YAML-Inhalt, Env- und Labelwerte, `command`, `entrypoint`, `healthcheck.test`, Token, Nonces |
 
 `get` wird auditiert, weil der Entwurf Geheimnisse enthalten kann (wie Edit-`inspect`).
@@ -928,9 +962,9 @@ RM-18 (Edit-Erkennung über `StackManaged`) als kleiner, eigener Edit-PR vor D6 
 |---|---|---|
 | vor D1 | SA-3, SA-4, SA-5, SA-8, SA-9, SA-13, SA-14 in der Spec eingearbeitet | eingearbeitet (diese Fassung); im Code mit D1 nachzuweisen (ST-T-18, 19, 50–55) |
 | vor D2 | SA-19 (`discard` unter `jobs.run`, ST-38; Verzeichnis-Identität ST-39 wird mit D4 umgesetzt) | in der Spec eingearbeitet (Nachprüfung); Nachweis ST-T-68a in D2, ST-T-68b in D4 |
-| vor D3/D4 | SA-1, SA-2, SA-6, SA-7, SA-10, SA-11, SA-12, SA-17; aus der Nachprüfung SA-1.1, SA-1.2, SA-8.1, SA-10.1, SA-10.2 | in der Spec eingearbeitet; Nachweis mit D2–D4 (ST-T-54, 56–64, 69–71) |
+| vor D3/D4 | SA-1, SA-2, SA-6, SA-7, SA-10, SA-11, SA-12, SA-17; aus der Nachprüfung SA-1.1, SA-1.2, SA-8.1, SA-10.1, SA-10.2 | in der Spec eingearbeitet; Nachweis mit D2–D4 (ST-T-54, 56–64, 69–71). In D4 nachgewiesen: SA-1, SA-10, SA-11, SA-12, SA-19, ST-T-68b (Elena-Freigabe 2026-11-29) |
 | bis D5 | SA-15, SA-16, SA-18 | in der Spec eingearbeitet; Nachweis bis D5 (ST-T-65–67) |
-| Release | `govulncheck` ohne erreichbare Befunde, Fuzz grün, VM-Tests ST-T-40 bis ST-T-49 | offen |
+| Release | `govulncheck` ohne erreichbare Befunde, Fuzz grün, VM-Tests ST-T-40 bis ST-T-49 | offen; `govulncheck` am 2026-11-29 ohne Befund, vor dem Release wiederholen |
 
 Die Zuordnung SA-n → Abschnitt steht in §26. `discard` (U2) gehört zu D2 (Ablage), Test ST-T-68.
 
@@ -970,6 +1004,7 @@ Die Zuordnung SA-n → Abschnitt steht in §26. `discard` (U2) gehört zu D2 (Ab
 - **`linux-standards` §7** („Engine API, not the docker CLI“) stützt die Empfehlung A. Es gibt keinen Widerspruch zu einem devteam-Standard.
 - **SA-1 und SA-11 zusammen:** SA-1 verlangt einen Hash der Routen und Adressen im Plan-Digest, SA-11 einen Digest ohne veränderliche Werte. Aufgelöst über die Kanonisierung in ST-20 Regel 9: nur Präfixe, ohne temporäre IPv6-Adressen, Link-Local, Lebensdauern und Metriken. Eine echte Änderung der Netze führt weiterhin zu `409 conflict`, und das ist gewollt.
 - **Docker 29:** Mindest-API des Daemons 1.44 und `CheckDuplicate` entfernt. Beides ist mit dem festen Präfix `/v1.44` und der eigenen Body-Struktur verträglich.
+- **Entschieden (Elena, 2026-11-29): Code des Revisionsabgleichs in `preview`.** Die Empfehlung von Lars gilt: §6.2 hat Vorrang, ein Datei-Hash ≠ `draftRevision` ergibt `409 stack_storage_invalid` (Stack `broken`), §9 Schritt 5 prüft nur noch `revision == draftRevision`. Umgesetzt mit D4 für `preview` und den Prüfschritt von `apply`. Ursprüngliche Beschreibung: §6.2 verlangt für eine `draftRevision`, die nicht zum Hash von `compose.yaml` passt, `409 stack_storage_invalid`. §9 Schritt 5 („== SHA-256 der Datei“ → `stack_revision_conflict`) widerspricht dem, und der D3-Code folgt §9 (`backend/internal/dockeredit/stack_preview.go:67`). Folge: Der Client lädt per `get` neu, erhält als Revision den Hash der Datei, und jede weitere Vorschau scheitert erneut mit `stack_revision_conflict`. Der Nutzer sieht also einen scheinbaren Fremdzugriff statt eines Ablagefehlers. Empfehlung Lars: §6.2 gilt, `preview` meldet `stack_storage_invalid`, §9 Schritt 5 prüft nur noch `revision == draftRevision` (die Übereinstimmung mit der Datei ist Teil von Schritt 4). Entscheidung Gregor/Elena, Umsetzung spätestens mit D4 (gleicher Pfad im Prüfschritt von `apply`).
 
 ## 26. Abgleich mit Elenas Review (2026-11-28)
 
@@ -1006,6 +1041,42 @@ Urteil: **freigegeben mit Bedingungen**, Modell A freigegeben. Korrektur: ST-3 u
 | SA-8.1 | LOW | Parse-Platz von `apply`: **vor** dem Nonce-Verbrauch belegt, kein reservierter Platz (Begründung in ST-26); Widerspruch „Apply-Job parst“ behoben | §5 ST-26, §11.2 Schritt 0a | ST-T-71 | D3/D4 |
 | SA-10.1 | LOW | Shutdown-Regel auch für die Recovery; Recovery mit ST-34-Budget, sonst `rollback_failed`, nächste Runde mit `force=false` | §11.8 | ST-T-60 (erweitert) | D3/D4 |
 | SA-10.2 | LOW | Warten auf `service_healthy` höchstens `waitSeconds` des Ziels, auch bei längerem `start_period`; Vorschau-Warnung | §11.3 Schritt 3, §14 | ST-T-60 (erweitert) | D3/D4 |
+
+**Nachträge 2026-11-29 (Abgleich mit dem D3-Code, Elena F1–F4 aus dem D3-Review):**
+
+| Thema | Eingearbeitet in | Code |
+|---|---|---|
+| Ungefiltertes `GET /networks` für ST-20 Regel 6 und Bridge-Namen für Regel 5; nicht parsebares Subnetz → `stack_unsupported` | §4.4 Regel 6, §7.1 | `stack_engine.go` `NetworkList`, `stack_networks.go` `planStackNetworks` |
+| Bestehende Projektnetzwerke nur bei exakt passenden Systemlabels (`network_name_conflict`) und passender Konfiguration inkl. IPAM-Treiber und Nutzerlabels (`network_config_changed`); doppelte Engine-Namen → `network_name_conflict` | §4.4 | `stack_networks.go` `planStackNetworks`, `planStackNetwork` |
+| Bestehende Projekt-Volumes nur bei exakt passenden System- und Nutzerlabels, `local`, ohne Optionen; doppelte Engine-Namen → `volume_name_conflict` | §4.5 | `stack_volumes.go` `planStackVolume`, `stack_plan.go` `checkStack` Schritt 10 |
+| Revisionsabweichung = Ablagefehler `stack_storage_invalid`, Zustand `broken`; Abweichung in `preview` entschieden (Elena 2026-11-29) | §6.2, §9 Schritt 5, §25 | `stack_store.go` `load`, `checkStackRevisions`; `stack_preview.go` `stackPreviewDraft` |
+
+**Befundliste D3-Review (Elena, Stand 2026-11-29):**
+
+| ID | Befund | Status |
+|---|---|---|
+| F1–F4 | Abgleich Spec mit D3-Code (Tabelle oben) | geschlossen in D3 |
+| F5 | `StopTimeout` konservativ ansetzen | geschlossen in D4 |
+| – | `docker_unavailable` statt `edit_unsupported` | geschlossen in D4 |
+| – | Pfadkürzung | geschlossen in D4 |
+| N1, N2 | Hinweise aus D3 | geschlossen in D4 |
+| F6–F10 | weder Elena noch Gregor können sie rekonstruieren | **nicht nachweisbar, nicht als geschlossen zu werten.** Das ursprüngliche D3-Reviewprotokoll wird beim Nutzer angefragt |
+
+**Befundliste D4-Review (Elena, 2026-11-29), Urteil: D4 freigegeben:**
+
+| ID | Befund | Status |
+|---|---|---|
+| D4-1, D4-2, D4-4, D4-5 | Review-Befunde | geschlossen (Fix-Commit 522e027) |
+| D4-3 | Status-Polling nach 15 min Leerlauf der Erhöhung: `dockpitd` und Frontend beenden das Polling bei `403` und zeigen „Verwaltungszugriff abgelaufen“ | offen, D5 |
+| D4-6 | Spec-Abgleich: `step` im Jobstatus, Audit `timeout`/`apply_start`/`apply_end`, Shutdown-Stopp, Rollback-Budget, neue Codes, Netzabgleich nach `create`, §9 Schritt 5, `peek()` | erledigt mit dieser Fassung (§9, §11.2, §11.3, §11.4, §11.6–§11.8, §14, §16, §25) |
+| D4-7 | Hinweis: `stacks.mu` wird während der Docker-Prüfung bis 25 s gehalten | gewollt (ST-33), kein Handlungsbedarf |
+| D4-8 | Reihenfolge der Audit-Pfade bei mehr als 256 Einträgen: die Zusammenfassung mit höchstens 42 Pfaden steht zuerst | geschlossen (`d072a74`; Elena 2026-11-29, ohne neue Befunde) |
+| N-1 | Interrupt synchron vor `WaitStackJobs` | geschlossen (`d072a74`; Elena 2026-11-29, ohne neue Befunde) |
+
+**Entscheidungen Elena (D4):**
+
+- Weitere reservierte Labels an bestehenden Projektnetzen werden toleriert, das ist akzeptiert.
+- Die Engine-Aufrufe `POST /networks/create`, `DELETE /networks/{id}` und `POST /volumes/create` sind freigegeben: fester Body, Löschen nur im Rollback und nur per ID nach Inspect (ST-29).
 
 ## Quellen
 

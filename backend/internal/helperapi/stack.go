@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,6 +25,62 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/preview", s.stackElevated("stack_preview", s.handleStackPreview))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/discard/preview", s.stackElevated("stack_discard_preview", s.handleStackDiscardPreview))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/discard", s.stackElevated("stack_discard", s.handleStackDiscard))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/apply", s.stackElevated("stack_apply_start", s.handleStackApply))
+	mux.HandleFunc("GET /v1/docker/stack-jobs/{jobId}", s.handleStackJob)
+}
+
+// reStackJobID is the job ID of the status route (stack spec §8).
+var reStackJobID = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+
+// handleStackApply serves docker.stack.apply (stack spec §11.2). The body
+// is {"confirmNonce","confirmName"} with at most 1 KiB; the nonce is
+// consumed only after a parse slot is free (SA-8.1).
+func (s *Server) handleStackApply(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, grant [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
+		return
+	}
+	jobID, err := s.Edit.ApplyStack(r.Context(), audit.User, grant, audit.Name, req, audit)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeEdit(w, http.StatusAccepted, struct {
+		JobID string `json:"jobId"`
+	}{JobID: jobID})
+}
+
+// handleStackJob serves docker.stack.job: the status of a stack job of the
+// grant's user. The grant is read with peek(), so polling never extends
+// it (IP-1); only a denied request is audited.
+func (s *Server) handleStackJob(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("jobId")
+	if !reStackJobID.MatchString(jobID) {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.Edit.StackAvailable() {
+		stackError(w, nil, &dockeredit.Error{Code: dockeredit.ErrCodeStackUnavailable})
+		return
+	}
+	user := s.elevations.peek(bearer(r), time.Now())
+	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
+		s.editAudit(dockeredit.AuditEvent{Operation: "stack_denied", Kind: dockeredit.KindStack, Outcome: "denied", User: user, JobID: jobID, RequestID: reqinfo.NewID()})
+		writeEdit(w, http.StatusForbidden, editErrorBody{Error: "elevation_required"})
+		return
+	}
+	st, err := s.Edit.StackJobStatus(user, jobID)
+	if err != nil {
+		stackError(w, nil, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeStackJSON(w, st, maxEditResponse)
 }
 
 type elevatedStackHandler func(http.ResponseWriter, *http.Request, *dockeredit.AuditEvent, [sha256.Size]byte)
@@ -208,6 +265,7 @@ func (s *Server) handleStackPreview(w http.ResponseWriter, r *http.Request, audi
 // command, entrypoint or health check test (stack spec §16).
 func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPreviewResult) {
 	audit.Values = map[string][2]string{}
+	var changed []string
 	for _, svc := range result.Services {
 		prefix := "services." + svc.Service
 		audit.Codes = append(audit.Codes, svc.Action)
@@ -215,6 +273,9 @@ func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 		audit.Values[prefix+".container"] = [2]string{svc.OldID, svc.ContainerName}
 		audit.Values[prefix+".image"] = [2]string{"", svc.Image + "@" + svc.ImageID}
 		for _, c := range svc.Changes {
+			// Every changed path like edit, sensitive ones too; values
+			// only where AuditValue allows.
+			changed = append(changed, prefix+"."+c.Path)
 			if dockeredit.AuditValue(c) {
 				audit.Values[prefix+"."+c.Path] = [2]string{c.Old, c.New}
 			}
@@ -226,6 +287,7 @@ func auditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 	for _, v := range result.VolumesCreated {
 		audit.Paths = append(audit.Paths, "volumes."+v)
 	}
+	dockeredit.StackAuditValuePaths(audit, changed...)
 }
 
 func auditFindings(audit *dockeredit.AuditEvent, findings []dockeredit.StackFinding) {
@@ -327,7 +389,10 @@ var stackFailures = map[string]stackFailure{
 	dockeredit.ErrCodeImageMissing:      {http.StatusUnprocessableEntity, "invalid"},
 	dockeredit.ErrCodeNoChanges:         {http.StatusUnprocessableEntity, "invalid"},
 	dockeredit.ErrCodeStackBudget:       {http.StatusUnprocessableEntity, "budget_exceeded"},
-	dockeredit.ErrCodeUnsupported:       {http.StatusUnprocessableEntity, "unavailable"},
+	// Apply and job status (stack spec §11.2, §11.6). edit_unsupported is
+	// not a stack code: the service maps it to docker_unavailable.
+	dockeredit.ErrCodeEditInProgress: {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodeNotFound:       {http.StatusNotFound, "invalid"},
 }
 
 // stackErrorBody is the error response of the stack routes. Only the
@@ -364,6 +429,12 @@ func stackError(w http.ResponseWriter, audit *dockeredit.AuditEvent, err error) 
 			writeEdit(w, status, stackErrorBody{Error: classified.Code, StackFailure: classified.Stack})
 			return
 		}
+	}
+	// Unmapped codes and unclassified errors: details only in the log.
+	if classified != nil && classified.Err != nil {
+		log.Printf("stack %s: %v", classified.Code, classified.Err)
+	} else if classified == nil && err != nil {
+		log.Printf("stack: %v", err)
 	}
 	if audit != nil {
 		audit.Outcome = "unavailable"

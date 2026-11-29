@@ -100,6 +100,9 @@ type Service struct {
 	// StackParse parses drafts for stack validate and preview. The helper
 	// wires the stackspec parse gate; nil answers stack_unavailable.
 	StackParse StackParser
+	// StackAcquire takes a parse slot for the apply check (SA-8.1); nil
+	// answers stack_unavailable on apply.
+	StackAcquire StackParseAcquirer
 
 	Nonces NonceStore
 	gate   previewGate

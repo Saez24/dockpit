@@ -105,6 +105,13 @@ func main() {
 	// and write their end audit record first (image-pull spec §11, IP-11).
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	// sigterm receives the time of the signal; every shutdown wait is
+	// measured from it (helperapi.StopDeadline).
+	sigterm := make(chan time.Time, 1)
+	go func() {
+		<-ctx.Done()
+		sigterm <- time.Now()
+	}()
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
 	pull.Start(ctx)
 	srv.Pull, srv.PullAudit = pull, journalAudit.HelperPull
@@ -117,7 +124,13 @@ func main() {
 		}
 		srv.Edit = edit
 		gate := stackspec.NewGate(editLog)
-		srv.StackParse, edit.StackParse = gate.Findings, gate.Definition
+		srv.StackParse, edit.StackParse, edit.StackAcquire = gate.Findings, gate.Definition, gate.Acquire
+		// SIGTERM: a stack apply job finishes its current Docker call and
+		// starts no new step; its journal stays (stack spec §11.8).
+		go func() {
+			<-ctx.Done()
+			edit.Interrupt()
+		}()
 	}
 
 	if err := prepareSocket(*sock, gid); err != nil {
@@ -157,6 +170,23 @@ func main() {
 			log.Fatal(err)
 		}
 		log.Print("shutdown grace expired; open requests were cut")
+	}
+	if srv.Edit != nil {
+		// A running stack job finishes its current Docker call and writes
+		// its interrupted journal entry; the wait ends at SIGTERM + 66 s,
+		// below TimeoutStopSec=70s (§11.8).
+		at := time.Now()
+		if ctx.Err() != nil {
+			at = <-sigterm // sent right after the signal
+		}
+		// Interrupt is idempotent; calling it here makes the D4-2 guarantee
+		// independent of the signal goroutine's scheduling.
+		srv.Edit.Interrupt()
+		wctx, cancel := context.WithDeadline(context.Background(), helperapi.StopDeadline(at))
+		if !srv.Edit.WaitStackJobs(wctx) {
+			log.Print("stack job still running at exit; recovery takes over")
+		}
+		cancel()
 	}
 	pull.Wait()
 	log.Print("dockpit-helper beendet")

@@ -1,10 +1,8 @@
 package dockeredit
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -209,8 +207,8 @@ func stackDiscardTemps(root *os.Root) ([]string, error) {
 }
 
 // stackJournalOpen scans the live journal directory without changing it.
-// D4 owns full v3 decoding and recovery. D2 treats any valid v3 identity
-// for this stack as open and treats any unrecognizable entry as busy.
+// Stack journals are decoded fully (version 3, §11.5); any unrecognizable
+// entry counts as busy.
 func (st *stateStore) stackJournalOpen(name string) (matching, anyStack bool, err error) {
 	root, err := checkedStackRoot(st.root, journalDirName, true)
 	if err != nil {
@@ -243,12 +241,12 @@ func (st *stateStore) stackJournalOpen(name string) (matching, anyStack bool, er
 		}
 		switch {
 		case reStackJournalFile.MatchString(file):
-			stack, err := decodeStackJournalIdentity(file, data)
-			if err != nil {
-				return false, false, err
+			rec, err := ParseStackJournal(data)
+			if err != nil || rec.fileName() != file {
+				return false, false, ErrJournal
 			}
 			anyStack = true
-			matching = matching || stack == name
+			matching = matching || rec.Stack == name
 		case reJournalFile.MatchString(file), reCreateJournalFile.MatchString(file):
 			if rec, err := ParseJournal(data); err != nil || rec.fileName() != file {
 				return false, false, ErrJournal
@@ -258,28 +256,4 @@ func (st *stateStore) stackJournalOpen(name string) (matching, anyStack bool, er
 		}
 	}
 	return matching, anyStack, nil
-}
-
-func decodeStackJournalIdentity(file string, data []byte) (string, error) {
-	var fields map[string]json.RawMessage
-	if err := decodeStrict(bytes.NewReader(data), maxJournalSize, &fields); err != nil {
-		return "", ErrJournal
-	}
-	var identity struct {
-		Version int    `json:"version"`
-		Kind    string `json:"kind"`
-		JobID   string `json:"jobId"`
-		Stack   string `json:"stack"`
-	}
-	// Decode the exact field spellings without Go's case-insensitive
-	// struct matching, keeping future journal fields opaque during D2.
-	if json.Unmarshal(fields["version"], &identity.Version) != nil ||
-		json.Unmarshal(fields["kind"], &identity.Kind) != nil ||
-		json.Unmarshal(fields["jobId"], &identity.JobID) != nil ||
-		json.Unmarshal(fields["stack"], &identity.Stack) != nil ||
-		identity.Version != 3 || identity.Kind != KindStack ||
-		!reJobID.MatchString(identity.JobID) || file != "stack-"+identity.JobID+".json" || !ValidStackName(identity.Stack) {
-		return "", ErrJournal
-	}
-	return identity.Stack, nil
 }

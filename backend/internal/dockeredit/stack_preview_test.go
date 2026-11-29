@@ -69,7 +69,16 @@ func TestStackPreviewDraft(t *testing.T) {
 	if err := os.WriteFile(stackTestPath(s, testStackName, stackDraftFile), []byte(testStackYAML+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	assertConflict(revision)
+	// §6.2 (Nachtrag 2026-11-29): a draft that no longer hashes to
+	// draftRevision is a storage fault and marks the stack broken.
+	draft, err = s.stackPreviewDraft(testStackName, revision)
+	var failure *Error
+	if draft != nil || !errors.As(err, &failure) || failure.Code != ErrCodeStackStorage {
+		t.Errorf("stackPreviewDraft after tampering = (%q, %v), want stack_storage_invalid", draft, err)
+	}
+	if !s.stacks.broken[testStackName] {
+		t.Error("tampered stack not marked broken")
+	}
 }
 
 func TestDecodeStackValidate(t *testing.T) {

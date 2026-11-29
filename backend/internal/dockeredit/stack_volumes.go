@@ -64,7 +64,7 @@ func (s *Service) planStackVolume(ctx context.Context, stack string, spec stackV
 		return result, nil
 	}
 	if err != nil {
-		return nil, engineErr(err)
+		return nil, editErr(ErrCodeDockerUnavailable, err)
 	}
 	var info VolumeInfo
 	if json.Unmarshal(raw, &info) != nil || info.Name != spec.name {

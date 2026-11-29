@@ -461,47 +461,71 @@ func (st *stateStore) dropJournal(rec *JournalRecord) error {
 // removed. Any other unexpected or invalid file makes the whole read fail,
 // so no new job starts until an admin looked at it (fail closed).
 func (st *stateStore) journals() ([]*JournalRecord, error) {
+	recs, _, err := st.allJournals()
+	return recs, err
+}
+
+// allJournals is journals plus the version 3 stack journals
+// (stack-<jobId>.json, stack spec §11.5). Every cross combination of file
+// name and content fails the whole read like M-1.
+func (st *stateStore) allJournals() ([]*JournalRecord, []*StackJournal, error) {
+	var stacks []*StackJournal
 	d, err := st.root.Open(journalDirName)
 	if err != nil {
-		return nil, fmt.Errorf("open journal dir: %w", err)
+		return nil, nil, fmt.Errorf("open journal dir: %w", err)
 	}
 	ents, err := d.ReadDir(maxJournalFiles + 1)
 	d.Close()
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("read journal dir: %w", err)
+		return nil, nil, fmt.Errorf("read journal dir: %w", err)
 	}
 	if len(ents) > maxJournalFiles {
-		return nil, fmt.Errorf("%w: too many journal files", ErrJournal)
+		return nil, nil, fmt.Errorf("%w: too many journal files", ErrJournal)
 	}
 	var out []*JournalRecord
 	for _, e := range ents {
 		name := e.Name()
 		if reTempFile.MatchString(name) {
 			if err := st.root.Remove(journalDirName + "/" + name); err != nil {
-				return nil, fmt.Errorf("remove temp journal: %w", err)
+				return nil, nil, fmt.Errorf("remove temp journal: %w", err)
 			}
 			continue
 		}
+		if reStackJournalFile.MatchString(name) {
+			data, err := st.readFile(journalDirName+"/"+name, maxJournalSize)
+			if err != nil {
+				return nil, nil, err
+			}
+			rec, err := ParseStackJournal(data)
+			if err != nil {
+				return nil, nil, fmt.Errorf("journal %s: %w", name, err)
+			}
+			if rec.fileName() != name {
+				return nil, nil, fmt.Errorf("%w: journal %s names another job", ErrJournal, name)
+			}
+			stacks = append(stacks, rec)
+			continue
+		}
 		if !reJournalFile.MatchString(name) && !reCreateJournalFile.MatchString(name) {
-			return nil, fmt.Errorf("%w: unexpected file %q in journal dir", ErrJournal, name)
+			return nil, nil, fmt.Errorf("%w: unexpected file %q in journal dir", ErrJournal, name)
 		}
 		data, err := st.readFile(journalDirName+"/"+name, maxJournalSize)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		rec, err := ParseJournal(data)
 		if err != nil {
-			return nil, fmt.Errorf("journal %s: %w", name, err)
+			return nil, nil, fmt.Errorf("journal %s: %w", name, err)
 		}
 		// M-1: file name and content must belong together; every cross
 		// combination (v2 under a hex name, v1 under create-*, another
 		// oldId or jobId) is an invalid entry.
 		if rec.fileName() != name {
-			return nil, fmt.Errorf("%w: journal %s names another job", ErrJournal, name)
+			return nil, nil, fmt.Errorf("%w: journal %s names another job", ErrJournal, name)
 		}
 		out = append(out, rec)
 	}
-	return out, nil
+	return out, stacks, nil
 }
 
 // backups loads the backup list; a missing file is an empty list.
