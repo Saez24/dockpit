@@ -1,6 +1,6 @@
 # Spezifikation: Einzelcontainer entfernen (Meilenstein 0.5, Phase C)
 
-Status: **freigegeben mit Auflagen (Elena, 2026-11-28), Auflagen RM-1–RM-17 eingearbeitet, RM-18 als späterer Edit-PR vermerkt. Code-Review (Elena, 2026-11-28) freigegeben mit Auflagen RC-1–RC-8; RC-1 bis RC-7 erledigt (Commits `45e49cc`, `16f025f`, `42b13a4`), RC-8 mit RM-18 verschoben (§18).** Verfasst von Lars, Umsetzung: Gregor (Go), Kilian (Angular), Texte: Jelena. Benutzer-Eckpunkte in Abschnitt 16, Elenas Entscheidungen RM-E1–RM-E11 in Abschnitt 17, Freigabevermerk und Auflagen in Abschnitt 18.
+Status: **freigegeben mit Auflagen (Elena, 2026-11-28), Auflagen RM-1–RM-17 eingearbeitet, RM-18 im eigenen Edit-PR erledigt. Code-Review (Elena, 2026-11-28) freigegeben mit Auflagen RC-1–RC-8; RC-1 bis RC-7 erledigt (Commits `45e49cc`, `16f025f`, `42b13a4`), RC-8 mit RM-18 erledigt (`cff0a9a`, `f0e2e28`, Elena 2026-11-30, §18).** Verfasst von Lars, Umsetzung: Gregor (Go), Kilian (Angular), Texte: Jelena. Benutzer-Eckpunkte in Abschnitt 16, Elenas Entscheidungen RM-E1–RM-E11 in Abschnitt 17, Freigabevermerk und Auflagen in Abschnitt 18.
 
 Diese Spezifikation beschreibt die neuen Helper-Operationen `docker.container.remove.preview` und `docker.container.remove`, mit denen `dockpitd` einen einzelnen, **gestoppten** Container nach Vorschau und Namensbestätigung entfernen lässt. Volumes, Bind-Quellen, Images und Netzwerke bleiben immer erhalten.
 
@@ -207,7 +207,7 @@ Gesperrt (`422 remove_refused`, Befund `compose_managed` bzw. `swarm_managed`), 
 - `swarm_managed`: ein Schlüssel mit Präfix `com.docker.swarm.` oder der Schlüssel `com.docker.stack.namespace`.
 - Compose hat Vorrang, wenn beides zutrifft.
 
-Die Angleichung der heutigen Edit-Erkennung (`normalize.go:157`) an diese Funktion ist ein **eigener, späterer Edit-PR** (RM-18), nicht Teil von Phase C.
+Die Angleichung der Edit-Erkennung an diese Funktion ist **erledigt** (RM-18, eigener Edit-PR `cff0a9a`, `f0e2e28`, 2026-11-30): Edit-`inspect` nutzt dieselbe Regel (`stackLabel`/`StackManaged`); der Swarm-Pfad ist deterministisch (kleinster passender Schlüssel), `Project` nur bei gültigem Projektnamen (RM-4). Seitdem sind auch Container nur mit `com.docker.stack.namespace` nicht mehr bearbeitbar.
 
 **Projektname (RM-4):** `project` wird in der Befundliste nur ausgegeben, wenn der Labelwert `^[a-z0-9][a-z0-9_-]{0,62}$` erfüllt (Compose-Projektnamensregel); sonst entfällt das Feld, die Ablehnung bleibt. `dockpitd` prüft dieselbe Regel erneut (§10). Die Oberfläche bindet den Namen nur als Text. Im Audit steht nur der Code `compose_managed`, nie der Projektname.
 
@@ -416,7 +416,7 @@ Helper (`EditAudit`-Senke, `AuditEvent.Kind = "remove"`), Ereignisnamen `helper_
 | `container`, `name` | volle ID, Name | ja | ja |
 | `image_old`, `image_id_old` | `Config.Image`, Image-ID | ja | ja |
 | `outcome` | preview: `success`, `denied`, `invalid`, `rate_limited`, `locked`, `not_stopped`, `refused`, `unsupported`, `unavailable`, `busy`, `failed`. remove_start: `started`. remove: zusätzlich `removed`, `already_gone`, `conflict`, `timeout`, `docker_error` | ja | ja (ohne `started`) |
-| `codes` | Befunde (`compose_managed`, `swarm_managed`, `state_<status>`) und Warnungen aus §4.1; **nie** der Compose-Projektname (RM-4) | ja | ja |
+| `codes` | Befunde (`compose_managed`, `swarm_managed`, `state_<status>` nur aus dem festen Katalog `created`, `running`, `paused`, `restarting`, `removing`, `exited`, `dead`, sonst `state_other`, RC-8) und Warnungen aus §4.1; **nie** der Compose-Projektname (RM-4) | ja | ja |
 | `mounts` | strukturiert (RM-17): Liste `{kind, source, target}` mit `kind` ∈ {`bind`, `volume`, `anon`}, `source` = Host-Pfad bzw. Volume-Name; begrenzt wie `paths` durch `Bound()` (Anzahl, Länge, Zeilenbudget, `truncated`) | ja (preview, remove_start, remove) | ja |
 | `note` | `name_mismatch`, `docker_conflict`, `verified_after_timeout`, `removal_in_progress`, `outcome_unknown`, `backup_list_stale` | ja | ja |
 | `backup` | `backupName`, wenn `is_backup` | ja | – |
@@ -446,7 +446,7 @@ Helper (`EditAudit`-Senke, `AuditEvent.Kind = "remove"`), Ereignisnamen `helper_
 - **Unit:** keine Änderung. Keine neuen Capabilities, keine neuen `ReadWritePaths` (`backups.json` liegt im bestehenden `StateDirectory=dockpit-helper`), `RestrictAddressFamilies` unverändert. `systemd-analyze security dockpit-helper` bleibt beim bisherigen Wert (4,5); nach Umsetzung bestätigen.
 - **Policy:** kein neuer Schlüssel in `container-policy.json`.
 - **`INSTALL.md` (Lukas):** Entfernen nur gestoppter Container; Volumes, Bind-Quellen, Images und Netzwerke bleiben; verwaiste anonyme Volumes mit `docker volume ls -f dangling=true` finden; **Warnung (RM-11):** `docker volume prune` und `docker system prune --volumes` löschen unbenutzte anonyme Volumes und damit deren Daten; Compose-/Swarm-Container werden nicht entfernt; `VolumesFrom`/Links werden nicht geprüft; Entfernen ist bei ungültiger Policy aus.
-- **`API.md`**, **`FRONTEND.md`**, **`ROADMAP.md`** (Phase C, Vermerk RM-18 als offener Edit-PR) durch Lukas nach Umsetzung.
+- **`API.md`**, **`FRONTEND.md`**, **`ROADMAP.md`** (Phase C; RM-18 inzwischen im eigenen Edit-PR erledigt) durch Lukas nach Umsetzung.
 
 ## 14. Sicherheitsabwägung
 
@@ -551,7 +551,7 @@ Alle Fragen RM-E1 bis RM-E11 sind **entschieden**.
 
 ## 18. Freigabe und Auflagen
 
-**Freigabevermerk:** Elena, 2026-11-28: **freigegeben mit Auflagen.** MUSS RM-1 bis RM-6, SOLL RM-7 bis RM-13 und KANN RM-14 bis RM-17 sind eingearbeitet. RM-18 ist ein späterer, eigener Edit-PR.
+**Freigabevermerk:** Elena, 2026-11-28: **freigegeben mit Auflagen.** MUSS RM-1 bis RM-6, SOLL RM-7 bis RM-13 und KANN RM-14 bis RM-17 sind eingearbeitet. RM-18 ist im eigenen Edit-PR erledigt (`cff0a9a`, `f0e2e28`; Elena 2026-11-30: freigegeben mit Auflagen SOLL-1–3 und KANN-1–3, alle geschlossen, Nachprüfung ohne neue Befunde).
 
 | # | Stufe | Auflage | Eingearbeitet in | Status |
 |---|---|---|---|---|
@@ -561,7 +561,7 @@ Alle Fragen RM-E1 bis RM-E11 sind **entschieden**.
 | RM-4 | MUSS | `project` nur bei `^[a-z0-9][a-z0-9_-]{0,62}$`, sonst weglassen (Ablehnung bleibt); `dockpitd` prüft erneut; UI nur Text; Audit nur Code | §5.2, §9, §10, §11, §12, RT-4 | eingearbeitet |
 | RM-5 | MUSS | `RemovePreviewBudget` = 13 s inkl. `LockedContainer`-Inspect, Größe aus dem Rest, Test < 15-s-Client; `dockpitd`-Remove-Handler 58 s ab Request, `ResolveID` ≤ 5 s; Test 5 s + `RemoveBudget` + Reserve < 60 s | §5.1, §8, §10, RT-25 | eingearbeitet |
 | RM-6 | MUSS | Feste Whitelist Status+Code in `publicEditError`; `state` nur {running, paused, restarting, removing}; `violations` nur bei `422 remove_refused`; sonst `502 docker_error`; Audit-Ergebnisse `not_stopped`, `refused`, `locked`, `unsupported`, `unavailable`, `timeout`; eigene Client-Methode `RemoveContainer` (55 s, `204` ohne Body) | §9, §10, §11, RT-24 | eingearbeitet |
-| RM-7 | SOLL | Gemeinsame Stack-Erkennung Edit/Remove: Präfix `com.docker.swarm.` + `com.docker.stack.namespace`; Compose: Schlüssel vorhanden reicht | §5.2, RT-4, RT-30 | eingearbeitet (Edit-Seite über RM-18) |
+| RM-7 | SOLL | Gemeinsame Stack-Erkennung Edit/Remove: Präfix `com.docker.swarm.` + `com.docker.stack.namespace`; Compose: Schlüssel vorhanden reicht | §5.2, RT-4, RT-30 | eingearbeitet (Edit-Seite über RM-18 erledigt, `cff0a9a`) |
 | RM-8 | SOLL | `tryLockID(id) bool` atomar unter `jobs.mu`, `defer` gibt nur Eigenes frei; Test Panik gibt Sperre frei | §6.3 Schritt 7, §7, RT-28, Race | eingearbeitet |
 | RM-9 | SOLL | `backups.json`: unter `jobs.run`, frisch lesen, nur `backupId == id` byte-genau, atomar über `putBackups`; Lesefehler → nichts schreiben, `backup_list_stale`; `newId`-Einträge nie anfassen | §5.3, §6.3 Schritt 13, RT-13, RT-14 | eingearbeitet |
 | RM-10 | SOLL | `dockpitd` validiert die Projektion (IDs, Image-ID, Namen, Warnungen, `calls[0]` exakt, Pfade UTF-8 ≤ 4096 B), sonst `502` | §10, RT-24, Fuzz | eingearbeitet |
@@ -572,7 +572,7 @@ Alle Fragen RM-E1 bis RM-E11 sind **entschieden**.
 | RM-15 | KANN | Größenabfrage nach Timeout 60 s je ID aussetzen | §4, §8, RT-16 | eingearbeitet |
 | RM-16 | KANN | `dockpitd` lehnt nicht leeren Preview-Body mit `400` ab | §4, §10, RT-19 | eingearbeitet |
 | RM-17 | KANN | Mounts im Audit strukturiert `{kind, source, target}` | §11, RT-29 | eingearbeitet |
-| RM-18 | KANN | Edit-Erkennung in `normalize.go:157` an `StackManaged` angleichen | – | **später, eigener Edit-PR** |
+| RM-18 | KANN | Edit-Erkennung in `normalize.go:157` an `StackManaged` angleichen | §5.2 | erledigt (`cff0a9a`, `f0e2e28`) |
 | – | – | Ausnahme zu IP-4: Pfadsegment per Verkettung, da ID vorher gegen `^[a-f0-9]{64}$` geprüft | §3 | benannt |
 
 **Code-Review (Elena, 2026-11-28): freigegeben mit Auflagen RC-1 bis RC-8.**
@@ -586,9 +586,9 @@ Alle Fragen RM-E1 bis RM-E11 sind **entschieden**.
 | RC-5 | KANN | `backend/internal/dockeredit/remove.go:644–649`: Netzwerke mit ungültigem Namen oder ungültiger ID fallen heute ohne Spur weg. Änderung: `s.log().Warn` mit der Anzahl, optional Vorschaufeld `networksOmitted` | §4.1 | erledigt (`45e49cc`) |
 | RC-6 | KANN | Impact-Listen begrenzt (256 `MaxRemoveImpactList`, `dependents` 32 `MaxRemoveDependents`), Flags `…Truncated` je Liste in `impact` nur bei `true`; `dockpitd` prüft Flag und Grenze (sonst `502`) | §4.1 | erledigt (`45e49cc`, `42b13a4`) |
 | RC-7 | KANN | Programmfehler vor dem Aufruf: Sentinel `ErrInvalidID` (mit `ErrEngine`) → Helper `500 internal` ohne Nachprüfung, `dockpitd` über Whitelist `502 docker_error` | §3, §6.3 | erledigt (`45e49cc`) |
-| RC-8 | KANN | zusammen mit RM-18 (Angleichung der Edit-Erkennung) | §5.2 | verschoben |
+| RC-8 | KANN | zusammen mit RM-18 (Angleichung der Edit-Erkennung); `StateCode` mit fester Zustandsliste, sonst `state_other` | §5.2, §11 | erledigt (`cff0a9a`, `f0e2e28`) |
 
-**Restpunkte:** VM-Messungen (§15: Dauer von `DELETE` nach RM-12, Verhalten bei `NetworkMode=container:`, `dead`), Texte durch Jelena, Darstellung durch Isabel, RM-18 als eigener Edit-PR, Regel für ein künftiges Container-Deployment von Dockpit selbst (§5.3).
+**Restpunkte:** VM-Messungen (§15: Dauer von `DELETE` nach RM-12, Verhalten bei `NetworkMode=container:`, `dead`), Texte durch Jelena, Darstellung durch Isabel, Regel für ein künftiges Container-Deployment von Dockpit selbst (§5.3).
 
 ## Quellen
 
