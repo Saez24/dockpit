@@ -14,6 +14,7 @@ import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { EditAvailability } from './edit-availability';
 import { RemoveLauncher, RemoveOutcome } from './remove/remove-launcher';
 import { Bar } from '../../shared/bar/bar';
+import { ContainerStatus } from '../../shared/container-status/container-status';
 import { BytesPipe, PctPipe } from '../../shared/format/unit-pipes';
 
 /** Name aus dem Router-State nach dem Anlegen (Docker-Namensform), sonst keine Meldung. */
@@ -37,7 +38,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 }
 
 @Component({
-  imports: [Bar, BytesPipe, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink],
+  imports: [Bar, BytesPipe, ContainerStatus, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink],
   styles: `
     .scroll-x { overflow-x: auto; padding: 0; }
     .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
@@ -67,11 +68,6 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     .network + .network { margin-top: .4rem; }
     .stack, .network { overflow-wrap: anywhere; }
     .network-address { font-variant-numeric: tabular-nums; }
-    .status { display: flex; align-items: center; gap: .4rem; margin: .2rem 0; font-weight: 400; }
-    .status-icon { inline-size: .7rem; block-size: .7rem; background: var(--bad); }
-    .status-running { background: var(--ok); clip-path: polygon(0 0, 100% 50%, 0 100%); }
-    .health { inline-size: .8rem; block-size: .9rem; color: var(--ok); }
-    .health svg { display: block; width: 100%; height: 100%; }
     .cpu { display: flex; align-items: center; gap: .5rem; }
     .cpu app-bar { flex: 1; min-inline-size: 0; }
     .ram { margin-top: .25rem; }
@@ -178,19 +174,10 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                   </button>
                   <div>
                     {{ name }}
-                    <div class="status" [attr.title]="c.status">
-                      <span class="status-icon" [class.status-running]="running" aria-hidden="true"></span>
-                      {{ locale.t(running ? 'containers.started' : 'containers.stopped') }}
-                      @if (running && c.status.includes('(healthy)')) {
-                        <span class="health" role="img" [attr.aria-label]="locale.t('containers.healthy')"
-                          [attr.title]="locale.t('containers.healthy')">
-                          <svg viewBox="0 0 16 18" aria-hidden="true" focusable="false">
-                            <path fill="currentColor" d="M8 0 16 3v5c0 4.5-2.9 8-8 10C2.9 16 0 12.5 0 8V3z" />
-                            <path fill="none" stroke="var(--bg)" stroke-width="1.5" d="m4.5 8.5 2.3 2.3 4.7-4.7" />
-                          </svg>
-                        </span>
-                      }
-                    </div>
+                    <app-container-status [attr.title]="c.status" [state]="running ? 'running' : 'exited'"
+                      [label]="locale.t(running ? 'containers.started' : 'containers.stopped')"
+                      [health]="running && c.status.includes('(healthy)') ? 'healthy' : 'none'"
+                      [healthLabel]="locale.t('containers.healthy')" />
                     <div class="muted image">{{ c.image }}</div>
                     @if (c.created || c.ports?.length || c.mounts?.length) {
                       <details>

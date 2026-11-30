@@ -3,59 +3,16 @@
 // Material-Overrides, Skin der Steuerelemente; Layout und Typo stehen in container-edit.scss.
 @use 'sass:map';
 @use '@angular/material' as mat;
+@use '../../shared/styles/density';
 
-// ── Drei Dichtestufen (Spec §13.3): Telefon/Tablet (Standard), Touch-Laptop, Maus ──
-// Zielgrößen bleiben (44 Touch / 32 Maus); kleiner werden Schrift, Polster und Abstände.
+// ── Drei Dichtestufen (Spec §13.3): Variablen aus dem gemeinsamen Partial shared/styles/_density.scss ──
 // Die Material-Tokens unten zeigen auf diese Variablen und sind am selben Element (.edit-page)
 // deklariert; var() wird also dort aufgelöst, wo die Media-Query die Werte umschaltet.
 .edit-page,
 .edit-select-panel {
-  --ed-ctl: 44px; // Feld- und Buttonhöhe (gleich, damit Zeilenaktionen und .reveal bündig bleiben)
-  --ed-pad: 10px; // vertikales Feldpolster, Versatz der Feldbeschriftung
-  --ed-field-px: 14px; // horizontales Feldpolster
-  --ed-fs: 16px; // Feldtext (iOS zoomt bei < 16px)
-  --ed-lh: 24px;
-  --ed-text: 15px; // Fließtext, Beschriftungen, Buttons
-  --ed-h3: 16px;
-  --ed-hint: 13px;
-  --ed-hint-lh: 18px;
-  --ed-mono: 16px; // JSON-Textfeld
-  --ed-btn-px: 18px;
-  --ed-cb-pad: 10px; // Checkbox: (Kästchenfläche 40 − Zeile 20) / 2
-  --ed-gap: var(--space-3);
-  --ed-outline: #5f6b7c; // Feldrahmen in Ruhe: 3,2:1 auf --panel, 3,4:1 auf --bg (WCAG 1.4.11)
-}
-// Touch-Laptop (Touchscreen bzw. grobe Eingabe neben Maus): 44px bleibt, Schrift wie am Desktop.
-@media (hover: hover) and (any-pointer: coarse) {
-  .edit-page,
-  .edit-select-panel {
-    --ed-field-px: 12px;
-    --ed-fs: 14px;
-    --ed-text: 14px;
-    --ed-h3: 15px;
-    --ed-hint: 12px;
-    --ed-hint-lh: 16px;
-    --ed-mono: 14px;
-    --ed-btn-px: 16px;
-  }
+  @include density.vars;
 }
 @media (pointer: fine) and (not (any-pointer: coarse)) {
-  .edit-page,
-  .edit-select-panel {
-    --ed-ctl: 32px;
-    --ed-pad: 6px;
-    --ed-field-px: 10px;
-    --ed-fs: 13px;
-    --ed-lh: 20px;
-    --ed-text: 13px;
-    --ed-h3: 14px;
-    --ed-hint: 12px;
-    --ed-hint-lh: 16px;
-    --ed-mono: 12px;
-    --ed-btn-px: 14px;
-    --ed-cb-pad: 6px; // Kästchenfläche 32 (Dichte −2)
-    --ed-gap: var(--space-2);
-  }
   .edit-page {
     @include mat.checkbox-density(-2);
     // Unsichtbare 48-px-Trefferflächen würden sich bei 32-px-Buttons mit 4 px Abstand überlappen.

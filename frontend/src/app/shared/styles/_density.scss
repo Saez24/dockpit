@@ -1,0 +1,54 @@
+// Dichtevariablen `--ed-*` (container-edit-form.md §13.3, stack-ui.md §1.4): drei Stufen
+// Telefon/Tablet (Standard), Touch-Laptop, Maus. Zielgrößen bleiben (44 Touch / 32 Maus); kleiner
+// werden Schrift, Polster und Abstände. Gemeinsam für Bearbeiten- und Stack-Seiten; nur in lazy
+// Chunks eingebunden, das Haupt-Bundle bleibt unverändert.
+//
+// Verwendung (im Regelblock des Seitenelements):
+//   @use '../../shared/styles/density';
+//   .edit-page { @include density.vars; }
+@mixin vars {
+  --ed-ctl: 44px; // Feld- und Buttonhöhe (gleich, damit Zeilenaktionen und .reveal bündig bleiben)
+  --ed-pad: 10px; // vertikales Feldpolster, Versatz der Feldbeschriftung
+  --ed-field-px: 14px; // horizontales Feldpolster
+  --ed-fs: 16px; // Feldtext (iOS zoomt bei < 16px)
+  --ed-lh: 24px;
+  --ed-text: 15px; // Fließtext, Beschriftungen, Buttons
+  --ed-h3: 16px;
+  --ed-hint: 13px;
+  --ed-hint-lh: 18px;
+  --ed-mono: 16px; // Code-Textfelder (JSON, compose.yaml)
+  --ed-mono-lh: 24px; // feste Zeilenhöhe der Code-Textfelder (Zeilensprung, stack-ui.md §5.2)
+  --ed-btn-px: 18px;
+  --ed-cb-pad: 10px; // Checkbox: (Kästchenfläche 40 − Zeile 20) / 2
+  --ed-gap: var(--space-3);
+  --ed-outline: #5f6b7c; // Feldrahmen in Ruhe: 3,2:1 auf --panel, 3,4:1 auf --bg (WCAG 1.4.11)
+
+  // Touch-Laptop (Touchscreen bzw. grobe Eingabe neben Maus): 44px bleibt, Schrift wie am Desktop.
+  @media (hover: hover) and (any-pointer: coarse) {
+    --ed-field-px: 12px;
+    --ed-fs: 14px;
+    --ed-text: 14px;
+    --ed-h3: 15px;
+    --ed-hint: 12px;
+    --ed-hint-lh: 16px;
+    --ed-mono: 14px;
+    --ed-mono-lh: 20px;
+    --ed-btn-px: 16px;
+  }
+  @media (pointer: fine) and (not (any-pointer: coarse)) {
+    --ed-ctl: 32px;
+    --ed-pad: 6px;
+    --ed-field-px: 10px;
+    --ed-fs: 13px;
+    --ed-lh: 20px;
+    --ed-text: 13px;
+    --ed-h3: 14px;
+    --ed-hint: 12px;
+    --ed-hint-lh: 16px;
+    --ed-mono: 12px;
+    --ed-mono-lh: 18px;
+    --ed-btn-px: 14px;
+    --ed-cb-pad: 6px; // Kästchenfläche 32 (Dichte −2)
+    --ed-gap: var(--space-2);
+  }
+}
