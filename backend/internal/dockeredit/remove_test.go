@@ -257,6 +257,7 @@ func TestRemoveStates(t *testing.T) {
 		{"removing", map[string]any{"Status": "removing"}, false, "removing"},
 		{"exited but flagged running", map[string]any{"Status": "exited", "Running": true}, false, "running"},
 		{"unknown status", map[string]any{"Status": "weird"}, false, ""},
+		{"unknown status with markup", map[string]any{"Status": "<b>x y</b>"}, false, ""},
 		{"created", map[string]any{"Status": "created"}, true, ""},
 		{"dead", map[string]any{"Status": "dead", "Dead": true}, true, ""},
 	}
@@ -287,7 +288,12 @@ func TestRemoveStates(t *testing.T) {
 			if !errors.As(err, &re) || re.Code != ErrCodeNotStopped || re.State != tt.report {
 				t.Fatalf("preview err = %#v, want container_not_stopped state %q", err, tt.report)
 			}
-			if ev.Outcome != "not_stopped" || !slices.Contains(ev.Codes, "state_"+tt.state["Status"].(string)) {
+			// RC-8: the audit code never carries Docker text.
+			wantCode := "state_" + tt.state["Status"].(string)
+			if !slices.Contains(dockerStates, tt.state["Status"].(string)) {
+				wantCode = CodeStateOther
+			}
+			if ev.Outcome != "not_stopped" || !slices.Contains(ev.Codes, wantCode) {
 				t.Errorf("audit = %+v", ev)
 			}
 			if len(rawRemoves(e)) != 0 {
@@ -1244,6 +1250,22 @@ func FuzzStackManaged(f *testing.F) {
 		}
 		if len(project) > 63 || strings.ContainsAny(project, "/<>\" \x00") {
 			t.Fatalf("project %q", project)
+		}
+		// RM-18: the deciding key is a label of the input; for Swarm the
+		// smallest matching one, so edit reports a deterministic path.
+		code2, key, project2, ok2 := stackLabel(labels)
+		if code2 != code || project2 != project || ok2 != ok {
+			t.Fatalf("stackLabel = %q, %q, %v; StackManaged = %q, %q, %v", code2, project2, ok2, code, project, ok)
+		}
+		if _, in := labels[key]; ok && (!in || key == "") || !ok && key != "" {
+			t.Fatalf("key %q not a label of %v", key, labels)
+		}
+		if code == CodeSwarmManaged {
+			for k := range labels {
+				if swarmLabelKey(k) && k < key {
+					t.Fatalf("key %q, smaller swarm key %q", key, k)
+				}
+			}
 		}
 	})
 }

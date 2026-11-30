@@ -214,6 +214,9 @@ func TestCreatePreviewRejections(t *testing.T) {
 		{"N13 job label", func(sp *EditSpec) { sp.Labels[JobLabel] = "x" }, nil, ErrCodeInvalid, CodeLabelReserved, "labels." + JobLabel},
 		{"N13 mixed case", func(sp *EditSpec) { sp.Labels["IO.Dockpit.x"] = "x" }, nil, ErrCodeInvalid, CodeLabelReserved, "labels.IO.Dockpit.x"},
 		{"N13 compose", func(sp *EditSpec) { sp.Labels["com.docker.compose.project"] = "x" }, nil, ErrCodeInvalid, CodeLabelReserved, ""},
+		// RM-18 review: Swarm labels in a create spec are reserved, both keys.
+		{"N13 stack namespace", swarmLabels, nil, ErrCodeInvalid, CodeLabelReserved, "labels.com.docker.stack.namespace"},
+		{"N13 swarm task", swarmLabels, nil, ErrCodeInvalid, CodeLabelReserved, "labels.com.docker.swarm.task.id"},
 		{"N14 traefik", func(sp *EditSpec) { sp.Labels["traefik.http.routers.x.rule"] = "Host(`a`)" }, nil, ErrCodeInvalid, CodeLabelPrivileged, ""},
 		{"N15 port 22", func(sp *EditSpec) { sp.Ports = []Port{{80, "tcp", "", 22}} }, nil, ErrCodePortInUse, CodePortInUse, ""},
 		{"N15 reserved", func(sp *EditSpec) { sp.Ports = []Port{{80, "tcp", "", 8443}} }, nil, ErrCodePortInUse, CodePortInUse, ""},
@@ -965,4 +968,10 @@ func TestCreateMessage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// swarmLabels adds the Swarm labels of a stack task to a create spec.
+func swarmLabels(sp *EditSpec) {
+	sp.Labels["com.docker.stack.namespace"] = "x"
+	sp.Labels["com.docker.swarm.task.id"] = "t"
 }

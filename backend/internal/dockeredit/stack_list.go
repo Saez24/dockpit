@@ -257,7 +257,7 @@ func stackServiceStatuses(name string, deployed []deployedStackService, containe
 
 func hasSwarmLabel(labels map[string]string) bool {
 	for label := range labels {
-		if strings.HasPrefix(label, "com.docker.swarm.") || label == "com.docker.stack.namespace" {
+		if swarmLabelKey(label) {
 			return true
 		}
 	}

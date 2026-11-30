@@ -805,7 +805,7 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 ## 18. Integration mit Bestehendem
 
 - **Container-Seite:** Für Container mit `com.docker.compose.project` zeigt die Liste den Projektnamen (besteht). Ist er ein Dockpit-Stack (aus `GET /api/docker/stacks`), wird er zum Link `/stacks/<name>`, sonst steht der Hinweis „nicht von Dockpit verwaltet“ daneben.
-- **Bearbeiten:** `compose_managed` → statt des schreibgeschützten Formulars ein Hinweis mit dem Button „Im Stack-Editor öffnen“ (`/stacks/<name>?service=<dienst>`). Der Editor springt zur ersten Zeile von `services.<dienst>`. Voraussetzung ist RM-18 (Edit-Erkennung über `StackManaged`). Es sollte vor D6 umgesetzt sein.
+- **Bearbeiten:** `compose_managed` → statt des schreibgeschützten Formulars ein Hinweis mit dem Button „Im Stack-Editor öffnen“ (`/stacks/<name>?service=<dienst>`). Der Editor springt zur ersten Zeile von `services.<dienst>`. Voraussetzung RM-18 (Edit-Erkennung über `StackManaged`) ist erfüllt (`cff0a9a`, `f0e2e28`, Elena 2026-11-30): Edit-`inspect` liefert `compose_managed` mit `Project` nur bei gültigem Projektnamen (RM-4).
 - **Entfernen:** RM-7 bleibt. Der Hinweistext verweist auf „Stacks“. Ganze Stacks entfernen kommt mit Phase E.
 - **Duplizieren:** Compose-Container bleiben ausgeschlossen (Create-Spec O6).
 - **Policy:** kein neuer Schlüssel in `container-policy.json`.
@@ -963,10 +963,10 @@ Jede Phase ist ein eigener PR-Abschnitt. Backend, Frontend und Packaging bleiben
 | **D3** | Backend | `validate`, `preview`: Baseline je Dienst, geplante Netzwerke/Volumes, `BuildStack` mit Systemlabels, Hash, Aufrufliste, Nonce `Kind=stack`; ST-T-25–30 | D2 |
 | **D4** | Backend | `apply`-Job: Journal v3, Executor (Netzwerke, Volumes, Dienste), Ganz-oder-gar-nicht-Rollback, Recovery, Commit, `job`-Status; Engine `NetworkCreate/Remove`, `VolumeCreate`; ST-T-31–36 | D3 |
 | **D5** | Backend | `dockpitd`: Routen, Body-Limits, Projektion, Whitelist, Audit, Client; API.md (Lukas); ST-T-39 | D4 (Helper-Vertrag fest) |
-| **D6** | Frontend | Navigation, Liste, Editor mit Befunden, Pull-Kette, Vorschau-/Bestätigungsdialog, Fortschritt, Verweise aus Container-Liste und Bearbeiten; Texte (Jelena), Gestaltung/a11y (Isabel), Vitest (Finn); FRONTEND.md | D5; RM-18 für den Bearbeiten-Verweis |
+| **D6** | Frontend | Navigation, Liste, Editor mit Befunden, Pull-Kette, Vorschau-/Bestätigungsdialog, Fortschritt, Verweise aus Container-Liste und Bearbeiten; Texte (Jelena), Gestaltung/a11y (Isabel), Vitest (Finn); FRONTEND.md | D5; RM-18 für den Bearbeiten-Verweis (erfüllt) |
 | **D7** | Packaging/Doku | `debian/copyright`, `lintian`, INSTALL.md, ROADMAP.md, VM-Tests ST-T-40–47 | D6 |
 
-RM-18 (Edit-Erkennung über `StackManaged`) als kleiner, eigener Edit-PR vor D6 empfohlen.
+RM-18 (Edit-Erkennung über `StackManaged`) ist als eigener Edit-PR vor D6 erledigt (`cff0a9a`, `f0e2e28`, Elena 2026-11-30).
 
 **Gates (Elena, 2026-11-28):**
 

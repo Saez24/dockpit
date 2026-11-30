@@ -392,6 +392,32 @@ func TestApplyChecks(t *testing.T) {
 			t.Errorf("port: %v", err)
 		}
 	})
+	t.Run("stack namespace since preview", func(t *testing.T) {
+		// RM-18 review: Docker cannot change labels in place, so a new label
+		// normally shows up as a revision conflict. To reach the policy
+		// check behind it, the previewed plan takes the new revision.
+		s, e, _ := newJobService(t, "")
+		nonce := previewFor(t, s, false, nil)
+		editDoc(t, e, jfID, func(m map[string]any) {
+			m["Config"].(map[string]any)["Labels"].(map[string]any)["com.docker.stack.namespace"] = "media"
+		})
+		in, err := ParseInspect(e.containers[jfID])
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Nonces.mu.Lock()
+		for _, ent := range s.Nonces.entries {
+			ent.plan.Revision = in.Revision
+		}
+		s.Nonces.mu.Unlock()
+		ev, err := apply(s, nonce, "jellyfin")
+		if !isCode(err, ErrCodePolicy) || ev.Outcome != "policy_violation" || !slices.Contains(ev.Codes, CodeSwarmManaged) {
+			t.Errorf("apply = %v, audit %+v; want %s with %s", err, ev, ErrCodePolicy, CodeSwarmManaged)
+		}
+		if hasCall(e, "create") {
+			t.Error("create called")
+		}
+	})
 	t.Run("busy", func(t *testing.T) {
 		s, _, _ := newJobService(t, "")
 		nonce := previewFor(t, s, false, nil)
