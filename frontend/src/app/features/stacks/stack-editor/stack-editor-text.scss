@@ -1,0 +1,164 @@
+// Stack-Editor: Textfeld compose.yaml und Befundliste (stack-ui.md §5.2, §5.5).
+
+.yaml-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  margin-bottom: var(--space-1);
+
+  label {
+    font-weight: 500;
+  }
+}
+.yaml-status {
+  font-size: var(--ed-hint);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+
+  &.err {
+    color: var(--bad);
+  }
+}
+
+// Volle Kartenbreite (YAML braucht Breite), feste Zeilenhöhe je Dichtestufe (Zeilensprung).
+// Kein field-sizing: content – 256 KiB würden die Seite sprengen.
+.yaml {
+  box-sizing: border-box;
+  display: block;
+  inline-size: 100%;
+  block-size: min(70dvh, 40lh);
+  min-block-size: 16lh;
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--ed-mono);
+  line-height: var(--ed-mono-lh);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--ed-outline);
+  border-radius: var(--r-sm);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  resize: vertical;
+
+  &[aria-invalid='true'] {
+    border-color: var(--bad);
+  }
+  &[readonly] {
+    color: var(--muted);
+  }
+}
+
+// Hinweis zum Esc-dann-Tab-Ausweg: immer sichtbar, nach Esc hervorgehoben.
+.hint-active {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.findings {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+
+  h3 {
+    margin: 0 0 var(--space-2);
+    font-size: var(--ed-h3);
+  }
+  h3:focus {
+    outline: none;
+  }
+  ul {
+    margin: var(--space-2) 0;
+    padding: 0;
+    list-style: none;
+  }
+  .count {
+    font-weight: 400;
+  }
+}
+// Blockierende Befunde wie .error-summary: Rahmen und Überschrift in --bad.
+.findings-bad {
+  padding: var(--space-3);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-md);
+
+  h3 {
+    color: var(--bad);
+  }
+}
+.findings:has(> h3:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.finding {
+  display: grid;
+  grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
+  gap: 0 var(--space-3);
+  padding-block: var(--space-1);
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+  p {
+    margin: 0;
+  }
+}
+.finding-pos {
+  display: flex;
+  align-items: flex-start;
+}
+.pos-button {
+  min-block-size: var(--ed-ctl);
+  justify-content: flex-start;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.finding-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+  min-block-size: var(--ed-ctl);
+  overflow-wrap: anywhere;
+}
+.note-mark {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ed-ctl);
+  color: var(--muted);
+}
+
+.info-box {
+  margin-bottom: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-md);
+
+  h3 {
+    margin: 0 0 var(--space-1);
+    font-size: var(--ed-h3);
+  }
+  p,
+  ul {
+    margin: 0;
+  }
+  ul {
+    padding-inline-start: 1.25rem;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 599.98px) {
+  .finding {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (forced-colors: active) {
+  .findings-bad,
+  .info-box {
+    border-color: CanvasText;
+  }
+}
