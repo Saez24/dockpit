@@ -16,6 +16,7 @@ let fs: FsLike;
 const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
 const APP_DIR = `${cwd}/src/app`;
 const API_DOC = `${cwd}/../docs/API.md`;
+const STACK_SPEC = `${cwd}/../docs/specs/stack-apply.md`;
 
 const KEY_PATTERNS = [
   /\b(?:locale|this)\.(?:t|format)\(\s*'([^']+)'/g, // locale.t('a.b'), this.locale.format('a.b', …)
@@ -81,5 +82,24 @@ describe('i18n-Schlüssel', () => {
     expect(codes.size).toBeGreaterThan(5);
     const missing = [...codes].filter((c) => !Object.hasOwn(dict, `errors.${c}`));
     expect(missing).toEqual([]);
+  });
+
+  it('jeder neue Befundcode aus stack-apply.md §14 hat einen stackFindings.<code>-Text', () => {
+    const spec = fs.readFileSync(STACK_SPEC, 'utf8');
+    const line = spec.split('\n').find((l) => l.startsWith('**Neue Befundcodes**'));
+    expect(line).toBeDefined();
+    // Nur der Katalog vor „Dazu kommen …“ (bestehende Codes aus violation.go haben edit.*-Texte).
+    // Klammern enthalten nur Erläuterungen (`code`, `create` …), keine Befundcodes.
+    const catalog = line!.split('Dazu kommen')[0].split(':').slice(1).join(':').replace(/\([^)]*\)/g, '');
+    const codes = [...catalog.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((m) => m[1]);
+    expect(codes.length).toBeGreaterThan(50);
+    expect(codes.filter((c) => !Object.hasOwn(dict, `stackFindings.${c}`))).toEqual([]);
+  });
+
+  it('jeder neue Stack-Fehlercode aus stack-apply.md §14 hat einen errors.<code>-Text', () => {
+    const spec = fs.readFileSync(STACK_SPEC, 'utf8');
+    const codes = [...spec.matchAll(/`([a-z_]+)` \*\(neu[^)]*\)\*/g)].map((m) => m[1]);
+    expect(codes.length).toBeGreaterThan(10);
+    expect(codes.filter((c) => !Object.hasOwn(dict, `errors.${c}`))).toEqual([]);
   });
 });
