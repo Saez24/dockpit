@@ -29,4 +29,11 @@ describe('app.routes', () => {
     const { ContainerEdit } = await import('./features/containers/container-edit');
     expect(await route.loadComponent!()).toBe(ContainerEdit);
   });
+
+  it('Stack-Liste (/stacks): hinter dem Auth-Guard, lazy', async () => {
+    const route = shell.children!.find((r) => r.path === 'stacks')!;
+    expect(route.component).toBeUndefined();
+    const { StackList } = await import('./features/stacks/stack-list/stack-list');
+    expect(await route.loadComponent!()).toBe(StackList);
+  });
 });

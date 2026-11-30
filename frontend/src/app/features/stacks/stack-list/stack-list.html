@@ -1,0 +1,115 @@
+<header class="page-head">
+  <h2 id="stacks-title" tabindex="-1">{{ locale.t('stacks.title') }}</h2>
+  <div class="create-action">
+    @if (unavailable()) {
+      <!-- Fokussierbar gesperrt, damit der Grund per Tastatur und Screenreader erreichbar ist. -->
+      <button matButton="filled" type="button" data-action="create" disabled disabledInteractive aria-describedby="stack-create-hint">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        {{ locale.t('stacks.new.title') }}
+      </button>
+      <small id="stack-create-hint" class="muted">{{ locale.t('errors.stack_unavailable') }}</small>
+    } @else {
+      <a matButton="filled" routerLink="/stacks/new" data-action="create">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        {{ locale.t('stacks.new.title') }}
+      </a>
+    }
+  </div>
+</header>
+
+<!-- Regionen bleiben immer im DOM, damit Screenreader neue Meldungen zuverlässig ansagen. -->
+<div role="alert" class="alerts">
+  @if (loadError()) {
+    <p class="alert"><span class="err" data-load-error>{{ loadError() }}</span>
+      <button type="button" (click)="retry()">{{ locale.t('common.retry') }}</button></p>
+  }
+</div>
+<div role="status">
+  @if (initialLoading()) { <p class="muted">{{ locale.t('stacks.list.loading') }}</p> }
+</div>
+
+@if (dockerUnavailable()) {
+  <p class="banner" data-docker-unavailable>
+    {{ locale.t('stacks.list.dockerUnavailable') }} {{ locale.t('stacks.list.dockerUnavailableHint') }}
+  </p>
+}
+
+@if (loaded()) {
+  @if (data().stacks.length) {
+    <div class="card stacks">
+      @for (stack of data().stacks; track stack.name) {
+        @let titleId = 'stack-' + stack.name;
+        <article class="stack" [attr.aria-labelledby]="titleId" [attr.data-stack]="stack.name">
+          <div class="stack-head">
+            <h3 [id]="titleId"><a class="stack-link" [routerLink]="['/stacks', stack.name]">{{ stack.name }}</a></h3>
+            <div class="marks">
+              @if (stack.state === 'broken') { <span class="mark mark-bad">{{ locale.t('stacks.state.broken') }}</span> }
+              @if (stack.applying) { <span class="mark">{{ locale.t('stacks.job.title') }}</span> }
+              @if (!stack.deployed) { <span class="mark" data-mark="not-deployed">{{ locale.t('stacks.list.notDeployed') }}</span> }
+              @if (!dockerUnavailable() && stack.services.length) {
+                <span class="muted count">{{ plural('stacks.list.services', stack.services.length) }}</span>
+              }
+            </div>
+          </div>
+          @if (stack.deployed && stack.draftDiffersFromDeployed) {
+            <p class="note muted" data-note="draft">{{ locale.t('stacks.list.draftChanged') }}</p>
+          }
+          @if (outcomeText(stack); as text) {
+            <p class="note" [class.warn]="stack.lastOutcome !== 'rollback_failed'" [class.err]="stack.lastOutcome === 'rollback_failed'"
+              data-note="outcome">{{ text }}</p>
+          }
+          @if (!dockerUnavailable()) {
+            @if (stack.services.length) {
+              <ul class="services" role="list">
+                @for (s of stack.services; track s.service) {
+                  <li class="service">
+                    <span class="svc-name mono">{{ s.service }}</span>
+                    <span class="svc-container muted">{{ s.containerName || locale.t('common.noValue') }}</span>
+                    <span class="svc-image muted mono">{{ s.image || locale.t('common.noValue') }}</span>
+                    <app-container-status class="svc-status" [state]="s.state" [label]="stateLabel(s)"
+                      [health]="s.health" [healthLabel]="healthLabel(s)" />
+                    @if (s.sync === 'drift') {
+                      <span class="svc-sync warn" data-sync="drift">{{ locale.t('stacks.sync.drift') }}</span>
+                    } @else if (s.sync === 'unknown' && s.state !== 'missing') {
+                      <span class="svc-sync muted" data-sync="unknown">{{ locale.t('stacks.sync.unknown') }}</span>
+                    }
+                  </li>
+                }
+              </ul>
+            } @else if (stack.deployed) {
+              <p class="note muted">{{ plural('stacks.list.services', 0) }}</p>
+            }
+            @if (stack.orphanedServices > 0) {
+              <p class="note muted" data-note="orphaned">
+                {{ plural('stacks.list.orphaned', stack.orphanedServices) }}. {{ locale.t('stacks.list.orphanedHelp') }}
+              </p>
+            }
+          }
+        </article>
+      }
+    </div>
+  } @else {
+    <div class="card empty" data-empty>
+      <p class="empty-title">{{ locale.t('stacks.list.emptyTitle') }}</p>
+      <p>{{ locale.t('stacks.list.emptyBody') }}</p>
+      <p class="muted">{{ locale.t('stacks.list.intro') }}</p>
+      @if (!unavailable()) {
+        <a matButton="outlined" routerLink="/stacks/new" data-action="create-empty">{{ locale.t('stacks.list.emptyAction') }}</a>
+      }
+    </div>
+  }
+
+  @if (data().unmanagedProjects.length) {
+    <section class="unmanaged" aria-labelledby="stacks-unmanaged-title" data-unmanaged>
+      <h3 id="stacks-unmanaged-title">{{ locale.t('stacks.unmanaged.title') }}</h3>
+      <ul role="list">
+        @for (p of data().unmanagedProjects; track p) { <li class="mono">{{ p }}</li> }
+      </ul>
+      <p class="muted">{{ locale.t('stacks.unmanaged.help') }} {{ locale.t('stacks.unmanaged.importLater') }}</p>
+    </section>
+  }
+}
