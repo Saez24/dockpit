@@ -1,10 +1,10 @@
-import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { authInterceptor, isOwnApi, isPublicApi } from './auth.interceptor';
+import { authInterceptor, isOwnApi, isPublicApi, NO_ELEVATION_PROMPT } from './auth.interceptor';
 import { AuthService } from './auth.service';
 
 /** Nur die Teile von AuthService, die der Interceptor benutzt. */
@@ -143,6 +143,15 @@ describe('authInterceptor', () => {
       ctrl.expectOne(url).flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
       await expect(res).rejects.toMatchObject({ status: 403 });
       ctrl.expectNone(url);
+    });
+
+    it('öffnet mit NO_ELEVATION_PROMPT keinen Dialog und reicht den Fehler durch (D4-3)', async () => {
+      const job = '/api/docker/stack-jobs/abcdefghijklmnopqrstuv';
+      const res = firstValueFrom(http.get(job, { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) }));
+      ctrl.expectOne(job).flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
+      await expect(res).rejects.toMatchObject({ status: 403, error: { error: 'elevation_required' } });
+      expect(auth.requestElevation).not.toHaveBeenCalled();
+      ctrl.expectNone(job);
     });
 
     it('fragt bei anderen 403-Fehlern nicht nach dem Passwort', async () => {

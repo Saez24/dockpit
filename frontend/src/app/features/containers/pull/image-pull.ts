@@ -1,5 +1,6 @@
 import { DOCUMENT } from '@angular/common';
-import { afterNextRender, Component, computed, DestroyRef, effect, inject, Injector, input, LOCALE_ID, signal, untracked } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { afterNextRender, Component, computed, DestroyRef, effect, inject, Injector, input, LOCALE_ID, output, signal, untracked } from '@angular/core';
 import { MatButton } from '@angular/material/button';
 import { PullConfig, PullStatus } from '../../../core/api/image-pull';
 import { ImagePullService } from '../../../core/api/image-pull.service';
@@ -8,6 +9,14 @@ import { formatBytes, UnitContext } from '../../../shared/format/units';
 import { PullHost } from './pull-host';
 import { isImagePresent, PULL_PHASE_KEYS, PULL_REF_KEYS, pinnedTag, pullResultText, pullStartErrorText } from './pull-messages';
 import { normalizePullRef } from './pull-ref';
+
+/**
+ * Ausgang eines hier gestarteten Pulls (für Abfolgen wie die Stack-Pull-Kette, stack-ui.md §6).
+ * `error`: Start abgelehnt; `retryAfter` bei `429 rate_limited` (Sekunden), sonst `null`.
+ */
+export type PullSettled =
+  | { kind: 'pulled' | 'present' | 'failed' | 'cancelled' | 'lost' | 'disabled' }
+  | { kind: 'error'; text: string; retryAfter: number | null };
 
 const DISABLED_KEYS = {
   registries_not_set: 'pull.disabled.policy',
@@ -125,6 +134,15 @@ export class ImagePull {
   readonly ref = input.required<string>();
   /** Vorschau meldet `image_missing` für den aktuellen Wert: Button anbieten. */
   readonly missing = input(false);
+  /**
+   * Kurze Rückfrage vor dem Start (Standard). `false` nur, wenn der Aufrufer schon bestätigt hat
+   * (Stack-Pull-Kette: eine Bestätigung für alle Images, D-7).
+   */
+  readonly confirm = input(true);
+  /** Sofort laden, sobald Konfiguration und Referenz passen (nur mit vorheriger Bestätigung des Aufrufers). */
+  readonly autoStart = input(false);
+  /** Ausgang eines hier gestarteten Pulls bzw. warum er nicht starten konnte. */
+  readonly settled = output<PullSettled>();
 
   protected readonly job = this.pull.job;
   protected readonly config = signal<PullConfig | null>(null);
@@ -136,6 +154,9 @@ export class ImagePull {
   /** Hier gestartet: Job-ID und Feldwert beim Start (Zuordnung zur Vorschau). */
   private origin: { jobId: string; ref: string } | null = null;
   private previewed = '';
+  /** Job, dessen Ausgang schon gemeldet wurde (`settled` genau einmal je Job). */
+  private reported = '';
+  private autoStarted = false;
 
   protected readonly check = computed(() => {
     const config = this.config();
@@ -182,13 +203,47 @@ export class ImagePull {
     effect(() => {
       if (this.missing() && !untracked(() => this.config() || this.configError())) void this.loadConfig();
     });
+    // Automatischer Start (Abfolge mit vorheriger Sammelbestätigung): genau einmal je Instanz.
+    effect(() => {
+      if (!this.autoStart() || this.autoStarted) return;
+      const config = this.config();
+      const configError = this.configError();
+      if (configError) {
+        this.autoStarted = true;
+        untracked(() => this.settled.emit({ kind: 'error', text: configError, retryAfter: null }));
+        return;
+      }
+      if (!config) return;
+      if (!config.enabled) {
+        this.autoStarted = true;
+        untracked(() => this.settled.emit({ kind: 'disabled' }));
+        return;
+      }
+      const check = this.check();
+      if (!check) return;
+      if (!check.ok) {
+        this.autoStarted = true;
+        untracked(() => this.settled.emit({ kind: 'error', text: this.refHint(), retryAfter: null }));
+        return;
+      }
+      // Ein anderer Pull der Sitzung läuft noch: warten (der Dienst hält nur einen Job).
+      if (this.pull.running()) return;
+      this.autoStarted = true;
+      untracked(() => void this.start());
+    });
     // Ergebnis eines hier gestarteten Pulls: bei unverändertem Feld Vorschau erneut (Spec §9).
     effect(() => {
       const job = this.job();
       const lost = this.pull.stream() === 'lost';
       const origin = this.origin;
-      if (!job || !origin || job.jobId !== origin.jobId || this.previewed === job.jobId) return;
-      if (job.status?.outcome === 'pulled' || lost) {
+      if (!job || !origin || job.jobId !== origin.jobId) return;
+      const outcome = job.status?.outcome;
+      if ((outcome || lost) && this.reported !== job.jobId) {
+        this.reported = job.jobId;
+        untracked(() => this.settled.emit({ kind: lost && !outcome ? 'lost' : outcome! }));
+      }
+      if (this.previewed === job.jobId) return;
+      if (outcome === 'pulled' || lost) {
         this.previewed = job.jobId;
         if (untracked(() => this.ref().trim()) === origin.ref) untracked(() => this.host?.retryPreview());
       }
@@ -197,6 +252,10 @@ export class ImagePull {
 
   protected askStart(): void {
     if (!this.check()?.ok || this.busy()) return;
+    if (!this.confirm()) {
+      void this.start();
+      return;
+    }
     this.startError.set('');
     this.confirmStart.set(true);
     this.focus('[data-action="pull-start-confirm"]');
@@ -223,9 +282,12 @@ export class ImagePull {
       if (isImagePresent(error)) {
         // Image ist schon da (anderer Pull, Konsole): gleich weiter mit der Vorschau.
         this.host?.retryPreview();
+        this.settled.emit({ kind: 'present' });
         return;
       }
-      this.startError.set(pullStartErrorText(this.locale, error));
+      const text = pullStartErrorText(this.locale, error);
+      this.startError.set(text);
+      this.settled.emit({ kind: 'error', text, retryAfter: rateLimitSeconds(error) });
     } finally {
       this.busy.set(false);
       this.confirmStart.set(false);
@@ -288,4 +350,12 @@ export function progressText(locale: LocaleService, units: UnitContext, status: 
       : locale.format('pull.progress.layers', { done, total }));
   }
   return parts.join(' · ');
+}
+
+/** Wartezeit bei `429 rate_limited` (Ganzzahl-Sekunden, höchstens 60, Standard 20), sonst `null`. */
+function rateLimitSeconds(error: unknown): number | null {
+  if (!(error instanceof HttpErrorResponse) || error.status !== 429) return null;
+  const raw = error.headers?.get('Retry-After')?.trim();
+  const n = raw && /^\d{1,4}$/.test(raw) ? Number(raw) : 0;
+  return n > 0 ? Math.min(n, 60) : 20;
 }

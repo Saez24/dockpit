@@ -1,0 +1,226 @@
+// Stack-Liste (stack-ui.md §3): Spalte ≤ 960 px, eine Karte, Haarlinien zwischen Stacks.
+// Farben: --ok/--bad (Dienststatus), --warn (Drift, Hinweise); --accent nur Hauptaktion und Fokus (D-9).
+:host {
+  display: block;
+  max-inline-size: 960px;
+  margin-inline: auto;
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+
+  h2 {
+    margin: 0;
+  }
+  h2:focus {
+    outline: none;
+  }
+}
+
+.create-action {
+  display: grid;
+  justify-items: end;
+  gap: 0.25rem;
+
+  a,
+  button {
+    min-block-size: 44px;
+    border-radius: 12px;
+  }
+  svg {
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+    margin-inline-end: 0.35rem;
+  }
+}
+
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.banner {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+.warn {
+  color: var(--warn);
+}
+
+.stacks {
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--r-lg);
+  container: stack-card / inline-size;
+}
+
+.stack {
+  padding-block: var(--space-3);
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+}
+
+.stack-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+
+  h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+}
+
+.stack-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .stack-link {
+    min-block-size: 32px;
+  }
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.85rem;
+}
+
+// Marken sind Text mit Kontur, kein Button.
+.mark {
+  padding: 2px 8px;
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-sm);
+}
+.mark-bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.note {
+  margin: 0.15rem 0;
+  font-size: 0.875rem;
+}
+
+.services {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+// Unter 600 px je Dienst zwei Zeilen: oben Name, Status und Health, darunter Container und Image.
+.service {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    'name status'
+    'container container'
+    'image image'
+    'sync sync';
+  column-gap: var(--space-3);
+  padding-block: 0.35rem;
+  font-size: 0.875rem;
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+}
+.svc-name {
+  grid-area: name;
+  font-weight: 600;
+}
+.svc-container {
+  grid-area: container;
+  overflow-wrap: anywhere;
+}
+.svc-image {
+  grid-area: image;
+  overflow-wrap: anywhere;
+}
+.svc-status {
+  grid-area: status;
+  justify-self: end;
+  margin: 0;
+}
+.svc-sync {
+  grid-area: sync;
+}
+
+@container stack-card (min-width: 600px) {
+  .service {
+    grid-template-columns: minmax(6rem, 1fr) minmax(8rem, 1.3fr) minmax(10rem, 2fr) minmax(9rem, auto);
+    grid-template-areas:
+      'name container image status'
+      '. . sync sync';
+    align-items: center;
+  }
+  .svc-status {
+    justify-self: start;
+  }
+}
+
+.empty {
+  border-radius: var(--r-lg);
+
+  p {
+    margin: 0 0 var(--space-2);
+  }
+  .empty-title {
+    font-weight: 600;
+  }
+  a {
+    min-block-size: 44px;
+    margin-top: var(--space-2);
+  }
+}
+
+.unmanaged {
+  margin-top: var(--space-5);
+
+  h3 {
+    margin: 0 0 var(--space-2);
+    font-size: 1rem;
+  }
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin: 0 0 var(--space-2);
+    padding: 0;
+    list-style: none;
+  }
+  p {
+    margin: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .mark,
+  .banner {
+    border-color: CanvasText;
+  }
+}

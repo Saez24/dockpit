@@ -1,0 +1,534 @@
+import { HttpHeaders, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatDialog } from '@angular/material/dialog';
+import { Title } from '@angular/platform-browser';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import { of } from 'rxjs';
+import de from '../../../../i18n/de.json';
+import { LIST, MEDIA_DETAIL, MEDIA_YAML, REV_A, REV_B } from '../../../core/api/stack.fixtures';
+import { AuthService } from '../../../core/auth/auth.service';
+import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
+import { LocaleService } from '../../../core/i18n/locale.service';
+import { StackEditor } from './stack-editor';
+
+const t = de as Record<string, string>;
+const fmt = (key: string, params: Record<string, string | number>) =>
+  Object.entries(params).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, String(v)), t[key]);
+const SECRET = 'geheim-123';
+const SCAFFOLD = '# Dienste hier eintragen.\nservices:\n  app:\n    image: ""\n';
+
+describe('StackEditor', () => {
+  const user = signal<string | null>('admin');
+  const requestElevation = vi.fn(async () => true);
+  let routeName = 'media';
+  let routeData: Record<string, unknown> = {};
+  let query: Record<string, string> = {};
+  let navState: Record<string, unknown> | undefined;
+  let fixture: ComponentFixture<StackEditor>;
+  let http: HttpTestingController;
+  let el: HTMLElement;
+  let navigate: ReturnType<typeof vi.spyOn>;
+
+  async function settle() {
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      fixture.detectChanges();
+    }
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  async function open(name = 'media', flush: object | null = MEDIA_DETAIL) {
+    routeName = name;
+    fixture = TestBed.createComponent(StackEditor);
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+    if (flush !== null) {
+      http.expectOne({ method: 'GET', url: `/api/docker/stacks/${name}` }).flush(flush);
+    }
+    await settle();
+  }
+
+  const area = () => el.querySelector<HTMLTextAreaElement>('textarea#stack-yaml')!;
+  const btn = (action: string) => el.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
+  const live = () => el.querySelector('[aria-live="polite"]')!.textContent!.replace(/ $/, '');
+  const alert = () => el.querySelector('.alerts')!.textContent!;
+
+  function type(value: string) {
+    const ta = area();
+    ta.value = value;
+    ta.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  }
+
+  function key(init: KeyboardEventInit): boolean {
+    const notPrevented = area().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    fixture.detectChanges();
+    return !notPrevented;
+  }
+
+  function select(start: number, end = start) {
+    area().focus();
+    area().setSelectionRange(start, end);
+  }
+
+  function saveRequest(): TestRequest {
+    return http.expectOne({ method: 'PUT', url: `/api/docker/stacks/${routeName}` });
+  }
+
+  beforeEach(async () => {
+    user.set('admin');
+    requestElevation.mockClear();
+    routeName = 'media';
+    routeData = {};
+    query = {};
+    navState = undefined;
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: AuthService, useValue: { user, elevated: signal(true), requestElevation } },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              get data() { return routeData; },
+              get paramMap() { return convertToParamMap({ name: routeName }); },
+              get queryParamMap() { return convertToParamMap(query); },
+            },
+          },
+        },
+        { provide: LOCALE_LOADER, useValue: async () => de },
+      ],
+    });
+    await TestBed.inject(LocaleService).init();
+    const router = TestBed.inject(Router);
+    navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    vi.spyOn(router, 'currentNavigation').mockImplementation(() => (navState ? { extras: { state: navState } } : null) as never);
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    fixture?.destroy();
+    http.verify();
+  });
+
+  describe('Laden', () => {
+    it('zeigt Entwurf, Metadaten und Titel; Fokus auf der Überschrift', async () => {
+      await open();
+      expect(area().value).toBe(MEDIA_YAML);
+      expect(el.querySelector('#stack-heading')!.textContent).toContain('media');
+      expect(el.querySelector('[data-meta="draft"]')!.textContent).toContain(fmt('stacks.editor.revision', { revision: REV_A.slice(0, 8) }));
+      expect(el.querySelector('[data-meta="deployed"]')!.textContent).toContain(fmt('stacks.editor.revision', { revision: REV_B.slice(0, 8) }));
+      expect(TestBed.inject(Title).getTitle()).toBe(fmt('stacks.docTitle', { title: fmt('stacks.editor.title', { name: 'media' }) }));
+      expect(document.activeElement?.id).toBe('stack-heading');
+      expect(el.querySelector('#stack-yaml-status')!.textContent).toContain(fmt('stacks.editor.position', { line: 1, column: 1 }));
+    });
+
+    it('ungültiger Name: Fehlerzustand ohne Anfrage', async () => {
+      await open('Bad..Name', null);
+      http.expectNone(() => true);
+      expect(el.querySelector('[data-state="not-found"]')!.textContent).toContain(t['stacks.editor.notFound']);
+      expect(el.querySelector('[data-state="not-found"] a')!.getAttribute('href')).toBe('/stacks');
+    });
+
+    it('stack_not_found: Fehlerzustand mit Zurück-Link', async () => {
+      await open('media', null);
+      http.expectOne('/api/docker/stacks/media').flush({ error: 'stack_not_found' }, { status: 404, statusText: 'Not Found' });
+      await settle();
+      expect(el.querySelector('[data-state="not-found"]')).not.toBeNull();
+      expect(area()).toBeNull();
+    });
+
+    it('ohne Verwaltungszugriff (Dialog abgebrochen): Zustand mit Button, danach erneutes Laden', async () => {
+      await open('media', null);
+      http.expectOne('/api/docker/stacks/media').flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
+      await settle();
+      btn('elevate').click();
+      await settle();
+      expect(requestElevation).toHaveBeenCalledOnce();
+      http.expectOne('/api/docker/stacks/media').flush(MEDIA_DETAIL);
+      await settle();
+      expect(area().value).toBe(MEDIA_YAML);
+    });
+
+    it('state broken ohne Entwurf: Meldung, Textfeld schreibgeschützt, Aktionen gesperrt', async () => {
+      await open('media', { ...MEDIA_DETAIL, draft: undefined, state: 'broken' });
+      expect(alert()).toContain(t['errors.stack_storage_invalid']);
+      expect(area().readOnly).toBe(true);
+      expect(btn('save').getAttribute('aria-disabled')).toBe('true');
+      expect(btn('check').getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('?service= springt zur Zeile des Diensts und entfernt den Parameter', async () => {
+      query = { service: 'db' };
+      await open();
+      const { selectionStart, selectionEnd, value } = area();
+      expect(value.slice(selectionStart, selectionEnd)).toBe('  db:');
+      expect(document.activeElement).toBe(area());
+      expect(live()).toBe(fmt('stacks.integration.editorOpened', { service: 'db' }));
+      expect(navigate).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: {}, replaceUrl: true }));
+    });
+
+    it('?service= ohne Treffer: Hinweis, Fokus auf der Überschrift; ungültiger Wert wird ignoriert', async () => {
+      query = { service: 'nope' };
+      await open();
+      expect(el.querySelector('[data-status]')!.textContent).toBe(fmt('stacks.editor.serviceNotFound', { service: 'nope' }));
+      expect(document.activeElement?.id).toBe('stack-heading');
+      fixture.destroy();
+      query = { service: '../x' };
+      await open();
+      expect(el.querySelector('[data-status]')).toBeNull();
+    });
+
+    it('nach dem Anlegen: Befunde aus dem Router-State (geprüft) und Ansage', async () => {
+      navState = { created: true, findings: [{ code: 'invalid_value', path: 'services.app.image', line: 4, column: 12, service: 'app' }] };
+      await open();
+      expect(el.querySelectorAll('li.finding')).toHaveLength(1);
+      expect(live()).toBe(fmt('stacks.new.created', { name: 'media' }));
+    });
+  });
+
+  describe('Tastatur im Textfeld', () => {
+    beforeEach(async () => open());
+
+    it('Tab fügt zwei Leerzeichen an der Einfügemarke ein', () => {
+      select(0);
+      expect(key({ key: 'Tab' })).toBe(true);
+      expect(area().value.startsWith('  # Medien')).toBe(true);
+      expect(area().selectionStart).toBe(2);
+      expect(btn('save').getAttribute('aria-disabled')).not.toBe('true');
+    });
+
+    it('Tab über mehrere Zeilen rückt jede Zeile ein, Umschalt+Tab nimmt es zurück', () => {
+      const end = MEDIA_YAML.indexOf('\n', MEDIA_YAML.indexOf('\n') + 1);
+      select(0, end);
+      key({ key: 'Tab' });
+      expect(area().value.split('\n').slice(0, 3)).toEqual(['  # Medien', '  services:', '  app:']);
+      select(0, area().value.indexOf('\n', area().value.indexOf('\n') + 1));
+      key({ key: 'Tab', shiftKey: true });
+      expect(area().value).toBe(MEDIA_YAML);
+    });
+
+    it('Esc, dann Tab: Fokus darf das Feld verlassen; Hinweis hervorgehoben und angesagt', () => {
+      select(0);
+      expect(key({ key: 'Escape' })).toBe(false);
+      expect(el.querySelector('[data-hint="tab"]')!.classList.contains('hint-active')).toBe(true);
+      expect(live()).toBe(t['stacks.editor.tabEscapes']);
+      expect(key({ key: 'Shift' })).toBe(false); // Umschalt allein hebt den Modus nicht auf
+      expect(key({ key: 'Tab', shiftKey: true })).toBe(false);
+      expect(area().value).toBe(MEDIA_YAML);
+      // Danach rückt Tab wieder ein.
+      expect(key({ key: 'Tab' })).toBe(true);
+    });
+
+    it('jede andere Taste nach Esc hebt den Modus auf', () => {
+      select(0);
+      key({ key: 'Escape' });
+      key({ key: 'a' });
+      expect(el.querySelector('[data-hint="tab"]')!.classList.contains('hint-active')).toBe(false);
+      expect(key({ key: 'Tab' })).toBe(true);
+    });
+
+    it('Strg+S speichert; ohne Änderungen nur Ansage des Grunds', async () => {
+      expect(key({ key: 's', ctrlKey: true })).toBe(true);
+      http.expectNone({ method: 'PUT' });
+      expect(live()).toBe(t['stacks.editor.noChanges']);
+      type(MEDIA_YAML + '# neu\n');
+      expect(key({ key: 's', metaKey: true })).toBe(true);
+      saveRequest().flush({ revision: REV_B, findings: [] });
+      await settle();
+      expect(live()).toBe(t['stacks.editor.saved']);
+    });
+
+    it('Zeile:Spalte folgt der Einfügemarke', () => {
+      select(MEDIA_YAML.indexOf('app:'));
+      area().dispatchEvent(new Event('keyup'));
+      fixture.detectChanges();
+      expect(el.querySelector('#stack-yaml-status')!.textContent).toContain(fmt('stacks.editor.position', { line: 3, column: 3 }));
+    });
+  });
+
+  describe('Speichern, Prüfen, Befunde', () => {
+    beforeEach(async () => open());
+
+    it('ohne Änderungen gesperrt mit Grund; Vorschau in D6a gesperrt', () => {
+      expect(btn('save').getAttribute('aria-disabled')).toBe('true');
+      const reason = el.querySelector(`#${btn('save').getAttribute('aria-describedby')}`)!;
+      expect(reason.textContent).toBe(t['stacks.editor.noChanges']);
+      type(MEDIA_YAML + 'x: 1\n');
+      expect(btn('preview').getAttribute('aria-disabled')).toBe('true');
+      expect(el.querySelector(`#${btn('preview').getAttribute('aria-describedby')}`)!.textContent).toBe(t['stacks.editor.previewDisabled']);
+    });
+
+    it('Speichern mit baseRevision; Befunde blockieren nicht; Klick setzt die Auswahl auf die Zeile', async () => {
+      type(MEDIA_YAML + 'version: "3"\n');
+      btn('save').click();
+      const req = saveRequest();
+      expect(req.request.body).toEqual({ yaml: MEDIA_YAML + 'version: "3"\n', baseRevision: REV_A });
+      req.flush({
+        revision: REV_B,
+        findings: [
+          { code: 'version_obsolete', path: 'version', line: 9, column: 1 },
+          { code: 'invalid_value', path: 'services.app.image', line: 4, column: 12, service: 'app' },
+        ],
+      });
+      await settle();
+      expect(live()).toBe(fmt('stacks.editor.savedWithFindings.other', { n: 2 }));
+      expect(btn('save').getAttribute('aria-disabled')).toBe('true'); // gespeichert = sauber
+      const section = el.querySelector('[data-findings]')!;
+      expect(section.classList.contains('findings-bad')).toBe(false);
+      expect(section.textContent).toContain(t['stackFindings.invalid_value']);
+      expect(section.textContent).toContain(fmt('stacks.images.service', { service: 'app' }));
+      expect(section.textContent).not.toContain('invalid_value');
+      const goto = section.querySelectorAll<HTMLButtonElement>('[data-action="goto"]')[1];
+      expect(goto.getAttribute('aria-label')).toBe(fmt('stacks.editor.finding.goto', { line: 4, column: 12, message: t['stackFindings.invalid_value'] }));
+      goto.click();
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(area());
+      expect(area().value.slice(area().selectionStart, area().selectionEnd)).toBe('ghcr.io/x/app:2.1');
+      // Nach Änderung: Hinweis „veraltet“.
+      type(area().value + '\n');
+      expect(el.querySelector('[data-stale]')).not.toBeNull();
+    });
+
+    it('yaml_invalid: Befunde mit Fehlerrahmen, Feld aria-invalid, Fokus auf die Überschrift', async () => {
+      type('a: [\n');
+      btn('save').click();
+      saveRequest().flush(
+        { error: 'yaml_invalid', findings: [{ code: 'yaml_syntax', path: '', line: 1, column: 0 }] },
+        { status: 422, statusText: 'Unprocessable' },
+      );
+      await settle();
+      expect(el.querySelector('[data-findings]')!.classList.contains('findings-bad')).toBe(true);
+      expect(area().getAttribute('aria-invalid')).toBe('true');
+      expect(alert()).toContain(t['errors.yaml_invalid']);
+      expect(document.activeElement?.id).toBe('stack-findings-title');
+      expect(btn('save').getAttribute('aria-disabled')).not.toBe('true'); // nichts gespeichert
+    });
+
+    it('stack_revision_conflict: Hinweis mit „Neu laden“; bei Änderungen erst die Rückfrage', async () => {
+      const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockImplementation(() => ({ afterClosed: () => of(false) }) as never);
+      type(MEDIA_YAML + 'x: 1\n');
+      btn('save').click();
+      saveRequest().flush({ error: 'stack_revision_conflict' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(alert()).toContain(t['stacks.conflict.title']);
+      expect(document.activeElement?.id).toBe('stack-error');
+      btn('reload').click();
+      // Dialog-Chunk wird erst jetzt geladen (dynamischer Import).
+      await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+      await settle();
+      http.expectNone('/api/docker/stacks/media'); // „Weiter bearbeiten“: kein Neuladen
+    });
+
+    it('busy: Erneut versuchen erst nach Retry-After', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      type(MEDIA_YAML + 'x: 1\n');
+      btn('save').click();
+      saveRequest().flush({ error: 'busy' }, { status: 409, statusText: 'Conflict', headers: new HttpHeaders({ 'Retry-After': '3' }) });
+      await settle();
+      expect(btn('retry').getAttribute('aria-disabled')).toBe('true');
+      expect(alert()).toContain(fmt('common.retryIn', { seconds: 3 }));
+      vi.advanceTimersByTime(3500);
+      fixture.detectChanges();
+      btn('retry').click();
+      saveRequest().flush({ revision: REV_B, findings: [] });
+      await settle();
+    });
+
+    it('Prüfen sendet den ungespeicherten Text; gültig → Statusmeldung; fehlende Images als Hinweis', async () => {
+      type(MEDIA_YAML + '# geprüft\n');
+      btn('check').click();
+      const req = http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/validate' });
+      expect(req.request.body).toEqual({ yaml: MEDIA_YAML + '# geprüft\n' });
+      req.flush({ valid: true, findings: [], missingImages: [{ service: 'app', ref: 'ghcr.io/x/app:2.1' }] });
+      await settle();
+      expect(el.querySelector('[data-status]')!.textContent).toBe(t['stacks.editor.validOk']);
+      expect(el.querySelector('[data-missing-images]')!.textContent).toContain('ghcr.io/x/app:2.1');
+      expect(btn('save').getAttribute('aria-disabled')).not.toBe('true'); // Prüfen speichert nicht
+    });
+
+    it('über 256 KiB: Größe rot, Speichern und Prüfen gesperrt', () => {
+      type('a'.repeat(256 * 1024 + 1));
+      expect(el.querySelector('#stack-yaml-status')!.classList.contains('err')).toBe(true);
+      expect(btn('save').getAttribute('aria-disabled')).toBe('true');
+      expect(btn('check').getAttribute('aria-disabled')).toBe('true');
+      expect(el.querySelector('.reasons')!.textContent).toContain(t['stackFindings.yaml_too_large']);
+    });
+
+    it('Codes ohne stackFindings-Text: Katalog der Bearbeiten-Seite, nie der rohe Code', async () => {
+      type(MEDIA_YAML + 'x: 1\n');
+      btn('save').click();
+      saveRequest().flush({ revision: REV_B, findings: [{ code: 'cap_forbidden', path: 'services.app.cap_add[0]', line: 2, column: 1 }, { code: 'zz_unknown', path: '', line: 0, column: 0 }] });
+      await settle();
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(el.querySelector('[data-findings]')!.textContent).toContain(t['edit.validation.capability.forbidden']);
+      });
+      expect(el.querySelector('[data-findings]')!.textContent).not.toContain('zz_unknown');
+      expect(el.querySelector('[data-findings]')!.textContent).toContain(t['form.invalid']);
+    });
+  });
+
+  describe('Verlassen (CanDeactivate, beforeunload)', () => {
+    let dialog: ReturnType<typeof vi.spyOn>;
+    let answer: boolean;
+
+    beforeEach(async () => {
+      answer = false;
+      dialog = vi.spyOn(TestBed.inject(MatDialog), 'open').mockImplementation(() => ({ afterClosed: () => of(answer) }) as never);
+      await open();
+    });
+
+    it('ohne Änderungen ohne Rückfrage', () => {
+      expect(fixture.componentInstance.canLeave('/stacks')).toBe(true);
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('mit Änderungen: Rückfrage mit stacks.leave.*, beforeunload hält auf', async () => {
+      type(MEDIA_YAML + 'x: 1\n');
+      await expect(fixture.componentInstance.canLeave('/stacks')).resolves.toBe(false);
+      expect(dialog.mock.calls[0][1]).toMatchObject({
+        data: { title: t['stacks.leave.title'], body: t['stacks.leave.body'], stayLabel: t['stacks.leave.stay'], leaveLabel: t['stacks.leave.discard'] },
+      });
+      answer = true;
+      await expect(fixture.componentInstance.canLeave('/stacks')).resolves.toBe(true);
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it('Sitzungsende (Ziel /login) ohne Rückfrage', () => {
+      type(MEDIA_YAML + 'x: 1\n');
+      expect(fixture.componentInstance.canLeave('/login')).toBe(true);
+      expect(dialog).not.toHaveBeenCalled();
+    });
+
+    it('Benutzerwechsel: Text sofort geleert, zurück zur Liste', async () => {
+      type(MEDIA_YAML + 'x: 1\n');
+      user.set('other');
+      await settle();
+      expect(area().value).toBe('');
+      expect(TestBed.inject(Router).navigateByUrl).toHaveBeenCalledWith('/stacks');
+    });
+  });
+
+  describe('E5: Entwurf nur im Komponentenspeicher', () => {
+    it('nichts in Storage, URL, history.state oder Titel; beim Zerstören geleert', async () => {
+      const setItem = vi.spyOn(Storage.prototype, 'setItem');
+      const push = vi.spyOn(history, 'pushState');
+      const replace = vi.spyOn(history, 'replaceState');
+      const urlBefore = location.href;
+      await open();
+      type(MEDIA_YAML.replace(SECRET, SECRET + '-neu'));
+      btn('check').click();
+      http.expectOne('/api/docker/stacks/media/validate').flush({ valid: true, findings: [], missingImages: [] });
+      await settle();
+      expect(setItem).not.toHaveBeenCalled();
+      expect(push).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+      expect(location.href).toBe(urlBefore);
+      expect(JSON.stringify(history.state ?? null)).not.toContain(SECRET);
+      expect(TestBed.inject(Title).getTitle()).not.toContain(SECRET);
+      for (const call of navigate.mock.calls) expect(JSON.stringify(call)).not.toContain(SECRET);
+      const ta = area();
+      fixture.destroy();
+      expect(ta.value).toBe('');
+      setItem.mockRestore();
+    });
+  });
+
+  describe('Neuanlage (/stacks/new)', () => {
+    beforeEach(async () => {
+      routeData = { mode: 'create' };
+      fixture = TestBed.createComponent(StackEditor);
+      el = fixture.nativeElement;
+      fixture.detectChanges();
+      http.expectOne({ method: 'GET', url: '/api/docker/stacks' }).flush(LIST);
+      await settle();
+    });
+
+    const name = () => el.querySelector<HTMLInputElement>('#stack-name')!;
+    function setName(value: string) {
+      name().value = value;
+      name().dispatchEvent(new Event('input'));
+      name().dispatchEvent(new Event('blur'));
+      fixture.detectChanges();
+    }
+    const nameError = () => el.querySelector('#stack-name-err')?.textContent?.trim() ?? '';
+
+    it('Gerüst, Fokus aufs Namensfeld, keine Vorschau', () => {
+      expect(area().value).toBe(SCAFFOLD);
+      expect(document.activeElement).toBe(name());
+      expect(btn('preview')).toBeNull();
+      expect(fixture.componentInstance.canLeave('/stacks')).toBe(true);
+      expect(TestBed.inject(Title).getTitle()).toBe(fmt('stacks.docTitle', { title: t['stacks.new.title'] }));
+    });
+
+    it.each([
+      ['new', 'stacks.validation.name.reserved'],
+      ['Media', 'stacks.validation.name.format'],
+      ['media', 'errors.stack_exists'],
+      ['nextcloud', 'errors.stack_name_foreign'],
+    ])('Name %j → %s, Prüfen gesperrt', (value, message) => {
+      setName(value);
+      expect(nameError()).toBe(t[message]);
+      expect(name().getAttribute('aria-invalid')).toBe('true');
+      expect(btn('check').getAttribute('aria-disabled')).toBe('true');
+      expect(el.querySelector(`#${btn('check').getAttribute('aria-describedby')}`)!.textContent).toBe(t['stacks.new.nameFirst']);
+    });
+
+    it('Anlegen ohne Namen: Fehler am Feld, keine Anfrage', async () => {
+      btn('save').click();
+      await settle();
+      http.expectNone({ method: 'PUT' });
+      expect(nameError()).toBe(t['form.required']);
+      expect(document.activeElement).toBe(name());
+    });
+
+    it('Anlegen: PUT mit leerer baseRevision, danach zum Editor; im State nur Befunde, nie YAML', async () => {
+      setName('web');
+      type(SCAFFOLD.replace('""', `"nginx:1" # ${SECRET}`));
+      btn('save').click();
+      const req = http.expectOne({ method: 'PUT', url: '/api/docker/stacks/web' });
+      expect(req.request.body.baseRevision).toBe('');
+      const findings = [{ code: 'invalid_value', path: 'services.app.image', line: 4, column: 12, service: 'app' }];
+      req.flush({ revision: REV_A, findings });
+      await settle();
+      expect(navigate).toHaveBeenCalledWith(['/stacks', 'web'], { replaceUrl: true, state: { created: true, findings } });
+      expect(JSON.stringify(navigate.mock.calls)).not.toContain(SECRET);
+      expect(fixture.componentInstance.canLeave('/stacks/web')).toBe(true);
+    });
+
+    it('stack_exists vom Server: Fehler am Namensfeld, bis der Name geändert wird', async () => {
+      setName('fresh');
+      btn('save').click();
+      http.expectOne({ method: 'PUT', url: '/api/docker/stacks/fresh' }).flush({ error: 'stack_exists' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(nameError()).toBe(t['errors.stack_exists']);
+      setName('fresh2');
+      expect(nameError()).toBe('');
+    });
+
+    it('Prüfen mit gültigem Namen nutzt den Namen der Eingabe', () => {
+      setName('web');
+      btn('check').click();
+      http.expectOne({ method: 'POST', url: '/api/docker/stacks/web/validate' }).flush({ valid: true, findings: [], missingImages: [] });
+    });
+
+    it('geänderter Name zählt als ungespeichert', async () => {
+      vi.spyOn(TestBed.inject(MatDialog), 'open').mockImplementation(() => ({ afterClosed: () => of(false) }) as never);
+      setName('web');
+      await expect(fixture.componentInstance.canLeave('/stacks')).resolves.toBe(false);
+    });
+  });
+});

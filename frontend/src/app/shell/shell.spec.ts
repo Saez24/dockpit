@@ -18,6 +18,7 @@ describe('Shell', () => {
         provideRouter([
           { path: 'dashboard', component: TestPage },
           { path: 'containers', component: TestPage },
+          { path: 'stacks', component: TestPage },
         ]),
         { provide: AuthService, useValue: { user: signal('anna'), canElevate: signal(false), elevated: signal(false) } },
         { provide: LOCALE_LOADER, useValue: async () => de },
@@ -32,7 +33,7 @@ describe('Shell', () => {
     const root = fixture.nativeElement as HTMLElement;
     fixture.detectChanges();
 
-    for (const route of ['/dashboard', '/containers']) {
+    for (const route of ['/dashboard', '/containers', '/stacks']) {
       await router.navigateByUrl(route);
       await fixture.whenStable();
       fixture.detectChanges();
@@ -42,6 +43,14 @@ describe('Shell', () => {
       expect(active[0].getAttribute('href')).toBe(route);
       expect(active[0].classList.contains('active')).toBe(true);
     }
+  });
+
+  it('führt „Stacks“ direkt nach „Container“', () => {
+    const fixture = TestBed.createComponent(Shell);
+    fixture.detectChanges();
+    const links = [...(fixture.nativeElement as HTMLElement).querySelectorAll('header nav a')].map((a) => a.getAttribute('href'));
+    expect(links.slice(0, 3)).toEqual(['/dashboard', '/containers', '/stacks']);
+    expect((fixture.nativeElement as HTMLElement).querySelector('header nav a[href="/stacks"]')?.textContent?.trim()).toBe(de['nav.stacks']);
   });
 
   it('zeigt das Layout-Schloss nur im Dashboard und lässt es ohne Verwaltungszugriff bedienen', () => {

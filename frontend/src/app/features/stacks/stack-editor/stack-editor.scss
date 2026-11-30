@@ -1,0 +1,268 @@
+// Stack-Editor (stack-ui.md §4–§5): Rahmen wie die Bearbeiten-Seite – Spalte ≤ 880 px, Karte,
+// sticky Aktionsleiste (frosted glass), Dichtevariablen --ed-* aus dem gemeinsamen Partial.
+// Textfeld und Befunde: stack-editor-text.scss (6-kB-Budget je Stylesheet).
+@use 'sass:map';
+@use '@angular/material' as mat;
+@use '../../../shared/styles/density';
+
+:host {
+  @include density.vars;
+  display: block;
+  max-inline-size: 880px;
+  margin-inline: auto;
+  container: stack-page / inline-size;
+  font-size: var(--ed-text);
+
+  // Pillen-Buttons wie auf der Bearbeiten-Seite, gleich hoch wie die Felder.
+  $btn: ();
+  @each $v in (text, filled, outlined) {
+    $btn: map.merge(
+      $btn,
+      (
+        #{$v}-container-height: var(--ed-ctl),
+        #{$v}-container-shape: 999px,
+        #{$v}-horizontal-padding: var(--ed-btn-px),
+        #{$v}-label-text-size: var(--ed-text),
+        #{$v}-label-text-weight: 500,
+      )
+    );
+  }
+  @include mat.button-overrides($btn);
+  @include mat.button-overrides(
+    (
+      outlined-outline-color: var(--ed-outline),
+      outlined-label-text-color: var(--text),
+    )
+  );
+}
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  :host {
+    // Unsichtbare 48-px-Trefferflächen würden sich bei 32-px-Buttons überlappen.
+    @include mat.button-overrides(
+      (
+        text-touch-target-display: none,
+        filled-touch-target-display: none,
+        outlined-touch-target-display: none,
+      )
+    );
+  }
+}
+// Fokus nie unter der sticky Aktionsleiste (WCAG 2.4.11).
+::ng-deep html:has(.stack-page .stack-actions) {
+  scroll-padding-block-end: 112px;
+}
+
+.stack-head {
+  margin-bottom: var(--space-4);
+}
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--ed-ctl);
+  color: var(--text);
+
+  svg {
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+  }
+}
+.stack-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+
+  h2 {
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: -0.3px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  h2:focus {
+    outline: none;
+  }
+}
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--ed-hint);
+}
+.mark {
+  padding: 2px 8px;
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-sm);
+}
+.mark-bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--ed-hint);
+  line-height: var(--ed-hint-lh);
+  color: var(--muted);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.warn {
+  color: var(--warn);
+}
+.meta.warn {
+  color: var(--warn);
+}
+.meta.err {
+  color: var(--bad);
+}
+
+.stack-card {
+  --ed-card-pb: 16px;
+  --ed-card-px: 16px;
+  padding: var(--ed-card-pb) var(--ed-card-px);
+  border-radius: var(--r-lg);
+
+  > :first-child {
+    margin-top: 0;
+  }
+}
+@container stack-page (min-width: 600px) {
+  .stack-card {
+    --ed-card-pb: 24px;
+    --ed-card-px: 32px;
+  }
+}
+@container stack-page (min-width: 760px) {
+  .stack-card {
+    --ed-card-pb: 32px;
+    --ed-card-px: 48px;
+  }
+}
+
+.alert-box {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-md);
+
+  p {
+    margin: 0 0 var(--space-2);
+  }
+  .alert-title {
+    font-weight: 600;
+  }
+}
+.alert-box:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.status-line p {
+  margin: 0 0 var(--space-3);
+}
+.inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+// Name: Label-Spalte rechtsbündig ab 600 px (container-edit-form.md §13.2), sonst gestapelt.
+.field-row {
+  display: grid;
+  gap: var(--space-1) var(--space-4);
+  margin-bottom: var(--space-4);
+
+  label {
+    font-weight: 500;
+  }
+}
+@container stack-page (min-width: 600px) {
+  .field-row {
+    grid-template-columns: 9rem minmax(0, 1fr);
+    align-items: start;
+
+    label {
+      justify-self: end;
+      padding-block-start: calc((var(--ed-ctl) - var(--ed-lh)) / 2);
+    }
+  }
+}
+.name-input {
+  box-sizing: border-box;
+  inline-size: min(100%, 20rem);
+  block-size: var(--ed-ctl);
+  padding: 0 var(--ed-field-px);
+  font-size: var(--ed-fs);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--ed-outline);
+  border-radius: var(--r-sm);
+
+  &[aria-invalid='true'] {
+    border-color: var(--bad);
+  }
+}
+.hint {
+  margin: var(--space-1) 0 0;
+  font-size: var(--ed-hint);
+  line-height: var(--ed-hint-lh);
+  color: var(--muted);
+}
+.field-err {
+  margin: var(--space-1) 0 0;
+  font-size: var(--ed-hint);
+
+  span + span::before {
+    content: ' ';
+  }
+}
+
+// Aktionsleiste: klebt unten, solange die Karte länger als der Viewport ist.
+.stack-actions {
+  position: sticky;
+  inset-block-end: var(--space-4);
+  z-index: 1;
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .reasons {
+    margin: 0 0 var(--space-2);
+    text-align: end;
+
+    span + span::before {
+      content: ' · ';
+    }
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .stack-actions {
+    background: var(--panel);
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .stack-actions {
+    background-color: Canvas;
+    backdrop-filter: none;
+    border-color: CanvasText;
+  }
+  .mark,
+  .alert-box {
+    border-color: CanvasText;
+  }
+}

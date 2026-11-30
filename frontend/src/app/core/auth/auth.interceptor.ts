@@ -1,4 +1,4 @@
-import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { HttpContextToken, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, from, switchMap, tap, throwError } from 'rxjs';
@@ -15,6 +15,12 @@ export const isPublicApi = (url: string): boolean => {
   const path = url.split(/[?#]/, 1)[0];
   return PUBLIC.some((p) => path === p || path.startsWith(p + '/'));
 };
+
+/**
+ * Anfrage soll bei `403 elevation_required` **keinen** Passwort-Dialog öffnen, sondern den Fehler
+ * durchreichen (Status-Polling eines Stack-Jobs, stack-ui.md D-12, D4-3: sonst jede Sekunde ein Dialog).
+ */
+export const NO_ELEVATION_PROMPT = new HttpContextToken<boolean>(() => false);
 
 /**
  * Nur relative Anfragen an die eigene API. Absolute (`https://…`) und
@@ -45,7 +51,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         auth.expire();
         router.navigate(['/login']);
       }
-      if (e.status === 403 && e.error?.error === 'elevation_required') {
+      if (e.status === 403 && e.error?.error === 'elevation_required' && !original.context.get(NO_ELEVATION_PROMPT)) {
         return from(auth.requestElevation()).pipe(
           switchMap((ok) => (ok ? next(original) : throwError(() => e))),
         );

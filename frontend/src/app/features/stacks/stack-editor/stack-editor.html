@@ -1,0 +1,225 @@
+<header class="stack-head">
+  <a class="back-link" routerLink="/stacks">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+    {{ locale.t('stacks.title') }}
+  </a>
+  <div class="stack-title">
+    <h2 id="stack-heading" tabindex="-1" [class.mono]="!create">{{ heading() }}</h2>
+    @if (meta(); as m) {
+      <div class="marks">
+        @if (m.broken) { <span class="mark mark-bad">{{ locale.t('stacks.state.broken') }}</span> }
+        @if (!m.deployed) { <span class="mark">{{ locale.t('stacks.list.notDeployed') }}</span> }
+        @if (dirty()) { <span class="mark" data-mark="unsaved">{{ locale.t('stacks.editor.unsaved') }}</span> }
+      </div>
+    }
+  </div>
+  @if (meta(); as m) {
+    @if (m.hasDraft) {
+      <p class="meta" data-meta="draft">
+        {{ locale.format('stacks.editor.savedMeta', { time: (m.savedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', user: m.savedBy }) }} ·
+        <span [attr.title]="m.revision"><span aria-hidden="true">{{ locale.format('stacks.editor.revision', { revision: shortRevision(m.revision) }) }}</span><span class="visually-hidden">{{ locale.format('stacks.editor.revision', { revision: m.revision }) }}</span></span>
+      </p>
+    }
+    @if (m.deployed; as d) {
+      <p class="meta" data-meta="deployed">
+        {{ locale.format('stacks.editor.deployedMeta', { time: (d.deployedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', user: d.deployedBy }) }} ·
+        <span [attr.title]="d.revision"><span aria-hidden="true">{{ locale.format('stacks.editor.revision', { revision: shortRevision(d.revision) }) }}</span><span class="visually-hidden">{{ locale.format('stacks.editor.revision', { revision: d.revision }) }}</span></span>
+      </p>
+      @if (m.draftDiffersFromDeployed) { <p class="meta">{{ locale.t('stacks.list.draftChanged') }}</p> }
+    }
+    @if (m.lastOutcome && m.lastOutcome !== 'applied') {
+      <p class="meta" [class.warn]="m.lastOutcome !== 'rollback_failed'" [class.err]="m.lastOutcome === 'rollback_failed'">
+        {{ outcomeText(m.lastOutcome) }}
+      </p>
+    }
+  }
+</header>
+
+<div class="visually-hidden" aria-live="polite">{{ live.message() }}</div>
+
+@switch (phase()) {
+  @case ('loading') {
+    <div class="card stack-card" role="status"><p class="muted">{{ locale.t('stacks.editor.loading') }}</p></div>
+  }
+  @case ('notFound') {
+    <div class="card stack-card" data-state="not-found">
+      <p role="alert" class="err">{{ locale.t('stacks.editor.notFound') }}</p>
+      <p><a routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a></p>
+    </div>
+  }
+  @case ('elevation') {
+    <div class="card stack-card" data-state="elevation">
+      <p role="alert">{{ locale.t('errors.elevation_required') }}</p>
+      <div class="inline-actions">
+        <button matButton="filled" type="button" data-action="elevate" (click)="requestElevation()">{{ locale.t('stacks.editor.requestElevation') }}</button>
+        <a matButton="outlined" routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a>
+      </div>
+    </div>
+  }
+  @case ('loadError') {
+    <div class="card stack-card" data-state="load-error">
+      <p role="alert" class="err" id="stack-error" tabindex="-1">{{ error() }}</p>
+      <p><a routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a></p>
+    </div>
+  }
+  @case ('ready') {
+    <div class="card stack-card" [attr.aria-busy]="pending()">
+      <div role="alert" class="alerts">
+        @if (error()) {
+          <div class="alert-box" id="stack-error" tabindex="-1" data-error>
+            @if (conflict()) { <p class="alert-title">{{ locale.t('stacks.conflict.title') }}</p> }
+            <p class="err">{{ error() }}</p>
+            @if (conflict()) {
+              <p>{{ locale.t('stacks.conflict.body') }}</p>
+              <div class="inline-actions">
+                <button matButton="outlined" type="button" data-action="reload" (click)="reloadDraft()">{{ locale.t('stacks.conflict.reload') }}</button>
+                <button matButton="outlined" type="button" data-action="copy" (click)="copyText()">{{ locale.t('stacks.conflict.copy') }}</button>
+              </div>
+            }
+            @if (canRetry()) {
+              <div class="inline-actions">
+                <button matButton="outlined" type="button" data-action="retry" disabledInteractive [disabled]="retry.seconds() > 0 || pending()"
+                  (click)="retryNow()">{{ locale.t('common.retry') }}</button>
+                @if (retry.seconds() > 0) { <span class="muted">{{ locale.format('common.retryIn', { seconds: retry.seconds() }) }}</span> }
+              </div>
+            }
+          </div>
+        }
+      </div>
+      <div role="status" class="status-line">
+        @if (statusText()) { <p data-status>{{ statusText() }}</p> }
+      </div>
+
+      @if (create) {
+        <div class="field-row">
+          <label for="stack-name">{{ locale.t('stacks.new.name.label') }}</label>
+          <div class="field">
+            <input #nameInput id="stack-name" class="name-input mono" type="text" [formField]="f.name" autocomplete="off"
+              autocapitalize="off" spellcheck="false" [attr.aria-invalid]="nameErrors(f.name)"
+              [attr.aria-describedby]="nameErrors(f.name) ? 'stack-name-err stack-name-help' : 'stack-name-help'" />
+            @if (nameErrors(f.name)) {
+              <p class="err field-err" id="stack-name-err">
+                @for (e of f.name().errors(); track e.kind) { <span>{{ locale.t(e.message ?? 'form.invalid') }}</span> }
+              </p>
+            }
+            <p class="hint" id="stack-name-help">
+              {{ locale.t('stacks.new.name.help') }} {{ locale.t('stacks.new.name.helpLength') }} {{ locale.t('stacks.new.name.helpExample') }}
+            </p>
+          </div>
+        </div>
+      }
+
+      @if (missingImages().length) {
+        <section class="info-box" aria-labelledby="stack-images-title" data-missing-images>
+          <h3 id="stack-images-title">{{ locale.t('stacks.images.title') }}</h3>
+          <p>{{ locale.t('stacks.editor.missingImagesInfo') }}</p>
+          <ul>
+            @for (m of missingImages(); track m.service) {
+              <li>{{ locale.format('stacks.images.service', { service: m.service }) }} · <span class="mono">{{ m.ref }}</span></li>
+            }
+          </ul>
+        </section>
+      }
+
+      <div class="yaml-head">
+        <label for="stack-yaml">{{ locale.t('stacks.editor.label') }}</label>
+        <span id="stack-yaml-status" class="yaml-status" aria-live="off" [class.err]="tooLarge()">
+          <span aria-hidden="true">{{ locale.format('stacks.editor.position', { line: caret().line, column: caret().column }) }}</span>
+          <span class="visually-hidden">{{ locale.format('stacks.editor.positionAria', { line: caret().line, column: caret().column }) }}</span>
+          · {{ locale.format('stacks.editor.size', { size: sizeKiB() }) }}
+        </span>
+      </div>
+      <textarea #yaml id="stack-yaml" class="yaml" [value]="loadedText()" [readOnly]="readOnly()"
+        spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off"
+        [attr.aria-invalid]="yamlInvalid() || null"
+        [attr.aria-describedby]="findings().length ? 'stack-yaml-hint stack-yaml-status stack-findings-title' : 'stack-yaml-hint stack-yaml-status'"
+        (input)="onInput($event)" (keydown)="onKeydown($event)" (keyup)="updateCaret()" (click)="endTabEscape(); updateCaret()"
+        (select)="updateCaret()" (blur)="endTabEscape()"></textarea>
+      <p id="stack-yaml-hint" class="hint">
+        <span [class.hint-active]="tabEscape()" data-hint="tab">{{ locale.t('stacks.editor.tabHint') }}</span>
+        {{ locale.t('stacks.editor.saveHint') }} {{ locale.t('stacks.editor.secretsHint') }}
+      </p>
+
+      @if (findings().length) {
+        <section class="findings" [class.findings-bad]="findingsBlocking()" aria-labelledby="stack-findings-title" data-findings>
+          <h3 id="stack-findings-title" tabindex="-1">
+            {{ locale.t('stacks.editor.findings.title') }}
+            <span class="muted count">({{ plural('stacks.editor.findings', findings().length) }})</span>
+          </h3>
+          @if (!findingsBlocking() && findingErrors()) { <p class="hint">{{ locale.t('stacks.editor.findingsNoBlock') }}</p> }
+          @if (findingsStale()) { <p class="hint warn" data-stale>{{ locale.t('stacks.editor.findings.stale') }}</p> }
+          <ul role="list">
+            @for (finding of visibleFindings(); track $index) {
+              @let message = findingText(finding);
+              <li class="finding" [class.finding-note]="isNote(finding)">
+                <div class="finding-pos">
+                  @if (finding.line > 0) {
+                    <button matButton type="button" class="pos-button" data-action="goto"
+                      [attr.aria-label]="locale.format('stacks.editor.finding.goto', { line: finding.line, column: finding.column || 1, message })"
+                      (click)="goToLine(finding.line, finding.column)">
+                      {{ locale.format('stackFindings.position', { line: finding.line, column: finding.column || 1 }) }}
+                    </button>
+                  } @else if (isNote(finding)) {
+                    <span class="note-mark">{{ locale.t('stacks.editor.finding.note') }}</span>
+                  }
+                </div>
+                <div class="finding-body">
+                  <p class="finding-path">
+                    @if (finding.service) { <span>{{ locale.format('stacks.images.service', { service: finding.service }) }} · </span> }
+                    @if (finding.path) { <span class="mono">{{ locale.format('stackFindings.path', { path: finding.path }) }}</span> }
+                    @if (finding.relatedLine) {
+                      <button matButton type="button" class="pos-button" data-action="goto-related" (click)="goToLine(finding.relatedLine, 1)">
+                        {{ locale.format('stacks.editor.finding.related', { line: finding.relatedLine }) }}
+                      </button>
+                    }
+                  </p>
+                  <p class="finding-text" [class.muted]="isNote(finding)">{{ message }}</p>
+                </div>
+              </li>
+            }
+          </ul>
+          @if (!showAllFindings() && findings().length > visibleFindings().length) {
+            <button matButton="outlined" type="button" data-action="show-all" (click)="showAllFindings.set(true)">
+              {{ locale.format('stacks.editor.findings.showAll', { n: findings().length }) }}
+            </button>
+          }
+        </section>
+      }
+    </div>
+
+    <div class="stack-actions">
+      @if (reasons().length) {
+        <p class="reasons hint">
+          @for (r of reasons(); track r.id) { <span [id]="r.id">{{ r.text }}</span> }
+        </p>
+      }
+      <div class="buttons">
+        <a matButton="outlined" routerLink="/stacks" data-action="back">{{ create ? locale.t('common.cancel') : locale.t('stacks.editor.back') }}</a>
+        <button matButton="outlined" type="button" data-action="check" disabledInteractive
+          [disabled]="pending() || !!checkReason()" [attr.aria-describedby]="reasonId(checkReason())"
+          [attr.aria-label]="locale.t('stacks.editor.checkAria')" (click)="check()">
+          {{ pendingAction() === 'check' ? locale.t('stacks.editor.checking') : locale.t('stacks.editor.check') }}
+        </button>
+        @if (create) {
+          <button matButton="filled" type="button" data-action="save" disabledInteractive
+            [disabled]="pending() || !!saveReason()" [attr.aria-describedby]="reasonId(saveReason())" (click)="save()">
+            {{ pendingAction() === 'save' ? locale.t('stacks.new.submitBusy') : locale.t('stacks.new.submit') }}
+          </button>
+        } @else {
+          <button matButton="outlined" type="button" data-action="save" disabledInteractive
+            [disabled]="pending() || !!saveReason()" [attr.aria-describedby]="reasonId(saveReason())"
+            [attr.aria-label]="locale.t('stacks.editor.saveAria')" (click)="save()">
+            {{ locale.t('stacks.editor.save') }}
+          </button>
+          <!-- D6b: öffnet den Vorschau-Dialog; bis dahin gesperrt. -->
+          <button matButton="filled" type="button" data-action="preview" disabled disabledInteractive
+            [attr.aria-describedby]="reasonId(previewReason())">
+            {{ locale.t('stacks.editor.preview') }}
+          </button>
+        }
+      </div>
+    </div>
+  }
+}
