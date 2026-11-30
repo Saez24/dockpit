@@ -236,4 +236,88 @@ describe('ImagePull', () => {
     expect(progressText(locale, units, pullStatus({ bytes: { current: 0, total: 0 }, layers: { total: 0, done: 0, cached: 0 } })))
       .toBe(dict['pull.progress.waiting']);
   });
+
+  describe('Abfolge-Modus (Stack-Pull-Kette, F-2)', () => {
+    it('Standard unverändert: Rückfrage vor dem Start, kein automatischer Start, settled nach dem Ergebnis', async () => {
+      await render('nginx:1.27');
+      const settled = vi.fn();
+      fixture.componentInstance.settled.subscribe(settled);
+      ctrl.expectNone('/api/docker/images/pull');
+      button('pull')!.click();
+      fixture.detectChanges();
+      expect(text()).toContain(dict['pull.start.question']);
+      button('pull-start-confirm')!.click();
+      ctrl.expectOne({ method: 'POST', url: '/api/docker/images/pull' })
+        .flush({ jobId: JOB, ref: 'docker.io/library/nginx:1.27', pinnedByDigest: false }, { status: 202, statusText: 'Accepted' });
+      await settle();
+      last().emit('done', pullStatus({ phase: 'done', outcome: 'pulled' }));
+      await settle();
+      expect(retryPreview).toHaveBeenCalledOnce();
+      expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'pulled' });
+    });
+
+    it('confirm=false: Klick startet ohne Rückfrage', async () => {
+      fixture = TestBed.createComponent(ImagePull);
+      el = fixture.nativeElement;
+      fixture.componentRef.setInput('ref', 'nginx:1.27');
+      fixture.componentRef.setInput('missing', true);
+      fixture.componentRef.setInput('confirm', false);
+      fixture.detectChanges();
+      ctrl.expectOne('/api/docker/images/pull/config').flush({ enabled: true, registries: ['docker.io'] });
+      await settle();
+      button('pull')!.click();
+      ctrl.expectOne({ method: 'POST', url: '/api/docker/images/pull' })
+        .flush({ jobId: JOB, ref: 'docker.io/library/nginx:1.27', pinnedByDigest: false }, { status: 202, statusText: 'Accepted' });
+      await settle();
+      expect(text()).not.toContain(dict['pull.start.question']);
+    });
+
+    async function auto(config: object, ref = 'nginx:1.27') {
+      fixture = TestBed.createComponent(ImagePull);
+      el = fixture.nativeElement;
+      const settled = vi.fn();
+      fixture.componentInstance.settled.subscribe(settled);
+      fixture.componentRef.setInput('ref', ref);
+      fixture.componentRef.setInput('missing', true);
+      fixture.componentRef.setInput('confirm', false);
+      fixture.componentRef.setInput('autoStart', true);
+      fixture.detectChanges();
+      // Konfiguration lädt der Dienst einmal je Sitzung.
+      ctrl.match('/api/docker/images/pull/config').forEach((r) => r.flush(config));
+      await settle();
+      return settled;
+    }
+
+    it('autoStart: startet genau einmal, meldet failed', async () => {
+      const settled = await auto({ enabled: true, registries: ['docker.io'] });
+      ctrl.expectOne({ method: 'POST', url: '/api/docker/images/pull' })
+        .flush({ jobId: JOB, ref: 'docker.io/library/nginx:1.27', pinnedByDigest: false }, { status: 202, statusText: 'Accepted' });
+      await settle();
+      last().emit('done', pullStatus({ phase: 'done', outcome: 'failed', code: 'image_not_found' }));
+      await settle();
+      ctrl.expectNone('/api/docker/images/pull');
+      expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'failed' });
+    });
+
+    it('autoStart: Policy aus → disabled, kein Start', async () => {
+      const settled = await auto({ enabled: false, registries: [], reason: 'registries_not_set' });
+      ctrl.expectNone('/api/docker/images/pull');
+      expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'disabled' });
+    });
+
+    it('autoStart: 409 image_present → present; 429 → error mit Wartezeit', async () => {
+      let settled = await auto({ enabled: true, registries: ['docker.io'] });
+      ctrl.expectOne('/api/docker/images/pull').flush({ error: 'image_present' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'present' });
+      fixture.destroy();
+      settled = await auto({ enabled: true, registries: ['docker.io'] });
+      ctrl.expectOne('/api/docker/images/pull').flush({ error: 'rate_limited' }, {
+        status: 429, statusText: 'Too Many', headers: { 'Retry-After': '17' },
+      });
+      await settle();
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error', retryAfter: 17 }));
+    });
+  });
+
 });
