@@ -153,14 +153,11 @@ func (n *normalizer) config() {
 		s.Env = append(s.Env, EnvVar{Name: k, Value: val})
 	}
 
-	if p, ok := c.Labels["com.docker.compose.project"]; ok {
-		n.out.Violations = append(n.out.Violations, Violation{Code: CodeComposeManaged, Path: "labels.com.docker.compose.project", Project: p})
+	// Same stack rule as remove (spec container-remove §5.2, RM-18).
+	if code, key, project, ok := stackLabel(c.Labels); ok {
+		n.out.Violations = append(n.out.Violations, Violation{Code: code, Path: "labels." + key, Project: project})
 	}
 	for k, val := range c.Labels {
-		if strings.HasPrefix(k, "com.docker.swarm.") {
-			n.v(CodeSwarmManaged, "labels."+k)
-			break
-		}
 		if k == JobLabel {
 			continue
 		}

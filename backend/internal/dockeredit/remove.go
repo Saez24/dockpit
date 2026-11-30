@@ -125,18 +125,36 @@ func ValidComposeProject(p string) bool { return reComposeProject.MatchString(p)
 //   - swarm_managed: a key with the prefix com.docker.swarm. or the key
 //     com.docker.stack.namespace.
 func StackManaged(labels map[string]string) (code, project string, ok bool) {
-	if p, found := labels["com.docker.compose.project"]; found {
+	code, _, project, ok = stackLabel(labels)
+	return code, project, ok
+}
+
+// stackLabel is [StackManaged] plus the label key that decided the
+// finding: com.docker.compose.project for Compose, for Swarm the
+// lexicographically smallest matching key, so the path that edit reports
+// does not depend on map iteration order (RM-18).
+func stackLabel(labels map[string]string) (code, key, project string, ok bool) {
+	if p, found := labels[composeProjectLabel]; found {
 		if !ValidComposeProject(p) {
 			p = ""
 		}
-		return CodeComposeManaged, p, true
+		return CodeComposeManaged, composeProjectLabel, p, true
 	}
 	for k := range labels {
-		if strings.HasPrefix(k, "com.docker.swarm.") || k == "com.docker.stack.namespace" {
-			return CodeSwarmManaged, "", true
+		if swarmLabelKey(k) && (key == "" || k < key) {
+			key = k
 		}
 	}
-	return "", "", false
+	if key == "" {
+		return "", "", "", false
+	}
+	return CodeSwarmManaged, key, "", true
+}
+
+// swarmLabelKey reports whether a label key marks a Swarm container: the
+// prefix com.docker.swarm. or the key com.docker.stack.namespace.
+func swarmLabelKey(k string) bool {
+	return strings.HasPrefix(k, "com.docker.swarm.") || k == "com.docker.stack.namespace"
 }
 
 // RemoveMount is one entry of Mounts[] as the remove operation reads it.

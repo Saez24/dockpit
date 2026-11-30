@@ -1,5 +1,7 @@
 package dockeredit
 
+import "slices"
+
 // Violation is one reason why a spec or an existing container is rejected.
 // Code comes from a fixed catalogue and never contains Docker raw text; Path
 // names the offending field (e.g. "env.TZ", "HostConfig.Privileged").
@@ -57,8 +59,22 @@ const (
 	CodeBindHomeDotfile      = "bind_home_dotfile"
 )
 
-// StateCode returns the violation code for a container state that is not
-// editable ("state_paused", ...).
-func StateCode(state string) string { return "state_" + state }
+// CodeStateOther is the state code for a Docker state outside
+// [dockerStates] (RC-8): Docker text never becomes part of a code.
+const CodeStateOther = "state_other"
+
+// dockerStates are the container states of the Docker Engine API
+// (ContainerState.Status).
+var dockerStates = []string{"created", "running", "paused", "restarting", "removing", "exited", "dead"}
+
+// StateCode returns the violation code for a container state that blocks
+// an operation ("state_paused", ...). An unknown or empty state maps to
+// [CodeStateOther].
+func StateCode(state string) string {
+	if slices.Contains(dockerStates, state) {
+		return "state_" + state
+	}
+	return CodeStateOther
+}
 
 func violation(code, path string) Violation { return Violation{Code: code, Path: path} }

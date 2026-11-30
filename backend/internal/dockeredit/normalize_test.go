@@ -147,7 +147,7 @@ func TestNormalizeViolations(t *testing.T) {
 		{"legacy mac", cfg("MacAddress", "02:42:ac:11:00:09"), CodeUnsupportedField, "Config.MacAddress"},
 		{"env without value", cfg("Env", []string{"NOVALUE"}), CodeUnsupportedField, "Config.Env"},
 		{"compose", cfg("Labels", map[string]string{"com.docker.compose.project": "media"}), CodeComposeManaged, "labels.com.docker.compose.project"},
-		{"swarm", cfg("Labels", map[string]string{"com.docker.swarm.service.id": "x"}), CodeSwarmManaged, ""},
+		{"swarm", cfg("Labels", map[string]string{"com.docker.swarm.service.id": "x"}), CodeSwarmManaged, "labels.com.docker.swarm.service.id"},
 		{"state paused", func(m map[string]any) { m["State"].(map[string]any)["Status"] = "paused" }, "state_paused", "State.Status"},
 		{"state dead", func(m map[string]any) { m["State"].(map[string]any)["Status"] = "dead" }, "state_dead", "State.Status"},
 		{"rclone volume", func(m map[string]any) {
@@ -190,12 +190,60 @@ func TestNormalizeViolations(t *testing.T) {
 	}
 }
 
-func TestNormalizeComposeProject(t *testing.T) {
-	n := normalizeBytes(t, mutateInspect(t, func(m map[string]any) {
-		m["Config"].(map[string]any)["Labels"] = map[string]string{"com.docker.compose.project": "media"}
-	}), DefaultPolicy())
-	if !slices.Contains(n.Violations, Violation{Code: CodeComposeManaged, Path: "labels.com.docker.compose.project", Project: "media"}) {
-		t.Errorf("violations = %v, want compose_managed with project", n.Violations)
+// RM-18: edit uses the stack rule of remove (spec container-remove §5.2).
+func TestNormalizeStackDetection(t *testing.T) {
+	tests := []struct {
+		name   string
+		labels map[string]string
+		want   []Violation // stack findings only
+	}{
+		{"compose", map[string]string{"com.docker.compose.project": "media"},
+			[]Violation{{Code: CodeComposeManaged, Path: "labels.com.docker.compose.project", Project: "media"}}},
+		{"compose empty value", map[string]string{"com.docker.compose.project": ""},
+			[]Violation{{Code: CodeComposeManaged, Path: "labels.com.docker.compose.project"}}},
+		{"compose invalid project", map[string]string{"com.docker.compose.project": "Media <b>"},
+			[]Violation{{Code: CodeComposeManaged, Path: "labels.com.docker.compose.project"}}},
+		{"compose project too long", map[string]string{"com.docker.compose.project": strings.Repeat("a", 64)},
+			[]Violation{{Code: CodeComposeManaged, Path: "labels.com.docker.compose.project"}}},
+		{"stack namespace only", map[string]string{"com.docker.stack.namespace": "media"},
+			[]Violation{{Code: CodeSwarmManaged, Path: "labels.com.docker.stack.namespace"}}},
+		{"swarm prefix", map[string]string{"com.docker.swarm.task.id": "t"},
+			[]Violation{{Code: CodeSwarmManaged, Path: "labels.com.docker.swarm.task.id"}}},
+		{"compose wins over swarm", map[string]string{"com.docker.compose.project": "media", "com.docker.swarm.task.id": "t", "com.docker.stack.namespace": "s"},
+			[]Violation{{Code: CodeComposeManaged, Path: "labels.com.docker.compose.project", Project: "media"}}},
+		{"swarm smallest key", map[string]string{"com.docker.swarm.task.name": "n", "com.docker.swarm.node.id": "x", "com.docker.swarm.task.id": "t", "com.docker.swarm.service.id": "s"},
+			[]Violation{{Code: CodeSwarmManaged, Path: "labels.com.docker.swarm.node.id"}}},
+		{"namespace sorts before swarm prefix", map[string]string{"com.docker.swarm.node.id": "x", "com.docker.stack.namespace": "s"},
+			[]Violation{{Code: CodeSwarmManaged, Path: "labels.com.docker.stack.namespace"}}},
+		{"compose oneoff only", map[string]string{"com.docker.compose.oneoff": "True"}, nil},
+		{"swarm without dot", map[string]string{"com.docker.swarm": "x"}, nil},
+		{"plain labels", map[string]string{"app": "media"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			labels := maps.Clone(tt.labels)
+			labels["app.extra"] = "kept"
+			// Map iteration order is random: repeat to catch a path that
+			// depends on it.
+			for range 20 {
+				n := normalizeBytes(t, mutateInspect(t, func(m map[string]any) {
+					m["Config"].(map[string]any)["Labels"] = labels
+				}), DefaultPolicy())
+				var got []Violation
+				for _, v := range n.Violations {
+					if v.Code == CodeComposeManaged || v.Code == CodeSwarmManaged {
+						got = append(got, v)
+					}
+				}
+				if !slices.Equal(got, tt.want) {
+					t.Fatalf("stack findings for %v = %v, want %v", labels, got, tt.want)
+				}
+				// The labels are taken over in full, stack labels included.
+				if !maps.Equal(n.Spec.Labels, labels) {
+					t.Fatalf("Spec.Labels = %v, want %v", n.Spec.Labels, labels)
+				}
+			}
+		})
 	}
 }
 
