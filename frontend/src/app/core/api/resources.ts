@@ -3,6 +3,7 @@ import { DestroyRef, inject } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { ContainerInfo } from './api.service';
 import { DiskInfo, DockerNetwork, DockerSummary, DriveInfo } from './types';
+import { parseStackList, StackList } from './stack';
 
 /*
  * Lesende Abfragen als `httpResource` (Injection-Kontext nötig). Die URLs stehen nur hier,
@@ -30,6 +31,13 @@ export const dockerNetworksResource = (enabled: () => boolean): HttpResourceRef<
 /** `GET /api/docker/containers`; `enabled` wie bei den Netzwerken (Standard: immer). */
 export const containersResource = (enabled: () => boolean = () => true): HttpResourceRef<ContainerInfo[] | undefined> =>
   httpResource<ContainerInfo[]>(() => (enabled() ? '/api/docker/containers' : undefined));
+
+/**
+ * `GET /api/docker/stacks` (Sitzung). Enthält nur E7-Daten ohne Geheimnisse (stack-ui.md §12); die
+ * Antwort wird geprüft (`parseStackList`), eine falsche Form ergibt den Fehlerzustand.
+ */
+export const stacksResource = (): HttpResourceRef<StackList | undefined> =>
+  httpResource<StackList>(() => '/api/docker/stacks', { parse: parseStackList });
 
 /**
  * Lädt Ressourcen alle `ms` Millisekunden neu – aber nur, solange der Tab sichtbar ist.
