@@ -155,7 +155,12 @@ func (n *normalizer) config() {
 
 	// Same stack rule as remove (spec container-remove §5.2, RM-18).
 	if code, key, project, ok := stackLabel(c.Labels); ok {
-		n.out.Violations = append(n.out.Violations, Violation{Code: code, Path: "labels." + key, Project: project})
+		path := "labels." + key
+		if !reLabelKey.MatchString(key) {
+			// An unusable key never becomes part of a path (as in spec.go).
+			path = "labels"
+		}
+		n.out.Violations = append(n.out.Violations, Violation{Code: code, Path: path, Project: project})
 	}
 	for k, val := range c.Labels {
 		if k == JobLabel {

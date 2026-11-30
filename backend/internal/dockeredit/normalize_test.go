@@ -215,6 +215,8 @@ func TestNormalizeStackDetection(t *testing.T) {
 			[]Violation{{Code: CodeSwarmManaged, Path: "labels.com.docker.swarm.node.id"}}},
 		{"namespace sorts before swarm prefix", map[string]string{"com.docker.swarm.node.id": "x", "com.docker.stack.namespace": "s"},
 			[]Violation{{Code: CodeSwarmManaged, Path: "labels.com.docker.stack.namespace"}}},
+		{"swarm key unusable in a path", map[string]string{"com.docker.swarm.task id": "t"},
+			[]Violation{{Code: CodeSwarmManaged, Path: "labels"}}},
 		{"compose oneoff only", map[string]string{"com.docker.compose.oneoff": "True"}, nil},
 		{"swarm without dot", map[string]string{"com.docker.swarm": "x"}, nil},
 		{"plain labels", map[string]string{"app": "media"}, nil},

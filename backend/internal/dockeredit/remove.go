@@ -152,7 +152,10 @@ func stackLabel(labels map[string]string) (code, key, project string, ok bool) {
 }
 
 // swarmLabelKey reports whether a label key marks a Swarm container: the
-// prefix com.docker.swarm. or the key com.docker.stack.namespace.
+// prefix com.docker.swarm. or the key com.docker.stack.namespace. The
+// comparison is exact on purpose: Docker sets and reads these labels
+// case-sensitively, so it must not follow the case-insensitive
+// [reservedLabelKey].
 func swarmLabelKey(k string) bool {
 	return strings.HasPrefix(k, "com.docker.swarm.") || k == "com.docker.stack.namespace"
 }

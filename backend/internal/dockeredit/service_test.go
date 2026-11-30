@@ -660,3 +660,23 @@ func TestServicePreviewRenameReserved(t *testing.T) {
 		})
 	}
 }
+
+// RM-18 review: a container with only com.docker.stack.namespace is a
+// Swarm container and not editable.
+func TestServicePreviewStackNamespace(t *testing.T) {
+	s, e := newTestService(t)
+	editDoc(t, e, jfID, func(m map[string]any) {
+		m["Config"].(map[string]any)["Labels"].(map[string]any)["com.docker.stack.namespace"] = "media"
+	})
+	req := previewReq(t, s, func(sp *EditSpec) { sp.Env = []EnvVar{{"TZ", "UTC"}} })
+	_, ev, err := s.Preview(t.Context(), "anna", testGrant, jfID, req)
+	if !isCode(err, ErrCodePolicy) {
+		t.Fatalf("Preview err = %v, want %s", err, ErrCodePolicy)
+	}
+	if ev == nil || !slices.Contains(ev.Codes, CodeSwarmManaged) {
+		t.Errorf("audit = %+v, want code %s", ev, CodeSwarmManaged)
+	}
+	if hasCall(e, "create") {
+		t.Error("create called")
+	}
+}

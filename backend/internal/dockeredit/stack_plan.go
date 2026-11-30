@@ -357,6 +357,9 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 	if in.ID != row.ID {
 		return nil, nil, editErr(ErrCodeConflict, errors.New("inspect returned another container"))
 	}
+	// hasSwarmLabel is the only Swarm check of the baseline: the container
+	// must carry the Compose project label, and Compose wins in
+	// [stackLabel], so Normalize never reports swarm_managed here (RM-18).
 	if labels[composeProjectLabel] != stack || labels[dockpitStackLabel] != stack ||
 		labels[composeServiceLabel] != service || hasSwarmLabel(labels) {
 		return nil, nil, editErr(ErrCodeStackAmbiguous, errors.New("stack container labels changed"))
@@ -376,13 +379,8 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 		return create, old, nil
 	}
 	n := Normalize(in, img, s.Policy, s.Host.NumCPU())
-	for _, v := range n.Violations {
-		switch v.Code {
-		case CodeSwarmManaged:
-			return nil, nil, editErr(ErrCodeStackAmbiguous, errors.New("swarm label on stack container"))
-		case CodeUnsupportedField:
-			old.diffUnavailable = true
-		}
+	if slices.ContainsFunc(n.Violations, func(v Violation) bool { return v.Code == CodeUnsupportedField }) {
+		old.diffUnavailable = true
 	}
 	if old.diffUnavailable {
 		return create, old, nil

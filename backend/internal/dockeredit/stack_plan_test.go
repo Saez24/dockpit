@@ -487,6 +487,7 @@ func TestStackBaselineDropsReservedLabels(t *testing.T) {
 	}{
 		{"other service", map[string]string{composeServiceLabel: "db"}, ErrCodeStackAmbiguous},
 		{"swarm", map[string]string{"com.docker.swarm.task": "x"}, ErrCodeStackAmbiguous},
+		{"stack namespace", map[string]string{"com.docker.stack.namespace": "x"}, ErrCodeStackAmbiguous},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var doc map[string]any
