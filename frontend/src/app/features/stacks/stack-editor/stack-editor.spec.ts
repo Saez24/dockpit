@@ -2,12 +2,15 @@ import { HttpHeaders, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MATERIAL_ANIMATIONS } from '@angular/material/core';
 import { MatDialog } from '@angular/material/dialog';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { of } from 'rxjs';
 import de from '../../../../i18n/de.json';
-import { LIST, MEDIA_DETAIL, MEDIA_YAML, REV_A, REV_B } from '../../../core/api/stack.fixtures';
+import type { StackPreview } from '../../../core/api/stack';
+import { JOB_ID, LIST, MEDIA_DETAIL, MEDIA_YAML, REV_A, REV_B } from '../../../core/api/stack.fixtures';
+import { StackJobs } from '../../../core/api/stack-jobs';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
@@ -103,6 +106,7 @@ describe('StackEditor', () => {
           },
         },
         { provide: LOCALE_LOADER, useValue: async () => de },
+        { provide: MATERIAL_ANIMATIONS, useValue: { animationsDisabled: true } },
       ],
     });
     await TestBed.inject(LocaleService).init();
@@ -374,6 +378,114 @@ describe('StackEditor', () => {
       });
       expect(el.querySelector('[data-findings]')!.textContent).not.toContain('zz_unknown');
       expect(el.querySelector('[data-findings]')!.textContent).toContain(t['form.invalid']);
+    });
+  });
+
+  describe('Bereitstellen', () => {
+    const previewUrl = '/api/docker/stacks/media/preview';
+    const jobUrl = `/api/docker/stack-jobs/${JOB_ID}`;
+    const confirmNonce = 'a'.repeat(22);
+    const plan = (): StackPreview => ({
+      stack: 'media', revision: REV_A, confirmName: 'media', confirmNonce,
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      order: ['app'], keepBackup: false, estimatedSeconds: 30, budgetSeconds: 2700,
+      services: [{ service: 'app', containerName: 'media-app-1', action: 'create', image: 'nginx:1' }],
+      networksCreated: [], volumesCreated: [], orphanedServices: [], warnings: [], calls: [],
+    });
+
+    it('sperrt eine ungültige Wartezeit und zeigt das Zeitbudget nach abgelehnter Vorschau', async () => {
+      await open();
+      const wait = el.querySelector<HTMLInputElement>('#stack-wait')!;
+      expect(wait.value).toBe('30');
+      expect(wait.min).toBe('10');
+      expect(wait.max).toBe('120');
+      for (const invalid of ['', '9', '30.5', '121']) {
+        wait.value = invalid;
+        wait.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(btn('preview').getAttribute('aria-disabled')).toBe('true');
+        expect(el.querySelector('#stack-wait-error')?.textContent).toBe(t['stacks.editor.waitInvalid']);
+      }
+
+      wait.value = '47';
+      wait.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      btn('preview').click();
+      const request = http.expectOne({ method: 'POST', url: previewUrl });
+      expect(request.request.body).toEqual({ revision: REV_A, waitSeconds: 47, keepBackup: false });
+      request.flush({ error: 'stack_budget_exceeded', estimatedSeconds: 3070, budgetSeconds: 2700 }, { status: 422, statusText: 'Unprocessable Entity' });
+      await settle();
+      expect(el.querySelector('[data-budget]')?.textContent).toContain(fmt('stacks.budget.duration', { estimated: 52, allowed: 45 }));
+      expect(document.activeElement?.id).toBe('stack-error');
+      el.querySelector<HTMLButtonElement>('[data-budget] button')!.click();
+      expect(document.activeElement).toBe(wait);
+    });
+
+    it('öffnet die Vorschau, zeigt Fortschritt ohne Servertext und behält bei einem Revisionskonflikt den Entwurf', async () => {
+      await open();
+      btn('preview').click();
+      http.expectOne(previewUrl).flush(plan());
+      await vi.waitFor(() => expect(document.querySelector('app-stack-preview-dialog')).not.toBeNull());
+      const confirm = document.querySelector<HTMLInputElement>('app-stack-preview-dialog #sp-name')!;
+      confirm.value = 'media';
+      confirm.dispatchEvent(new Event('input'));
+      await settle();
+      document.querySelector<HTMLButtonElement>('app-stack-preview-dialog [data-action="apply"]')!.click();
+      const request = http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/apply' });
+      expect(request.request.body).toEqual({ confirmName: 'media', confirmNonce });
+      request.flush({ jobId: JOB_ID }, { status: 202, statusText: 'Accepted' });
+
+      const job = await vi.waitFor(() => http.expectOne(jobUrl));
+      expect(TestBed.inject(StackJobs).get('media')).toBe(JOB_ID);
+      await settle();
+      expect(area()).toBeNull();
+      expect(btn('preview')).toBeNull();
+      expect(document.activeElement?.id).toBe('stack-job-title');
+      job.flush({
+        jobId: JOB_ID, kind: 'stack', stack: 'media', phase: 'committed', outcome: 'applied', message: SECRET,
+      });
+      await settle();
+      expect(el.textContent).not.toContain(SECRET);
+      expect(TestBed.inject(StackJobs).get('media')).toBeNull();
+      expect(document.activeElement?.id).toBe('stack-job-result');
+
+      btn('job-close').click();
+      http.expectOne('/api/docker/stacks/media').flush({
+        ...MEDIA_DETAIL, draft: { ...MEDIA_DETAIL.draft, revision: REV_B, yaml: 'services: {}\n' },
+      });
+      await settle();
+      expect(area().value).toBe(MEDIA_YAML);
+      expect(alert()).toContain(t['errors.stack_revision_conflict']);
+    });
+
+    it('nimmt einen gespeicherten Job ohne YAML-Abruf wieder auf und wartet nach 403 auf den Button', async () => {
+      const jobs = TestBed.inject(StackJobs);
+      jobs.set('media', JOB_ID);
+      await open('media', null);
+      http.expectNone('/api/docker/stacks/media');
+      const request = http.expectOne(jobUrl);
+      request.flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
+      await settle();
+      expect(area()).toBeNull();
+      expect(requestElevation).not.toHaveBeenCalled();
+      expect(el.querySelector('[data-job-alert="elevation"]')?.textContent).toContain(t['stacks.job.elevationExpired']);
+
+      btn('job-elevate').click();
+      const retried = await vi.waitFor(() => http.expectOne(jobUrl));
+      expect(requestElevation).toHaveBeenCalledOnce();
+      retried.flush({ error: 'not_found' }, { status: 404, statusText: 'Not Found' });
+      await settle();
+      expect(jobs.get('media')).toBeNull();
+    });
+
+    it('schließt eine Vorschau beim Wechsel des angemeldeten Benutzers', async () => {
+      await open();
+      btn('preview').click();
+      http.expectOne(previewUrl).flush(plan());
+      await vi.waitFor(() => expect(document.querySelector('app-stack-preview-dialog')).not.toBeNull());
+      user.set('other-user');
+      await vi.waitFor(() => expect(document.querySelector('app-stack-preview-dialog')).toBeNull());
+      expect(area().value).toBe('');
     });
   });
 

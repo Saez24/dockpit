@@ -53,7 +53,10 @@ export type StackPreviewOutcome =
   | { kind: 'uncertain' };
 
 /** Öffnet den Dialog (lazy Chunk `stack-preview-dialog`). */
-export async function openStackPreview(injector: Injector, data: StackPreviewDialogData): Promise<StackPreviewOutcome> {
+export async function openStackPreview(
+  injector: Injector, data: StackPreviewDialogData, owner?: AbortSignal,
+): Promise<StackPreviewOutcome> {
+  if (owner?.aborted) return { kind: 'cancelled' };
   const ref = injector.get(MatDialog).open<StackPreviewDialog, StackPreviewDialogData, StackPreviewOutcome>(StackPreviewDialog, {
     data,
     role: 'alertdialog',
@@ -63,7 +66,13 @@ export async function openStackPreview(injector: Injector, data: StackPreviewDia
     restoreFocus: true,
     panelClass: ['app-dialog', 'stack-preview-panel'],
   });
-  return (await firstValueFrom(ref.afterClosed())) ?? { kind: 'cancelled' };
+  const close = () => ref.close({ kind: 'cancelled' });
+  owner?.addEventListener('abort', close, { once: true });
+  try {
+    return (await firstValueFrom(ref.afterClosed())) ?? { kind: 'cancelled' };
+  } finally {
+    owner?.removeEventListener('abort', close);
+  }
 }
 
 function compatServices(p: StackPreview): string[] {

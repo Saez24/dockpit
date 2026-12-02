@@ -64,6 +64,20 @@
       <p><a routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a></p>
     </div>
   }
+  @case ('job') {
+    @if (job(); as active) {
+      <div class="card stack-card">
+        <app-stack-job [name]="stackName()" [poller]="active.poller" [plan]="active.plan" (closed)="closeJob()" />
+      </div>
+      @if (active.poller.running()) {
+        <div class="stack-actions">
+          <div class="buttons">
+            <a matButton="outlined" routerLink="/stacks" data-action="back">{{ locale.t('stacks.editor.back') }}</a>
+          </div>
+        </div>
+      }
+    }
+  }
   @case ('ready') {
     <div class="card stack-card" [attr.aria-busy]="pending()">
       <div role="alert" class="alerts">
@@ -78,6 +92,9 @@
                 <button matButton="outlined" type="button" data-action="copy" (click)="copyText()">{{ locale.t('stacks.conflict.copy') }}</button>
               </div>
             }
+            @if (uncertain()) {
+              <a matButton="outlined" routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a>
+            }
             @if (canRetry()) {
               <div class="inline-actions">
                 <button matButton="outlined" type="button" data-action="retry" disabledInteractive [disabled]="retry.seconds() > 0 || pending()"
@@ -85,6 +102,14 @@
                 @if (retry.seconds() > 0) { <span class="muted">{{ locale.format('common.retryIn', { seconds: retry.seconds() }) }}</span> }
               </div>
             }
+          </div>
+        }
+        @if (budget(); as estimate) {
+          <div class="alert-box budget-box" id="stack-error" tabindex="-1" data-budget>
+            <h3 class="alert-title">{{ locale.t('stacks.budget.title') }}</h3>
+            <p>{{ locale.format('stacks.budget.duration', estimate) }}</p>
+            <p>{{ locale.t('stacks.preview.budgetOver') }}</p>
+            <button matButton type="button" (click)="focusWait()">{{ locale.t('stacks.budget.toWait') }}</button>
           </div>
         }
       </div>
@@ -113,7 +138,7 @@
 
       @if (missingImages().length) {
         <section class="info-box" aria-labelledby="stack-images-title" data-missing-images>
-          <h3 id="stack-images-title">{{ locale.t('stacks.images.title') }}</h3>
+          <h3 id="stack-images-title" tabindex="-1">{{ locale.t('stacks.images.title') }}</h3>
           <p>{{ locale.t('stacks.editor.missingImagesInfo') }}</p>
           <ul>
             @for (m of missingImages(); track m.service) {
@@ -187,6 +212,25 @@
           }
         </section>
       }
+
+      @if (!create && meta()?.hasDraft) {
+        <section class="deploy-options" aria-labelledby="stack-options-title">
+          <h3 id="stack-options-title">{{ locale.t('stacks.editor.optionsTitle') }}</h3>
+          <div class="field-row">
+            <label for="stack-wait">{{ locale.t('edit.form.apply.wait.label') }}</label>
+            <div class="field">
+              <input id="stack-wait" class="name-input wait-input" type="number" inputmode="numeric" step="1"
+                [formField]="options.seconds" [readOnly]="readOnly()"
+                [attr.aria-invalid]="options.seconds().invalid() || null"
+                [attr.aria-describedby]="options.seconds().invalid() ? 'stack-wait-error stack-wait-help' : 'stack-wait-help'" />
+              @if (options.seconds().invalid()) {
+                <p class="err field-err" id="stack-wait-error">{{ locale.t('stacks.editor.waitInvalid') }}</p>
+              }
+              <p class="hint" id="stack-wait-help">{{ locale.t('stacks.editor.waitHelp') }}</p>
+            </div>
+          </div>
+        </section>
+      }
     </div>
 
     <div class="stack-actions">
@@ -213,9 +257,8 @@
             [attr.aria-label]="locale.t('stacks.editor.saveAria')" (click)="save()">
             {{ locale.t('stacks.editor.save') }}
           </button>
-          <!-- D6b: öffnet den Vorschau-Dialog; bis dahin gesperrt. -->
-          <button matButton="filled" type="button" data-action="preview" disabled disabledInteractive
-            [attr.aria-describedby]="reasonId(previewReason())">
+          <button matButton="filled" type="button" data-action="preview" disabledInteractive
+            [disabled]="pending() || !!previewReason()" [attr.aria-describedby]="reasonId(previewReason())" (click)="preview()">
             {{ locale.t('stacks.editor.preview') }}
           </button>
         }

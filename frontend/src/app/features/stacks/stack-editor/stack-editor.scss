@@ -156,6 +156,15 @@
     font-weight: 600;
   }
 }
+.budget-box {
+  border-color: var(--warn);
+
+  h3 {
+    color: var(--warn);
+    font-size: var(--ed-h3);
+    margin: 0 0 var(--space-2);
+  }
+}
 .alert-box:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -205,6 +214,19 @@
   &[aria-invalid='true'] {
     border-color: var(--bad);
   }
+}
+.deploy-options {
+  margin-block-start: var(--space-4);
+
+  h3 {
+    font-size: var(--ed-h3);
+  }
+  .field-row {
+    margin-bottom: 0;
+  }
+}
+.wait-input {
+  inline-size: min(100%, 8rem);
 }
 .hint {
   margin: var(--space-1) 0 0;
