@@ -15,10 +15,11 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
 import { REMOVABLE_STATES } from '../../core/api/container-remove';
-import { containersResource, dockerNetworksResource } from '../../core/api/resources';
+import { containersResource, dockerNetworksResource, stacksResource } from '../../core/api/resources';
 import {
   EditInspection, EditJobLastState, EditJobStatus, EditOutcome, EditPreview, EditSpec, EditViolation,
 } from '../../core/api/edit-spec';
+import { isStackName, SERVICE_NAME } from '../../core/api/stack';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
 import type { LeaveGuarded } from '../../shared/leave-dialog/leave.guard';
@@ -161,7 +162,17 @@ class EditLiveRegion {
           </ul>
         </div>
       }
-      @if (summary().length && !preview() && !jobId()) {
+      @if (composeViolation()) {
+        <section class="error-summary" role="status" data-compose-notice>
+          <p>{{ composeNotice() }}</p>
+          @if (managedProject(); as project) {
+            <a matButton="filled" [routerLink]="['/stacks', project]" [queryParams]="composeServiceParams()">
+              {{ locale.t('stacks.integration.openEditor') }}
+            </a>
+          }
+        </section>
+      }
+      @if (!composeViolation() && summary().length && !preview() && !jobId()) {
         <div class="error-summary" role="alert">
           <h3 id="edit-summary" tabindex="-1">
             {{ locale.format(summary().length === 1 ? 'edit.form.errors.title.one' : 'edit.form.errors.title.other', { n: summary().length }) }}
@@ -373,6 +384,29 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly live = inject(EditLiveRegion);
 
   protected readonly inspection = signal<EditInspection | null>(null);
+  protected readonly composeViolation = computed(() => this.inspection()?.violations
+    .find(violation => violation.code === 'compose_managed'));
+  private readonly composeProject = computed(() => {
+    const project = this.composeViolation()?.project;
+    return isStackName(project) ? project : null;
+  });
+  private readonly stackList = stacksResource(() => this.composeProject() !== null);
+  protected readonly managedProject = computed(() => {
+    const project = this.composeProject();
+    if (!project || !this.stackList.hasValue()) return null;
+    return this.stackList.value()?.stacks.some(stack => stack.name === project) ? project : null;
+  });
+  protected readonly composeServiceParams = computed(() => {
+    const service = this.inspection()?.spec?.labels?.['com.docker.compose.service'];
+    return service && SERVICE_NAME.test(service) ? { service } : null;
+  });
+  protected readonly composeNotice = computed(() => {
+    const project = this.composeProject();
+    if (!project) return this.locale.t('stacks.integration.composeNoticeNoName');
+    if (this.managedProject()) return this.locale.format('stacks.integration.composeNotice', { name: project });
+    return this.locale.format(this.stackList.hasValue()
+      ? 'stacks.integration.composeNoticeForeign' : 'stacks.integration.composeNoticeUnknown', { project });
+  });
   protected readonly preview = signal<EditPreview | null>(null);
   protected readonly changes = computed(() => {
     const plan = this.preview();
@@ -420,7 +454,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   });
   /** Bearbeiten: laut Inspektion bearbeitbar. Anlegen: Entwurf steht. */
   protected readonly editable = computed(() => {
-    if (!this.create) return !!this.inspection()?.editable;
+    if (!this.create) return !!this.inspection()?.editable && !this.composeViolation();
     const form = this.editForm();
     return !!form && !form.readOnly;
   });
@@ -545,7 +579,8 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
       this.live.announce(this.heading());
       this.inspection.set(result);
       this.violations.set(result.violations ?? []);
-      if (result.spec) {
+      if (this.composeViolation()) this.editForm.set(null);
+      else if (result.spec) {
         const spec = result.spec;
         const form = runInInjectionContext(this.injector, () =>
           new EditFormContext(spec, { pending: this.pending, readOnly: !result.editable }));
