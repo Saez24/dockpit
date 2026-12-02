@@ -1233,5 +1233,14 @@
   "stacks.leave.runningBody": "Stack {name} wird gerade bereitgestellt. Der Vorgang läuft auf dem Server weiter. Das Ergebnis siehst du dann in der Liste.",
   "stacks.budget.title": "Zeitbudget überschritten",
   "stacks.budget.duration": "Geschätzte Dauer {estimated} min, erlaubt {allowed} min.",
-  "stacks.leave.pendingBody": "Die Anfrage läuft noch. Wenn du die Seite verlässt, siehst du die Antwort hier nicht mehr."
+  "stacks.leave.pendingBody": "Die Anfrage läuft noch. Wenn du die Seite verlässt, siehst du die Antwort hier nicht mehr.",
+  "stacks.images.loadAll": "Alle laden",
+  "stacks.images.confirmAll": "Diese Images jetzt laden? Dockpit ändert dabei keinen Container.",
+  "stacks.images.state.running": "Wird geladen …",
+  "stacks.images.state.pulled": "Geladen",
+  "stacks.images.state.present": "Schon vorhanden",
+  "stacks.images.state.failed": "Fehlgeschlagen",
+  "stacks.images.state.cancelled": "Abgebrochen",
+  "stacks.images.state.rateLimited": "Wartet auf Freigabe ({seconds} s)",
+  "stacks.images.stillMissing": "Die Images fehlen weiterhin. Prüfe sie auf dem Server."
 }
