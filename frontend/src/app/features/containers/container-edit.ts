@@ -387,8 +387,8 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly live = inject(EditLiveRegion);
 
   protected readonly inspection = signal<EditInspection | null>(null);
-  protected readonly composeViolation = computed(() => this.inspection()?.violations
-    .find(violation => violation.code === 'compose_managed'));
+  protected readonly composeViolation = computed(() => this.create ? undefined
+    : this.inspection()?.violations.find(violation => violation.code === 'compose_managed'));
   private readonly composeProject = computed(() => {
     const project = this.composeViolation()?.project;
     return isStackName(project) && project !== 'new' ? project : null;
