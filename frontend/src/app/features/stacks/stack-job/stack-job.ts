@@ -91,8 +91,10 @@ export class StackJob {
   });
   /** E8: Zusatz nur, wenn ein Dienst mit `rollback_data_compat` schon gestartet war. */
   protected readonly dataMayBeMigrated = computed(() => {
+    const status = this.status();
+    if (status?.dataMayBeMigrated) return true;
     const compat = new Set(this.plan()?.compat ?? []);
-    return (this.status()?.services ?? []).some((s) => compat.has(s.service) && STARTED_PHASES.has(s.phase));
+    return (status?.services ?? []).some((s) => compat.has(s.service) && STARTED_PHASES.has(s.phase));
   });
 
   constructor() {

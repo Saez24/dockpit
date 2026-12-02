@@ -182,6 +182,10 @@ export interface StackDiscardPreview {
 export type StackJobPhase = 'prepared' | 'networks' | 'volumes' | 'services' | 'committing' | 'committed' | 'rolling_back';
 const JOB_PHASES: readonly string[] = ['prepared', 'networks', 'volumes', 'services', 'committing', 'committed', 'rolling_back'];
 
+// E8: dockpitd allows only fixed helper messages. Interpret this exact legacy variant as a flag.
+const ROLLBACK_DATA_MESSAGE = 'Stack wurde nicht bereitgestellt, alle Dienste wurden zurückgesetzt.'
+  + ' Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste.';
+
 export interface StackJobStatus {
   jobId: string;
   kind: string;
@@ -193,6 +197,7 @@ export interface StackJobStatus {
   code: string;
   step: string;
   notes: string[];
+  dataMayBeMigrated?: boolean;
   exitCode?: number;
   lastState?: string;
 }
@@ -415,6 +420,7 @@ export function parseStackJobStatus(v: unknown, jobId: string): StackJobStatus {
     code: (v['code'] ?? '') as string,
     step: (v['step'] ?? '') as string,
     notes: (v['notes'] ?? []) as string[],
+    ...(v['outcome'] === 'rolled_back' && v['message'] === ROLLBACK_DATA_MESSAGE ? { dataMayBeMigrated: true } : {}),
     ...(v['exitCode'] !== undefined ? { exitCode: v['exitCode'] as number } : {}),
     ...(v['lastState'] ? { lastState: v['lastState'] as string } : {}),
   };

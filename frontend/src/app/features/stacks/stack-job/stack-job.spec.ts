@@ -44,10 +44,11 @@ describe('StackJob', () => {
     await fixture.whenStable();
     expect(resume).toHaveBeenCalledOnce();
 
-    status.update(job => ({ ...job, outcome: 'rolled_back' }));
+    status.update(job => ({ ...job, outcome: 'rolled_back', dataMayBeMigrated: true }));
     state.set('done');
     fixture.detectChanges();
     expect(element.querySelector('[data-outcome="rolled_back"]')?.textContent).toContain(de['stacks.job.rolledBack']);
+    expect(element.querySelector('[data-compat]')?.textContent).toContain(de['stacks.job.rolledBackData']);
     expect(element.textContent).not.toContain(sentinel);
   });
 });
