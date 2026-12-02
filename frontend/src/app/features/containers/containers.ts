@@ -8,7 +8,8 @@ import { MatMenuModule } from '@angular/material/menu';
 import { Router, RouterLink } from '@angular/router';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { REMOVABLE_STATES } from '../../core/api/container-remove';
-import { containersResource, reloadEvery } from '../../core/api/resources';
+import { containersResource, reloadEvery, stacksResource } from '../../core/api/resources';
+import { isStackName } from '../../core/api/stack';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { EditAvailability } from './edit-availability';
@@ -28,6 +29,7 @@ const VIOLATION_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** Container-Liste und Stats alle 5 s, nur bei sichtbarem Tab. */
 export const CONTAINERS_REFRESH_MS = 5000;
+const CONTAINER_STACKS_REFRESH_MS = 30000;
 
 /**
  * Vorschau dessen, was dockpitd an die Docker Engine API sendet (backend/internal/docker: `Do`).
@@ -40,6 +42,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 @Component({
   imports: [Bar, BytesPipe, ContainerStatus, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink],
   styles: `
+    .stack a { color: var(--text); text-decoration: underline; }
     .scroll-x { overflow-x: auto; padding: 0; }
     .alert { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
     .warn { color: var(--warn); }
@@ -231,15 +234,20 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                         {{ locale.t('containers.actionStart') }}
                       </button>
                     }
-                    <!-- Gesperrt, aber fokussierbar (disabledInteractive): der Grund steht im Text. -->
-                    <button type="button" mat-menu-item data-action="edit" disabledInteractive
-                      [disabled]="busy() || !!c.composeProject || editBlocked(c)" (click)="edit(c)">
-                      <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                        <path d="m3 21 4-.9L20 7l-3-3L4 17zM14.5 6.5l3 3" />
-                      </svg>
-                      {{ locale.t(c.composeProject ? 'containers.editCompose' : editBlocked(c) ? 'containers.editUnavailable' : 'containers.edit') }}
-                    </button>
+                    @if (managedStack(c); as project) {
+                      <a mat-menu-item data-action="edit" [routerLink]="['/stacks', project]"
+                        [queryParams]="stackEditorParams(project, c)">{{ locale.t('stacks.integration.openEditor') }}</a>
+                    } @else {
+                      <!-- Gesperrt, aber fokussierbar (disabledInteractive): der Grund steht im Text. -->
+                      <button type="button" mat-menu-item data-action="edit" disabledInteractive
+                        [disabled]="busy() || !!c.composeProject || editBlocked(c)" (click)="edit(c)">
+                        <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                          <path d="m3 21 4-.9L20 7l-3-3L4 17zM14.5 6.5l3 3" />
+                        </svg>
+                        {{ locale.t(c.composeProject ? 'containers.editCompose' : editBlocked(c) ? 'containers.editUnavailable' : 'containers.edit') }}
+                      </button>
+                    }
                     <!-- Swarm und Policy-Befunde kennt erst die Inspektion: die Seite nennt dann die Gründe. -->
                     <button type="button" mat-menu-item data-action="duplicate" disabledInteractive
                       [disabled]="busy() || !!c.composeProject || editBlocked(c)" (click)="duplicate(c)">
@@ -266,7 +274,18 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                 <div class="image">{{ imageVersion(c.image) }}</div>
                 <div class="muted">{{ locale.t('containers.updateUnknown') }}</div>
               </td>
-              <td class="stack">{{ c.composeProject || locale.t('common.noValue') }}</td>
+              <td class="stack">
+                @if (managedStack(c); as project) {
+                  <a [routerLink]="['/stacks', project]">{{ project }}</a>
+                } @else if (c.composeProject) {
+                  {{ c.composeProject }}
+                  @if (stackList.hasValue()) {
+                    <div class="muted">{{ locale.t('stacks.integration.unmanaged') }}</div>
+                  }
+                } @else {
+                  {{ locale.t('common.noValue') }}
+                }
+              </td>
               <td>
                 @for (network of c.networks; track network.name) {
                   <div class="network">{{ network.name }}</div>
@@ -321,6 +340,10 @@ export class Containers {
   protected readonly locale = inject(LocaleService);
 
   private readonly list = containersResource();
+  protected readonly stackList = stacksResource();
+  private readonly stacksByName = computed(() => new Map(
+    (this.stackList.hasValue() ? this.stackList.value()?.stacks ?? [] : []).map(stack => [stack.name, stack]),
+  ));
   /** Letzte erfolgreich geladene Liste – bleibt bei Lade-/Refresh-Fehlern stehen. */
   protected readonly rows = linkedSignal<ContainerInfo[] | undefined, ContainerInfo[]>({
     source: () => (this.list.hasValue() ? this.list.value() : undefined),
@@ -382,6 +405,7 @@ export class Containers {
       });
     }
     reloadEvery(CONTAINERS_REFRESH_MS, this.list);
+    reloadEvery(CONTAINER_STACKS_REFRESH_MS, this.stackList);
     toObservable(this.rows).pipe(
       // A list refresh must not supersede a batch that is still sampling Docker.
       exhaustMap((rows) => {
@@ -394,6 +418,18 @@ export class Containers {
       }),
       takeUntilDestroyed(),
     ).subscribe(([id, sample]) => this.stats.update((current) => ({ ...current, [id]: sample })));
+  }
+
+  protected managedStack(c: ContainerInfo): string | null {
+    const project = c.composeProject;
+    return isStackName(project) && this.stacksByName().has(project) ? project : null;
+  }
+
+  protected stackEditorParams(project: string, c: ContainerInfo): { service: string } | null {
+    const service = this.stacksByName().get(project)?.services.find(entry =>
+      c.names?.some(name => name.replace(/^\//, '') === entry.containerName),
+    );
+    return service ? { service: service.service } : null;
   }
 
   protected containerName(c: ContainerInfo): string {
