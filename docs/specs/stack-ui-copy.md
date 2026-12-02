@@ -147,6 +147,27 @@ Status: Vorschlag. `frontend/src/i18n/de.json` ist **nicht** geändert. Kilian �
 
 ---
 
+### Ergänzende Schlüssel für Validierung, Anlage und Editor
+
+| Schlüssel | Text (de) |
+|---|---|
+| `stacks.validation.name.reserved` | „new“ ist reserviert. Wähle einen anderen Namen. |
+| `stacks.new.nameFirst` | Gib zuerst einen gültigen Namen ein. |
+| `stacks.editor.size` | {size} von 256 KiB |
+| `stacks.editor.saveHint` | Strg+S oder ⌘S speichert. |
+| `stacks.editor.tabEscapes` | Tab verlässt das Feld. |
+| `stacks.editor.noChanges` | Keine ungespeicherten Änderungen. |
+| `stacks.editor.serviceNotFound` | Den Dienst {service} gibt es in der Datei nicht. |
+| `stacks.editor.requestElevation` | Verwaltungszugriff anfordern |
+| `stacks.editor.findings.showAll` | {n} weitere anzeigen |
+| `stacks.editor.findings.stale` | Seit der Prüfung hat sich die Datei geändert. Zeilen können verschoben sein. |
+| `stacks.editor.finding.related` | auch Zeile {line} |
+| `stacks.editor.finding.note` | Hinweis |
+| `stacks.editor.savedMeta` | Entwurf gespeichert am {time} von {name} |
+| `stacks.editor.deployedMeta` | Bereitgestellt am {time} von {name} |
+| `stacks.editor.revision` | Revision {revision} |
+| `stacks.editor.missingImagesInfo` | Diese Images fehlen auf dem Server. Lade sie vor dem Bereitstellen. |
+
 ## 4. Vorschau-Dialog (`role="alertdialog"`)
 
 | Schlüssel | Text | Kontext / aria |

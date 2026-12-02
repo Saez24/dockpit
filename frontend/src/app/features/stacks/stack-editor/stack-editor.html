@@ -18,13 +18,13 @@
   @if (meta(); as m) {
     @if (m.hasDraft) {
       <p class="meta" data-meta="draft">
-        {{ locale.format('stacks.editor.savedMeta', { time: (m.savedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', user: m.savedBy }) }} ·
+        {{ locale.format('stacks.editor.savedMeta', { time: (m.savedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', name: m.savedBy }) }} ·
         <span [attr.title]="m.revision"><span aria-hidden="true">{{ locale.format('stacks.editor.revision', { revision: shortRevision(m.revision) }) }}</span><span class="visually-hidden">{{ locale.format('stacks.editor.revision', { revision: m.revision }) }}</span></span>
       </p>
     }
     @if (m.deployed; as d) {
       <p class="meta" data-meta="deployed">
-        {{ locale.format('stacks.editor.deployedMeta', { time: (d.deployedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', user: d.deployedBy }) }} ·
+        {{ locale.format('stacks.editor.deployedMeta', { time: (d.deployedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', name: d.deployedBy }) }} ·
         <span [attr.title]="d.revision"><span aria-hidden="true">{{ locale.format('stacks.editor.revision', { revision: shortRevision(d.revision) }) }}</span><span class="visually-hidden">{{ locale.format('stacks.editor.revision', { revision: d.revision }) }}</span></span>
       </p>
       @if (m.draftDiffersFromDeployed) { <p class="meta">{{ locale.t('stacks.list.draftChanged') }}</p> }
@@ -182,7 +182,7 @@
           </ul>
           @if (!showAllFindings() && findings().length > visibleFindings().length) {
             <button matButton="outlined" type="button" data-action="show-all" (click)="showAllFindings.set(true)">
-              {{ locale.format('stacks.editor.findings.showAll', { n: findings().length }) }}
+              {{ locale.format('stacks.editor.findings.showAll', { n: findings().length - visibleFindings().length }) }}
             </button>
           }
         </section>
