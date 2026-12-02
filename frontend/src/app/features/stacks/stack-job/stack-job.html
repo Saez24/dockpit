@@ -1,0 +1,85 @@
+<section class="job" aria-labelledby="stack-job-title" data-job>
+  <h3 id="stack-job-title" tabindex="-1">{{ locale.format('stacks.job.running', { name: name() }) }}</h3>
+  <!-- Nur Wechsel von Phase oder aktuellem Dienst werden angesagt, die Dienstliste ist nicht live. -->
+  <p role="status" class="phase" data-phase>{{ phaseText() }}</p>
+
+  <ol class="steps" aria-live="off">
+    @for (row of rows(); track row.service) {
+      <li class="step" [class.current]="row.current" [attr.aria-current]="row.current ? 'step' : null" [attr.data-service]="row.service">
+        <span class="glyph" [class]="'glyph glyph-' + row.glyph" aria-hidden="true"></span>
+        <span class="svc mono">{{ row.service }}</span>
+        @if (row.action) { <span class="mark">{{ actionLabel(row.action) }}</span> }
+        <span class="svc-phase">{{ servicePhase(row.phase) }}</span>
+      </li>
+    }
+  </ol>
+  @if (state() !== 'polling' && state() !== 'done' && poller().updatedAt(); as at) {
+    <p class="hint">{{ locale.format('stacks.job.statusAt', { time: (at | date: 'HH:mm:ss') ?? '' }) }}</p>
+  }
+  @if (!outcome() && state() !== 'lost') {
+    <p class="hint">{{ locale.t('stacks.job.noExtend') }}</p>
+    <a matButton="outlined" routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a>
+  }
+
+  <div role="alert" class="alerts">
+    @switch (state()) {
+      @case ('elevation') {
+        <div class="box warn-box" id="stack-job-alert" tabindex="-1" data-job-alert="elevation">
+          <p>{{ locale.t('stacks.job.elevationExpired') }} {{ locale.t('stacks.job.pollingStopped') }}</p>
+          <button matButton="filled" type="button" data-action="job-elevate" (click)="requestElevation()">{{ locale.t('stacks.editor.requestElevation') }}</button>
+        </div>
+      }
+      @case ('lost') {
+        <div class="box warn-box" id="stack-job-alert" tabindex="-1" data-job-alert="lost">
+          <p>{{ locale.t('stacks.job.missing') }}</p>
+          <a routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a>
+        </div>
+      }
+      @case ('unavailable') {
+        <div class="box warn-box" id="stack-job-alert" tabindex="-1" data-job-alert="unavailable">
+          <p>{{ locale.t('stacks.job.statusUnavailable') }}</p>
+          <button matButton="outlined" type="button" data-action="job-retry" (click)="retry()">{{ locale.t('edit.retryStatus') }}</button>
+        </div>
+      }
+    }
+  </div>
+
+  @if (status(); as s) {
+    @if (s.outcome) {
+      <div class="result" [attr.data-outcome]="s.outcome">
+        @switch (s.outcome) {
+          @case ('applied') {
+            <h3 id="stack-job-result" tabindex="-1" class="ok">{{ locale.t('stacks.job.applied') }}</h3>
+          }
+          @case ('rolled_back') {
+            <h3 id="stack-job-result" tabindex="-1" class="warn">{{ locale.t('stacks.job.rolledBack') }}</h3>
+            @if (dataMayBeMigrated()) { <p class="warn" data-compat>{{ locale.t('stacks.job.rolledBackData') }}</p> }
+          }
+          @case ('rollback_failed') {
+            <h3 id="stack-job-result" tabindex="-1" class="err">{{ locale.t('stacks.job.rollbackFailed') }}</h3>
+            <p>{{ locale.t('stacks.job.rollbackFailedNext') }}</p>
+          }
+          @case ('interrupted') {
+            <h3 id="stack-job-result" tabindex="-1" class="warn">{{ locale.t('stacks.job.interrupted') }}</h3>
+          }
+        }
+        @if (s.outcome !== 'applied') {
+          @if (failedAt(s); as at) { <p data-failed-at>{{ at }}</p> }
+          @if (codeText(); as code) { <p data-code>{{ code }}</p> }
+          @if (lastStateText(); as last) { <p>{{ last }}</p> }
+        }
+        @if (s.notes.length) {
+          <ul class="notes">
+            @for (n of s.notes; track n) { @if (noteText(n); as text) { <li>{{ text }}</li> } }
+          </ul>
+        }
+        <div class="actions">
+          <button [matButton]="s.outcome === 'applied' ? 'filled' : 'outlined'" type="button" data-action="job-close" (click)="closed.emit()">
+            {{ locale.t('stacks.job.toEditor') }}
+          </button>
+          <a matButton="outlined" routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a>
+        </div>
+      </div>
+    }
+  }
+</section>

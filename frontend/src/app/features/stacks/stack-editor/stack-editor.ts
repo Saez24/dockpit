@@ -1,28 +1,48 @@
 import { DatePipe, DOCUMENT } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, OnInit, signal, untracked, viewChild,
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, OnInit, runInInjectionContext, signal, untracked, viewChild,
 } from '@angular/core';
-import { FormField, form, validate } from '@angular/forms/signals';
+import { FormField, form, max, min, required, validate } from '@angular/forms/signals';
 import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { createCountdown } from '../../../core/api/retry-after';
 import {
-  isStackName, MissingImage, parseFindings, SERVICE_NAME, STACK_YAML_MAX_BYTES, StackDetail, StackFinding, utf8Length,
+  isStackName, MissingImage, parseFindings, parseMissingImages, SERVICE_NAME, STACK_YAML_MAX_BYTES, StackDetail, StackFinding, utf8Length,
 } from '../../../core/api/stack';
+import { StackJobs } from '../../../core/api/stack-jobs';
 import { StackService } from '../../../core/api/stack.service';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { showFieldErrors } from '../../../shared/field-errors/field-errors';
 import type { LeaveGuarded } from '../../../shared/leave-dialog/leave.guard';
+import { PullHost } from '../../containers/pull/pull-host';
+import { stackErrorBody, stackErrorCode, stackRetrySeconds } from '../shared/stack-errors';
+import type { StackJobPlan } from '../shared/stack-job-plan';
+import { StackJob } from '../stack-job/stack-job';
+import { StackJobPoller } from '../stack-job/stack-job-poller';
+import { StackPullChain } from '../stack-pull-chain/stack-pull-chain';
+import type { StackPreviewOutcome } from '../stack-preview-dialog/stack-preview-dialog';
 import { KnownNames, stackNameIssue } from './stack-name';
 import { findServiceLine, indentEdit, lineRange, Position, positionAt, scaffoldYaml } from './yaml-text';
 
 /** Seitenzustand: Laden, bereit oder einer der Fehlerzustände ohne Formular. */
-type Phase = 'loading' | 'ready' | 'notFound' | 'elevation' | 'loadError';
+type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'loadError';
 /** Herkunft der angezeigten Befunde (stack-ui.md §5.5). */
 type FindingSource = 'save' | 'check' | 'error';
+type Action = 'save' | 'check' | 'preview' | 'refresh' | 'discard';
+
+interface PreviewAttempt {
+  revision: string;
+  waitSeconds: number;
+  previousRefs?: ReadonlySet<string>;
+}
+
+interface PendingPull {
+  attempt: PreviewAttempt;
+  refs: ReadonlySet<string>;
+  editVersion: number;
+}
 
 /** Befunde, die nur Hinweise sind (stack-ui-copy.md §8, Spec §14). */
 const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete']);
@@ -30,9 +50,6 @@ const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete']);
 const FINDING_ERRORS: ReadonlySet<string> = new Set(['yaml_invalid', 'stack_invalid', 'policy_violation']);
 /** Zuerst angezeigte Befunde, danach „Alle n anzeigen“. */
 export const FINDINGS_PAGE = 50;
-/** Obergrenze für `Retry-After` bei `busy`/`rate_limited` (stack-ui.md §5.9). */
-const RETRY_MAX_SECONDS = 30;
-const RETRY_DEFAULT_SECONDS = 2;
 const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
 
 /** Metadaten des Entwurfs **ohne** YAML (der Text liegt nur in `text`). */
@@ -68,10 +85,11 @@ type ViolationMessage = (v: { code: string; path: string }) => { key: string; pa
  * **E5:** Der YAML-Text lebt nur in Signalen dieser Komponente. Kein Storage, keine URL, kein
  * `history.state`, kein Titel, kein Root-Service. Beim Zerstören werden Signal und Textfeld geleert.
  *
- * D6b ergänzt Vorschau/Bereitstellen, fehlende Images, Fortschritt, Wartezeit und „Entwurf verwerfen“.
+ * Vorschau und Fortschritt einer Bereitstellung sind Teil derselben Seite (§7–§8).
  */
 @Component({
-  imports: [DatePipe, FormField, MatButton, RouterLink],
+  imports: [DatePipe, FormField, MatButton, RouterLink, StackJob, StackPullChain],
+  providers: [PullHost],
   host: { class: 'stack-page', '(window:beforeunload)': 'onBeforeUnload($event)' },
   templateUrl: './stack-editor.html',
   styleUrls: ['./stack-editor.scss', './stack-editor-text.scss'],
@@ -81,6 +99,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   private readonly router = inject(Router);
   private readonly api = inject(StackService);
   private readonly auth = inject(AuthService);
+  private readonly jobs = inject(StackJobs);
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
@@ -142,10 +161,36 @@ export class StackEditor implements OnInit, LeaveGuarded {
   protected readonly findingErrors = computed(() => this.findings().filter((f) => !NOTE_CODES.has(f.code)).length);
   private readonly violationMessage = signal<ViolationMessage | null>(null);
   protected readonly missingImages = signal<MissingImage[]>([]);
+  protected readonly pullRequest = signal<PendingPull | null>(null);
+  protected readonly pulling = signal(false);
+  private editVersion = 0;
+
+  // ── Bereitstellen ──
+  private readonly waitModel = signal<{ seconds: number | null }>({ seconds: 30 });
+  protected readonly options = form(this.waitModel, (p) => {
+    const message = 'stacks.editor.waitInvalid';
+    required(p.seconds, { message });
+    min(p.seconds, 10, { message });
+    max(p.seconds, 120, { message });
+    validate(p.seconds, ({ value }) => {
+      const seconds = value();
+      return seconds !== null && !Number.isInteger(seconds) ? { kind: 'integer', message } : undefined;
+    });
+  });
+  protected readonly job = signal<{ poller: StackJobPoller; plan: StackJobPlan | null } | null>(null);
+  protected readonly budget = signal<{ estimated: number; allowed: number } | null>(null);
+  protected readonly uncertain = signal(false);
+  private readonly discardRefused = signal(false);
+  protected readonly canDiscard = computed(() => {
+    const meta = this.meta();
+    return !this.create && !!meta?.hasDraft && !meta.deployed && !meta.broken && !this.discardRefused();
+  });
+  private dialogLifetime: AbortController | null = null;
 
   // ── Vorgang und Meldungen ──
   protected readonly pending = signal(false);
-  protected readonly pendingAction = signal<'save' | 'check' | null>(null);
+  protected readonly actionsBlocked = computed(() => this.pending() || this.pulling());
+  protected readonly pendingAction = signal<Action | null>(null);
   protected readonly error = signal('');
   protected readonly conflict = signal(false);
   protected readonly yamlInvalid = signal(false);
@@ -178,14 +223,11 @@ export class StackEditor implements OnInit, LeaveGuarded {
     if (this.create && !this.nameValid()) return this.locale.t('stacks.new.nameFirst');
     return '';
   });
-  /**
-   * „Vorschau und bereitstellen“: in D6a noch ohne Dialog (folgt mit D6b), daher immer gesperrt.
-   * Sichtbarer Grund nach Spec nur bei ungespeicherten Änderungen.
-   */
   protected readonly previewReason = computed(() => {
     if (this.meta()?.broken) return this.locale.t('stacks.editor.broken');
     if (this.tooLarge()) return this.locale.t('stackFindings.yaml_too_large');
     if (this.dirty()) return this.locale.t('stacks.editor.previewDisabled');
+    if (!this.options.seconds().valid()) return this.locale.t('stacks.editor.waitInvalid');
     return '';
   });
   /** Gründe ohne Doppel: jeder Text erscheint einmal, Buttons verweisen auf dieselbe ID. */
@@ -201,11 +243,23 @@ export class StackEditor implements OnInit, LeaveGuarded {
     effect(() => {
       if (this.auth.user() === this.user) return;
       untracked(() => {
+        this.dialogLifetime?.abort();
+        this.job()?.poller.stop();
+        this.job.set(null);
         this.clearText();
+        this.pullRequest.set(null);
+        this.pulling.set(false);
         this.findings.set([]);
         this.meta.set(null);
         if (this.auth.user()) void this.router.navigateByUrl('/stacks');
       });
+    });
+    effect(() => {
+      const poller = this.job()?.poller;
+      const state = poller?.state();
+      if (poller && (state === 'done' || state === 'lost')) {
+        untracked(() => this.forgetJob(poller));
+      }
     });
     // Titel enthält nie YAML, nur den geprüften Namen.
     const title = inject(Title);
@@ -216,6 +270,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
       title.setTitle(this.locale.format('stacks.docTitle', { title: page }));
     });
     this.destroyRef.onDestroy(() => {
+      this.dialogLifetime?.abort();
       title.setTitle(previous);
       this.clearText();
     });
@@ -243,6 +298,11 @@ export class StackEditor implements OnInit, LeaveGuarded {
       this.focusAfterRender('#stack-heading');
       return;
     }
+    const jobId = this.jobs.get(this.routeName);
+    if (jobId) {
+      this.startJob(jobId, null);
+      return;
+    }
     const nav = untracked(() => this.router.currentNavigation())?.extras.state;
     await this.load(true, nav?.['created'] === true ? nav['findings'] : undefined);
   }
@@ -263,7 +323,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
       detail = await this.api.get(this.routeName);
     } catch (e) {
       if (!this.current()) return;
-      const code = errorCode(e);
+      const code = stackErrorCode(e);
       if (code === 'stack_not_found') this.phase.set('notFound');
       else if (code === 'elevation_required') this.phase.set('elevation');
       else {
@@ -277,16 +337,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
     }
     if (!this.current()) return;
     const yaml = detail.draft?.yaml ?? '';
-    this.meta.set({
-      revision: detail.draft?.revision ?? '',
-      savedAt: detail.draft?.savedAt ?? '',
-      savedBy: detail.draft?.savedBy ?? '',
-      deployed: detail.deployed,
-      draftDiffersFromDeployed: detail.draftDiffersFromDeployed,
-      broken: detail.state === 'broken',
-      hasDraft: !!detail.draft,
-      lastOutcome: detail.lastOutcome,
-    });
+    this.updateMeta(detail);
     this.setText(yaml);
     this.savedText.set(yaml);
     this.phase.set('ready');
@@ -319,6 +370,19 @@ export class StackEditor implements OnInit, LeaveGuarded {
     }, { injector: this.injector });
   }
 
+  private updateMeta(detail: StackDetail) {
+    this.meta.set({
+      revision: detail.draft?.revision ?? '',
+      savedAt: detail.draft?.savedAt ?? '',
+      savedBy: detail.draft?.savedBy ?? '',
+      deployed: detail.deployed,
+      draftDiffersFromDeployed: detail.draftDiffersFromDeployed,
+      broken: detail.state === 'broken',
+      hasDraft: !!detail.draft,
+      lastOutcome: detail.lastOutcome,
+    });
+  }
+
   protected async requestElevation() {
     if (await this.auth.requestElevation()) await this.load(true);
   }
@@ -344,7 +408,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   // ── Speichern und Prüfen ──
 
   protected async save() {
-    if (this.pending()) return;
+    if (this.actionsBlocked()) return;
     if (this.saveReason()) {
       this.live.announce(this.saveReason());
       return;
@@ -381,7 +445,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   }
 
   protected async check() {
-    if (this.pending()) return;
+    if (this.actionsBlocked()) return;
     if (this.checkReason()) {
       this.live.announce(this.checkReason());
       return;
@@ -402,40 +466,241 @@ export class StackEditor implements OnInit, LeaveGuarded {
     });
   }
 
+  protected async discardDraft() {
+    const revision = this.meta()?.revision;
+    if (this.actionsBlocked() || !this.canDiscard() || !revision) return;
+    this.retryAction = () => void this.discardDraft();
+    await this.run('discard', async () => {
+      const [preview, { openStackDiscard }] = await Promise.all([
+        this.api.discardPreview(this.routeName),
+        import('../stack-discard-dialog/stack-discard-dialog'),
+      ]);
+      if (!this.current()) return;
+      const lifetime = new AbortController();
+      this.dialogLifetime = lifetime;
+      try {
+        const outcome = await openStackDiscard(this.injector, { preview, revision }, lifetime.signal);
+        if (!this.current()) return;
+        if (outcome === 'deployed') await this.refreshAfterDiscard();
+        if (outcome === 'discarded') {
+          this.leaving = true;
+          this.clearText();
+          this.meta.set(null);
+          this.phase.set('notFound');
+          await this.router.navigate(['/stacks'], { state: { discarded: this.routeName } });
+        }
+      } finally {
+        this.dialogLifetime = null;
+      }
+    });
+  }
+
+  private async refreshAfterDiscard() {
+    this.discardRefused.set(true);
+    this.error.set(this.locale.t('errors.stack_deployed'));
+    this.focusAfterRender('#stack-error');
+    const detail = await this.api.get(this.routeName);
+    if (!this.current()) return;
+    this.meta.update(meta => meta ? { ...meta, deployed: detail.deployed } : null);
+  }
+
+  // ── Vorschau und Fortschritt ──
+
+  protected async preview(afterPull?: PreviewAttempt) {
+    const revision = this.meta()?.revision;
+    const waitSeconds = afterPull?.waitSeconds ?? this.waitModel().seconds;
+    if (this.actionsBlocked() || this.job() || !revision || waitSeconds === null) return;
+    if (afterPull ? this.dirty() || revision !== afterPull.revision : this.previewReason()) return;
+    const attempt: PreviewAttempt = { revision, waitSeconds, previousRefs: afterPull?.previousRefs };
+
+    this.retryAction = () => void this.preview();
+    await this.run('preview', async () => {
+      const [preview, { openStackPreview }] = await Promise.all([
+        this.api.preview(this.routeName, { revision, waitSeconds, keepBackup: false }),
+        import('../stack-preview-dialog/stack-preview-dialog'),
+      ]);
+      if (!this.current()) return;
+      const lifetime = new AbortController();
+      this.dialogLifetime = lifetime;
+      try {
+        const outcome = await openStackPreview(this.injector, { name: this.routeName, revision, waitSeconds, preview }, lifetime.signal);
+        if (this.current()) this.handlePreviewOutcome(outcome, attempt);
+      } finally {
+        this.dialogLifetime = null;
+      }
+    }, attempt);
+  }
+
+  private handlePreviewOutcome(outcome: StackPreviewOutcome, attempt: PreviewAttempt) {
+    switch (outcome.kind) {
+      case 'started':
+        this.loadedText.set(this.text());
+        this.jobs.set(this.routeName, outcome.jobId);
+        this.startJob(outcome.jobId, outcome.plan);
+        break;
+      case 'conflict':
+        this.showConflict();
+        this.focusAfterRender('#stack-error');
+        break;
+      case 'budget':
+        this.showBudget(outcome.estimated, outcome.budget);
+        break;
+      case 'imageMissing':
+        this.showMissingImages(outcome.images, attempt);
+        break;
+      case 'findings':
+        this.showFindingsError(outcome.code, outcome.findings, 'preview');
+        break;
+      case 'uncertain':
+        this.uncertain.set(true);
+        this.error.set(this.locale.t('stacks.job.applyUncertain'));
+        this.focusAfterRender('#stack-error');
+        break;
+    }
+  }
+
+  private showBudget(estimated: unknown, allowed: unknown) {
+    const minutes = (value: unknown) =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? Math.ceil(value / 60) : null;
+    const duration = minutes(estimated);
+    const limit = minutes(allowed);
+    if (duration !== null && limit !== null) this.budget.set({ estimated: duration, allowed: limit });
+    else this.error.set(this.locale.t('errors.stack_budget_exceeded'));
+    this.focusAfterRender('#stack-error');
+  }
+
+  protected focusWait() {
+    this.focus('#stack-wait');
+  }
+
+  private showMissingImages(images: MissingImage[], attempt?: PreviewAttempt) {
+    if (!images.length) {
+      this.error.set(this.locale.t('errors.image_missing'));
+      this.focusAfterRender('#stack-error');
+      return;
+    }
+    const refs = new Set(images.map(image => image.ref));
+    const previous = attempt?.previousRefs;
+    if (previous && refs.size === previous.size && [...refs].every(ref => previous.has(ref))) {
+      this.error.set(this.locale.t('stacks.images.stillMissing'));
+      this.focusAfterRender('#stack-error');
+      return;
+    }
+    this.missingImages.set(images);
+    if (attempt) this.pullRequest.set({ attempt, refs, editVersion: this.editVersion });
+    else this.focusAfterRender('#stack-images-title');
+  }
+
+  protected async onPullCompleted() {
+    const request = this.pullRequest();
+    if (!request || !this.current()) return;
+    if (request.editVersion !== this.editVersion || this.dirty() || this.meta()?.revision !== request.attempt.revision) {
+      this.pullRequest.set(null);
+      this.missingImages.set([]);
+      this.statusText.set(this.locale.t('stacks.editor.previewDisabled'));
+      this.live.announce(this.locale.t('stacks.editor.previewDisabled'));
+      return;
+    }
+    await this.preview({ ...request.attempt, previousRefs: request.refs });
+  }
+
+  private startJob(jobId: string, plan: StackJobPlan | null) {
+    const poller = runInInjectionContext(this.injector, () => new StackJobPoller(jobId));
+    this.job.set({ poller, plan });
+    this.phase.set('job');
+  }
+
+  private forgetJob(poller: StackJobPoller) {
+    if (this.jobs.get(this.routeName) === poller.jobId) this.jobs.clear(this.routeName);
+  }
+
+  protected async closeJob() {
+    const poller = this.job()?.poller;
+    if (!poller || poller.running()) return;
+    this.forgetJob(poller);
+    this.job.set(null);
+    const previous = this.meta();
+    if (!previous) {
+      await this.load(true);
+      return;
+    }
+
+    this.phase.set('ready');
+    this.retryAction = () => void this.refreshAfterJob(previous.revision);
+    await this.refreshAfterJob(previous.revision);
+  }
+
+  private async refreshAfterJob(revision: string) {
+    await this.run('refresh', async () => {
+      const detail = await this.api.get(this.routeName);
+      if (!this.current()) return;
+      if (revision !== (detail.draft?.revision ?? '')) {
+        this.showConflict();
+        this.focusAfterRender('#stack-error');
+        return;
+      }
+      this.updateMeta(detail);
+      this.focusAfterRender('#stack-heading');
+    });
+  }
+
+  private showConflict() {
+    this.conflict.set(true);
+    this.error.set(this.locale.t('errors.stack_revision_conflict'));
+  }
+
   protected retryNow() {
     if (this.retry.seconds() > 0) return;
     this.retryAction?.();
   }
 
-  private async run(action: 'save' | 'check', task: () => Promise<void>) {
+  private async run(action: Action, task: () => Promise<void>, attempt?: PreviewAttempt) {
     this.pending.set(true);
     this.pendingAction.set(action);
     this.error.set('');
     this.conflict.set(false);
     this.canRetry.set(false);
+    this.budget.set(null);
+    this.uncertain.set(false);
     this.statusText.set('');
     this.missingImages.set([]);
+    this.pullRequest.set(null);
     try {
       await task();
     } catch (e) {
-      if (this.current()) this.showError(e, action);
+      if (this.current()) await this.showError(e, action, attempt);
     } finally {
       this.pending.set(false);
       this.pendingAction.set(null);
     }
   }
 
-  private showError(e: unknown, action: 'save' | 'check') {
-    const body = e instanceof HttpErrorResponse && typeof e.error === 'object' && e.error !== null ? e.error as Record<string, unknown> : {};
-    const code = errorCode(e);
+  private async showError(e: unknown, action: Action, attempt?: PreviewAttempt) {
+    const body = stackErrorBody(e);
+    const code = stackErrorCode(e);
     if (FINDING_ERRORS.has(code)) {
-      const findings = parseFindings(body['findings'] ?? []) ?? [];
-      this.setFindings(findings, 'error', true, this.text());
-      this.yamlInvalid.set(code === 'yaml_invalid' && action === 'save');
-      this.error.set(code === 'yaml_invalid'
-        ? `${this.locale.t('errors.yaml_invalid')} ${this.locale.t('stacks.editor.yamlInvalidHint')}` : this.locale.t(`errors.${code}`));
-      this.focusAfterRender(findings.length ? '#stack-findings-title' : '#stack-error');
+      this.showFindingsError(code, parseFindings(body['findings'] ?? []) ?? [], action);
       return;
+    }
+    if (action === 'discard' && code === 'stack_deployed') {
+      await this.refreshAfterDiscard().catch(error => {
+        if (this.current()) this.error.set(this.locale.errorText(error));
+      });
+      return;
+    }
+    if (action === 'preview') {
+      if (code === 'no_changes') {
+        this.statusText.set(this.locale.t('stacks.editor.noChangesDeploy'));
+        return;
+      }
+      if (code === 'image_missing') {
+        this.showMissingImages(parseMissingImages(body['missingImages'] ?? []) ?? [], attempt);
+        return;
+      }
+      if (code === 'stack_budget_exceeded') {
+        this.showBudget(body['estimatedSeconds'], body['budgetSeconds']);
+        return;
+      }
     }
     if (this.create && (code === 'stack_exists' || code === 'stack_name_foreign')) {
       this.rejectedName.set({ name: this.model().name, message: `errors.${code}` });
@@ -443,8 +708,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
       this.focusAfterRender('#stack-name');
       return;
     }
-    if (code === 'stack_revision_conflict') this.conflict.set(true);
-    if (code === 'stack_service_state' && typeof body['service'] === 'string' && SERVICE_NAME.test(body['service'])) {
+    if (code === 'stack_revision_conflict') this.showConflict();
+    else if (code === 'stack_service_state' && typeof body['service'] === 'string' && SERVICE_NAME.test(body['service'])) {
       const state = typeof body['state'] === 'string' && /^[a-z]+$/.test(body['state']) && this.locale.has(`stacks.state.${body['state']}`)
         ? this.locale.t(`stacks.state.${body['state']}`) : this.locale.t('stacks.job.lastState.unknown');
       this.error.set(this.locale.format('errors.stack_service_state', { service: body['service'], state }));
@@ -452,10 +717,18 @@ export class StackEditor implements OnInit, LeaveGuarded {
       this.error.set(this.locale.errorText(e));
     }
     if (code === 'busy' || code === 'rate_limited') {
-      this.retry.start(retrySeconds(e));
+      this.retry.start(stackRetrySeconds(e));
       this.canRetry.set(true);
     }
     this.focusAfterRender('#stack-error');
+  }
+
+  private showFindingsError(code: string, findings: StackFinding[], action: Action) {
+    this.setFindings(findings, 'error', true);
+    this.yamlInvalid.set(code === 'yaml_invalid' && action === 'save');
+    this.error.set(code === 'yaml_invalid'
+      ? `${this.locale.t('errors.yaml_invalid')} ${this.locale.t('stacks.editor.yamlInvalidHint')}` : this.locale.t(`errors.${code}`));
+    this.focusAfterRender(findings.length ? '#stack-findings-title' : '#stack-error');
   }
 
   // ── Befunde ──
@@ -512,6 +785,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   protected onInput(event: Event) {
     const value = (event.target as HTMLTextAreaElement).value;
+    if (value !== this.text()) this.editVersion++;
     this.text.set(value);
     this.yamlInvalid.set(false);
     this.updateCaret();
@@ -595,20 +869,24 @@ export class StackEditor implements OnInit, LeaveGuarded {
   /** CanDeactivate (`confirmLeave`): ungespeicherter Text → Rückfrage; beim Verlassen ist der Text weg (E5). */
   canLeave(nextUrl: string): boolean | Promise<boolean> {
     if (this.leaving || this.auth.user() !== this.user || !this.auth.user() || nextUrl.startsWith('/login')) return true;
+    if (this.job()?.poller.running()) return this.askLeave('job');
+    if (this.pending()) return this.askLeave('pending');
+    if (this.pulling()) return this.askLeave('pull');
     if (!this.dirty()) return true;
     return this.askLeave();
   }
 
-  private askLeave(): Promise<boolean> {
+  private askLeave(reason: 'dirty' | 'pending' | 'job' | 'pull' = 'dirty'): Promise<boolean> {
     if (this.asking) return Promise.resolve(false);
     this.asking = (async () => {
       try {
         const { openLeaveDialog } = await import('../../../shared/leave-dialog/leave-dialog');
         return await openLeaveDialog(this.injector, {
-          title: this.locale.t('stacks.leave.title'),
-          body: this.locale.t('stacks.leave.body'),
-          stayLabel: this.locale.t('stacks.leave.stay'),
-          leaveLabel: this.locale.t('stacks.leave.discard'),
+          title: this.locale.t(reason === 'dirty' ? 'stacks.leave.title' : 'edit.leave.runningTitle'),
+          body: reason === 'job' ? this.locale.format('stacks.leave.runningBody', { name: this.routeName })
+            : this.locale.t(reason === 'pending' ? 'stacks.leave.pendingBody' : reason === 'pull' ? 'stacks.leave.pullBody' : 'stacks.leave.body'),
+          stayLabel: this.locale.t(reason === 'dirty' ? 'stacks.leave.stay' : 'edit.leave.runningStay'),
+          leaveLabel: this.locale.t(reason === 'dirty' ? 'stacks.leave.discard' : 'edit.leave.runningLeave'),
         });
       } catch {
         // Dialog-Chunk nicht ladbar: lieber bleiben als Änderungen stillschweigend verlieren.
@@ -622,7 +900,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   /** Neu laden oder Tab schließen: Browser fragt selbst (eigener Text ist dort nicht möglich). */
   protected onBeforeUnload(event: BeforeUnloadEvent) {
-    if (this.dirty() && !this.leaving) event.preventDefault();
+    if (!this.leaving && (this.dirty() || this.actionsBlocked() || this.job()?.poller.running())) event.preventDefault();
   }
 
   // ── Hilfen ──
@@ -657,18 +935,4 @@ export class StackEditor implements OnInit, LeaveGuarded {
   private focusAfterRender(selector: string) {
     afterNextRender(() => this.focus(selector), { injector: this.injector });
   }
-}
-
-function errorCode(e: unknown): string {
-  if (!(e instanceof HttpErrorResponse)) return '';
-  const body: unknown = e.error;
-  const code = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
-  return typeof code === 'string' && /^[a-z][a-z_]{0,63}$/.test(code) ? code : '';
-}
-
-/** `Retry-After` bei `busy` (409) und `rate_limited` (429): Ganzzahl, höchstens 30 s, sonst 2 s. */
-function retrySeconds(e: unknown): number {
-  const raw = e instanceof HttpErrorResponse ? e.headers?.get('Retry-After')?.trim() : undefined;
-  const n = raw && /^\d{1,3}$/.test(raw) ? Number(raw) : 0;
-  return n > 0 ? Math.min(n, RETRY_MAX_SECONDS) : RETRY_DEFAULT_SECONDS;
 }

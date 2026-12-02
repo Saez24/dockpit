@@ -1,10 +1,10 @@
-import { Component, computed, DestroyRef, effect, inject, linkedSignal } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, linkedSignal, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { reloadEvery, stacksResource } from '../../../core/api/resources';
-import { StackList as StackListData, StackServiceStatus, StackSummary } from '../../../core/api/stack';
+import { isStackName, StackList as StackListData, StackServiceStatus, StackSummary } from '../../../core/api/stack';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { ContainerStatus } from '../../../shared/container-status/container-status';
 
@@ -26,6 +26,7 @@ const EMPTY: StackListData = { stacks: [], unmanagedProjects: [] };
 export class StackList {
   protected readonly locale = inject(LocaleService);
   private readonly list = stacksResource();
+  protected readonly discarded = signal('');
 
   /** Letzte erfolgreich geladene Liste – bleibt bei Lade- und Refresh-Fehlern stehen (kein Flackern). */
   protected readonly data = linkedSignal<StackListData | undefined, StackListData>({
@@ -56,6 +57,14 @@ export class StackList {
 
   constructor() {
     reloadEvery(STACKS_REFRESH_MS, this.list);
+    const discarded: unknown = inject(Router).currentNavigation()?.extras.state?.['discarded'];
+    if (isStackName(discarded)) {
+      const host = inject<ElementRef<HTMLElement>>(ElementRef);
+      afterNextRender(() => {
+        this.discarded.set(discarded);
+        host.nativeElement.querySelector<HTMLElement>('#stacks-title')?.focus();
+      });
+    }
     const title = inject(Title);
     const previous = title.getTitle();
     effect(() => title.setTitle(this.locale.format('stacks.docTitle', { title: this.locale.t('stacks.title') })));

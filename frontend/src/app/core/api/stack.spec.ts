@@ -75,6 +75,16 @@ describe('stack: Prüfung der Antworten', () => {
     expect(() => parseStackPreview({ ...preview, services: [{ ...preview.services[0], action: 'delete' }] }, 'media')).toThrow();
   });
 
+  it('erkennt nur den festen E8-Rollbackmarker, ohne die Servermeldung zu übernehmen', () => {
+    const message = 'Stack wurde nicht bereitgestellt, alle Dienste wurden zurückgesetzt.'
+      + ' Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste.';
+    const job = { jobId: JOB_ID, kind: 'stack', stack: 'media', phase: 'rolling_back', outcome: 'rolled_back' };
+    const parsed = parseStackJobStatus({ ...job, message }, JOB_ID);
+    expect(parsed.dataMayBeMigrated).toBe(true);
+    expect(parsed).not.toHaveProperty('message');
+    expect(parseStackJobStatus({ ...job, message: message + 'x' }, JOB_ID).dataMayBeMigrated).toBeUndefined();
+  });
+
   it('Jobstatus: Kataloge, message wird nicht übernommen', () => {
     const job = parseStackJobStatus({
       jobId: JOB_ID, kind: 'stack', stack: 'media', phase: 'services', outcome: null, currentService: 'app',

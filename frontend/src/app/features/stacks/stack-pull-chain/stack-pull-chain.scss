@@ -1,0 +1,61 @@
+// Fehlende Images (stack-ui.md §6): Panel in der Karte, nummerierte Abfolge.
+:host {
+  display: block;
+  margin-bottom: var(--space-4);
+}
+.pull-panel {
+  padding: var(--space-3);
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-md);
+}
+h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--ed-h3, 1rem);
+}
+h3:focus {
+  outline: none;
+}
+p {
+  margin: 0 0 var(--space-2);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.hint {
+  font-size: var(--ed-hint, 0.8rem);
+  color: var(--muted);
+}
+.rows {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: 1.5rem;
+}
+.row + .row {
+  margin-top: var(--space-2);
+}
+.row-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.services {
+  font-weight: 600;
+}
+.state {
+  margin-inline-start: auto;
+}
+.confirm ul {
+  margin: 0 0 var(--space-2);
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (forced-colors: active) {
+  .pull-panel {
+    border-color: CanvasText;
+  }
+}

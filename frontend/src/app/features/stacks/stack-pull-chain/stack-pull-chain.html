@@ -1,0 +1,48 @@
+<section class="pull-panel" aria-labelledby="stack-pull-title" data-pull-chain>
+  <h3 id="stack-pull-title" tabindex="-1">{{ locale.t('stacks.images.title') }} ({{ rows().length }})</h3>
+  <p>{{ locale.t('stacks.images.body') }}</p>
+  <ol class="rows">
+    @for (row of rows(); track row.ref; let i = $index) {
+      <li class="row" [attr.data-ref]="row.ref" [attr.data-state]="stateOf(i)">
+        <div class="row-head">
+          <span class="services mono">{{ row.services.join(', ') }}</span>
+          <span class="ref mono">{{ row.ref }}</span>
+          <span class="state" [class.err]="stateOf(i) === 'failed' || stateOf(i) === 'cancelled'">{{ stateText(i) }}</span>
+        </div>
+        @if (current() === i && stateOf(i) === 'running') {
+          @for (n of [attempt()]; track n) {
+            @defer (on immediate) {
+              <app-image-pull [ref]="row.ref" [missing]="true" [confirm]="false" [autoStart]="true" (settled)="onSettled(i, $event)" />
+            } @loading {
+              <p class="muted">{{ locale.t('common.loading') }}</p>
+            }
+          }
+        }
+      </li>
+    }
+  </ol>
+  @if (error()) { <p role="alert">{{ error() }}</p> }
+  @if (policy() === 'loading') {
+    <p role="status">{{ locale.t('common.loading') }}</p>
+  } @else if (policy() === 'disabled') {
+    <p>{{ policyText() }}</p>
+  } @else if (!started()) {
+    @if (confirming()) {
+      <div class="confirm" role="group" aria-labelledby="stack-pull-q">
+        <p id="stack-pull-q">{{ locale.t('stacks.images.confirmAll') }}</p>
+        <ul class="mono">
+          @for (row of rows(); track row.ref) { <li>{{ row.ref }}</li> }
+        </ul>
+        <div class="buttons">
+          <button matButton="filled" type="button" data-action="pull-all-confirm" (click)="startAll()">{{ locale.t('pull.start.confirm') }}</button>
+          <button matButton="outlined" type="button" (click)="cancelAsk()">{{ locale.t('common.cancel') }}</button>
+        </div>
+      </div>
+    } @else {
+      <p class="hint">{{ locale.t('stacks.images.next') }}</p>
+      <button matButton="filled" type="button" data-action="pull-all" (click)="askAll()">{{ locale.t('stacks.images.loadAll') }}</button>
+    }
+  } @else if (stopped() && current() === -1) {
+    <button matButton="outlined" type="button" data-action="pull-retry" (click)="retry()">{{ locale.t('common.retry') }}</button>
+  }
+</section>

@@ -36,8 +36,8 @@ export const containersResource = (enabled: () => boolean = () => true): HttpRes
  * `GET /api/docker/stacks` (Sitzung). Enthält nur E7-Daten ohne Geheimnisse (stack-ui.md §12); die
  * Antwort wird geprüft (`parseStackList`), eine falsche Form ergibt den Fehlerzustand.
  */
-export const stacksResource = (): HttpResourceRef<StackList | undefined> =>
-  httpResource<StackList>(() => '/api/docker/stacks', { parse: parseStackList });
+export const stacksResource = (enabled: () => boolean = () => true): HttpResourceRef<StackList | undefined> =>
+  httpResource<StackList>(() => (enabled() ? '/api/docker/stacks' : undefined), { parse: parseStackList });
 
 /**
  * Lädt Ressourcen alle `ms` Millisekunden neu – aber nur, solange der Tab sichtbar ist.

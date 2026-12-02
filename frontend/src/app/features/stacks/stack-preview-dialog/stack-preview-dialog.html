@@ -1,0 +1,200 @@
+<h2 mat-dialog-title id="stack-preview-title">{{ locale.format('stacks.preview.title', { name: data.name }) }}</h2>
+<form novalidate (submit)="onSubmit($event)">
+  <mat-dialog-content [attr.aria-busy]="pending()">
+    <div id="stack-preview-summary" data-summary>
+      <p>{{ locale.format(services().length === 1 ? 'stacks.list.services.one' : 'stacks.list.services.other', { n: services().length }) }} · {{ summary() }}</p>
+      <p class="muted">{{ duration() }}</p>
+    </div>
+
+    <div id="stack-preview-important">
+      @if (compat().length || p().orphanedServices.length || layerLost().length) {
+        <section class="important" aria-labelledby="sp-important-title" data-important>
+          <h3 id="sp-important-title"><span aria-hidden="true">! </span>{{ locale.t('stacks.preview.important') }}</h3>
+          <ul>
+            @if (compat().length) {
+              <li data-important="compat">{{ locale.t('stacks.warning.rollback_data_compat') }}
+                @for (s of compat(); track s) {
+                  <button type="button" class="jump mono" (click)="jumpTo(s)">{{ s }}</button>
+                }
+              </li>
+            }
+            @if (p().orphanedServices.length) {
+              <li data-important="orphaned">{{ locale.t('stacks.warning.orphaned_services') }}</li>
+            }
+            @if (layerLost().length) {
+              <li data-important="lost">{{ locale.t('stacks.preview.lostHelp') }}
+                @for (s of layerLost(); track s) {
+                  <button type="button" class="jump mono" (click)="jumpTo(s)">{{ s }}</button>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    </div>
+
+    @if (p().order.length) {
+      <h3>{{ locale.t('stacks.preview.orderHeading') }}</h3>
+      <ol class="order mono" data-order>
+        @for (name of p().order; track name) { <li>{{ name }}</li> }
+      </ol>
+    }
+
+    <h3>{{ locale.t('stacks.list.colServices') }}</h3>
+    @for (s of services(); track s.service) {
+      <section class="svc" [id]="'svc-' + s.service" tabindex="-1" [attr.aria-labelledby]="'svc-title-' + s.service" [attr.data-service]="s.service">
+        <div class="svc-head">
+          <h4 [id]="'svc-title-' + s.service" class="mono">{{ s.service }}</h4>
+          <span class="mark" data-action-mark>{{ actionLabel(s.action) }}</span>
+        </div>
+        <p class="muted svc-meta">{{ s.containerName }} · <span class="mono">{{ s.image }}</span></p>
+        <!-- Warnungen immer ausgeklappt, rollback_data_compat zuerst (E8). -->
+        @for (w of warnings(s); track w) {
+          <p class="warning" [attr.data-warning]="w"><span aria-hidden="true">! </span>{{ warningText(w) }}</p>
+        }
+        @if (s.action !== 'unchanged') {
+          <dl class="facts">
+            @if (s.action === 'replace' && s.impact?.downtime) {
+              <dt>{{ locale.t('stacks.preview.downtimeLabel') }}</dt>
+              <dd>{{ locale.format('stacks.preview.downtime', { service: s.service }) }}</dd>
+            }
+            @for (group of changeGroups(s); track group.kind) {
+              @let groupKey = s.service + '#' + group.kind;
+              @if (group.kind === 'changes' || group.entries.length) {
+                <dt>{{ locale.t(group.kind === 'changes' ? 'stacks.preview.changes' : 'stacks.preview.adjustments') }}</dt>
+                <dd>
+                  @if (group.kind === 'changes' && s.warnings?.includes('diff_unavailable')) {
+                    <span class="warn">{{ locale.t('stacks.warning.diff_unavailable') }}</span>
+                  } @else {
+                    @let entries = visibleEntries(group.entries, groupKey);
+                    <ul class="changes">
+                      @for (entry of entries; track $index) {
+                        @let key = groupKey + '#' + $index;
+                        @let newOnly = s.action === 'create' && group.kind === 'changes';
+                        <li [attr.data-change]="entry.path">
+                          <code>{{ entry.path }}</code>
+                          @if (isSensitive(entry)) {
+                            @if (isRevealed(key)) {
+                              <code data-revealed>{{ changeText(entry, newOnly) }}</code>
+                            } @else {
+                              <span class="mask" data-mask>{{ mask }}</span>
+                            }
+                            <button matButton type="button" class="reveal" data-action="reveal" [disabled]="pending()" [attr.aria-pressed]="isRevealed(key)"
+                              [attr.aria-label]="locale.format('stacks.preview.revealAria', { field: entry.path })" (click)="toggleReveal(key)">
+                              {{ isRevealed(key) ? locale.t('stacks.preview.hide') : locale.t('stacks.preview.reveal') }}
+                            </button>
+                          } @else {
+                            <code>{{ changeText(entry, newOnly) }}</code>
+                          }
+                        </li>
+                      } @empty {
+                        <li class="muted">{{ locale.t('stacks.preview.changesNone') }}</li>
+                      }
+                    </ul>
+                    @if (group.entries.length > entries.length) {
+                      <button matButton type="button" data-action="show-all-changes" (click)="showAllChanges(groupKey)">
+                        {{ locale.format('stacks.preview.showAllEntries', { n: group.entries.length }) }}
+                      </button>
+                    }
+                  }
+                </dd>
+              }
+            }
+            @if (s.networks?.length) {
+              <dt>{{ locale.t('remove.networks') }}</dt>
+              <dd>
+                @for (n of s.networks; track n.name) {
+                  <div>
+                    <span class="mono">{{ n.name }}</span>
+                    @if (n.project) { <span class="mark">{{ locale.t('stacks.preview.networkProject') }}</span> }
+                    · {{ locale.t('stacks.preview.aliases') }}:
+                    @if (n.aliases.length) { <span class="mono">{{ n.aliases.join(', ') }}</span> } @else { {{ locale.t('stacks.preview.aliasesNone') }} }</div>
+                }
+              </dd>
+            }
+            @if (s.impact?.writableLayerLost) {
+              <dt class="err">{{ locale.t('stacks.preview.lost') }}</dt>
+              <dd class="err" data-lost><span aria-hidden="true">! </span>{{ lostText(s) }}</dd>
+            }
+            @if (s.action === 'replace') {
+              <dt>{{ locale.t('stacks.preview.kept') }}</dt>
+              <dd>{{ locale.t('stacks.preview.keptHelp') }}
+                @for (v of s.impact?.anonymousVolumesKept ?? []; track $index) { <div>{{ locale.t('edit.volumeKept') }}: <code>{{ volumeText(v) }}</code></div> }
+                @for (v of s.impact?.anonymousVolumesDetached ?? []; track $index) {
+                  <div class="warn">{{ locale.t('edit.volumeDetached') }}: <code>{{ volumeText(v) }}</code></div>
+                }
+              </dd>
+            }
+          </dl>
+        }
+      </section>
+    }
+
+    @if (p().networksCreated.length) {
+      <h3>{{ locale.t('stacks.preview.networksHeading') }}</h3>
+      <ul data-networks>
+        @for (n of p().networksCreated; track n.name) {
+          <li><span class="mono">{{ n.name }}</span>
+            @for (sub of n.subnets; track sub) { · {{ locale.format('stacks.preview.subnet', { subnet: sub }) }} }
+            @empty { · {{ locale.t('stacks.preview.subnetAuto') }} }
+          </li>
+        }
+      </ul>
+    }
+    @if (p().volumesCreated.length) {
+      <h3>{{ locale.t('stacks.preview.volumesHeading') }}</h3>
+      <ul data-volumes>@for (v of p().volumesCreated; track v) { <li class="mono">{{ v }}</li> }</ul>
+      <p class="muted">{{ locale.t('stacks.preview.volumesKept') }}</p>
+    }
+    @if (p().orphanedServices.length) {
+      <h3>{{ locale.t('stacks.preview.orphanedHeading') }}</h3>
+      <ul data-orphaned>@for (o of p().orphanedServices; track o.service) { <li><span class="mono">{{ o.service }}</span> ({{ o.name }})</li> }</ul>
+      <p class="muted">{{ locale.t('stacks.preview.orphanedHelp') }} {{ locale.t('stacks.preview.orphanedManual') }}</p>
+    }
+    @if (stackWarnings().length) {
+      <h3>{{ locale.t('stacks.preview.warningsHeading') }}</h3>
+      <ul>@for (w of stackWarnings(); track w) { <li class="warn">{{ warningText(w) }}</li> }</ul>
+    }
+    <details #callsDetails (toggle)="onCallsToggle($event)" data-calls>
+      <summary>{{ locale.t('stacks.preview.callsTitle') }} ({{ plural('stacks.preview.calls', p().calls.length) }})</summary>
+      @if (callsOpen()) { <pre><code>{{ p().calls.join('\n') }}</code></pre> }
+    </details>
+    <p class="muted">{{ locale.t('confirm.audit') }}</p>
+
+    <div class="confirm-area">
+      @if (hasReplace()) {
+        <mat-checkbox data-option="keep-backup" [checked]="keepBackup()" disabledInteractive
+          [disabled]="pending() || retry.seconds() > 0" aria-describedby="sp-keep-help" (change)="changeKeepBackup($event.checked)">
+          {{ locale.t('stacks.preview.keepBackup') }}
+        </mat-checkbox>
+        <p class="hint" id="sp-keep-help">{{ locale.t('stacks.preview.keepBackupHelp') }}</p>
+      }
+      @if (!needsReload()) {
+        <p class="muted" aria-live="off" data-expiry [class.warn]="expiry.seconds() <= 30">
+          {{ locale.format('stacks.preview.expiresIn', { time: expiryTime() }) }}</p>
+      }
+      <p class="visually-hidden" aria-live="polite" data-live>@if (expiresSoon()) { {{ locale.t('stacks.preview.expiresSoon') }} } {{ live() }}</p>
+
+      <label class="confirm" for="sp-name">{{ locale.format('stacks.preview.typeName', { name: p().confirmName }) }}</label>
+      <input id="sp-name" class="mono" type="text" [formField]="f.typed" [readOnly]="pending()" autocomplete="off" autocapitalize="off" spellcheck="false"
+        [attr.aria-describedby]="message() ? 'sp-message' : null" />
+      <div class="alerts" role="alert">
+        @if (message()) { <p class="err" id="sp-message" tabindex="-1" data-error>{{ message() }}</p> }
+        @else if (expired() && !stale()) { <p class="err" data-expired>{{ locale.t('stacks.preview.expired') }}</p> }
+      </div>
+    </div>
+  </mat-dialog-content>
+  <mat-dialog-actions align="end">
+    <button matButton type="button" [disabled]="pending()" (click)="close({ kind: 'cancelled' })">{{ locale.t('stacks.preview.cancel') }}</button>
+    @if (needsReload()) {
+      <button matButton="outlined" type="button" data-action="reload" [disabled]="pending() || retry.seconds() > 0" (click)="reload()">
+        {{ retry.seconds() > 0
+          ? locale.format('stacks.preview.reloadAfter', { seconds: retry.seconds() })
+          : locale.t('stacks.preview.reload') }}
+      </button>
+    }
+    <button matButton="filled" type="submit" data-action="apply" [disabled]="!canSubmit()">
+      {{ applying() ? locale.t('stacks.preview.submitBusy') : locale.t('stacks.preview.submit') }}
+    </button>
+  </mat-dialog-actions>
+</form>

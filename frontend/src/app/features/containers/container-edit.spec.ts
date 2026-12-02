@@ -9,6 +9,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angul
 import { of } from 'rxjs';
 import de from '../../../i18n/de.json';
 import type { EditSpec } from '../../core/api/edit-spec';
+import { LIST } from '../../core/api/stack.fixtures';
 import { AuthService } from '../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -179,6 +180,41 @@ describe('ContainerEdit', () => {
     vi.useRealTimers();
     fixture.destroy();
     http.verify();
+  });
+
+  it.each([
+    { project: 'media', href: '/stacks/media?service=app' },
+    { project: 'proxy', href: null },
+    { project: 'Invalid', href: null },
+    { project: 'media', href: null, unavailable: true },
+  ])('zeigt den Stack-Editor-Link nur bei bestätigter Zuordnung ($project, $href)', async ({ project, href, unavailable }) => {
+    fixture.destroy();
+    fixture = TestBed.createComponent(ContainerEdit);
+    element = fixture.nativeElement;
+    fixture.detectChanges();
+    const spec = inspectedSpec();
+    spec.labels = { ...spec.labels, 'com.docker.compose.service': 'app' };
+    http.expectOne('/api/docker/containers/short-id/edit').flush({
+      id: 'full-id', name: 'web', revision: 'rev', editable: false,
+      violations: [{ code: 'compose_managed', project }], spec,
+    });
+
+    if (project !== 'Invalid') {
+      const stacks = await vi.waitFor(() => {
+        fixture.detectChanges();
+        return http.expectOne('/api/docker/stacks');
+      });
+      if (unavailable) stacks.flush(null, { status: 503, statusText: 'Unavailable' });
+      else stacks.flush(LIST);
+    }
+    await render();
+
+    const notice = element.querySelector('[data-compose-notice]')!;
+    expect(notice).not.toBeNull();
+    expect(notice.querySelector('a')?.getAttribute('href') ?? null).toBe(href);
+    expect(element.querySelector('#ef-name')).toBeNull();
+    expect(element.querySelector('#edit-danger-title')).not.toBeNull();
+    http.expectNone('/api/docker/stacks');
   });
 
   it.each(['applied', 'rolled_back'] as const)('bestätigt den Plan und zeigt %s an', async (outcome) => {

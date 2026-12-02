@@ -483,6 +483,8 @@ describe('ContainerEdit im Modus „Anlegen“', () => {
       [[{ code: 'state_paused' }, { code: 'privileged' }], 'edit.validation.privileged'],
     ])('Policy-Befunde der Vorlage %j: kein Formular, Gründe genannt', async (violations, key) => {
       await open('web', inspect(violations));
+      http.expectNone('/api/docker/stacks');
+      expect(element.querySelector('[data-compose-notice]')).toBeNull();
       expect(element.querySelector('#ef-name')).toBeNull();
       expect(button(t('edit.preview'))).toBeUndefined();
       const box = element.querySelector('.error-summary')!;

@@ -5,6 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import de from '../../../i18n/de.json';
 import { ContainerInfo } from '../../core/api/api.service';
+import { LIST } from '../../core/api/stack.fixtures';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
@@ -54,6 +55,7 @@ describe('Containers', () => {
     el = fixture.nativeElement;
     await settle();
     ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
+    ctrl.expectOne('/api/docker/stacks').flush(LIST);
     await settle();
     ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1048576, memLimitBytes: 0 });
     await settle();
@@ -82,6 +84,25 @@ describe('Containers', () => {
       .flush({ error: 'docker_error' }, { status: 502, statusText: 'Bad Gateway' }));
     await vi.waitFor(() => { fixture.detectChanges(); expect(alertRegion().textContent).toContain(de['errors.docker_error']); });
   };
+
+  it('verlinkt bekannte Stack-Projekte und kennzeichnet fremde Projekte', async () => {
+    const list = (fixture.componentInstance as unknown as { list: { reload(): boolean } }).list;
+    list.reload();
+    await settle();
+    ctrl.expectOne('/api/docker/containers').flush([
+      { ...running, composeProject: 'media' }, { ...stopped, composeProject: 'proxy' },
+    ]);
+    await settle();
+    ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 0, memUsageBytes: 0, memLimitBytes: 0 });
+    await settle();
+
+    expect(el.querySelector('.stack a')?.getAttribute('href')).toBe('/stacks/media');
+    expect(el.querySelectorAll('.stack')[1].textContent).toContain(de['stacks.integration.unmanaged']);
+    menuTrigger('web').click();
+    fixture.detectChanges();
+    const editor = document.querySelector<HTMLAnchorElement>('[role="menuitem"][data-action="edit"]');
+    expect(editor?.getAttribute('href')).toMatch(/^\/stacks\/media(?:\?|$)/);
+  });
 
   it('zeigt schnelle Messwerte trotz eines offenen Stats-Abrufs und eines neuen Listenstands', async () => {
     const list = (fixture.componentInstance as unknown as { list: { reload(): boolean } }).list;
@@ -208,6 +229,7 @@ describe('Containers', () => {
     fixture = TestBed.createComponent(Containers);
     el = fixture.nativeElement;
     await settle();
+    ctrl.expectOne('/api/docker/stacks').flush(null, { status: 503, statusText: 'Unavailable' });
     ctrl.expectOne('/api/docker/containers').flush([{
       ...running, names: null, ports: null, composeProject: 'proxy', status: 'Up 2 hours (healthy)',
       networks: [{ name: 'proxy-net', ip: '172.20.0.2', mac: '02:42:ac:14:00:02' }],
@@ -221,7 +243,7 @@ describe('Containers', () => {
     expect(cells[0].querySelector('.image')?.textContent).toBe(running.image);
     expect(cells[1].textContent).toContain('1.27');
     expect(cells[1].textContent).toContain(de['containers.updateUnknown']);
-    expect(cells[2].textContent).toBe('proxy');
+    expect(cells[2].textContent?.trim()).toBe('proxy');
     expect(cells[0].textContent).toContain(de['containers.started']);
     expect(cells[0].querySelector('[role="img"]')?.getAttribute('title')).toBe(de['containers.healthy']);
     expect(cells[3].textContent).toBe('proxy-net');
@@ -242,6 +264,7 @@ describe('Containers', () => {
     fixture.destroy();
     fixture = TestBed.createComponent(Containers);
     await settle();
+    ctrl.expectOne('/api/docker/stacks').flush(LIST);
     const page: HTMLElement = fixture.nativeElement;
     const status = page.querySelector('[role="status"]');
     expect(status?.textContent).toContain(de['common.loading']);
@@ -276,6 +299,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await settle();
+      ctrl.expectOne('/api/docker/stacks').flush(LIST);
       ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
       await settle();
       ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
@@ -437,6 +461,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await settle();
+      ctrl.expectOne('/api/docker/stacks').flush(LIST);
       ctrl.expectOne('/api/docker/containers').flush([stopped]);
       await settle();
       expect(el.querySelector('[role="status"] [data-created]')!.textContent!.trim())
@@ -449,6 +474,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await settle();
+      ctrl.expectOne('/api/docker/stacks').flush(LIST);
       ctrl.expectOne('/api/docker/containers').flush([stopped]);
       await settle();
       expect(el.querySelector('[data-created]')).toBeNull();
@@ -552,6 +578,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await reloadList([running]);
+      ctrl.expectOne('/api/docker/stacks').flush(LIST);
       expect(el.querySelector('[data-removed]')!.textContent).toContain(de['containers.removedNotice'].replace('{name}', 'db'));
       expect(document.activeElement).toBe(el.querySelector('h2#containers-title'));
     });
