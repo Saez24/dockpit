@@ -72,6 +72,12 @@ Status: Vorschlag. `frontend/src/i18n/de.json` ist **nicht** geändert. Kilian �
 
 ---
 
+### Listenrückmeldung
+
+| Schlüssel | Text (de) |
+|---|---|
+| `stacks.list.discardedNotice` | Entwurf für {name} verworfen. |
+
 ## 2. Neu anlegen (`/stacks/new`)
 
 | Schlüssel | Text | Kontext / aria |
@@ -168,6 +174,31 @@ Status: Vorschlag. `frontend/src/i18n/de.json` ist **nicht** geändert. Kilian �
 | `stacks.editor.revision` | Revision {revision} |
 | `stacks.editor.missingImagesInfo` | Diese Images fehlen auf dem Server. Lade sie vor dem Bereitstellen. |
 
+### Bereitstellungsoptionen, fehlende Images und Verlassen
+
+| Schlüssel | Text (de) |
+|---|---|
+| `stacks.images.state.waiting` | Wartet |
+| `stacks.editor.noChangesDeploy` | Alles ist bereits so bereitgestellt. |
+| `stacks.editor.optionsTitle` | Optionen für das Bereitstellen |
+| `stacks.editor.waitHelp` | Je Dienst wartet Dockpit so lange, bis er als gestartet gilt. Erlaubt sind 10 bis 120 Sekunden. |
+| `stacks.editor.waitInvalid` | Gib eine Wartezeit zwischen 10 und 120 Sekunden ein. |
+| `stacks.budget.toWait` | Zur Wartezeit |
+| `stacks.leave.runningBody` | Stack {name} wird gerade bereitgestellt. Der Vorgang läuft auf dem Server weiter. Das Ergebnis siehst du dann in der Liste. |
+| `stacks.budget.title` | Zeitbudget überschritten |
+| `stacks.budget.duration` | Geschätzte Dauer {estimated} min, erlaubt {allowed} min. |
+| `stacks.leave.pendingBody` | Die Anfrage läuft noch. Wenn du die Seite verlässt, siehst du die Antwort hier nicht mehr. |
+| `stacks.images.loadAll` | Alle laden |
+| `stacks.images.confirmAll` | Diese Images jetzt laden? Dockpit ändert dabei keinen Container. |
+| `stacks.images.state.running` | Wird geladen … |
+| `stacks.images.state.pulled` | Geladen |
+| `stacks.images.state.present` | Schon vorhanden |
+| `stacks.images.state.failed` | Fehlgeschlagen |
+| `stacks.images.state.cancelled` | Abgebrochen |
+| `stacks.images.state.rateLimited` | Wartet auf Freigabe ({seconds} s) |
+| `stacks.images.stillMissing` | Die Images fehlen weiterhin. Prüfe sie auf dem Server. |
+| `stacks.leave.pullBody` | Docker lädt die Images auf dem Server weiter. Dockpit startet die übrigen Downloads erst, wenn du sie erneut anforderst. |
+
 ## 4. Vorschau-Dialog (`role="alertdialog"`)
 
 | Schlüssel | Text | Kontext / aria |
@@ -231,6 +262,25 @@ Status: Vorschlag. `frontend/src/i18n/de.json` ist **nicht** geändert. Kilian �
 | stacks.preview.reload | Vorschau neu laden | Button bei abgelaufener Vorschau oder `stack_revision_conflict`. |
 
 ---
+
+### Ergänzende Vorschau-Schlüssel
+
+| Schlüssel | Text (de) |
+|---|---|
+| `stacks.preview.important` | Wichtig |
+| `stacks.preview.actionCount` | {action}: {n} |
+| `stacks.preview.refreshed` | Vorschau aktualisiert. |
+| `stacks.preview.reloaded` | Die Vorschau wurde neu geladen. Gib den Namen erneut ein. |
+| `stacks.preview.downtimeLabel` | Unterbrechung |
+| `stacks.preview.durationUnderMinute` | Höchstdauer unter 1 min. |
+| `stacks.preview.durationMinutes` | Höchstdauer ca. {minutes} min. |
+| `stacks.preview.orderHeading` | Reihenfolge |
+| `stacks.preview.adjustments` | Anpassungen |
+| `stacks.preview.showAllEntries` | Alle {n} anzeigen |
+| `stacks.preview.networkProject` | Projekt |
+| `stacks.preview.subnetAuto` | Subnetz automatisch |
+| `stacks.preview.volumesKept` | Dockpit behält diese Volumes auch beim Zurücksetzen. |
+| `stacks.preview.reloadAfter` | Vorschau neu laden ({seconds} s) |
 
 ## 5. Fortschritt (Job-Status)
 
@@ -315,6 +365,16 @@ Das Feld `message` des Jobs zeigt die Oberfläche nicht an. Sie übersetzt aus `
 
 ---
 
+### Ergänzende Fortschritts-Schlüssel
+
+| Schlüssel | Text (de) |
+|---|---|
+| `stacks.job.applyUncertain` | Ob das Bereitstellen gestartet ist, ist unklar. Prüfe den Stack in der Liste. |
+| `stacks.job.toEditor` | Zum Editor |
+| `stacks.job.noExtend` | Diese Anzeige verlängert den Verwaltungszugriff nicht. |
+| `stacks.job.statusUnavailable` | Der Status ist gerade nicht abrufbar. Das Bereitstellen läuft auf dem Server weiter. |
+| `stacks.job.statusAt` | Stand {time} |
+
 ## 6. Verwerfen-Dialog (nur nie bereitgestellte Stacks, U2)
 
 | Schlüssel | Text | Kontext / aria |
@@ -332,6 +392,16 @@ Das Feld `message` des Jobs zeigt die Oberfläche nicht an. Sie übersetzt aus `
 
 ---
 
+### Ergänzende Verwerfen-Schlüssel
+
+| Schlüssel | Text (de) |
+|---|---|
+| `stacks.discard.submitFinal` | Endgültig verwerfen |
+| `stacks.discard.retryAfter` | Erneut versuchen ({seconds} s) |
+| `stacks.discard.hint` | Du kannst den Entwurf verwerfen, solange der Stack noch nie bereitgestellt wurde. |
+| `stacks.discard.dirty` | Ungespeicherte Änderungen gehen ebenfalls verloren. |
+| `stacks.discard.revisionChanged` | Der Entwurf wurde seit dem Laden geändert. Verworfen wird der gespeicherte Stand. |
+
 ## 7. Integration mit bestehenden Seiten
 
 | Schlüssel | Text | Kontext / aria |
@@ -348,6 +418,14 @@ Das Feld `message` des Jobs zeigt die Oberfläche nicht an. Sie übersetzt aus `
 | stacks.integration.editorOpened | Stack-Editor geöffnet, bei {service}. | Live-Region nach Sprung. Optional. |
 
 ---
+
+### Zusätzliche Container-Hinweise
+
+| Schlüssel | Text (de) |
+|---|---|
+| `stacks.integration.composeNoticeService` | Dieser Container gehört zum Stack {name} (Dienst {service}). Bearbeite ihn im Stack-Editor. |
+| `stacks.integration.composeNoticeForeign` | Dieser Container gehört zum Compose-Projekt {project}. Dockpit verwaltet es nicht. Ändere ihn mit Docker Compose. Import folgt. |
+| `stacks.integration.composeNoticeUnknown` | Dieser Container gehört zum Compose-Projekt {project}. Ändere ihn mit Docker Compose oder im Stack-Editor. |
 
 ## 8. Befunde (`stackFindings.<code>`, Katalog Spec §14)
 
