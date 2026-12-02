@@ -88,10 +88,11 @@ export class AuthService {
 
   /**
    * Öffnet den Passwort-Dialog (lazy geladen); Promise liefert true, wenn freigeschaltet wurde.
-   * Mehrfache Aufrufe teilen sich einen Dialog und dasselbe Ergebnis.
+   * Mehrfache Aufrufe teilen sich einen Dialog und dasselbe Ergebnis. Nach einer serverseitigen
+   * Ablehnung kann der Aufrufer bei ausdrücklicher Nutzeraktion die lokale Restlaufzeit übergehen.
    */
-  requestElevation(): Promise<boolean> {
-    if (this.elevated()) return Promise.resolve(true);
+  requestElevation({ forcePrompt = false }: { forcePrompt?: boolean } = {}): Promise<boolean> {
+    if (!forcePrompt && this.elevated()) return Promise.resolve(true);
     const result = new Promise<boolean>((res) => this.waiting.push(res));
     if (!this.dialogOpen()) {
       this.dialogOpen.set(true);

@@ -78,6 +78,25 @@ describe('ElevateDialog (MatDialog)', () => {
     await expect(second).resolves.toBe(false);
   });
 
+  it('öffnet nach serverseitiger Ablehnung auf ausdrückliche Anforderung trotz lokaler Restlaufzeit', async () => {
+    auth.closeDialog(false);
+    await expect(result).resolves.toBe(false);
+    const refresh = auth.refresh();
+    ctrl.expectOne('/api/auth/me').flush({
+      user: 'admin', csrfToken: 'test', canElevate: true, elevated: true, elevatedUntil: Date.now() + 60_000,
+    });
+    await refresh;
+    expect(auth.elevated()).toBe(true);
+    await expect(auth.requestElevation()).resolves.toBe(true);
+    expect(loader).toHaveBeenCalledOnce();
+
+    const renewed = auth.requestElevation({ forcePrompt: true });
+    await opened();
+    expect(loader).toHaveBeenCalledTimes(2);
+    auth.closeDialog(false);
+    await expect(renewed).resolves.toBe(false);
+  });
+
   it('überholter Lazy-Load nach expire() öffnet keinen zweiten Dialog', async () => {
     auth.closeDialog(false);
     await expect(result).resolves.toBe(false);

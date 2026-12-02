@@ -39,6 +39,7 @@ describe('StackJob', () => {
     const elevate = element.querySelector<HTMLButtonElement>('[data-action="job-elevate"]')!;
     elevate.click();
     await fixture.whenStable();
+    expect(requestElevation).toHaveBeenLastCalledWith({ forcePrompt: true });
     expect(resume).not.toHaveBeenCalled();
     elevate.click();
     await fixture.whenStable();
