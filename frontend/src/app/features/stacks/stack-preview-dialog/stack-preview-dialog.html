@@ -79,7 +79,7 @@
                             } @else {
                               <span class="mask" data-mask>{{ mask }}</span>
                             }
-                            <button matButton type="button" class="reveal" data-action="reveal" [attr.aria-pressed]="isRevealed(key)"
+                            <button matButton type="button" class="reveal" data-action="reveal" [disabled]="pending()" [attr.aria-pressed]="isRevealed(key)"
                               [attr.aria-label]="locale.format('stacks.preview.revealAria', { field: entry.path })" (click)="toggleReveal(key)">
                               {{ isRevealed(key) ? locale.t('stacks.preview.hide') : locale.t('stacks.preview.reveal') }}
                             </button>

@@ -212,10 +212,11 @@ export class StackPreviewDialog {
   }
 
   protected isRevealed(key: string): boolean {
-    return this.revealed().has(key);
+    return !this.pending() && this.revealed().has(key);
   }
 
   protected toggleReveal(key: string) {
+    if (this.pending()) return;
     this.revealed.update((set) => {
       const next = new Set(set);
       if (!next.delete(key)) next.add(key);
@@ -329,6 +330,7 @@ export class StackPreviewDialog {
       });
       this.busy(false);
       if (this.destroyRef.destroyed) return false;
+      this.revealed.set(new Set());
       this.p.set(next);
       this.keepBackup.set(next.keepBackup);
       this.stale.set(false);

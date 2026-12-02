@@ -119,12 +119,23 @@ describe('StackPreviewDialog', () => {
     expect(refresh.request.body).toEqual({ revision: REV_A, waitSeconds: 30, keepBackup: true });
     expect(dialog().querySelector('mat-dialog-content')?.getAttribute('aria-busy')).toBe('true');
     expect(button('apply').disabled).toBe(true);
+    expect(button('reveal').disabled).toBe(true);
+    button('reveal').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(text()).not.toContain(SECRET);
 
-    refresh.flush(preview({ keepBackup: true, confirmNonce: NEXT_NONCE }));
+    const next = preview({ keepBackup: true, confirmNonce: NEXT_NONCE });
+    const newSecret = 'secret-from-the-refreshed-preview';
+    next.services[0].changes = [{ path: 'env.PASSWORD', new: newSecret, sensitive: true }];
+    refresh.flush(next);
     await stable();
     expect(document.activeElement).toBe(checkbox());
     expect(dialog().querySelector('[data-live]')?.textContent).toContain(de['stacks.preview.refreshed']);
     expect(text()).not.toContain(SECRET);
+    expect(text()).not.toContain(newSecret);
+    expect(button('reveal').getAttribute('aria-pressed')).toBe('false');
+    button('reveal').click();
+    await stable();
+    expect(text()).toContain(newSecret);
     expect(button('apply').disabled).toBe(false);
 
     button('apply').click();
