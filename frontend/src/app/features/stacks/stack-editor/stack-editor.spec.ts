@@ -4,7 +4,7 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MATERIAL_ANIMATIONS } from '@angular/material/core';
 import { MatDialog } from '@angular/material/dialog';
-import { Title } from '@angular/platform-browser';
+import { By, Title } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { of } from 'rxjs';
 import de from '../../../../i18n/de.json';
@@ -14,6 +14,7 @@ import { StackJobs } from '../../../core/api/stack-jobs';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
+import { StackPullChain } from '../stack-pull-chain/stack-pull-chain';
 import { StackEditor } from './stack-editor';
 
 const t = de as Record<string, string>;
@@ -447,6 +448,35 @@ describe('StackEditor', () => {
       expect(document.activeElement?.id).toBe('stack-error');
       el.querySelector<HTMLButtonElement>('[data-budget] button')!.click();
       expect(document.activeElement).toBe(wait);
+    });
+
+    it.each([false, true])('fragt nach dem Laden nur bei unverändertem Entwurf erneut an (bearbeitet: %s)', async (edited) => {
+      await open();
+      const missing = { error: 'image_missing', missingImages: [{ service: 'app', ref: 'nginx:1' }] };
+      btn('preview').click();
+      http.expectOne(previewUrl).flush(missing, { status: 422, statusText: 'Unprocessable Entity' });
+      const config = await vi.waitFor(() => {
+        fixture.detectChanges();
+        return http.expectOne('/api/docker/images/pull/config');
+      });
+      config.flush({ enabled: true, registries: ['docker.io'] });
+      await settle();
+      const chain = fixture.debugElement.query(By.directive(StackPullChain)).componentInstance as StackPullChain;
+      if (edited) type('services: {}');
+      chain.completed.emit();
+
+      if (edited) {
+        http.expectNone(previewUrl);
+        await settle();
+        expect(el.textContent).toContain(t['stacks.editor.previewDisabled']);
+      } else {
+        const retry = http.expectOne(previewUrl);
+        expect(retry.request.body).toEqual({ revision: REV_A, waitSeconds: 30, keepBackup: false });
+        retry.flush(missing, { status: 422, statusText: 'Unprocessable Entity' });
+        await settle();
+        http.expectNone(previewUrl);
+        expect(alert()).toContain(t['stacks.images.stillMissing']);
+      }
     });
 
     it('öffnet die Vorschau, zeigt Fortschritt ohne Servertext und behält bei einem Revisionskonflikt den Entwurf', async () => {

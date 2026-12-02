@@ -16,10 +16,12 @@ import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { showFieldErrors } from '../../../shared/field-errors/field-errors';
 import type { LeaveGuarded } from '../../../shared/leave-dialog/leave.guard';
+import { PullHost } from '../../containers/pull/pull-host';
 import { stackErrorBody, stackErrorCode, stackRetrySeconds } from '../shared/stack-errors';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackJob } from '../stack-job/stack-job';
 import { StackJobPoller } from '../stack-job/stack-job-poller';
+import { StackPullChain } from '../stack-pull-chain/stack-pull-chain';
 import type { StackPreviewOutcome } from '../stack-preview-dialog/stack-preview-dialog';
 import { KnownNames, stackNameIssue } from './stack-name';
 import { findServiceLine, indentEdit, lineRange, Position, positionAt, scaffoldYaml } from './yaml-text';
@@ -29,6 +31,18 @@ type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'loadError
 /** Herkunft der angezeigten Befunde (stack-ui.md §5.5). */
 type FindingSource = 'save' | 'check' | 'error';
 type Action = 'save' | 'check' | 'preview' | 'refresh' | 'discard';
+
+interface PreviewAttempt {
+  revision: string;
+  waitSeconds: number;
+  previousRefs?: ReadonlySet<string>;
+}
+
+interface PendingPull {
+  attempt: PreviewAttempt;
+  refs: ReadonlySet<string>;
+  editVersion: number;
+}
 
 /** Befunde, die nur Hinweise sind (stack-ui-copy.md §8, Spec §14). */
 const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete']);
@@ -74,7 +88,8 @@ type ViolationMessage = (v: { code: string; path: string }) => { key: string; pa
  * Vorschau und Fortschritt einer Bereitstellung sind Teil derselben Seite (§7–§8).
  */
 @Component({
-  imports: [DatePipe, FormField, MatButton, RouterLink, StackJob],
+  imports: [DatePipe, FormField, MatButton, RouterLink, StackJob, StackPullChain],
+  providers: [PullHost],
   host: { class: 'stack-page', '(window:beforeunload)': 'onBeforeUnload($event)' },
   templateUrl: './stack-editor.html',
   styleUrls: ['./stack-editor.scss', './stack-editor-text.scss'],
@@ -146,6 +161,9 @@ export class StackEditor implements OnInit, LeaveGuarded {
   protected readonly findingErrors = computed(() => this.findings().filter((f) => !NOTE_CODES.has(f.code)).length);
   private readonly violationMessage = signal<ViolationMessage | null>(null);
   protected readonly missingImages = signal<MissingImage[]>([]);
+  protected readonly pullRequest = signal<PendingPull | null>(null);
+  protected readonly pulling = signal(false);
+  private editVersion = 0;
 
   // ── Bereitstellen ──
   private readonly waitModel = signal<{ seconds: number | null }>({ seconds: 30 });
@@ -171,6 +189,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   // ── Vorgang und Meldungen ──
   protected readonly pending = signal(false);
+  protected readonly actionsBlocked = computed(() => this.pending() || this.pulling());
   protected readonly pendingAction = signal<Action | null>(null);
   protected readonly error = signal('');
   protected readonly conflict = signal(false);
@@ -228,6 +247,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
         this.job()?.poller.stop();
         this.job.set(null);
         this.clearText();
+        this.pullRequest.set(null);
+        this.pulling.set(false);
         this.findings.set([]);
         this.meta.set(null);
         if (this.auth.user()) void this.router.navigateByUrl('/stacks');
@@ -387,7 +408,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   // ── Speichern und Prüfen ──
 
   protected async save() {
-    if (this.pending()) return;
+    if (this.actionsBlocked()) return;
     if (this.saveReason()) {
       this.live.announce(this.saveReason());
       return;
@@ -424,7 +445,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   }
 
   protected async check() {
-    if (this.pending()) return;
+    if (this.actionsBlocked()) return;
     if (this.checkReason()) {
       this.live.announce(this.checkReason());
       return;
@@ -447,7 +468,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   protected async discardDraft() {
     const revision = this.meta()?.revision;
-    if (this.pending() || !this.canDiscard() || !revision) return;
+    if (this.actionsBlocked() || !this.canDiscard() || !revision) return;
     this.retryAction = () => void this.discardDraft();
     await this.run('discard', async () => {
       const [preview, { openStackDiscard }] = await Promise.all([
@@ -485,10 +506,12 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   // ── Vorschau und Fortschritt ──
 
-  protected async preview() {
+  protected async preview(afterPull?: PreviewAttempt) {
     const revision = this.meta()?.revision;
-    const waitSeconds = this.waitModel().seconds;
-    if (this.pending() || this.job() || !revision || waitSeconds === null || this.previewReason()) return;
+    const waitSeconds = afterPull?.waitSeconds ?? this.waitModel().seconds;
+    if (this.actionsBlocked() || this.job() || !revision || waitSeconds === null) return;
+    if (afterPull ? this.dirty() || revision !== afterPull.revision : this.previewReason()) return;
+    const attempt: PreviewAttempt = { revision, waitSeconds, previousRefs: afterPull?.previousRefs };
 
     this.retryAction = () => void this.preview();
     await this.run('preview', async () => {
@@ -501,14 +524,14 @@ export class StackEditor implements OnInit, LeaveGuarded {
       this.dialogLifetime = lifetime;
       try {
         const outcome = await openStackPreview(this.injector, { name: this.routeName, revision, waitSeconds, preview }, lifetime.signal);
-        if (this.current()) this.handlePreviewOutcome(outcome);
+        if (this.current()) this.handlePreviewOutcome(outcome, attempt);
       } finally {
         this.dialogLifetime = null;
       }
-    });
+    }, attempt);
   }
 
-  private handlePreviewOutcome(outcome: StackPreviewOutcome) {
+  private handlePreviewOutcome(outcome: StackPreviewOutcome, attempt: PreviewAttempt) {
     switch (outcome.kind) {
       case 'started':
         this.loadedText.set(this.text());
@@ -523,7 +546,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
         this.showBudget(outcome.estimated, outcome.budget);
         break;
       case 'imageMissing':
-        this.showMissingImages(outcome.images);
+        this.showMissingImages(outcome.images, attempt);
         break;
       case 'findings':
         this.showFindingsError(outcome.code, outcome.findings, 'preview');
@@ -550,14 +573,35 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.focus('#stack-wait');
   }
 
-  private showMissingImages(images: MissingImage[]) {
+  private showMissingImages(images: MissingImage[], attempt?: PreviewAttempt) {
     if (!images.length) {
       this.error.set(this.locale.t('errors.image_missing'));
       this.focusAfterRender('#stack-error');
       return;
     }
+    const refs = new Set(images.map(image => image.ref));
+    const previous = attempt?.previousRefs;
+    if (previous && refs.size === previous.size && [...refs].every(ref => previous.has(ref))) {
+      this.error.set(this.locale.t('stacks.images.stillMissing'));
+      this.focusAfterRender('#stack-error');
+      return;
+    }
     this.missingImages.set(images);
-    this.focusAfterRender('#stack-images-title');
+    if (attempt) this.pullRequest.set({ attempt, refs, editVersion: this.editVersion });
+    else this.focusAfterRender('#stack-images-title');
+  }
+
+  protected async onPullCompleted() {
+    const request = this.pullRequest();
+    if (!request || !this.current()) return;
+    if (request.editVersion !== this.editVersion || this.dirty() || this.meta()?.revision !== request.attempt.revision) {
+      this.pullRequest.set(null);
+      this.missingImages.set([]);
+      this.statusText.set(this.locale.t('stacks.editor.previewDisabled'));
+      this.live.announce(this.locale.t('stacks.editor.previewDisabled'));
+      return;
+    }
+    await this.preview({ ...request.attempt, previousRefs: request.refs });
   }
 
   private startJob(jobId: string, plan: StackJobPlan | null) {
@@ -610,7 +654,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.retryAction?.();
   }
 
-  private async run(action: Action, task: () => Promise<void>) {
+  private async run(action: Action, task: () => Promise<void>, attempt?: PreviewAttempt) {
     this.pending.set(true);
     this.pendingAction.set(action);
     this.error.set('');
@@ -620,17 +664,18 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.uncertain.set(false);
     this.statusText.set('');
     this.missingImages.set([]);
+    this.pullRequest.set(null);
     try {
       await task();
     } catch (e) {
-      if (this.current()) await this.showError(e, action);
+      if (this.current()) await this.showError(e, action, attempt);
     } finally {
       this.pending.set(false);
       this.pendingAction.set(null);
     }
   }
 
-  private async showError(e: unknown, action: Action) {
+  private async showError(e: unknown, action: Action, attempt?: PreviewAttempt) {
     const body = stackErrorBody(e);
     const code = stackErrorCode(e);
     if (FINDING_ERRORS.has(code)) {
@@ -649,7 +694,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
         return;
       }
       if (code === 'image_missing') {
-        this.showMissingImages(parseMissingImages(body['missingImages'] ?? []) ?? []);
+        this.showMissingImages(parseMissingImages(body['missingImages'] ?? []) ?? [], attempt);
         return;
       }
       if (code === 'stack_budget_exceeded') {
@@ -740,6 +785,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   protected onInput(event: Event) {
     const value = (event.target as HTMLTextAreaElement).value;
+    if (value !== this.text()) this.editVersion++;
     this.text.set(value);
     this.yamlInvalid.set(false);
     this.updateCaret();
@@ -825,11 +871,12 @@ export class StackEditor implements OnInit, LeaveGuarded {
     if (this.leaving || this.auth.user() !== this.user || !this.auth.user() || nextUrl.startsWith('/login')) return true;
     if (this.job()?.poller.running()) return this.askLeave('job');
     if (this.pending()) return this.askLeave('pending');
+    if (this.pulling()) return this.askLeave('pull');
     if (!this.dirty()) return true;
     return this.askLeave();
   }
 
-  private askLeave(reason: 'dirty' | 'pending' | 'job' = 'dirty'): Promise<boolean> {
+  private askLeave(reason: 'dirty' | 'pending' | 'job' | 'pull' = 'dirty'): Promise<boolean> {
     if (this.asking) return Promise.resolve(false);
     this.asking = (async () => {
       try {
@@ -837,7 +884,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
         return await openLeaveDialog(this.injector, {
           title: this.locale.t(reason === 'dirty' ? 'stacks.leave.title' : 'edit.leave.runningTitle'),
           body: reason === 'job' ? this.locale.format('stacks.leave.runningBody', { name: this.routeName })
-            : this.locale.t(reason === 'pending' ? 'stacks.leave.pendingBody' : 'stacks.leave.body'),
+            : this.locale.t(reason === 'pending' ? 'stacks.leave.pendingBody' : reason === 'pull' ? 'stacks.leave.pullBody' : 'stacks.leave.body'),
           stayLabel: this.locale.t(reason === 'dirty' ? 'stacks.leave.stay' : 'edit.leave.runningStay'),
           leaveLabel: this.locale.t(reason === 'dirty' ? 'stacks.leave.discard' : 'edit.leave.runningLeave'),
         });
@@ -853,7 +900,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   /** Neu laden oder Tab schließen: Browser fragt selbst (eigener Text ist dort nicht möglich). */
   protected onBeforeUnload(event: BeforeUnloadEvent) {
-    if (!this.leaving && (this.dirty() || this.pending() || this.job()?.poller.running())) event.preventDefault();
+    if (!this.leaving && (this.dirty() || this.actionsBlocked() || this.job()?.poller.running())) event.preventDefault();
   }
 
   // ── Hilfen ──

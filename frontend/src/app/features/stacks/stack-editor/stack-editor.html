@@ -136,7 +136,14 @@
         </div>
       }
 
-      @if (missingImages().length) {
+      @if (pullRequest()) {
+        @defer (on immediate) {
+          <app-stack-pull-chain [images]="missingImages()" (active)="pulling.set($event)"
+            (announce)="live.announce($event)" (completed)="onPullCompleted()" />
+        } @loading {
+          <p role="status">{{ locale.t('common.loading') }}</p>
+        }
+      } @else if (missingImages().length) {
         <section class="info-box" aria-labelledby="stack-images-title" data-missing-images>
           <h3 id="stack-images-title" tabindex="-1">{{ locale.t('stacks.images.title') }}</h3>
           <p>{{ locale.t('stacks.editor.missingImagesInfo') }}</p>
@@ -239,7 +246,7 @@
             @if (dirty()) { {{ locale.t('stacks.discard.dirty') }} }
           </p>
           <button matButton="outlined" class="discard-action" type="button" data-action="discard"
-            aria-describedby="stack-discard-help" [disabled]="pending()" (click)="discardDraft()">
+            aria-describedby="stack-discard-help" [disabled]="actionsBlocked()" (click)="discardDraft()">
             {{ locale.t('stacks.editor.discard') }}
           </button>
         </section>
@@ -255,23 +262,23 @@
       <div class="buttons">
         <a matButton="outlined" routerLink="/stacks" data-action="back">{{ create ? locale.t('common.cancel') : locale.t('stacks.editor.back') }}</a>
         <button matButton="outlined" type="button" data-action="check" disabledInteractive
-          [disabled]="pending() || !!checkReason()" [attr.aria-describedby]="reasonId(checkReason())"
+          [disabled]="actionsBlocked() || !!checkReason()" [attr.aria-describedby]="reasonId(checkReason())"
           [attr.aria-label]="locale.t('stacks.editor.checkAria')" (click)="check()">
           {{ pendingAction() === 'check' ? locale.t('stacks.editor.checking') : locale.t('stacks.editor.check') }}
         </button>
         @if (create) {
           <button matButton="filled" type="button" data-action="save" disabledInteractive
-            [disabled]="pending() || !!saveReason()" [attr.aria-describedby]="reasonId(saveReason())" (click)="save()">
+            [disabled]="actionsBlocked() || !!saveReason()" [attr.aria-describedby]="reasonId(saveReason())" (click)="save()">
             {{ pendingAction() === 'save' ? locale.t('stacks.new.submitBusy') : locale.t('stacks.new.submit') }}
           </button>
         } @else {
           <button matButton="outlined" type="button" data-action="save" disabledInteractive
-            [disabled]="pending() || !!saveReason()" [attr.aria-describedby]="reasonId(saveReason())"
+            [disabled]="actionsBlocked() || !!saveReason()" [attr.aria-describedby]="reasonId(saveReason())"
             [attr.aria-label]="locale.t('stacks.editor.saveAria')" (click)="save()">
             {{ locale.t('stacks.editor.save') }}
           </button>
           <button matButton="filled" type="button" data-action="preview" disabledInteractive
-            [disabled]="pending() || !!previewReason()" [attr.aria-describedby]="reasonId(previewReason())" (click)="preview()">
+            [disabled]="actionsBlocked() || !!previewReason()" [attr.aria-describedby]="reasonId(previewReason())" (click)="preview()">
             {{ locale.t('stacks.editor.preview') }}
           </button>
         }

@@ -1242,5 +1242,6 @@
   "stacks.images.state.failed": "Fehlgeschlagen",
   "stacks.images.state.cancelled": "Abgebrochen",
   "stacks.images.state.rateLimited": "Wartet auf Freigabe ({seconds} s)",
-  "stacks.images.stillMissing": "Die Images fehlen weiterhin. Prüfe sie auf dem Server."
+  "stacks.images.stillMissing": "Die Images fehlen weiterhin. Prüfe sie auf dem Server.",
+  "stacks.leave.pullBody": "Docker lädt die Images auf dem Server weiter. Dockpit startet die übrigen Downloads erst, wenn du sie erneut anforderst."
 }
