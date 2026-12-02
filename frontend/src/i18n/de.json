@@ -1213,5 +1213,10 @@
   "stacks.preview.volumesKept": "Dockpit behält diese Volumes auch beim Zurücksetzen.",
   "stacks.preview.reloadAfter": "Vorschau neu laden ({seconds} s)",
   "stacks.integration.composeNoticeForeign": "Dieser Container gehört zum Compose-Projekt {project}. Dockpit verwaltet es nicht. Ändere ihn mit Docker Compose. Import folgt.",
-  "stacks.integration.composeNoticeUnknown": "Dieser Container gehört zum Compose-Projekt {project}. Ändere ihn mit Docker Compose oder im Stack-Editor."
+  "stacks.integration.composeNoticeUnknown": "Dieser Container gehört zum Compose-Projekt {project}. Ändere ihn mit Docker Compose oder im Stack-Editor.",
+  "stacks.job.toEditor": "Zum Editor",
+  "stacks.job.noExtend": "Diese Anzeige verlängert den Verwaltungszugriff nicht.",
+  "stacks.job.statusUnavailable": "Der Status ist gerade nicht abrufbar. Das Bereitstellen läuft auf dem Server weiter.",
+  "stacks.job.statusAt": "Stand {time}",
+  "stacks.images.state.waiting": "Wartet"
 }

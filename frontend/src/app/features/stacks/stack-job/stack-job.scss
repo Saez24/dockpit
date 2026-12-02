@@ -1,0 +1,118 @@
+// Fortschritt und Ergebnis (stack-ui.md §8): je Ergebnis nur eine Signalfarbe.
+:host {
+  display: block;
+}
+h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--ed-h3, 1rem);
+}
+h3:focus {
+  outline: none;
+}
+p {
+  margin: 0 0 var(--space-2);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.hint {
+  font-size: var(--ed-hint, 0.8rem);
+  color: var(--muted);
+}
+.ok {
+  color: var(--ok);
+}
+.warn {
+  color: var(--warn);
+}
+.steps {
+  margin: var(--space-2) 0;
+  padding: 0;
+  list-style: none;
+}
+.step {
+  display: grid;
+  grid-template-columns: auto minmax(5rem, auto) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--r-sm);
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+  &.current {
+    background: var(--hover);
+  }
+}
+.svc {
+  font-weight: 600;
+}
+.mark {
+  padding: 2px 8px;
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-sm);
+  font-size: var(--ed-hint, 0.8rem);
+}
+// Zustandszeichen, immer mit Text daneben.
+.glyph {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+.glyph-run {
+  background: var(--accent);
+  box-shadow: none;
+}
+.glyph-done {
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--ok);
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 24%, 86% 10%, 38% 72%);
+}
+.glyph-back {
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--warn);
+  clip-path: polygon(0 50%, 50% 0, 50% 30%, 100% 30%, 100% 70%, 50% 70%, 50% 100%);
+}
+.box {
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border-radius: var(--r-md);
+}
+.box:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.warn-box {
+  border: 1px solid var(--warn);
+}
+.result {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.notes {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: 1.25rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (forced-colors: active) {
+  .glyph {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .step.current {
+    outline: 2px solid Highlight;
+  }
+  .mark,
+  .warn-box {
+    border-color: CanvasText;
+  }
+}
