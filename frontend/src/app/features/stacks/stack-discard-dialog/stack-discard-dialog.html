@@ -1,0 +1,38 @@
+<h2 mat-dialog-title id="stack-discard-title">{{ locale.t('stacks.discard.title') }}</h2>
+<form novalidate (submit)="discard($event)">
+  <mat-dialog-content [attr.aria-busy]="busy()">
+    <h3>{{ locale.t('remove.lost') }}</h3>
+    <p>{{ locale.format('stacks.discard.body', { name: preview().name }) }}</p>
+    <p>{{ preview().size | bytes }} · {{ locale.format('stacks.editor.savedMeta', {
+      time: (preview().savedAt | date:'dd.MM.yyyy, HH:mm') ?? '', name: preview().savedBy
+    }) }} · {{ locale.format('stacks.editor.revision', { revision: preview().revision.slice(0, 12) }) }}</p>
+    @if (changed()) { <p>{{ locale.t('stacks.discard.revisionChanged') }}</p> }
+    <h3>{{ locale.t('remove.kept') }}</h3>
+    <p>{{ locale.t('stacks.discard.note') }}</p>
+    @if (seconds() > 0 && !reloadRequired()) {
+      <label for="stack-discard-name">{{ locale.format('stacks.discard.typeName', { name: preview().name }) }}</label>
+      <input id="stack-discard-name" [formField]="fields.name" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <p>{{ locale.format('stacks.preview.expiresIn', { time: expiryText() }) }}</p>
+    }
+    <div role="alert">
+      @if (error()) { <p>{{ error() }}</p> }
+      @else if (!seconds()) { <p>{{ locale.t('stacks.discard.expired') }}</p> }
+    </div>
+  </mat-dialog-content>
+  <mat-dialog-actions align="end">
+    <button matButton type="button" [disabled]="busy()" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
+    @if (reloadRequired() || !seconds()) {
+      <button matButton="outlined" type="button" [disabled]="busy() || retry.seconds() > 0" (click)="reload()">
+        {{ locale.t('stacks.preview.reload') }}
+      </button>
+    } @else {
+      <button matButton="filled" class="destructive" type="submit" [disabled]="!canDiscard()">
+        @if (retry.seconds(); as seconds) {
+          {{ locale.format('stacks.discard.retryAfter', { seconds }) }}
+        } @else {
+          {{ locale.t(busy() ? 'stacks.discard.submitBusy' : 'stacks.discard.submitFinal') }}
+        }
+      </button>
+    }
+  </mat-dialog-actions>
+</form>

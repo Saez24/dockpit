@@ -29,6 +29,7 @@
   }
 </div>
 <div role="status">
+  @if (discarded(); as name) { <p>{{ locale.format('stacks.list.discardedNotice', { name }) }}</p> }
   @if (initialLoading()) { <p class="muted">{{ locale.t('stacks.list.loading') }}</p> }
 </div>
 

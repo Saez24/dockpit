@@ -1218,5 +1218,11 @@
   "stacks.job.noExtend": "Diese Anzeige verlängert den Verwaltungszugriff nicht.",
   "stacks.job.statusUnavailable": "Der Status ist gerade nicht abrufbar. Das Bereitstellen läuft auf dem Server weiter.",
   "stacks.job.statusAt": "Stand {time}",
-  "stacks.images.state.waiting": "Wartet"
+  "stacks.images.state.waiting": "Wartet",
+  "stacks.discard.submitFinal": "Endgültig verwerfen",
+  "stacks.discard.retryAfter": "Erneut versuchen ({seconds} s)",
+  "stacks.discard.hint": "Du kannst den Entwurf verwerfen, solange der Stack noch nie bereitgestellt wurde.",
+  "stacks.discard.dirty": "Ungespeicherte Änderungen gehen ebenfalls verloren.",
+  "stacks.list.discardedNotice": "Entwurf für {name} verworfen.",
+  "stacks.discard.revisionChanged": "Der Entwurf wurde seit dem Laden geändert. Verworfen wird der gespeicherte Stand."
 }
