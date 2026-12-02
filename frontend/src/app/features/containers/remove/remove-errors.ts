@@ -18,6 +18,7 @@ export interface RemoveErrorInfo {
   action: RemoveErrorAction;
   /** Sekunden bis zum erneuten Versuch (`busy`, `rate_limited`), sonst `null`. */
   retryAfter: number | null;
+  project?: string;
 }
 
 /** Compose-Projektnamensregel (RM-4); nur dann wird der Name als Text gezeigt. */
@@ -77,7 +78,7 @@ export function removeErrorInfo(err: unknown, op: 'preview' | 'remove', locale: 
     case 'container_not_stopped':
       return notStopped(body as Record<string, unknown>, locale);
     case 'remove_refused':
-      return info(refusedText((body as Record<string, unknown>)['violations'], locale));
+      return { ...info(''), ...refusedInfo((body as Record<string, unknown>)['violations'], locale) };
   }
   if (OWN_TEXT.has(code)) return info(locale.t(`remove.error.${code}`));
   return info(locale.errorText(err));
@@ -92,16 +93,16 @@ function notStopped(body: Record<string, unknown>, locale: LocaleService): Remov
 }
 
 /** Text zu `422 remove_refused`: Compose mit/ohne gültigen Projektnamen, sonst Swarm. */
-function refusedText(raw: unknown, locale: LocaleService): string {
+function refusedInfo(raw: unknown, locale: LocaleService): Pick<RemoveErrorInfo, 'text' | 'project'> {
   const list = Array.isArray(raw) ? raw.slice(0, 8) : [];
   const codeOf = (v: unknown) => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {});
   const compose = list.map(codeOf).find((v) => v['code'] === 'compose_managed');
   if (compose) {
     const project = compose['project'];
     return typeof project === 'string' && COMPOSE_PROJECT.test(project)
-      ? locale.format('remove.error.refused_project', { project })
-      : locale.t('remove.error.refused_compose');
+      ? { text: locale.format('remove.error.refused_project', { project }), project }
+      : { text: locale.t('remove.error.refused_compose') };
   }
-  if (list.map(codeOf).some((v) => v['code'] === 'swarm_managed')) return locale.t('remove.error.refused_swarm');
-  return locale.t('remove.error.remove_refused');
+  if (list.map(codeOf).some((v) => v['code'] === 'swarm_managed')) return { text: locale.t('remove.error.refused_swarm') };
+  return { text: locale.t('remove.error.remove_refused') };
 }

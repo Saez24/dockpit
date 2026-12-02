@@ -149,6 +149,9 @@ class EditLiveRegion {
     <div class="edit-body" [attr.aria-busy]="pending()">
       @if (error()) {
         <p role="alert" id="edit-error" tabindex="-1" [class.err]="!errorWarn()" [class.edit-warn]="errorWarn()">{{ error() }}</p>
+        @if (removeStack(); as stack) {
+          <a [routerLink]="['/stacks', stack]">{{ locale.t('stacks.integration.openEditor') }}</a>
+        }
       }
       @if (loadFailed()) {
         <p class="load-failed"><a routerLink="/containers">{{ locale.t('edit.page.back') }}</a></p>
@@ -388,7 +391,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     .find(violation => violation.code === 'compose_managed'));
   private readonly composeProject = computed(() => {
     const project = this.composeViolation()?.project;
-    return isStackName(project) ? project : null;
+    return isStackName(project) && project !== 'new' ? project : null;
   });
   private readonly stackList = stacksResource(() => this.composeProject() !== null);
   protected readonly managedProject = computed(() => {
@@ -403,7 +406,11 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly composeNotice = computed(() => {
     const project = this.composeProject();
     if (!project) return this.locale.t('stacks.integration.composeNoticeNoName');
-    if (this.managedProject()) return this.locale.format('stacks.integration.composeNotice', { name: project });
+    if (this.managedProject()) {
+      const service = this.composeServiceParams()?.service;
+      return service ? this.locale.format('stacks.integration.composeNoticeService', { name: project, service })
+        : this.locale.format('stacks.integration.composeNotice', { name: project });
+    }
     return this.locale.format(this.stackList.hasValue()
       ? 'stacks.integration.composeNoticeForeign' : 'stacks.integration.composeNoticeUnknown', { project });
   });
@@ -466,6 +473,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly jobId = signal('');
   protected readonly status = signal<EditJobStatus | null>(null);
   protected readonly error = signal('');
+  protected readonly removeStack = signal<string | null>(null);
   /** Server-Verletzungen im Rohformat (JSON-Modus bzw. ohne Formular). */
   protected readonly violations = signal<EditViolation[]>([]);
   protected readonly pending = signal(false);
@@ -480,6 +488,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected readonly removeBlock = computed(() => {
     const info = this.inspection();
     if (!info) return '';
+    if (this.managedProject()) return 'stacks.integration.removeNotYet';
     if (info.violations?.some((v) => v.code === 'compose_managed' || v.code === 'swarm_managed')) return 'edit.danger.stack';
     return REMOVABLE_STATES.includes(info.state) ? '' : 'edit.danger.notStopped';
   });
@@ -689,6 +698,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected async removeContainer() {
     const info = this.inspection();
     if (!info || this.pending() || this.removing() || this.removeBlock()) return;
+    this.removeStack.set(null);
     this.removing.set(true);
     let outcome;
     try {
@@ -709,6 +719,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
       this.errorWarn.set(outcome.kind === 'uncertain');
       this.focusAfterRender('edit-error');
     } else if (outcome.kind === 'failed') {
+      this.removeStack.set('stack' in outcome ? outcome.stack ?? null : null);
       this.error.set(outcome.text);
       this.errorWarn.set(false);
       this.focusAfterRender('edit-error');
@@ -1005,6 +1016,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   }
 
   private async run(action: () => Promise<void>) {
+    this.removeStack.set(null);
     this.pending.set(true);
     this.error.set('');
     this.errorWarn.set(false);

@@ -3,8 +3,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ApplicationRef, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MATERIAL_ANIMATIONS } from '@angular/material/core';
+import { provideRouter } from '@angular/router';
 import de from '../../../../i18n/de.json';
 import { REMOVE_WARNINGS, RemovePreview } from '../../../core/api/container-remove';
+import { LIST } from '../../../core/api/stack.fixtures';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
@@ -88,6 +90,7 @@ describe('RemoveDialog', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        provideRouter([]),
         { provide: AuthService, useValue: { requestElevation: elevate } },
         { provide: LOCALE_LOADER, useValue: async () => de },
         { provide: MATERIAL_ANIMATIONS, useValue: { animationsDisabled: true } },
@@ -340,13 +343,28 @@ describe('RemoveDialog', () => {
     });
   }
 
-  it('erste Vorschau remove_refused: Projektname nur als Text, Dialog öffnet nicht', async () => {
+  it.each(['media', 'foreign'])('erste Vorschau remove_refused prüft Projekt %s gegen die Stack-Liste', async (project) => {
     open();
     await vi.waitFor(() => fail(PREVIEW_URL, 422, {
-      error: 'remove_refused', violations: [{ code: 'compose_managed', project: 'media' }],
+      error: 'remove_refused', violations: [{ code: 'compose_managed', project }],
     }));
-    await expect(result).resolves.toEqual({ kind: 'failed', text: de['remove.error.refused_project'].replace('{project}', 'media') });
+    await vi.waitFor(() => ctrl.expectOne('/api/docker/stacks').flush(LIST));
+    const text = de['remove.error.refused_project'].replace('{project}', project);
+    await expect(result).resolves.toEqual(project === 'media'
+      ? { kind: 'failed', text, stack: 'media' } : { kind: 'failed', text });
     expect(dialog()).toBeNull();
+  });
+
+  it('verlinkt einen bestätigten Stack nach einer Weigerung im offenen Dialog', async () => {
+    await openWith(removePreview());
+    await type('jellyfin');
+    await submit();
+    fail(REMOVE_URL, 422, { error: 'remove_refused', violations: [{ code: 'compose_managed', project: 'media' }] });
+    await vi.waitFor(() => ctrl.expectOne('/api/docker/stacks').flush(LIST));
+    await stable();
+    expect(dialog()!.querySelector('a')?.getAttribute('href')).toBe('/stacks/media');
+    dialog()!.querySelector<HTMLButtonElement>('button[type=button]')!.click();
+    await result;
   });
 
   it('erste Vorschau not_found → gone', async () => {

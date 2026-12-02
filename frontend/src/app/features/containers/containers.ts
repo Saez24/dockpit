@@ -125,6 +125,9 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     <div role="alert" class="alerts">
       @if (actionError()) {
         <p class="alert"><span class="err">{{ actionError() }}</span>
+          @if (actionStack(); as stack) {
+            <a [routerLink]="['/stacks', stack]">{{ locale.t('stacks.integration.openEditor') }}</a>
+          }
           <button type="button" (click)="clearAction()">{{ locale.t('containers.dismissError') }}</button></p>
         @if (actionDetails().length) {
           <ul class="err" data-violations>
@@ -375,6 +378,7 @@ export class Containers {
    * Refresh gelöscht – nur durch eine erfolgreiche Folgeaktion oder „Meldung schließen“.
    */
   protected readonly actionError = signal('');
+  protected readonly actionStack = signal<string | null>(null);
   /** Befunde eines verweigerten geprüften Starts (image-pull §10.2), als Texte. */
   protected readonly actionDetails = signal<string[]>([]);
   /** Hinweis nach `200 {"result":"unverified"}`: gestartet, aber Mounts ungeprüft (IP-7). */
@@ -422,7 +426,7 @@ export class Containers {
 
   protected managedStack(c: ContainerInfo): string | null {
     const project = c.composeProject;
-    return isStackName(project) && this.stacksByName().has(project) ? project : null;
+    return isStackName(project) && project !== 'new' && this.stacksByName().has(project) ? project : null;
   }
 
   protected stackEditorParams(project: string, c: ContainerInfo): { service: string } | null {
@@ -486,6 +490,7 @@ export class Containers {
    */
   protected async remove(c: ContainerInfo) {
     if (this.busy() || c.composeProject || !this.removable(c)) return;
+    this.actionStack.set(null);
     this.busy.set(true);
     let outcome: RemoveOutcome;
     try {
@@ -517,6 +522,7 @@ export class Containers {
         break;
       case 'failed':
         this.showRemoveError(outcome.text);
+        this.actionStack.set(outcome.stack ?? null);
         break;
       case 'stop':
         await this.act(c, 'stop');
@@ -574,6 +580,7 @@ export class Containers {
 
   protected clearAction() {
     this.actionError.set('');
+    this.actionStack.set(null);
     this.actionDetails.set([]);
   }
 
@@ -582,6 +589,7 @@ export class Containers {
    * Befunden (Texte über den Befund-Katalog der Bearbeitung, nur bei Bedarf geladen).
    */
   private async showActionError(e: unknown, a: ContainerAction) {
+    this.actionStack.set(null);
     const body = e instanceof HttpErrorResponse && a !== 'stop' ? e.error as Record<string, unknown> | null : null;
     let details: string[] = [];
     let text = this.locale.errorText(e);

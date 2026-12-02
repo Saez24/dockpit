@@ -6,9 +6,13 @@ import { FormField, form } from '@angular/forms/signals';
 import {
   MAT_DIALOG_DATA, MatDialog, MatDialogActions, MatDialogContent, MatDialogRef, MatDialogTitle,
 } from '@angular/material/dialog';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { REMOVE_WARNINGS, RemovePreview, RemoveWarning } from '../../../core/api/container-remove';
 import { ContainerRemoveService } from '../../../core/api/container-remove.service';
+import { stacksResource } from '../../../core/api/resources';
+import { isStackName } from '../../../core/api/stack';
+import { StackService } from '../../../core/api/stack.service';
 import { createCountdown } from '../../../core/api/retry-after';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes } from '../../../shared/format/units';
@@ -65,7 +69,15 @@ interface RemoveDialogData {
 export async function runRemoveDialog(injector: Injector, target: RemoveTarget, first: FirstPreview): Promise<RemoveOutcome> {
   if (!first.ok) {
     const info = removeErrorInfo(first.error, 'preview', injector.get(LocaleService));
-    return info.action === 'gone' ? { kind: 'gone', text: info.text } : { kind: 'failed', text: info.text };
+    if (info.action === 'gone') return { kind: 'gone', text: info.text };
+    const project = info.project;
+    if (isStackName(project) && project !== 'new') {
+      const list = await injector.get(StackService).list().catch(() => null);
+      if (list?.stacks.some(stack => stack.name === project)) {
+        return { kind: 'failed', text: info.text, stack: project };
+      }
+    }
+    return { kind: 'failed', text: info.text };
   }
   const ref = injector.get(MatDialog).open<RemoveDialog, RemoveDialogData, RemoveOutcome>(RemoveDialog, {
     data: { target, preview: first.preview },
@@ -91,7 +103,7 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
  */
 @Component({
   selector: 'app-remove-dialog',
-  imports: [DatePipe, FormField, MatDialogTitle, MatDialogContent, MatDialogActions],
+  imports: [DatePipe, FormField, RouterLink, MatDialogTitle, MatDialogContent, MatDialogActions],
   styles: `
     .facts { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr); gap: .3rem .9rem; margin: .5rem 0 0; }
     .facts dt { color: var(--muted); text-align: end; }
@@ -211,7 +223,10 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
         <!-- Immer im DOM, damit Fehler zuverlässig angesagt werden. -->
         <div class="alerts" role="alert" aria-live="assertive">
           @if (message()) { <p class="err" id="rm-message" data-error>{{ message() }}</p> }
-          @else if (expired() && !stale()) { <p class="err" data-expired>{{ locale.t('remove.expired') }}</p> }
+          @if (managedStack(); as stack) {
+            <a [routerLink]="['/stacks', stack]" (click)="close({ kind: 'cancelled' })">{{ locale.t('stacks.integration.openEditor') }}</a>
+          }
+          @else if (!message() && expired() && !stale()) { <p class="err" data-expired>{{ locale.t('remove.expired') }}</p> }
         </div>
       </mat-dialog-content>
       <mat-dialog-actions align="end">
@@ -250,6 +265,13 @@ export class RemoveDialog {
   /** Nonce verbraucht oder ungültig (nach einem Fehler): erst neue Vorschau, dann wieder bestätigbar. */
   protected readonly stale = signal(false);
   protected readonly message = signal('');
+  private readonly refusedProject = signal<string | null>(null);
+  private readonly stacks = stacksResource(() => this.refusedProject() !== null);
+  protected readonly managedStack = computed(() => {
+    const project = this.refusedProject();
+    if (!project || !this.stacks.hasValue()) return null;
+    return this.stacks.value()?.stacks.some(stack => stack.name === project) ? project : null;
+  });
   protected readonly action = signal<RemoveErrorAction>('none');
   protected readonly expiry = createCountdown();
   protected readonly retry = createCountdown();
@@ -308,6 +330,7 @@ export class RemoveDialog {
     const plan = this.p();
     this.busy(true);
     this.message.set('');
+    this.refusedProject.set(null);
     this.action.set('none');
     try {
       await firstValueFrom(this.api.remove(plan.id, { confirmNonce: plan.confirmNonce, confirmName: plan.confirmName }));
@@ -325,6 +348,7 @@ export class RemoveDialog {
       // Jede andere Antwort nach dem Senden hat die Nonce verbraucht bzw. ungültig gemacht (§6.3).
       this.stale.set(true);
       this.message.set(info.text);
+      this.setRefusedProject(info.project);
       this.action.set(info.action);
       this.keepTyped = info.action === 'retry';
       if (info.action === 'retry') this.retry.start(info.retryAfter ?? 0);
@@ -335,6 +359,10 @@ export class RemoveDialog {
       // Der Absenden-Knopf ist jetzt gesperrt: Fokus nicht im Dokument verlieren (D-6).
       this.focusAfterRender(info.action === 'stop' && this.data.target.canStop ? 'button[data-action="stop"]' : '#rm-name');
     }
+  }
+
+  private setRefusedProject(project: string | undefined) {
+    this.refusedProject.set(isStackName(project) && project !== 'new' ? project : null);
   }
 
   /**
@@ -348,6 +376,7 @@ export class RemoveDialog {
     const keep = (this.keepTyped || (this.expired() && !this.stale())) && !hint;
     this.busy(true);
     if (!hint) this.message.set('');
+    this.refusedProject.set(null);
     try {
       const next = await firstValueFrom(this.api.preview(this.data.target.id));
       this.busy(false);
@@ -371,6 +400,7 @@ export class RemoveDialog {
       }
       this.stale.set(true);
       this.message.set(info.text);
+      this.setRefusedProject(info.project);
       this.action.set(info.action === 'reload' ? 'none' : info.action);
       if (info.action === 'retry') this.retry.start(info.retryAfter ?? 0);
     }

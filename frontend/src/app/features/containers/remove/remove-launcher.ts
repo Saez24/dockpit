@@ -21,7 +21,7 @@ export type RemoveOutcome =
   /** Nutzer will den Container zuerst stoppen (eigener Klick, nie automatisch). */
   | { kind: 'stop' }
   /** Vorschau verweigert (z. B. `remove_refused`, `container_not_stopped`). */
-  | { kind: 'failed'; text: string }
+  | { kind: 'failed'; text: string; stack?: string }
   | { kind: 'cancelled' };
 
 /** Erste Vorschau, unabhängig vom Laden des Dialog-Chunks angefordert. */
