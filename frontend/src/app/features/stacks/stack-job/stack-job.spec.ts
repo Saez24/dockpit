@@ -23,7 +23,7 @@ describe('StackJob', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        { provide: AuthService, useValue: { requestElevation } },
+        { provide: AuthService, useValue: { requestElevation, user: signal('admin') } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
     });

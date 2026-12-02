@@ -26,6 +26,7 @@ export type StackJobPollState = 'polling' | 'elevation' | 'lost' | 'unavailable'
  */
 export class StackJobPoller {
   private readonly api = inject(StackService);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
   readonly status = signal<StackJobStatus | null>(null);
   readonly state = signal<StackJobPollState>('polling');
@@ -49,7 +50,7 @@ export class StackJobPoller {
       }
     };
     this.document.addEventListener('visibilitychange', onVisibility);
-    inject(DestroyRef).onDestroy(() => {
+    this.destroyRef.onDestroy(() => {
       this.stop();
       this.document.removeEventListener('visibilitychange', onVisibility);
     });
@@ -63,7 +64,7 @@ export class StackJobPoller {
 
   /** Sofort erneut abfragen und das Polling fortsetzen (nach erneuter Erhöhung bzw. „Status erneut abrufen“). */
   resume(): void {
-    if (this.state() === 'done' || this.inFlight) return;
+    if (this.destroyRef.destroyed || this.state() === 'done' || this.inFlight) return;
     this.clear();
     this.stopped = false;
     this.failures = 0;
@@ -95,7 +96,7 @@ export class StackJobPoller {
   }
 
   private async tick(): Promise<void> {
-    if (this.stopped || this.inFlight) return;
+    if (this.destroyRef.destroyed || this.stopped || this.inFlight) return;
     if (this.document.visibilityState === 'hidden') {
       this.waitingForVisible = true;
       return;

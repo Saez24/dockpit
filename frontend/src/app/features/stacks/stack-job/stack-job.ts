@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { afterNextRender, Component, computed, effect, ElementRef, inject, Injector, input, output, untracked } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, input, output, untracked } from '@angular/core';
 import { MatButton } from '@angular/material/button';
 import { RouterLink } from '@angular/router';
 import { StackAction, StackJobStatus } from '../../../core/api/stack';
@@ -36,6 +36,7 @@ interface Row {
 export class StackJob {
   protected readonly locale = inject(LocaleService);
   private readonly auth = inject(AuthService);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
 
@@ -122,7 +123,12 @@ export class StackJob {
   }
 
   protected async requestElevation() {
-    if (await this.auth.requestElevation()) this.poller().resume();
+    const poller = this.poller();
+    const user = this.auth.user();
+    const elevated = await this.auth.requestElevation();
+    if (elevated && !this.destroyRef.destroyed && user === this.auth.user() && poller === this.poller()) {
+      poller.resume();
+    }
   }
 
   protected retry() {

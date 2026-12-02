@@ -60,6 +60,18 @@ describe('StackJobPoller', () => {
     expect(job).toHaveBeenCalledTimes(3);
   });
 
+  it('stellt nach Zerstören des Besitzers keine neue Statusanfrage', async () => {
+    job.mockRejectedValue(new HttpErrorResponse({ status: 403, error: { error: 'elevation_required' } }));
+    start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(poller.state()).toBe('elevation');
+
+    TestBed.resetTestingModule();
+    poller.resume();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(job).toHaveBeenCalledOnce();
+  });
+
   it('fragt bei Rückkehr zum Tab sofort ab und startet keine parallele Abfrage', async () => {
     let finish!: (status: StackJobStatus) => void;
     job.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
