@@ -231,6 +231,19 @@
           </div>
         </section>
       }
+      @if (canDiscard()) {
+        <section class="deploy-options" aria-labelledby="stack-discard-heading">
+          <h3 id="stack-discard-heading">{{ locale.t('edit.danger.title') }}</h3>
+          <p class="hint" id="stack-discard-help">
+            {{ locale.t('stacks.discard.hint') }}
+            @if (dirty()) { {{ locale.t('stacks.discard.dirty') }} }
+          </p>
+          <button matButton="outlined" class="discard-action" type="button" data-action="discard"
+            aria-describedby="stack-discard-help" [disabled]="pending()" (click)="discardDraft()">
+            {{ locale.t('stacks.editor.discard') }}
+          </button>
+        </section>
+      }
     </div>
 
     <div class="stack-actions">

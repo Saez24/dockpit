@@ -20,16 +20,19 @@ interface DiscardData {
 
 export type StackDiscardOutcome = 'discarded' | 'deployed' | 'cancelled';
 
-export async function openStackDiscard(injector: Injector, data: DiscardData): Promise<StackDiscardOutcome> {
+export async function openStackDiscard(injector: Injector, data: DiscardData, signal?: AbortSignal): Promise<StackDiscardOutcome> {
   const ref = injector.get(MatDialog).open<StackDiscardDialog, DiscardData, StackDiscardOutcome>(StackDiscardDialog, {
     data, role: 'alertdialog', ariaLabelledBy: 'stack-discard-title', autoFocus: 'first-heading',
     restoreFocus: true, width: 'min(640px, 94vw)', maxHeight: '92vh', panelClass: 'app-dialog',
   });
-  const unregister = injector.get(DestroyRef).onDestroy(() => ref.close('cancelled'));
+  const abort = () => ref.close('cancelled');
+  signal?.addEventListener('abort', abort, { once: true });
+  const unregister = injector.get(DestroyRef).onDestroy(abort);
   try {
     return await firstValueFrom(ref.afterClosed()) ?? 'cancelled';
   } finally {
     unregister();
+    signal?.removeEventListener('abort', abort);
   }
 }
 

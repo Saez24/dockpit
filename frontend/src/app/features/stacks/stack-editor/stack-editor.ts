@@ -28,7 +28,7 @@ import { findServiceLine, indentEdit, lineRange, Position, positionAt, scaffoldY
 type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'loadError';
 /** Herkunft der angezeigten Befunde (stack-ui.md §5.5). */
 type FindingSource = 'save' | 'check' | 'error';
-type Action = 'save' | 'check' | 'preview' | 'refresh';
+type Action = 'save' | 'check' | 'preview' | 'refresh' | 'discard';
 
 /** Befunde, die nur Hinweise sind (stack-ui-copy.md §8, Spec §14). */
 const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete']);
@@ -162,7 +162,12 @@ export class StackEditor implements OnInit, LeaveGuarded {
   protected readonly job = signal<{ poller: StackJobPoller; plan: StackJobPlan | null } | null>(null);
   protected readonly budget = signal<{ estimated: number; allowed: number } | null>(null);
   protected readonly uncertain = signal(false);
-  private previewLifetime: AbortController | null = null;
+  private readonly discardRefused = signal(false);
+  protected readonly canDiscard = computed(() => {
+    const meta = this.meta();
+    return !this.create && !!meta?.hasDraft && !meta.deployed && !meta.broken && !this.discardRefused();
+  });
+  private dialogLifetime: AbortController | null = null;
 
   // ── Vorgang und Meldungen ──
   protected readonly pending = signal(false);
@@ -219,7 +224,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
     effect(() => {
       if (this.auth.user() === this.user) return;
       untracked(() => {
-        this.previewLifetime?.abort();
+        this.dialogLifetime?.abort();
         this.job()?.poller.stop();
         this.job.set(null);
         this.clearText();
@@ -244,7 +249,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
       title.setTitle(this.locale.format('stacks.docTitle', { title: page }));
     });
     this.destroyRef.onDestroy(() => {
-      this.previewLifetime?.abort();
+      this.dialogLifetime?.abort();
       title.setTitle(previous);
       this.clearText();
     });
@@ -440,6 +445,44 @@ export class StackEditor implements OnInit, LeaveGuarded {
     });
   }
 
+  protected async discardDraft() {
+    const revision = this.meta()?.revision;
+    if (this.pending() || !this.canDiscard() || !revision) return;
+    this.retryAction = () => void this.discardDraft();
+    await this.run('discard', async () => {
+      const [preview, { openStackDiscard }] = await Promise.all([
+        this.api.discardPreview(this.routeName),
+        import('../stack-discard-dialog/stack-discard-dialog'),
+      ]);
+      if (!this.current()) return;
+      const lifetime = new AbortController();
+      this.dialogLifetime = lifetime;
+      try {
+        const outcome = await openStackDiscard(this.injector, { preview, revision }, lifetime.signal);
+        if (!this.current()) return;
+        if (outcome === 'deployed') await this.refreshAfterDiscard();
+        if (outcome === 'discarded') {
+          this.leaving = true;
+          this.clearText();
+          this.meta.set(null);
+          this.phase.set('notFound');
+          await this.router.navigate(['/stacks'], { state: { discarded: this.routeName } });
+        }
+      } finally {
+        this.dialogLifetime = null;
+      }
+    });
+  }
+
+  private async refreshAfterDiscard() {
+    this.discardRefused.set(true);
+    this.error.set(this.locale.t('errors.stack_deployed'));
+    this.focusAfterRender('#stack-error');
+    const detail = await this.api.get(this.routeName);
+    if (!this.current()) return;
+    this.meta.update(meta => meta ? { ...meta, deployed: detail.deployed } : null);
+  }
+
   // ── Vorschau und Fortschritt ──
 
   protected async preview() {
@@ -455,12 +498,12 @@ export class StackEditor implements OnInit, LeaveGuarded {
       ]);
       if (!this.current()) return;
       const lifetime = new AbortController();
-      this.previewLifetime = lifetime;
+      this.dialogLifetime = lifetime;
       try {
         const outcome = await openStackPreview(this.injector, { name: this.routeName, revision, waitSeconds, preview }, lifetime.signal);
         if (this.current()) this.handlePreviewOutcome(outcome);
       } finally {
-        this.previewLifetime = null;
+        this.dialogLifetime = null;
       }
     });
   }
@@ -580,18 +623,24 @@ export class StackEditor implements OnInit, LeaveGuarded {
     try {
       await task();
     } catch (e) {
-      if (this.current()) this.showError(e, action);
+      if (this.current()) await this.showError(e, action);
     } finally {
       this.pending.set(false);
       this.pendingAction.set(null);
     }
   }
 
-  private showError(e: unknown, action: Action) {
+  private async showError(e: unknown, action: Action) {
     const body = stackErrorBody(e);
     const code = stackErrorCode(e);
     if (FINDING_ERRORS.has(code)) {
       this.showFindingsError(code, parseFindings(body['findings'] ?? []) ?? [], action);
+      return;
+    }
+    if (action === 'discard' && code === 'stack_deployed') {
+      await this.refreshAfterDiscard().catch(error => {
+        if (this.current()) this.error.set(this.locale.errorText(error));
+      });
       return;
     }
     if (action === 'preview') {

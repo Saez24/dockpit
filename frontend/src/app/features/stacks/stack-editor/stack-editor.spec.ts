@@ -381,6 +381,34 @@ describe('StackEditor', () => {
     });
   });
 
+  describe('Entwurf verwerfen', () => {
+    it('öffnet die Bestätigung nur für unveröffentlichte Entwürfe und leitet nach Erfolg ohne Leave-Guard weiter', async () => {
+      await open('media', { ...MEDIA_DETAIL, deployed: null });
+      const textarea = area();
+      type('services: {}');
+      expect(el.querySelector('#stack-discard-help')?.textContent).toContain(t['stacks.discard.dirty']);
+      const dialog = vi.spyOn(TestBed.inject(MatDialog), 'open').mockImplementation(() =>
+        ({ afterClosed: () => of('discarded') }) as never);
+
+      btn('discard').click();
+      const request = http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/discard/preview' });
+      expect(request.request.body).toBeNull();
+      request.flush({
+        name: 'media', revision: REV_A, size: 12, savedAt: '2026-11-30T13:02:00Z',
+        savedBy: 'admin', confirmNonce: 'a'.repeat(22), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(['/stacks'], { state: { discarded: 'media' } }));
+      expect(dialog).toHaveBeenCalledOnce();
+      expect(fixture.componentInstance.canLeave('/stacks')).toBe(true);
+      expect(textarea.value).toBe('');
+    });
+
+    it('blendet die Aktion für bereitgestellte Stacks aus', async () => {
+      await open();
+      expect(btn('discard')).toBeNull();
+    });
+  });
+
   describe('Bereitstellen', () => {
     const previewUrl = '/api/docker/stacks/media/preview';
     const jobUrl = `/api/docker/stack-jobs/${JOB_ID}`;
