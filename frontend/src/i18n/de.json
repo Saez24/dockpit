@@ -1196,5 +1196,20 @@
   "stacks.editor.savedMeta": "Entwurf gespeichert am {time} von {name}",
   "stacks.editor.deployedMeta": "Bereitgestellt am {time} von {name}",
   "stacks.editor.revision": "Revision {revision}",
-  "stacks.editor.missingImagesInfo": "Diese Images fehlen auf dem Server. Lade sie vor dem Bereitstellen."
+  "stacks.editor.missingImagesInfo": "Diese Images fehlen auf dem Server. Lade sie vor dem Bereitstellen.",
+  "stacks.preview.important": "Wichtig",
+  "stacks.preview.actionCount": "{action}: {n}",
+  "stacks.preview.refreshed": "Vorschau aktualisiert.",
+  "stacks.preview.reloaded": "Die Vorschau wurde neu geladen. Gib den Namen erneut ein.",
+  "stacks.job.applyUncertain": "Ob das Bereitstellen gestartet ist, ist unklar. Prüfe den Stack in der Liste.",
+  "stacks.preview.downtimeLabel": "Unterbrechung",
+  "stacks.preview.durationUnderMinute": "Höchstdauer unter 1 min.",
+  "stacks.preview.durationMinutes": "Höchstdauer ca. {minutes} min.",
+  "stacks.preview.orderHeading": "Reihenfolge",
+  "stacks.preview.adjustments": "Anpassungen",
+  "stacks.preview.showAllEntries": "Alle {n} anzeigen",
+  "stacks.preview.networkProject": "Projekt",
+  "stacks.preview.subnetAuto": "Subnetz automatisch",
+  "stacks.preview.volumesKept": "Dockpit behält diese Volumes auch beim Zurücksetzen.",
+  "stacks.preview.reloadAfter": "Vorschau neu laden ({seconds} s)"
 }

@@ -208,3 +208,19 @@ html {
     )
   );
 }
+
+
+// Die Vorschau behält ihre Aktionsleiste auch bei langen Dienstlisten im sichtbaren Bereich.
+.cdk-overlay-pane.stack-preview-panel {
+  width: min(880px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 48px);
+
+  @media (max-width: 599.98px) {
+    @include mat.dialog-overrides((container-shape: 0));
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+}
