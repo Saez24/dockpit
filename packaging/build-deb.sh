@@ -27,10 +27,11 @@ dpkg --validate-version "$VERSION"
 ARCH=amd64
 ROOT=dist/pkg
 DOC="$ROOT/usr/share/doc/dockpit"
+MAN="$ROOT/usr/share/man/man8"
 MAINTAINER='Dockpit Contributors <noreply@example.invalid>'
 rm -rf "$ROOT" && mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/bin" "$ROOT/usr/share/dockpit" \
     "$ROOT/lib/systemd/system" "$ROOT/etc/pam.d" "$ROOT/etc/default" "$ROOT/etc/dockpit" \
-    "$DOC/examples" "$ROOT/usr/share/lintian/overrides"
+    "$DOC/examples" "$MAN" "$ROOT/usr/share/lintian/overrides"
 install -m 0755 bin/dockpitd bin/dockpit-helper "$ROOT/usr/bin/"
 cp -r frontend/dist/frontend/browser "$ROOT/usr/share/dockpit/web"
 # Keep the installed paths stable for upgrades on merged-/usr Debian systems.
@@ -41,6 +42,10 @@ install -m 0644 packaging/container-policy.json "$ROOT/etc/dockpit/container-pol
 install -m 0644 packaging/examples/container-policy.json "$DOC/examples/container-policy.json"
 install -m 0755 packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm "$ROOT/DEBIAN/"
 install -m 0644 packaging/deb/copyright "$DOC/copyright"
+install -m 0644 frontend/dist/frontend/3rdpartylicenses.txt "$DOC/"
+for page in packaging/deb/dockpitd.8 packaging/deb/dockpit-helper.8; do
+    gzip -n -9 < "$page" > "$MAN/${page##*/}.gz"
+done
 install -m 0644 packaging/deb/lintian-overrides "$ROOT/usr/share/lintian/overrides/dockpit"
 changelog_date=$(LC_ALL=C date -Ru)
 cat <<CHANGELOG | gzip -n -9 > "$DOC/changelog.gz"

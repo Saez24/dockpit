@@ -183,15 +183,22 @@ func TestStackFindingPaths(t *testing.T) {
 // D3 review: stack paths never answer edit_unsupported (§14).
 func TestStackEditErr(t *testing.T) {
 	err := stackEditErr(editErr(ErrCodeUnsupported, errors.New("bad inspect")))
-	if !isCode(err, ErrCodeDockerUnavailable) {
-		t.Errorf("stackEditErr = %v, want docker_unavailable", err)
+	if !isCode(err, ErrCodeStackUnsupported) {
+		t.Errorf("stackEditErr = %v, want stack_unsupported", err)
 	}
 	if err := stackEditErr(editErr(ErrCodeConflict, nil)); !isCode(err, ErrCodeConflict) {
 		t.Errorf("other codes changed: %v", err)
 	}
-	f := newStackPlanFixture(t)
-	f.e.images["jellyfin/jellyfin:10.10"] = []byte(`{"Id":"not-an-id"}`)
-	if _, err := f.preview(t); !isCode(err, ErrCodeDockerUnavailable) {
-		t.Errorf("preview with an unusable image inspect = %v, want docker_unavailable", err)
+	for _, tt := range []struct{ name, image string }{
+		{"malformed JSON", `{"Id":`},
+		{"invalid ID", `{"Id":"not-an-id"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newStackPlanFixture(t)
+			f.e.images["jellyfin/jellyfin:10.10"] = []byte(tt.image)
+			if _, err := f.preview(t); !isCode(err, ErrCodeStackUnsupported) {
+				t.Errorf("preview with an unusable image inspect = %v, want stack_unsupported", err)
+			}
+		})
 	}
 }

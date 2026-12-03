@@ -1,0 +1,22 @@
+.TH DOCKPIT-HELPER 8
+.SH NAME
+dockpit-helper \- handle privileged operations for Dockpit
+.SH SYNOPSIS
+.B dockpit-helper
+.RI [ options ]
+.SH DESCRIPTION
+Handles PAM authentication and privileged Docker operations for
+.BR dockpitd (8)
+over a local Unix socket.
+The Debian package starts the helper via
+.B dockpit-helper.service
+and reads its settings from
+.IR /etc/default/dockpit .
+The default state directory is
+.IR /var/lib/dockpit-helper .
+.PP
+Use
+.B dockpit-helper \-help
+for the service command-line options and their defaults.
+.SH SEE ALSO
+.BR dockpitd (8)

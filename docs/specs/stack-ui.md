@@ -39,7 +39,7 @@ Design-Grundlage (übernommen, nicht neu erfunden): [container-edit-form.md](con
 - Beide Seiten werden lazy geladen (`loadComponent`). Liste und Editor sind getrennte Chunks.
 - **`:name`** wird vor jeder Anfrage gegen `^[a-z0-9][a-z0-9_-]{0,31}$` geprüft und darf `-dockpit-bak-` nicht enthalten. Ist der Name ungültig, zeigt die Seite einen Fehlerzustand mit Zurück-Link und stellt **keine** Anfrage (Muster `CONTAINER_REF`).
 - **Seitentitel** über den `Title`-Service: `stacks.title.list`, `stacks.title.new`, `stacks.title.editor` (`{name}`). Der Titel enthält nie YAML.
-- **Kollision `/stacks/new`:** „new“ erfüllt die Namensregel. Die Neuanlage lehnt den Namen deshalb im Client ab (`stacks.new.nameReserved`). Eine serverseitige Reservierung ist offen (§14 F-1).
+- **Kollision `/stacks/new`:** „new“ erfüllt die Namensregel. Die Neuanlage lehnt den Namen deshalb im Client ab (`stacks.new.nameReserved`). Der Helper lehnt ihn ebenfalls ab (§14 F-1).
 
 ## 3. Stack-Liste `/stacks`
 
@@ -662,7 +662,7 @@ Auf `--bg` (Textfeldfläche) liegen alle Werte gleich hoch oder höher.
 
 | # | An | Punkt |
 |---|---|---|
-| F-1 | Lars/Gregor | „new“ ist ein gültiger Stack-Name und kollidiert mit `/stacks/new`. Der Client sperrt den Namen (D-10). Vor Phase E (Import) sollte der Helper „new“ reservieren, sonst ist ein importiertes Projekt „new“ im Editor nicht erreichbar. Alternative: Route `/stacks/-/new`, das widerspräche aber §17 |
+| F-1 | Lars/Gregor | Geschlossen. Client (D-10) und Helper reservieren `new` für die Neuanlage unter `/stacks/new`. |
 | F-2 | Kilian | `app-image-pull` braucht die Inputs `ref` und `confirm` (§6). Bitte prüfen, ob der Umbau die Bearbeiten-Seite unberührt lässt (Tests in `pull/`) |
 | F-3 | Kilian | Prüfen, dass das Gerüst (§4) kein `yaml_invalid` ergibt, Test gegen das Verhalten von `stackspec` (Fixture aus dem Backend-Test) |
 | F-4 | Jelena | Alle `stacks.*`-Schlüssel dieser Spec, `nav.stacks`, `stackFindings.<code>` (Spec §14), `errors.<code>` für die neuen Codes, die Texte `stacks.job.step.<step>`, `…phase.<phase>`, `…servicePhase.<phase>`, `…note.<note>`, `…code.<code>`, Gerüst-Kommentare, Feinschliff `containers.removeCompose` |

@@ -147,7 +147,7 @@ func (c *Client) stackRequest(ctx context.Context, method, path, token string, i
 		}
 		body.Truncate(body.Len() - 1)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://helper"+path, &body)
+	req, err := newHelperRequest(ctx, method, "http://helper"+path, &body)
 	if err != nil {
 		return errors.New("build helper stack request")
 	}

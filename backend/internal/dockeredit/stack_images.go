@@ -12,7 +12,7 @@ func (s *Service) inspectLocalImage(ctx context.Context, ref string) (*ImageConf
 		return nil, editErr(ErrCodeImageMissing, err)
 	}
 	if err != nil {
-		return nil, engineErr(err)
+		return nil, editErr(ErrCodeDockerUnavailable, err)
 	}
 	image, err := ParseImage(raw)
 	if err != nil {

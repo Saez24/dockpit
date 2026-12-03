@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Saez24/dockpit/internal/reqinfo"
 )
 
 // Errors callers branch on.
@@ -181,6 +183,7 @@ func (c *Client) do(ctx context.Context, method, path, elevationToken string) (*
 	if elevationToken != "" {
 		req.Header.Set("Authorization", "Bearer "+elevationToken)
 	}
+	reqinfo.ForwardID(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s %s: %w", ErrUnavailable, method, path, err)
@@ -456,6 +459,7 @@ func (c *Client) Do(ctx context.Context, id string, a Action, elevationToken str
 	if elevationToken != "" {
 		req.Header.Set("Authorization", "Bearer "+elevationToken)
 	}
+	reqinfo.ForwardID(req)
 	resp, err := c.action.Do(req)
 	if err != nil {
 		return Done, fmt.Errorf("%w: POST %s: %w", ErrUnavailable, a, err)

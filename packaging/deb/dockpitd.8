@@ -1,0 +1,21 @@
+.TH DOCKPITD 8
+.SH NAME
+dockpitd \- serve the Dockpit web interface and API
+.SH SYNOPSIS
+.B dockpitd
+.RI [ options ]
+.SH DESCRIPTION
+Serves the web interface, API and live host metrics.
+Privileged operations are forwarded to
+.BR dockpit-helper (8)
+over a Unix socket.
+The Debian package starts the service via
+.B dockpitd.service
+and reads its settings from
+.IR /etc/default/dockpit .
+.PP
+Use
+.B dockpitd \-help
+for the command-line options and their defaults.
+.SH SEE ALSO
+.BR dockpit-helper (8)

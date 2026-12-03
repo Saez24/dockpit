@@ -14,6 +14,9 @@ import (
 	"strings"
 )
 
+// Header carries the request ID between dockpitd and its helper.
+const Header = "X-Request-ID"
+
 type ctxKey struct{}
 
 type info struct {
@@ -33,6 +36,27 @@ func With(ctx context.Context, id string, ip netip.Addr) context.Context {
 func ID(ctx context.Context) string {
 	i, _ := ctx.Value(ctxKey{}).(info)
 	return i.id
+}
+
+// ForwardID attaches the server-assigned request ID to an internal request.
+func ForwardID(r *http.Request) {
+	if id := ID(r.Context()); id != "" {
+		r.Header.Set(Header, id)
+	}
+}
+
+// FromHelperHeader accepts one bounded base32 ID from the authenticated peer.
+func FromHelperHeader(h http.Header) string {
+	values := h.Values(Header)
+	if len(values) != 1 || len(values[0]) < 26 || len(values[0]) > 64 {
+		return NewID()
+	}
+	for _, c := range values[0] {
+		if !(c >= 'A' && c <= 'Z' || c >= '2' && c <= '7') {
+			return NewID()
+		}
+	}
+	return values[0]
 }
 
 // ClientIP returns the client address of r: the value resolved by the request

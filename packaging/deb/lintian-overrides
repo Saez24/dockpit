@@ -1,2 +1,4 @@
 # The web service uses Go's standard library and deliberately builds without cgo.
 dockpit: statically-linked-binary [usr/bin/dockpitd]
+# The path appears in the denylist for Docker bind mounts.
+dockpit: uses-dpkg-database-directly [usr/bin/dockpit-helper]

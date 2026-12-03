@@ -70,7 +70,7 @@ func (s *Server) handleStackJob(w http.ResponseWriter, r *http.Request) {
 	}
 	user := s.elevations.peek(bearer(r), time.Now())
 	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
-		s.editAudit(dockeredit.AuditEvent{Operation: "stack_denied", Kind: dockeredit.KindStack, Outcome: "denied", User: user, JobID: jobID, RequestID: reqinfo.NewID()})
+		s.editAudit(dockeredit.AuditEvent{Operation: "stack_denied", Kind: dockeredit.KindStack, Outcome: "denied", User: user, JobID: jobID, RequestID: reqinfo.ID(r.Context())})
 		writeEdit(w, http.StatusForbidden, editErrorBody{Error: "elevation_required"})
 		return
 	}
@@ -94,7 +94,7 @@ func (s *Server) stackElevated(op string, handle elevatedStackHandler) http.Hand
 			http.NotFound(w, r)
 			return
 		}
-		audit := &dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindStack, Name: name, RequestID: reqinfo.NewID()}
+		audit := &dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindStack, Name: name, RequestID: reqinfo.ID(r.Context())}
 		defer func() { s.editAudit(*audit) }()
 		if !s.Edit.StackAvailable() {
 			stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeStackUnavailable})
@@ -390,7 +390,7 @@ var stackFailures = map[string]stackFailure{
 	dockeredit.ErrCodeNoChanges:         {http.StatusUnprocessableEntity, "invalid"},
 	dockeredit.ErrCodeStackBudget:       {http.StatusUnprocessableEntity, "budget_exceeded"},
 	// Apply and job status (stack spec §11.2, §11.6). edit_unsupported is
-	// not a stack code: the service maps it to docker_unavailable.
+	// mapped to stack_unsupported by the service.
 	dockeredit.ErrCodeEditInProgress: {http.StatusConflict, "conflict"},
 	dockeredit.ErrCodeNotFound:       {http.StatusNotFound, "invalid"},
 }

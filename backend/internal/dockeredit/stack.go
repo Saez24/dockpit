@@ -263,6 +263,10 @@ func (s *Service) SaveStack(ctx context.Context, user, name string, req *StackSa
 }
 
 func (st *stackStore) canCreate(name string) error {
+	// Reserve the editor route for new stacks while keeping existing state recoverable.
+	if name == "new" {
+		return editErr(ErrCodeInvalid, nil)
+	}
 	entry, err := st.root.Lstat(name)
 	if err == nil {
 		if !stackEntryOK(entry, true, false) {

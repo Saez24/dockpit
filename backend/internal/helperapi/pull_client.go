@@ -101,7 +101,7 @@ func (c *Client) pullRequest(ctx context.Context, method, path, token string, in
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://helper"+path, body)
+	req, err := newHelperRequest(ctx, method, "http://helper"+path, body)
 	if err != nil {
 		return 0, fmt.Errorf("build pull request: %w", err)
 	}

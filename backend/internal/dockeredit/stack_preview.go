@@ -291,14 +291,13 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	return result, nil
 }
 
-// stackEditErr replaces edit_unsupported from helpers shared with edit and
-// create by docker_unavailable: §14 has no edit_unsupported for stacks, and
-// there it only means an unusable Docker answer (D3 review).
+// stackEditErr maps unsupported checks from shared edit helpers to the
+// stack-specific code defined in §14.
 func stackEditErr(err error) error {
 	var e *Error
 	if errors.As(err, &e) && e.Code == ErrCodeUnsupported {
 		c := *e
-		c.Code = ErrCodeDockerUnavailable
+		c.Code = ErrCodeStackUnsupported
 		return &c
 	}
 	return err

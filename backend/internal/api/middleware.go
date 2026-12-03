@@ -43,7 +43,7 @@ func nonceFrom(ctx context.Context) string {
 func withRequestInfo(proxies reqinfo.Proxies, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := reqinfo.NewID()
-		w.Header().Set("X-Request-ID", id)
+		w.Header().Set(reqinfo.Header, id)
 		next.ServeHTTP(w, r.WithContext(reqinfo.With(r.Context(), id, proxies.Resolve(r))))
 	})
 }

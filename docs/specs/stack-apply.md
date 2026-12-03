@@ -259,7 +259,7 @@ Damit kann ein Geheimnis, das als unbekannter Schlüssel oder als Listeneintrag 
 ### 6.1 Name (ST-12)
 
 - `^[a-z0-9][a-z0-9_-]{0,31}$`: Compose-Projektnamensregel (Compose Spec 02-model: „lowercase letters, decimal digits, dashes, and underscores, and must begin with a lowercase letter or decimal digit“), auf 32 Zeichen begrenzt, damit `<stack>-<dienst>-1` ≤ 63 bleibt. Damit erfüllt jeder Stack-Name auch RM-4.
-- Nicht erlaubt: Namen, die `-dockpit-bak-` enthalten.
+- Nicht erlaubt: Namen, die `-dockpit-bak-` enthalten. Für die Neuanlage ist `new` wegen der Editor-Route `/stacks/new` reserviert (`400 invalid_input`). Bereits vorhandene Stacks mit diesem Namen bleiben per API verwaltbar.
 - **Fremdes Compose-Projekt:** Gibt es einen Container, ein Netzwerk oder ein Volume mit `com.docker.compose.project=<name>` **ohne** `io.dockpit.stack=<name>`, ist der Name belegt (`stack_name_foreign`). Geprüft wird beim Anlegen (`save` ohne Basisrevision) und in jeder Vorschau. Die Übernahme ist Import (Phase E). Ist Docker beim Anlegen nicht erreichbar → `503 docker_unavailable` (fail closed).
 
 ### 6.2 Layout (ST-13)
@@ -720,7 +720,7 @@ Feste Whitelist in `dockpitd` (wie RM-6). Jede andere Kombination wird zu `502 d
 | 422 | `yaml_invalid` *(neu)*, + `findings` | Größe, Kodierung, Syntax, Verschachtelung |
 | 422 | `stack_invalid` *(neu)*, + `findings` | Teilmenge, Härtung ab Stufe 4, Bezüge, Netzwerke, Volumes |
 | 422 | `stack_limit` *(neu)* | mehr als 64 Stacks |
-| 422 | `stack_unsupported` *(neu)* | API < 1.44, Rootless, `dockerd` in fremdem Namespace, Netlink nicht lesbar, unbrauchbare Docker-Antwort (Image-Inspect). Letzteres kommt im Code derzeit als `503 docker_unavailable` (D3F-2, offen, §26) |
+| 422 | `stack_unsupported` *(neu)* | API < 1.44, Rootless, `dockerd` in fremdem Namespace, fehlgeschlagene Host-Prüfungen (z. B. Netlink nicht lesbar), unbrauchbare Image-Inspect-Antwort |
 | 422 | `stack_budget_exceeded` *(neu)*, + `estimatedSeconds`, `budgetSeconds` | Worst-Case-Dauer des Jobs oder des Rollbacks über dem Budget (ST-31, SA-10) |
 | 422 | `policy_violation`, `invalid_input`, `image_missing` (+ `missingImages`), `no_changes` | bestehend, `findings` je Dienst |
 | 429 | `rate_limited`, `too_many_confirmations` | bestehend |
@@ -964,7 +964,7 @@ Jede Phase ist ein eigener PR-Abschnitt. Backend, Frontend und Packaging bleiben
 | **D4** | Backend | `apply`-Job: Journal v3, Executor (Netzwerke, Volumes, Dienste), Ganz-oder-gar-nicht-Rollback, Recovery, Commit, `job`-Status; Engine `NetworkCreate/Remove`, `VolumeCreate`; ST-T-31–36 | D3 |
 | **D5** | Backend | `dockpitd`: Routen, Body-Limits, Projektion, Whitelist, Audit, Client; API.md (Lukas); ST-T-39 | D4 (Helper-Vertrag fest) |
 | **D6** | Frontend | Navigation, Liste, Editor mit Befunden, Pull-Kette, Vorschau-/Bestätigungsdialog, Fortschritt, Verweise aus Container-Liste und Bearbeiten; Texte (Jelena), Gestaltung/a11y (Isabel), Vitest (Finn); FRONTEND.md | D5; RM-18 für den Bearbeiten-Verweis (erfüllt) |
-| **D7** | Packaging/Doku | `debian/copyright`, `lintian`, INSTALL.md, ROADMAP.md, VM-Tests ST-T-40–47 | D6 |
+| **D7** | Packaging/Doku | `debian/copyright`, `lintian`, INSTALL.md, ROADMAP.md, VM-Tests ST-T-40–49 | D6 |
 
 RM-18 (Edit-Erkennung über `StackManaged`) ist als eigener Edit-PR vor D6 erledigt (`cff0a9a`, `f0e2e28`, Elena 2026-11-30).
 
@@ -1085,7 +1085,7 @@ Quelle F6–F10: Elenas D3-Reviewprotokoll vom 2026-11-29, aus einer früheren S
 | ID | Befund | Status |
 |---|---|---|
 | D3F-1 | Spec führte F6–F10 als „nicht nachweisbar“ | geschlossen (diese Fassung, §26) |
-| D3F-2 | Inhaltsfehler (kaputtes Image-JSON, ungültige Image-ID) und Host-Fehler im Stack-Pfad kommen als `503 docker_unavailable` statt `422 stack_unsupported` | **offen**, Fix Gregor im nächsten Stack-Schritt (§14) |
+| D3F-2 | Unbrauchbare Image-Inspect-Antworten (defektes JSON, ungültige Image-ID) und fehlgeschlagene Host-Prüfungen liefern `422 stack_unsupported` (§14) | **geschlossen** |
 | D3F-3 | Bedeutung von `n` in `[#n]`: sortierte Schlüssel bei Go-Maps, echter Index bei Listen | geschlossen (ST-27) |
 | D3F-4 | Befundpfade mit `mounts[<target>]`, `devices[<path>]`, `extraHosts[<host>]` | geschlossen über die Ausnahme in ST-27, keine Codeänderung |
 
@@ -1112,7 +1112,7 @@ Quelle F6–F10: Elenas D3-Reviewprotokoll vom 2026-11-29, aus einer früheren S
 | D5-1 | `largeBody` muss beim Erhöhungs-Token fail closed sein | geschlossen (`6ef092c`) |
 | D5-2 | Audit-Spur für `apply`: maßgeblich sind die Helper-Einträge, `dockpitd` schreibt nur Name, `jobId`, Ergebnis und „vom Browser gesehen“ | in der Spec nachgezogen (§16) |
 | D5-3 | `step` enthält auch `networks`, `volumes`, `services` (Journal beim Phasenwechsel nicht schreibbar) | akzeptiert, Spec nachgezogen (§11.6) |
-| D5-4 | Request-ID an den Helper durchreichen | offen, eigener Roadmap-Punkt; betrifft alle Helper-Routen |
+| D5-4 | Request-ID an den Helper durchreichen | umgesetzt für alle Helper-Routen; Stack-Apply-Abschluss verwendet die ID des gestarteten Jobs |
 | D5-5 | Statusabfragen auf `stack-jobs` werden in `dockpitd` nicht auditiert | akzeptiert (§16) |
 | D5-6 | Auflage für D6: sensible `changes` standardmäßig maskiert, nur Text-Binding, nichts in Storage, URL oder globalem Store | offen, Pflicht in D6 |
 

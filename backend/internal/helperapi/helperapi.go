@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/rapl"
+	"github.com/Saez24/dockpit/internal/reqinfo"
 )
 
 var ErrInvalidCredentials = errors.New("ungültige Anmeldedaten")
@@ -84,9 +86,18 @@ func NewClient(socket string) *Client {
 	}}
 }
 
+func newHelperRequest(ctx context.Context, method, url string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	reqinfo.ForwardID(req)
+	return req, nil
+}
+
 func (c *Client) Authenticate(ctx context.Context, user, pass string) (*AuthResponse, error) {
 	body, _ := json.Marshal(AuthRequest{Username: user, Password: pass})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://helper/v1/auth", bytes.NewReader(body))
+	req, _ := newHelperRequest(ctx, http.MethodPost, "http://helper/v1/auth", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -112,7 +123,7 @@ func (c *Client) Authenticate(ctx context.Context, user, pass string) (*AuthResp
 // Elevate prüft das Passwort erneut und ob der Benutzer Verwaltungszugriff haben darf.
 func (c *Client) Elevate(ctx context.Context, user, pass string) (string, error) {
 	body, _ := json.Marshal(AuthRequest{Username: user, Password: pass})
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://helper/v1/elevate", bytes.NewReader(body))
+	req, _ := newHelperRequest(ctx, http.MethodPost, "http://helper/v1/elevate", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -137,7 +148,7 @@ func (c *Client) Elevate(ctx context.Context, user, pass string) (string, error)
 
 // DropElevation revokes a helper grant.
 func (c *Client) DropElevation(ctx context.Context, token string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://helper/v1/elevate/drop", nil)
+	req, err := newHelperRequest(ctx, http.MethodPost, "http://helper/v1/elevate/drop", nil)
 	if err != nil {
 		return err
 	}
@@ -155,7 +166,7 @@ func (c *Client) DropElevation(ctx context.Context, token string) error {
 
 // PowerCounters liest die RAPL-Energiezähler als root (Zugriff darauf ist für normale Benutzer gesperrt).
 func (c *Client) PowerCounters(ctx context.Context) ([]rapl.Counter, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://helper/v1/power", nil)
+	req, _ := newHelperRequest(ctx, http.MethodGet, "http://helper/v1/power", nil)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("helper nicht erreichbar: %w", err)
@@ -175,7 +186,7 @@ func (c *Client) PowerCounters(ctx context.Context) ([]rapl.Counter, error) {
 func (c *Client) DriveSMART(ctx context.Context) (map[string]drivesmart.Reading, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://helper/v1/drives/smart", nil)
+	req, _ := newHelperRequest(ctx, http.MethodGet, "http://helper/v1/drives/smart", nil)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("read drive SMART: %w", err)
@@ -192,7 +203,7 @@ func (c *Client) DriveSMART(ctx context.Context) (map[string]drivesmart.Reading,
 }
 
 func (c *Client) SetupNeeded(ctx context.Context) (bool, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://helper/v1/setup/status", nil)
+	req, _ := newHelperRequest(ctx, http.MethodGet, "http://helper/v1/setup/status", nil)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return false, fmt.Errorf("helper nicht erreichbar: %w", err)
@@ -209,7 +220,7 @@ func (c *Client) SetupNeeded(ctx context.Context) (bool, error) {
 
 func (c *Client) SetupCreate(ctx context.Context, sr SetupRequest) error {
 	body, _ := json.Marshal(sr)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://helper/v1/setup/create", bytes.NewReader(body))
+	req, _ := newHelperRequest(ctx, http.MethodPost, "http://helper/v1/setup/create", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -354,7 +365,9 @@ func (s *Server) peerCheck(next http.Handler) http.Handler {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r)
+		id := reqinfo.FromHelperHeader(r.Header)
+		r.Header.Del(reqinfo.Header)
+		next.ServeHTTP(w, r.WithContext(reqinfo.With(r.Context(), id, netip.Addr{})))
 	})
 }
 

@@ -24,6 +24,7 @@ func TestStackHelperValidatePreview(t *testing.T) {
 	gate := stackspec.NewGate(nil)
 	edit := newStackRouteService(t, t.TempDir())
 	edit.StackParse = gate.Definition
+	edit.Engine.(stackRouteEngine).image = []byte(`{"Id":`)
 	s := &Server{
 		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: edit,
 		ElevateAuthorize: func(u string) bool { return u == "admin" },
@@ -65,6 +66,7 @@ func TestStackHelperValidatePreview(t *testing.T) {
 		// Validate continues past missing images; without netlink it fails closed.
 		{"preview image missing", "/media/preview", token, preview(rev.Revision, 30), "", `"missingImages":[{"service":"app","ref":"alpine:3.20"}]`, http.StatusUnprocessableEntity},
 		{"validate without netlink", "/media/validate", token, validate, "", "stack_unsupported", http.StatusUnprocessableEntity},
+		{"validate malformed image inspect", "/media/validate", token, stackBody(t, map[string]string{"yaml": strings.Replace(draft, "alpine:3.20", "jellyfin/jellyfin:10.10", 1)}), "", "stack_unsupported", http.StatusUnprocessableEntity},
 		{"validate invalid yaml", "/media/validate", token, stackBody(t, map[string]string{"yaml": "services: ["}), "", `"valid":false`, http.StatusOK},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

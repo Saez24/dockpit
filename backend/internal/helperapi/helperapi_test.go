@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/docker"
+	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/rapl"
+	"github.com/Saez24/dockpit/internal/reqinfo"
 )
 
 func start(t *testing.T, uid uint32) *Client {
@@ -45,6 +48,47 @@ func startServer(t *testing.T, s *Server) string {
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close() })
 	return sock
+}
+
+func TestHelperRequestID(t *testing.T) {
+	id := reqinfo.NewID()
+	seen := make(chan string, 1)
+	client := NewClient(startServer(t, &Server{
+		ClientUID: uint32(os.Getuid()),
+		SMART: func(ctx context.Context) map[string]drivesmart.Reading {
+			seen <- reqinfo.ID(ctx)
+			return nil
+		},
+	}))
+	ctx := reqinfo.With(t.Context(), id, netip.Addr{})
+	if _, err := client.DriveSMART(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-seen; got != id {
+		t.Errorf("helper request ID = %q, want %q", got, id)
+	}
+
+	for _, values := range [][]string{nil, {"foreign value"}, {id, id}, {strings.Repeat("A", 65)}} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://helper/v1/drives/smart", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range values {
+			req.Header.Add(reqinfo.Header, value)
+		}
+		resp, err := client.http.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("helper status = %d", resp.StatusCode)
+		}
+		got := <-seen
+		if got == "" || got == id || strings.Contains(got, " ") || len(got) > 64 {
+			t.Errorf("invalid header %q produced request ID %q", values, got)
+		}
+	}
 }
 
 func TestHelper(t *testing.T) {

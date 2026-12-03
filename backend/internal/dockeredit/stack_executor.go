@@ -89,6 +89,7 @@ type stackJob struct {
 	wait       time.Duration
 	dockerRoot string
 	started    time.Time
+	requestID  string
 	netIDs     map[string]string
 	// assigned are the subnets Docker reported for each created network
 	// in the post-create check (apply_end audit).
@@ -385,7 +386,7 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	auditStackApply(ev, rec, fresh, nonce.KeepBackup)
 	j := &stackJob{
 		rec: rec, plan: fresh, deps: map[string]map[string]string{}, wait: time.Duration(nonce.WaitSeconds) * time.Second,
-		dockerRoot: info.DockerRootDir, started: time.Now(), netIDs: map[string]string{}, assigned: map[string][]string{},
+		dockerRoot: info.DockerRootDir, started: time.Now(), requestID: ev.RequestID, netIDs: map[string]string{}, assigned: map[string][]string{},
 	}
 	for svc, sd := range def.Services {
 		j.deps[svc] = maps.Clone(sd.DependsOn)
@@ -745,7 +746,7 @@ func (s *Service) endStack(j *stackJob, outcome, msg string, fail stackFailure, 
 	}
 	end := AuditEvent{
 		Operation: "stack_apply_end", Kind: KindStack, Outcome: outcome, User: r.User, JobID: r.JobID, Name: r.Stack,
-		Revision: r.Revision, Step: step, Note: joinNotes(append([]string{r.Code}, notes...)...),
+		RequestID: j.requestID, Revision: r.Revision, Step: step, Note: joinNotes(append([]string{r.Code}, notes...)...),
 		DurationMS: time.Since(j.started).Milliseconds(),
 	}
 	auditStackEnd(&end, j)

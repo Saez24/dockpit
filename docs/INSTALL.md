@@ -233,6 +233,29 @@ Ist das Zustandsverzeichnis unbrauchbar, schaltet der Helper die Bearbeitung ab 
 
 `edit_unsupported` hat auch andere Ursachen, etwa eine Docker-API älter als 1.44 (Debian 12 mit `docker.io` 20.10). Den genauen Grund nennt das Helper-Log.
 
+## Compose-Stacks
+
+Zum Bereitstellen von Stacks benötigt der Docker-Daemon die Engine-API 1.44
+oder höher. Debian 12 mit `docker.io` 20.10 (API 1.41) meldet dafür
+`stack_unsupported`. Für die Abnahme sind Debian 13 mit `docker.io` 26.1
+und Debian 12 mit Docker CE 29.x vorgesehen.
+
+Unter **Stacks** legst du einen Entwurf an, speicherst das Compose-YAML,
+prüfst die Vorschau und bestätigst die Bereitstellung. Die Anwendung
+unterstützt die in der [Stack-Spezifikation](specs/stack-apply.md#4-compose-teilmenge-b)
+beschriebene Compose-Teilmenge. Änderungen desselben Projekts über die
+Compose-CLI können in der Stack-Liste als Abweichung erscheinen (`drift`).
+
+Der Helper speichert Entwürfe und den zuletzt bereitgestellten Stand unter
+`/var/lib/dockpit-helper/stacks/`. `apt remove dockpit` erhält die Stack-Daten
+für eine erneute Installation. `apt purge dockpit` löscht das gesamte
+Helper-Zustandsverzeichnis samt Stack-Daten. Sichere benötigte Entwürfe und
+bereitgestellte YAML-Dateien vor einem Purge.
+
+Die [VM-Abnahme ST-T-40–49](specs/stack-apply.md#223-integration-wegwerf-vms-debian-13-mit-dockerio-261-und-debian-12-mit-docker-ce-29x-nicht-auf-dem-entwicklerrechner)
+für Compose-CLI, Rollback, Recovery, Netzwerk, Health, Kompatibilität und
+Paketlebenszyklus steht aus.
+
 ## Teststatus
 Geprüft (Debian 13, amd64, VM; ältere Einzelprüfungen zusätzlich in einem Ubuntu-24.04-Container ohne systemd): Installation per `apt`, Ersteinrichtung mit Einrichtungscode (falscher Code, schwaches Passwort,
 reservierter Name, zweite Einrichtung abgewiesen), Login über PAM, Verwaltungszugriff (ohne Rechte 403, falsches Passwort 401,

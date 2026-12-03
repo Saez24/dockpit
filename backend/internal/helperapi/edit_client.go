@@ -96,7 +96,7 @@ func (c *Client) doEdit(ctx context.Context, client *http.Client, method, path, 
 		}
 		body.Truncate(body.Len() - 1) // drop the encoder's trailing newline
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://helper"+path, &body)
+	req, err := newHelperRequest(ctx, method, "http://helper"+path, &body)
 	if err != nil {
 		return nil, errors.New("build helper edit request")
 	}

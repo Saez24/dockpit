@@ -130,6 +130,26 @@ func TestStackRoutesRejectUntrustedRoot(t *testing.T) {
 	}
 }
 
+func TestStackHelperRejectsReservedNameOnCreate(t *testing.T) {
+	const uid = 123
+	s := &Server{
+		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: newStackRouteService(t, t.TempDir()),
+		ElevateAuthorize: func(u string) bool { return u == "admin" },
+		StackParse:       stackspec.NewGate(nil).Findings,
+	}
+	token, ok := s.elevations.issue("admin", time.Now())
+	if !ok {
+		t.Fatal("grant refused")
+	}
+	body := stackBody(t, map[string]string{
+		"yaml": "services:\n  app:\n    image: alpine:3.20\n", "baseRevision": "",
+	})
+	w := stackRouteRequest(t, s.Handler(), uid, "PUT", stackRoute+"/new", token, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"error":"invalid_input"`) {
+		t.Fatalf("create reserved stack = %d, body %s", w.Code, w.Body)
+	}
+}
+
 // TestStackHelperDraftLifecycle covers elevation, stage handling, response
 // projections, revision-bound discard and audit data on the socket routes.
 func TestStackHelperDraftLifecycle(t *testing.T) {
