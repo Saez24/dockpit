@@ -7,19 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"slices"
 	"time"
 )
 
 // MaxStackPreviewBody bounds the JSON options for reading a saved draft.
-const MaxStackPreviewBody = 1024
+const MaxStackPreviewBody = 2048
 
 // StackPreviewRequest selects a saved draft and deployment options.
 type StackPreviewRequest struct {
-	Revision    string `json:"revision"`
-	WaitSeconds int    `json:"waitSeconds"`
-	KeepBackup  bool   `json:"keepBackup"`
+	Revision    string   `json:"revision"`
+	WaitSeconds int      `json:"waitSeconds"`
+	KeepBackup  bool     `json:"keepBackup"`
+	Profiles    []string `json:"profiles,omitempty"`
 }
 
 // DecodeStackPreview reads and validates the bounded preview options.
@@ -28,6 +30,7 @@ func DecodeStackPreview(r io.Reader) (*StackPreviewRequest, error) {
 		Revision    string          `json:"revision"`
 		WaitSeconds int             `json:"waitSeconds"`
 		KeepBackup  json.RawMessage `json:"keepBackup"`
+		Profiles    []string        `json:"profiles"`
 	}
 	if err := decodeStrict(r, MaxStackPreviewBody, &wire); err != nil {
 		return nil, err
@@ -36,30 +39,30 @@ func DecodeStackPreview(r io.Reader) (*StackPreviewRequest, error) {
 	if backup != "" && backup != "true" && backup != "false" {
 		return nil, fmt.Errorf("%w: keepBackup must be a boolean", ErrSpec)
 	}
-	if !reStackRevision.MatchString(wire.Revision) || wire.WaitSeconds < 10 || wire.WaitSeconds > 120 {
+	if !reStackRevision.MatchString(wire.Revision) || wire.WaitSeconds < 10 || wire.WaitSeconds > 120 || !ValidStackProfiles(wire.Profiles) {
 		return nil, editErr(ErrCodeInvalid, nil)
 	}
-	return &StackPreviewRequest{Revision: wire.Revision, WaitSeconds: wire.WaitSeconds, KeepBackup: backup == "true"}, nil
+	return &StackPreviewRequest{Revision: wire.Revision, WaitSeconds: wire.WaitSeconds, KeepBackup: backup == "true", Profiles: wire.Profiles}, nil
 }
 
 // stackPreviewDraft snapshots the checked draft under the storage lock.
 // Planning can use the returned bytes without holding the lock across Docker calls.
-func (s *Service) stackPreviewDraft(name, revision string) ([]byte, error) {
+func (s *Service) stackPreviewDraft(name, revision string) ([]byte, *stackAdoption, error) {
 	if !s.StackAvailable() {
-		return nil, editErr(ErrCodeStackUnavailable, nil)
+		return nil, nil, editErr(ErrCodeStackUnavailable, nil)
 	}
 	if !ValidStackName(name) || !reStackRevision.MatchString(revision) {
-		return nil, editErr(ErrCodeInvalid, nil)
+		return nil, nil, editErr(ErrCodeInvalid, nil)
 	}
 	if s.stateBroken() {
-		return nil, editErr(ErrCodeBusy, nil)
+		return nil, nil, editErr(ErrCodeBusy, nil)
 	}
 	st := s.stacks
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	root, err := st.open(name)
 	if err != nil {
-		return nil, stackOpenError(err)
+		return nil, nil, stackOpenError(err)
 	}
 	defer root.Close()
 	meta, draft, err := st.load(root, name)
@@ -67,12 +70,32 @@ func (s *Service) stackPreviewDraft(name, revision string) ([]byte, error) {
 	if err != nil {
 		// A draft whose hash differs from draftRevision is a storage fault,
 		// not a revision conflict (stack spec §6.2, Nachtrag 2026-11-29).
-		return nil, editErr(ErrCodeStackStorage, err)
+		return nil, nil, editErr(ErrCodeStackStorage, err)
 	}
 	if revision != meta.DraftRevision {
-		return nil, editErr(ErrCodeStackRevision, nil)
+		return nil, nil, editErr(ErrCodeStackRevision, nil)
 	}
-	return draft, nil
+	return draft, meta.Adopted, nil
+}
+
+// loadStackAdoption reads checked metadata for validation of an unsaved draft.
+func (s *Service) loadStackAdoption(name string) (*stackAdoption, error) {
+	st := s.stacks
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	root, err := st.open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, stackOpenError(err)
+	}
+	defer root.Close()
+	meta, err := readStackMetadata(root, name)
+	if err != nil {
+		return nil, editErr(ErrCodeStackStorage, err)
+	}
+	return meta.Adopted, nil
 }
 
 // MaxStackValidateBody is the body limit of validate, the same as save.
@@ -108,6 +131,8 @@ type StackPreviewResult struct {
 	Revision         string                `json:"revision"`
 	Order            []string              `json:"order"`
 	Services         []StackServicePreview `json:"services"`
+	Profiles         []string              `json:"profiles,omitempty"`
+	InactiveServices []string              `json:"inactiveServices,omitempty"`
 	KeepBackup       bool                  `json:"keepBackup"`
 	EstimatedSeconds int                   `json:"estimatedSeconds"`
 	BudgetSeconds    int                   `json:"budgetSeconds"`
@@ -205,7 +230,21 @@ func (s *Service) validateStack(ctx context.Context, user, name, yaml string) (*
 	if def == nil {
 		return result, nil
 	}
-	checked, err := s.checkStack(ctx, user, def, info, true)
+	selected, finding := chooseStackProfiles(def, nil)
+	if finding != nil {
+		result.Findings = append(result.Findings, *finding)
+		return result, nil
+	}
+	if len(selected.Services) == 0 {
+		result.Valid = true
+		return result, nil
+	}
+	def = selected
+	adopted, err := s.loadStackAdoption(name)
+	if err != nil {
+		return nil, err
+	}
+	checked, err := s.checkStack(ctx, user, def, info, true, adopted)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -230,7 +269,7 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	if !s.StackAvailable() {
 		return nil, editErr(ErrCodeStackUnavailable, nil)
 	}
-	if req == nil || !ValidStackName(name) || req.WaitSeconds < 10 || req.WaitSeconds > 120 {
+	if req == nil || !ValidStackName(name) || req.WaitSeconds < 10 || req.WaitSeconds > 120 || !ValidStackProfiles(req.Profiles) {
 		return nil, editErr(ErrCodeInvalid, nil)
 	}
 	ctx, release, err := s.beginStackCheck(ctx, user) // step 3
@@ -238,7 +277,7 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 		return nil, err
 	}
 	defer release()
-	draft, err := s.stackPreviewDraft(name, req.Revision) // steps 4, 5
+	draft, adopted, err := s.stackPreviewDraft(name, req.Revision) // steps 4, 5
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +292,15 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	if def == nil {
 		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
 	}
-	checked, err := s.checkStack(ctx, user, def, info, false) // steps 8-13
+	selected, finding := chooseStackProfiles(def, req.Profiles)
+	if finding != nil {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: []StackFinding{*finding}})
+	}
+	if len(selected.Services) == 0 {
+		return nil, editErr(ErrCodeNoChanges, nil)
+	}
+	def = selected
+	checked, err := s.checkStack(ctx, user, def, info, false, adopted) // steps 8-13
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -317,7 +364,8 @@ func stackContextErr(ctx context.Context, err error) error {
 func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, plan *stackPlan, c *stackChecked, req *StackPreviewRequest) *StackPreviewResult {
 	r := &StackPreviewResult{
 		ConfirmName: def.Name, Stack: def.Name, Revision: plan.Revision, Order: slices.Clone(plan.Order),
-		Services: []StackServicePreview{}, KeepBackup: req.KeepBackup, NetworksCreated: []StackNetworkCreated{},
+		Services: []StackServicePreview{}, KeepBackup: req.KeepBackup, Profiles: slices.Clone(plan.Profiles),
+		InactiveServices: slices.Clone(plan.InactiveServices), NetworksCreated: []StackNetworkCreated{},
 		VolumesCreated: []string{}, OrphanedServices: plan.Orphans, Warnings: []string{},
 		Calls: stackCalls(plan, req.KeepBackup, req.WaitSeconds),
 	}

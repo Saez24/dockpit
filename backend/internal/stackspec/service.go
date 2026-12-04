@@ -9,12 +9,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const maxServices = 16
+
 func (p *parser) services(n location, s *Stack) {
 	if n.Kind != yaml.MappingNode {
 		p.add("type_invalid", n)
 		return
 	}
-	if count := len(n.Content) / 2; count < 1 || count > 16 {
+	if count := len(n.Content) / 2; count < 1 || count > maxServices {
 		p.add("service_limit", n)
 		return
 	}
@@ -79,6 +81,8 @@ func (p *parser) service(n location, s *Stack) (Service, map[string]location) {
 			value := p.text(at)
 			spec.Hostname = &value
 			positions["hostname"] = at
+		case "profiles":
+			service.Profiles = p.profiles(at)
 		case "environment":
 			positions["env"] = at
 			for _, item := range p.pairs(at, "env") {
@@ -203,6 +207,29 @@ func reportViolation(p *parser, v dockeredit.Violation, positions map[string]loc
 		path = path[:i]
 	}
 	p.add(v.Code, fallback)
+}
+
+// profiles records the Compose activation metadata without selecting services.
+func (p *parser) profiles(n location) []string {
+	items := p.sequence(n)
+	if len(items) > dockeredit.MaxStackProfiles {
+		p.add("too_many", n)
+		return nil
+	}
+	profiles := make([]string, 0, len(items))
+	for _, at := range items {
+		profile := p.text(at)
+		if !dockeredit.ValidStackProfile(profile) {
+			p.add("invalid_value", at)
+			continue
+		}
+		if slices.Contains(profiles, profile) {
+			p.add("duplicate", at)
+			continue
+		}
+		profiles = append(profiles, profile)
+	}
+	return profiles
 }
 
 func (p *parser) command(n location) []string {

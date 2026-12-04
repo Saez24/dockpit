@@ -15,6 +15,12 @@ type stackInventory struct {
 // readStackInventory finds resources that claim this stack through either
 // label. Both scans must agree before the planner can use the inventory.
 func (s *Service) readStackInventory(ctx context.Context, name string) (*stackInventory, error) {
+	return s.readStackInventoryWithAdoption(ctx, name, nil, false)
+}
+
+// readStackInventoryWithAdoption accepts foreign candidates only during the
+// elevated import, or when their identities match a persisted adoption.
+func (s *Service) readStackInventoryWithAdoption(ctx context.Context, name string, adopted *stackAdoption, discover bool) (*stackInventory, error) {
 	if !ValidStackName(name) {
 		return nil, editErr(ErrCodeInvalid, nil)
 	}
@@ -22,9 +28,18 @@ func (s *Service) readStackInventory(ctx context.Context, name string) (*stackIn
 	if !ok {
 		return nil, editErr(ErrCodeDockerUnavailable, nil)
 	}
-	containers, err := scanStackResources(ctx, name, engine.ContainersByLabel, func(row StackContainer) (string, map[string]string) {
+	var backups map[string]string
+	if adopted != nil {
+		backups = s.stackBackupNames()
+	}
+	containers, err := scanStackResourcesWithAdoption(ctx, name, engine.ContainersByLabel, func(row StackContainer) (string, map[string]string) {
 		return row.ID, row.Labels
-	})
+	}, func(row StackContainer) bool {
+		return discover || (adopted != nil && adopted.Containers[row.Labels[composeServiceLabel]] == row.ID)
+	}, func(row StackContainer) bool {
+		return backups[row.ID] != "" && backups[row.ID] == stackContainerName(row) &&
+			(row.State == "exited" || row.State == "created")
+	}, discover)
 	if err != nil {
 		return nil, err
 	}
@@ -36,23 +51,47 @@ func (s *Service) readStackInventory(ctx context.Context, name string) (*stackIn
 		}
 		byService[service] = row
 	}
-	networks, err := scanStackResources(ctx, name, engine.NetworksByLabel, func(row StackResource) (string, map[string]string) {
+	networks, err := scanStackResourcesWithAdoption(ctx, name, engine.NetworksByLabel, func(row StackResource) (string, map[string]string) {
 		return row.ID, row.Labels
-	})
+	}, func(row StackResource) bool {
+		return discover || (adopted != nil && adopted.Networks[row.Name] == row.ID)
+	}, nil, discover)
 	if err != nil {
 		return nil, err
 	}
-	volumes, err := scanStackResources(ctx, name, engine.VolumesByLabel, func(row StackResource) (string, map[string]string) {
+	volumes, err := scanStackResourcesWithAdoption(ctx, name, engine.VolumesByLabel, func(row StackResource) (string, map[string]string) {
 		return row.Name, row.Labels
-	})
+	}, func(row StackResource) bool {
+		return discover || (adopted != nil && adopted.Volumes[row.Name] != "")
+	}, nil, discover)
 	if err != nil {
 		return nil, err
 	}
 	return &stackInventory{containers: byService, networks: networks, volumes: volumes}, nil
 }
 
+func (s *Service) stackBackupNames() map[string]string {
+	entries, err := s.store().backups()
+	if err != nil {
+		return nil
+	}
+	names := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		names[entry.BackupID] = entry.BackupName
+	}
+	return names
+}
+
 func scanStackResources[T any](ctx context.Context, name string, list func(context.Context, ...string) ([]T, error), identity func(T) (string, map[string]string)) ([]T, error) {
+	return scanStackResourcesWithAdoption(ctx, name, list, identity, nil, nil, false)
+}
+
+// scanStackResourcesWithAdoption observes Dockpit labels in both filtered
+// scans. A pinned resource must have the Compose label and no Dockpit label.
+func scanStackResourcesWithAdoption[T any](ctx context.Context, name string, list func(context.Context, ...string) ([]T, error),
+	identity func(T) (string, map[string]string), allowForeign, skip func(T) bool, discover bool) ([]T, error) {
 	var first map[string]map[string]string
+	foreign := make(map[string]T)
 	for _, key := range []string{composeProjectLabel, dockpitStackLabel} {
 		rows, err := list(ctx, key+"="+name)
 		if err != nil {
@@ -62,28 +101,48 @@ func scanStackResources[T any](ctx context.Context, name string, list func(conte
 		byID := make(map[string]T, len(rows))
 		for _, row := range rows {
 			id, labels := identity(row)
-			_, hasDockpit := labels[dockpitStackLabel]
 			if id == "" || labels[key] != name || hasSwarmLabel(labels) {
 				return nil, editErr(ErrCodeStackAmbiguous, nil)
 			}
-			if !hasDockpit {
-				return nil, editErr(ErrCodeStackForeign, nil)
-			}
-			if _, duplicate := seen[id]; duplicate || labels[composeProjectLabel] != name || labels[dockpitStackLabel] != name {
+			if _, duplicate := seen[id]; duplicate || labels[composeProjectLabel] != name {
 				return nil, editErr(ErrCodeStackAmbiguous, nil)
 			}
-			seen[id], byID[id] = labels, row
+			seen[id] = labels
+			if dockpit, hasDockpit := labels[dockpitStackLabel]; hasDockpit {
+				if dockpit != name || discover {
+					return nil, editErr(ErrCodeStackAmbiguous, nil)
+				}
+				if skip == nil || !skip(row) {
+					byID[id] = row
+				}
+			} else {
+				if allowForeign == nil || !allowForeign(row) {
+					return nil, editErr(ErrCodeStackForeign, nil)
+				}
+				if skip == nil || !skip(row) {
+					foreign[id] = row
+				}
+			}
+		}
+		owned := make(map[string]map[string]string, len(byID))
+		for id, labels := range seen {
+			if labels[dockpitStackLabel] == name {
+				owned[id] = labels
+			}
 		}
 		if first == nil {
-			first = seen
+			first = owned
 			continue
 		}
-		if !maps.EqualFunc(first, seen, maps.Equal) {
+		if !maps.EqualFunc(first, owned, maps.Equal) {
 			return nil, editErr(ErrCodeStackAmbiguous, nil)
 		}
-		result := make([]T, 0, len(rows))
+		result := make([]T, 0, len(byID)+len(foreign))
 		for _, id := range slices.Sorted(maps.Keys(byID)) {
 			result = append(result, byID[id])
+		}
+		for _, id := range slices.Sorted(maps.Keys(foreign)) {
+			result = append(result, foreign[id])
 		}
 		return result, nil
 	}

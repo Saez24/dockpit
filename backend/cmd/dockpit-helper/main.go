@@ -71,23 +71,26 @@ func main() {
 	gid, _ := strconv.Atoi(cu.Gid)
 	allowed := strings.Split(*groups, ",")
 	elevate := strings.Split(*elevGroups, ",")
+	// The same check serves the elevation (Verwaltungszugriff) and the
+	// secret root owners.
+	elevateAuthorize := func(name string) bool {
+		g, ok := authorize(name, allowed, *allowRoot)
+		return ok && slices.ContainsFunc(g, func(x string) bool { return slices.Contains(elevate, x) })
+	}
 	su := setup.New(allowed, codeFile)
 	journalAudit := audit.New(os.Stderr)
 
 	srv := &helperapi.Server{
-		ClientUID: uint32(uid),
-		FailDelay: 500 * time.Millisecond,
-		Auth:      func(u, p string) error { return pam.Authenticate(*pamService, u, p) },
-		Authorize: func(name string) ([]string, bool) { return authorize(name, allowed, *allowRoot) },
-		ElevateAuthorize: func(name string) bool {
-			g, ok := authorize(name, allowed, *allowRoot)
-			return ok && slices.ContainsFunc(g, func(x string) bool { return slices.Contains(elevate, x) })
-		},
-		Setup:       su,
-		DockerProxy: dockerproxy.New(*dockerSocket, slog.New(slog.NewJSONHandler(os.Stderr, nil))),
-		StartProbe:  helperapi.NewLabelProbe(*dockerSocket),
-		Power:       rapl.ReduceResolution(func() []rapl.Counter { return rapl.Read("/sys") }),
-		SMART:       drivesmart.New(sysmon.DriveDevices).Read,
+		ClientUID:        uint32(uid),
+		FailDelay:        500 * time.Millisecond,
+		Auth:             func(u, p string) error { return pam.Authenticate(*pamService, u, p) },
+		Authorize:        func(name string) ([]string, bool) { return authorize(name, allowed, *allowRoot) },
+		ElevateAuthorize: elevateAuthorize,
+		Setup:            su,
+		DockerProxy:      dockerproxy.New(*dockerSocket, slog.New(slog.NewJSONHandler(os.Stderr, nil))),
+		StartProbe:       helperapi.NewLabelProbe(*dockerSocket),
+		Power:            rapl.ReduceResolution(func() []rapl.Counter { return rapl.Read("/sys") }),
+		SMART:            drivesmart.New(sysmon.DriveDevices).Read,
 		Audit: func(operation, outcome, user string) {
 			journalAudit.Event(nil, user, "helper_"+operation, outcome)
 		},
@@ -125,6 +128,13 @@ func main() {
 		srv.Edit = edit
 		gate := stackspec.NewGate(editLog)
 		srv.StackParse, edit.StackParse, edit.StackAcquire = gate.Findings, gate.Definition, gate.Acquire
+		srv.StackPrepare = stackspec.Prepare
+		edit.StackPrepareImported = stackspec.PrepareImported
+		// Sole host file access of the import path; see dockeredit.NewHostEnvReader.
+		// Owners are looked up once, here; reads use the cached UIDs.
+		owners := dockeredit.ResolveSecretOwners(editLog, pol.SecretRootOwners, dockeredit.LookupUser, elevateAuthorize)
+		secretRoots, _ := dockeredit.TrustedSecretRoots(editLog, pol.SecretRoots, owners, &dockeredit.FDWalker{})
+		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(secretRoots, owners, dockeredit.LookupUser)
 		// SIGTERM: a stack apply job finishes its current Docker call and
 		// starts no new step; its journal stays (stack spec §11.8).
 		go func() {

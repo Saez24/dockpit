@@ -14,7 +14,9 @@ type StackDefinition struct {
 	Networks map[string]StackNetwork
 	Volumes  map[string]StackVolume
 	// Order lists the services so that every dependency precedes its users.
-	Order []string
+	Order            []string
+	SelectedProfiles []string
+	InactiveServices []string
 }
 
 // StackService is the translated container configuration and its dependency
@@ -23,6 +25,7 @@ type StackDefinition struct {
 type StackService struct {
 	Spec      EditSpec
 	DependsOn map[string]string
+	Profiles  []string
 }
 
 // StackNetwork describes a project network or a reference to an existing

@@ -63,6 +63,8 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/docker/stacks/{name}/status", s.stackStatus)
 	mux.Handle("GET /api/docker/stacks/{name}", s.stackRoute("get", s.stackGet))
 	mux.Handle("PUT /api/docker/stacks/{name}", s.stackRoute("save", s.stackSave))
+	mux.Handle("POST /api/docker/stacks/{name}/import", s.stackRoute("import", s.stackImport))
+	mux.Handle("POST /api/docker/stacks/{name}/prepare", s.stackRoute("prepare", s.stackPrepare))
 	mux.Handle("POST /api/docker/stacks/{name}/validate", s.stackRoute("validate", s.stackValidate))
 	mux.Handle("POST /api/docker/stacks/{name}/preview", s.stackRoute("preview", s.stackPreview))
 	mux.Handle("POST /api/docker/stacks/{name}/apply", s.stackRoute("apply_start", s.stackApply))
@@ -238,6 +240,58 @@ func (s *Server) stackSave(w http.ResponseWriter, r *http.Request, ev *dockeredi
 	var out helperapi.StackSaveResult
 	err := s.edit.StackSave(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()),
 		&helperapi.StackSaveBody{YAML: yaml, BaseRevision: base}, &out)
+	if err != nil {
+		return err
+	}
+	if err := checkStackSave(&out); err != nil {
+		return err
+	}
+	ev.Revision = out.Revision
+	auditStackFindings(ev, out.Findings)
+	httpjson.Write(w, http.StatusOK, out)
+	return nil
+}
+
+// stackPrepare serves POST /api/docker/stacks/{name}/prepare.
+func (s *Server) stackPrepare(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	release, ok := s.acquireLargeBody()
+	if !ok {
+		stackRateLimited(w, ev)
+		return nil
+	}
+	defer release()
+	req, err := dockeredit.DecodeStackPrepare(largeBody(w, r, dockeredit.MaxStackPrepareBody+1))
+	if err != nil {
+		stackInvalidBody(w, ev)
+		return nil
+	}
+	var out helperapi.StackPrepareResult
+	if err := s.edit.StackPrepare(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()), req, &out); err != nil {
+		return err
+	}
+	if err := checkStackPrepare(&out); err != nil {
+		return err
+	}
+	auditStackFindings(ev, out.Findings)
+	httpjson.Write(w, http.StatusOK, out)
+	return nil
+}
+
+// stackImport serves POST /api/docker/stacks/{name}/import.
+func (s *Server) stackImport(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	yaml, release, ok := s.decodeStackYAML(w, r, ev, func(r *http.Request) (string, error) {
+		return dockeredit.DecodeStackValidate(largeBody(w, r, maxStackBody+1))
+	})
+	if !ok {
+		return nil
+	}
+	defer release()
+	var out helperapi.StackSaveResult
+	err := s.edit.StackImport(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()),
+		&helperapi.StackValidateBody{YAML: yaml}, &out)
 	if err != nil {
 		return err
 	}

@@ -21,6 +21,39 @@ type TrustRule struct {
 	AdminFrom int
 	// NoSticky disables the C3 sticky-bit exception (paths under /home).
 	NoSticky bool
+	// CheckLeaf applies the owner, mode and ACL rules to the final
+	// directory itself, which a bind source walk leaves unchecked (its
+	// content is the point of the bind). Secret roots need it: whoever can
+	// write to the root can plant the files that are read from it.
+	CheckLeaf bool
+	// Owners may own directories of depth 2 and deeper (below "/home"),
+	// but only inside their own home. Everything above stays root's.
+	Owners []SecretOwner
+	// at is the path of the directory under check, set by the walker.
+	at string
+}
+
+// SecretOwner is a user named in the policy (secretRootOwners) whose
+// directories may be part of a secret root: name, UID and home directory as
+// resolved at start. The name lets every read look the account up again.
+type SecretOwner struct {
+	Name string
+	UID  uint32
+	Home string
+}
+
+// ownsAt reports whether one of owners owns the directory dir with the
+// given UID at a depth where non-root ownership is possible at all.
+func ownsAt(owners []SecretOwner, uid uint32, dir string, depth int) bool {
+	if depth < 2 {
+		return false
+	}
+	for _, o := range owners {
+		if o.UID == uid && underPath(dir, o.Home) {
+			return true
+		}
+	}
+	return false
 }
 
 // WalkResult describes the bind source after a successful walk.
@@ -352,6 +385,27 @@ func TrustedRoots(log *slog.Logger, roots []string, w PathWalker) (kept, dropped
 		if err != nil || !res.IsDir {
 			if log != nil {
 				log.Warn("bind root dropped: untrusted path", "root", r, "error", err, "isDir", res.IsDir)
+			}
+			dropped = append(dropped, r)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept, dropped
+}
+
+// TrustedSecretRoots returns the secret roots (policy secretRoots) that are
+// trustworthy themselves: every ancestor and the root directory itself must
+// be owned by root (or, from depth 2 on and inside its own home, by one of
+// owners), not writable by group or others and without a write ACL. Dropped
+// roots are logged with the reason (owner, mode, ACL) as warnings and
+// returned as well.
+func TrustedSecretRoots(log *slog.Logger, roots []string, owners []SecretOwner, w PathWalker) (kept, dropped []string) {
+	for _, r := range roots {
+		res, err := w.Walk(r, TrustRule{CheckLeaf: true, NoSticky: true, Owners: owners})
+		if err != nil || !res.IsDir {
+			if log != nil {
+				log.Warn("secret root dropped: untrusted path", "root", r, "error", err, "isDir", res.IsDir)
 			}
 			dropped = append(dropped, r)
 			continue

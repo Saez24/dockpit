@@ -49,6 +49,7 @@ type StackNetworkInfo struct {
 type StackContainer struct {
 	ID      string            `json:"Id"`
 	Names   []string          `json:"Names"`
+	Image   string            `json:"Image"`
 	ImageID string            `json:"ImageID"`
 	State   string            `json:"State"`
 	Status  string            `json:"Status"`

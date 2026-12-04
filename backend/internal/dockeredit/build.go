@@ -38,6 +38,7 @@ type CreateBody struct {
 // CreateHostConfig is the allowlisted HostConfig of CreateBody.
 type CreateHostConfig struct {
 	Mounts            []CreateMount            `json:"Mounts"`
+	Tmpfs             map[string]string        `json:"Tmpfs,omitempty"`
 	PortBindings      map[string][]PortBinding `json:"PortBindings,omitempty"`
 	PublishAllPorts   bool                     `json:"PublishAllPorts"`
 	NetworkMode       string                   `json:"NetworkMode"`
@@ -193,6 +194,29 @@ func Build(s *EditSpec, jobID string, networkIDs map[string]string) (*CreateBody
 			cm.BindOptions = &CreateBindOptions{Propagation: "rprivate"}
 		case "volume":
 		case "tmpfs":
+			if m.TmpfsNoExec || m.TmpfsNoSuid || m.ReadOnly {
+				options := "rw"
+				if m.ReadOnly {
+					options = "ro"
+				}
+				if m.TmpfsNoExec {
+					options += ",noexec"
+				}
+				if m.TmpfsNoSuid {
+					options += ",nosuid"
+				}
+				if m.TmpfsSizeBytes != 0 {
+					options += ",size=" + strconv.FormatInt(m.TmpfsSizeBytes, 10)
+				}
+				if m.TmpfsMode != 0 {
+					options += ",mode=" + strconv.FormatUint(uint64(m.TmpfsMode), 8)
+				}
+				if hc.Tmpfs == nil {
+					hc.Tmpfs = make(map[string]string)
+				}
+				hc.Tmpfs[m.Target] = options
+				continue
+			}
 			cm.Source = ""
 			if m.TmpfsSizeBytes != 0 || m.TmpfsMode != 0 {
 				cm.TmpfsOptions = &CreateTmpfsOptions{SizeBytes: m.TmpfsSizeBytes, Mode: m.TmpfsMode}

@@ -1,10 +1,11 @@
-import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, linkedSignal, signal } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, linkedSignal, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
 import { Router, RouterLink } from '@angular/router';
 import { reloadEvery, stacksResource } from '../../../core/api/resources';
 import { isStackName, StackList as StackListData, StackServiceStatus, StackSummary } from '../../../core/api/stack';
+import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { ContainerStatus } from '../../../shared/container-status/container-status';
 
@@ -26,6 +27,13 @@ const EMPTY: StackListData = { stacks: [], unmanagedProjects: [] };
 export class StackList {
   protected readonly locale = inject(LocaleService);
   private readonly list = stacksResource();
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
+  protected readonly canElevate = inject(AuthService).canElevate;
+  protected readonly importing = signal(false);
+  protected readonly imported = signal('');
+  protected readonly importError = signal('');
   protected readonly discarded = signal('');
 
   /** Letzte erfolgreich geladene Liste – bleibt bei Lade- und Refresh-Fehlern stehen (kein Flackern). */
@@ -59,20 +67,48 @@ export class StackList {
     reloadEvery(STACKS_REFRESH_MS, this.list);
     const discarded: unknown = inject(Router).currentNavigation()?.extras.state?.['discarded'];
     if (isStackName(discarded)) {
-      const host = inject<ElementRef<HTMLElement>>(ElementRef);
       afterNextRender(() => {
         this.discarded.set(discarded);
-        host.nativeElement.querySelector<HTMLElement>('#stacks-title')?.focus();
+        this.focusTitle();
       });
     }
     const title = inject(Title);
     const previous = title.getTitle();
     effect(() => title.setTitle(this.locale.format('stacks.docTitle', { title: this.locale.t('stacks.title') })));
-    inject(DestroyRef).onDestroy(() => title.setTitle(previous));
+    this.destroyRef.onDestroy(() => title.setTitle(previous));
   }
 
   protected retry() {
     this.list.reload();
+  }
+
+  protected importable(project: string): boolean {
+    return isStackName(project) && project !== 'new';
+  }
+
+  protected async openImport(project: string) {
+    if (this.importing() || !this.canElevate() || this.unavailable() || this.dockerUnavailable()
+      || !this.importable(project) || !this.data().unmanagedProjects.includes(project)) return;
+    this.importing.set(true);
+    this.importError.set('');
+    this.imported.set('');
+    try {
+      const { openStackImport } = await import('../stack-import-dialog/stack-import-dialog');
+      if (this.destroyRef.destroyed) return;
+      if (await openStackImport(this.injector, project) && !this.destroyRef.destroyed) {
+        this.imported.set(project);
+        this.list.reload();
+        this.focusTitle();
+      }
+    } catch (error) {
+      if (!this.destroyRef.destroyed) this.importError.set(this.locale.errorText(error));
+    } finally {
+      if (!this.destroyRef.destroyed) this.importing.set(false);
+    }
+  }
+
+  private focusTitle() {
+    this.host.nativeElement.querySelector<HTMLElement>('#stacks-title')?.focus();
   }
 
   protected stateLabel(s: StackServiceStatus): string {

@@ -35,7 +35,24 @@ type Policy struct {
 	// empty list stay distinguishable; both keep pulling off (§4.3). There
 	// is no compiled-in default.
 	Registries *[]string `json:"registries"`
+	// SecretRoots lists directories outside the Compose project directories
+	// from which a stack import may read env files (relative env_file paths
+	// that leave the project directory, such as ../secrets/app.env). Empty
+	// or missing: only files inside the project directory are read. Entries
+	// are valid per [ValidSecretRoot] and neither duplicate nor nested.
+	SecretRoots []string `json:"secretRoots"`
+	// SecretRootOwners names users (admins, UID >= 1000, home /home/<name>)
+	// who may own the directories of a secret root below their home, for
+	// roots such as /home/anna/compose/secrets. Everything above stays
+	// root's. Empty or missing: secret roots are root-owned throughout.
+	SecretRootOwners []string `json:"secretRootOwners"`
 }
+
+// maxSecretRootOwners bounds secretRootOwners in the policy.
+const maxSecretRootOwners = 4
+
+// maxSecretRoots bounds secretRoots in the policy.
+const maxSecretRoots = 8
 
 // maxRegistries bounds registries in the policy (image-pull spec §4.2).
 const maxRegistries = 16
@@ -214,6 +231,28 @@ func (p *Policy) validate() error {
 		}
 		if slices.Contains(p.BindRoots[:i], r) {
 			return fmt.Errorf("bindRoots[%d] duplicate", i)
+		}
+	}
+	if len(p.SecretRoots) > maxSecretRoots {
+		return errors.New("too many secretRoots")
+	}
+	for i, r := range p.SecretRoots {
+		if !ValidSecretRoot(r) {
+			return fmt.Errorf("secretRoots[%d] invalid", i)
+		}
+		// Nested roots would make the root of a file ambiguous.
+		for _, other := range p.SecretRoots[:i] {
+			if underPath(r, other) || underPath(other, r) {
+				return fmt.Errorf("secretRoots[%d] duplicate or nested", i)
+			}
+		}
+	}
+	if len(p.SecretRootOwners) > maxSecretRootOwners {
+		return errors.New("too many secretRootOwners")
+	}
+	for i, n := range p.SecretRootOwners {
+		if !ValidSecretOwnerName(n) || slices.Contains(p.SecretRootOwners[:i], n) {
+			return fmt.Errorf("secretRootOwners[%d] invalid or duplicate", i)
 		}
 	}
 	for i, c := range p.AllowCapAdd {

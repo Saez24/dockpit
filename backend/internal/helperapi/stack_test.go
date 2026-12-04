@@ -83,7 +83,7 @@ func TestStackRoutesUnavailableAndPeerBoundary(t *testing.T) {
 	for _, route := range []struct{ method, suffix string }{
 		{"GET", ""}, {"GET", "/media"}, {"GET", "/media/status"},
 		{"PUT", "/media"}, {"POST", "/media/discard/preview"}, {"POST", "/media/discard"},
-		{"POST", "/media/validate"}, {"POST", "/media/preview"}, {"POST", "/media/apply"},
+		{"POST", "/media/import"}, {"POST", "/media/validate"}, {"POST", "/media/preview"}, {"POST", "/media/apply"},
 		{"GET", "/../stack-jobs/" + strings.Repeat("A", 22)},
 	} {
 		path := stackRoute + route.suffix
@@ -127,6 +127,45 @@ func TestStackRoutesRejectUntrustedRoot(t *testing.T) {
 				t.Errorf("stack root modified: %v, %v", fi, err)
 			}
 		})
+	}
+}
+
+func TestStackHelperImportRequiresElevationAndRedactsYAML(t *testing.T) {
+	const uid = 123
+	const secret = "PRIVATE_IMPORT_TEST"
+	var events []dockeredit.AuditEvent
+	edit := newStackRouteService(t, t.TempDir())
+	edit.StackParse = stackspec.NewGate(nil).Definition
+	s := &Server{
+		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: edit,
+		ElevateAuthorize: func(u string) bool { return u == "admin" },
+		EditAudit:        func(ev dockeredit.AuditEvent) { events = append(events, ev) },
+	}
+	h := s.Handler()
+	token, ok := s.elevations.issue("admin", time.Now())
+	if !ok {
+		t.Fatal("grant refused")
+	}
+	path, body := stackRoute+"/media/import", stackBody(t, map[string]string{"yaml": secret + ": ["})
+	for _, tt := range []struct {
+		token string
+		want  int
+		op    string
+	}{{"", http.StatusForbidden, "stack_denied"}, {token, http.StatusUnprocessableEntity, "stack_import"}} {
+		w := stackRouteRequest(t, h, uid, "POST", path, tt.token, body)
+		if w.Code != tt.want || strings.Contains(w.Body.String(), secret) {
+			t.Errorf("import status = %d, want %d", w.Code, tt.want)
+		}
+		if len(events) == 0 || events[len(events)-1].Operation != tt.op {
+			t.Errorf("import audit = %+v, want %s", events, tt.op)
+		}
+	}
+	logged, err := json.Marshal(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logged), secret) {
+		t.Error("YAML leaked in the helper audit")
 	}
 }
 

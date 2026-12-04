@@ -71,11 +71,13 @@ type StackJournal struct {
 	StartedAt time.Time `json:"startedAt"`
 	// DirDev and DirIno identify the stack directory opened by the apply
 	// check (ST-39); every later write compares them first.
-	DirDev          uint64                `json:"dirDev"`
-	DirIno          uint64                `json:"dirIno"`
-	NetworksCreated []StackJournalNetwork `json:"networksCreated"`
-	VolumesCreated  []string              `json:"volumesCreated"`
-	Services        []StackJournalService `json:"services"`
+	DirDev           uint64                `json:"dirDev"`
+	DirIno           uint64                `json:"dirIno"`
+	NetworksCreated  []StackJournalNetwork `json:"networksCreated"`
+	VolumesCreated   []string              `json:"volumesCreated"`
+	Services         []StackJournalService `json:"services"`
+	Profiles         []string              `json:"profiles,omitempty"`
+	InactiveServices []string              `json:"inactiveServices,omitempty"`
 }
 
 // StackJournalNetwork is a network the job creates. The name is written
@@ -146,7 +148,9 @@ func (r *StackJournal) validate() error {
 		return bad("networksCreated")
 	case len(r.VolumesCreated) > maxStackJobVolumes:
 		return bad("volumesCreated")
-	case len(r.Services) == 0 || len(r.Services) > maxStackServices:
+	case !ValidStackProfiles(r.Profiles):
+		return bad("profiles")
+	case len(r.Services) == 0 || len(r.Services)+len(r.InactiveServices) > maxStackServices:
 		return bad("services")
 	}
 	names := map[string]bool{}
@@ -170,6 +174,12 @@ func (r *StackJournal) validate() error {
 			return bad("services")
 		}
 		names["s:"+r.Services[i].Service] = true
+	}
+	for _, service := range r.InactiveServices {
+		if !reStackService.MatchString(service) || names["s:"+service] {
+			return bad("inactiveServices")
+		}
+		names["s:"+service] = true
 	}
 	return nil
 }

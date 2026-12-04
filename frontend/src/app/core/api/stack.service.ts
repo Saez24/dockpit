@@ -3,9 +3,9 @@ import { Service, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import {
-  isStackName, parseApplyStarted, parseDiscardPreview, parseSaveResult, parseStackDetail, parseStackJobStatus,
+  isStackName, parseApplyStarted, parseDiscardPreview, parsePreparedCompose, parseSaveResult, parseStackDetail, parseStackJobStatus,
   parseStackList, parseStackPreview, parseStackSummary, parseValidateResult, STACK_JOB_ID, StackConfirm,
-  StackDetail, StackDiscardPreview, StackInputError, StackJobStatus, StackList, StackPreview, StackPreviewRequest,
+  StackDetail, StackDiscardPreview, StackInputError, StackJobStatus, StackList, StackPreview, StackPreviewRequest, StackPreparedCompose, StackPrepareRequest,
   StackSaveResult, StackSummary, StackValidateResult,
 } from './stack';
 
@@ -44,6 +44,16 @@ export class StackService {
     return parseSaveResult(await firstValueFrom(this.http.put<unknown>(this.path(name), { yaml, baseRevision })));
   }
 
+  /** Löst die vom Benutzer mitgelieferten Compose-Eingaben serverseitig auf. */
+  async prepare(name: string, request: StackPrepareRequest): Promise<StackPreparedCompose> {
+    return parsePreparedCompose(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/prepare`, request)));
+  }
+
+  /** Übernimmt ein bestehendes Compose-Projekt mit seiner Datei. */
+  async importCompose(name: string, yaml: string): Promise<StackSaveResult> {
+    return parseSaveResult(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/import`, { yaml })));
+  }
+
   /** `POST …/{name}/validate`: prüft den ungespeicherten Text. */
   async validate(name: string, yaml: string): Promise<StackValidateResult> {
     return parseValidateResult(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/validate`, { yaml })));
@@ -51,7 +61,10 @@ export class StackService {
 
   /** `POST …/{name}/preview`: Vorschau mit Nonce (2 min, einmalig). */
   async preview(name: string, request: StackPreviewRequest): Promise<StackPreview> {
-    const body = { revision: request.revision, waitSeconds: request.waitSeconds, keepBackup: request.keepBackup };
+    const body = {
+      revision: request.revision, waitSeconds: request.waitSeconds, keepBackup: request.keepBackup,
+      ...(request.profiles?.length ? { profiles: request.profiles } : {}),
+    };
     return parseStackPreview(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/preview`, body)), name);
   }
 

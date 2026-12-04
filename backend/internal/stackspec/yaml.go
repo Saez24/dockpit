@@ -19,6 +19,8 @@ const MaxBytes = 256 << 10
 
 const (
 	maxDepth    = 32
+	maxNodes    = 20_000
+	maxEntries  = 1024
 	maxFindings = 200
 )
 
@@ -212,13 +214,15 @@ func interpolation(s string) (string, bool) {
 	}
 }
 
-// walk checks output from yaml/v3 without resolving aliases or recursing.
-func (p *parser) walk(root *yaml.Node, tags []uint64) {
+// walk checks the source tree before expanding fragments and normalizes the
+// expanded tree before applying the Compose schema.
+func (p *parser) walk(root *yaml.Node, tags []uint64, source bool) {
 	type frame struct {
 		location
 		depth      int
 		key        bool
 		scalarKeys bool
+		extension  bool
 	}
 	todo := []frame{{location: location{Node: root}, depth: 1}}
 	for count := 1; len(todo) != 0; count++ {
@@ -226,7 +230,7 @@ func (p *parser) walk(root *yaml.Node, tags []uint64) {
 		f := todo[last]
 		todo = todo[:last]
 		n := f.Node
-		if count > 20_000 {
+		if count > maxNodes {
 			p.add("yaml_too_many_nodes", f.location)
 			return
 		}
@@ -234,20 +238,14 @@ func (p *parser) walk(root *yaml.Node, tags []uint64) {
 			p.add("yaml_too_deep", f.location)
 			continue
 		}
-		if n.Anchor != "" {
-			p.add("yaml_anchor", f.location)
-		}
 		if n.Kind == yaml.AliasNode {
-			p.add("yaml_alias", f.location)
 			continue
 		}
-		if f.key && n.Value == "<<" {
-			p.add("yaml_merge_key", f.location)
-			continue
-		}
-		_, explicitTag := slices.BinarySearch(tags, tagPosition(n.Line, n.Column))
-		if explicitTag || !standardTag(n) {
-			p.add("yaml_tag", f.location)
+		if source {
+			_, explicitTag := slices.BinarySearch(tags, tagPosition(n.Line, n.Column))
+			if explicitTag || !(f.key && isMergeKey(n)) && !standardTag(n) {
+				p.add("yaml_tag", f.location)
+			}
 		}
 		if len(n.Value) > 32<<10 {
 			p.add("yaml_too_large", f.location)
@@ -255,35 +253,39 @@ func (p *parser) walk(root *yaml.Node, tags []uint64) {
 		if n.Kind == yaml.ScalarNode && !f.key {
 			if value, found := interpolation(n.Value); found {
 				p.add("interpolation_unsupported", f.location)
-			} else {
+			} else if !source {
 				n.Value = value
 			}
 		}
 		switch n.Kind {
 		case yaml.MappingNode:
-			if len(n.Content)/2 > 1024 {
+			if len(n.Content)/2 > maxEntries {
 				p.add("yaml_too_many_nodes", f.location)
 				continue
 			}
-			paths := p.checkKeys(f.location, f.scalarKeys)
+			paths := p.checkKeys(f.location, source || f.scalarKeys || f.extension, source)
 			for i := len(paths) - 1; i >= 0; i-- {
 				k, v := n.Content[2*i], n.Content[2*i+1]
 				todo = append(todo,
 					frame{location: location{v, paths[i], ""}, depth: f.depth + 1,
-						scalarKeys: k.Value == "labels" || k.Value == "environment"},
+						scalarKeys: k.Value == "labels" || k.Value == "environment",
+						extension:  f.extension || f.depth == 1 && extensionKey(k.Value)},
 					frame{location: location{k, paths[i], ""}, depth: f.depth + 1, key: true})
 			}
 		case yaml.SequenceNode:
-			if len(n.Content) > 1024 {
+			if len(n.Content) > maxEntries {
 				p.add("yaml_too_many_nodes", f.location)
 				continue
 			}
 			for i := len(n.Content) - 1; i >= 0; i-- {
-				todo = append(todo, frame{location: location{n.Content[i], listPath(f.path, i), ""}, depth: f.depth + 1})
+				todo = append(todo, frame{location: location{n.Content[i], listPath(f.path, i), ""}, depth: f.depth + 1, extension: f.extension})
 			}
 		}
 	}
 }
+
+// bareTagAfterAnchor matches an anchor property followed by a tag property.
+var bareTagAfterAnchor = regexp.MustCompile(`&[A-Za-z0-9_-]+(?:[ \t\r\n]+|#[^\n]*\n)+!`)
 
 // tagStarts records source positions of exclamation marks. The yaml node
 // retains its property start, but yaml/v3 drops the bare non-specific tag
@@ -292,9 +294,15 @@ func tagStarts(raw []byte) []uint64 {
 	if bytes.IndexByte(raw, '!') < 0 {
 		return nil
 	}
+	anchorTags := bareTagAfterAnchor.FindAllIndex(raw, -1)
+	tagIndex := 0
 	var positions []uint64
 	line, column := 1, 1
-	for _, r := range string(raw) {
+	for offset, r := range string(raw) {
+		if tagIndex < len(anchorTags) && offset == anchorTags[tagIndex][0] {
+			positions = append(positions, tagPosition(line, column))
+			tagIndex++
+		}
 		switch r {
 		case '\n':
 			line, column = line+1, 1
@@ -326,16 +334,21 @@ func standardTag(n *yaml.Node) bool {
 
 // checkKeys compares decoded keys before unescaping paired dollars and also
 // rejects any collision introduced by that unescaping.
-func (p *parser) checkKeys(at location, scalarKeys bool) []string {
+func (p *parser) checkKeys(at location, scalarKeys, source bool) []string {
 	paths := make([]string, len(at.Content)/2)
 	seen := make(map[string]int, len(paths))
+	var mergeLine int
 	for i := range paths {
 		k := at.Content[2*i]
 		// Structure is checked before the schema establishes field names.
 		// Use positions for every key so errors cannot disclose unknown keys.
 		paths[i] = appendSegment(at.path, "[#"+strconv.Itoa(i)+"]")
 		loc := location{k, paths[i], at.service}
-		if k.Value == "<<" {
+		if isMergeKey(k) {
+			if mergeLine != 0 {
+				p.record("yaml_duplicate_key", loc, mergeLine)
+			}
+			mergeLine = k.Line
 			continue
 		}
 		tag := k.ShortTag()
@@ -354,7 +367,9 @@ func (p *parser) checkKeys(at location, scalarKeys bool) []string {
 		} else {
 			seen[key] = k.Line
 		}
-		k.Value = key
+		if !source {
+			k.Value = key
+		}
 	}
 	return paths
 }

@@ -10,7 +10,9 @@
     @if (meta(); as m) {
       <div class="marks">
         @if (m.broken) { <span class="mark mark-bad">{{ locale.t('stacks.state.broken') }}</span> }
-        @if (!m.deployed) { <span class="mark">{{ locale.t('stacks.list.notDeployed') }}</span> }
+        @if (!m.deployed) {
+          <span class="mark">{{ locale.t(m.imported ? 'stacks.list.imported' : 'stacks.list.notDeployed') }}</span>
+        }
         @if (dirty()) { <span class="mark" data-mark="unsaved">{{ locale.t('stacks.editor.unsaved') }}</span> }
       </div>
     }
@@ -27,6 +29,9 @@
         {{ locale.format('stacks.editor.deployedMeta', { time: (d.deployedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', name: d.deployedBy }) }} ·
         <span [attr.title]="d.revision"><span aria-hidden="true">{{ locale.format('stacks.editor.revision', { revision: shortRevision(d.revision) }) }}</span><span class="visually-hidden">{{ locale.format('stacks.editor.revision', { revision: d.revision }) }}</span></span>
       </p>
+      @if (d.profiles?.length) {
+        <p class="meta">{{ locale.format('stacks.profiles.deployed', { names: d.profiles?.join(', ') ?? '' }) }}</p>
+      }
       @if (m.draftDiffersFromDeployed) { <p class="meta">{{ locale.t('stacks.list.draftChanged') }}</p> }
     }
     @if (m.lastOutcome && m.lastOutcome !== 'applied') {
@@ -157,6 +162,10 @@
 
       <div class="yaml-head">
         <label for="stack-yaml">{{ locale.t('stacks.editor.label') }}</label>
+        <button matButton="outlined" type="button" data-action="prepare" [disabled]="readOnly() || actionsBlocked() || (create && !nameValid())"
+          [attr.aria-describedby]="create && !nameValid() ? 'stack-name-help' : null" (click)="prepareCompose()">
+          {{ locale.t('stacks.import.prepareTitle') }}
+        </button>
         <span id="stack-yaml-status" class="yaml-status" aria-live="off" [class.err]="tooLarge()">
           <span aria-hidden="true">{{ locale.format('stacks.editor.position', { line: caret().line, column: caret().column }) }}</span>
           <span class="visually-hidden">{{ locale.format('stacks.editor.positionAria', { line: caret().line, column: caret().column }) }}</span>
@@ -236,6 +245,16 @@
               <p class="hint" id="stack-wait-help">{{ locale.t('stacks.editor.waitHelp') }}</p>
             </div>
           </div>
+          @if (availableProfiles().length) {
+            <fieldset class="profiles" [disabled]="actionsBlocked()" aria-describedby="stack-profiles-help">
+              <legend>{{ locale.t('stacks.profiles.title') }}</legend>
+              <p class="hint" id="stack-profiles-help">{{ locale.t('stacks.profiles.help') }}</p>
+              @for (profile of availableProfiles(); track profile) {
+                <mat-checkbox [checked]="selectedProfiles().includes(profile)" [disabled]="actionsBlocked()"
+                  (change)="selectProfile(profile, $event.checked)">{{ profile }}</mat-checkbox>
+              }
+            </fieldset>
+          }
         </section>
       }
       @if (canDiscard()) {

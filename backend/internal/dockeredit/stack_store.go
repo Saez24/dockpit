@@ -30,9 +30,10 @@ const (
 )
 
 var (
-	reStackName     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-	reStackService  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,27}$`)
-	reStackRevision = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	reStackName       = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	reStackService    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,27}$`)
+	reStackImportTemp = regexp.MustCompile(`^\.import-[A-Za-z0-9_-]{22}$`)
+	reStackRevision   = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 )
 
 // ValidStackName reports whether name is a supported Compose project name.
@@ -52,6 +53,8 @@ type stackMetadata struct {
 	LastJobID        string                 `json:"lastJobId"`
 	LastOutcome      string                 `json:"lastOutcome"`
 	DeployedServices []deployedStackService `json:"deployedServices"`
+	DeployedProfiles []string               `json:"deployedProfiles,omitempty"`
+	Adopted          *stackAdoption         `json:"adopted,omitempty"`
 }
 
 type deployedStackService struct {
@@ -72,11 +75,11 @@ func (m *stackMetadata) validate(name string) error {
 	invalid := errors.New("invalid stack metadata")
 	if m.Version != 1 || m.Name != name || m.CreatedAt.IsZero() || m.DraftSavedAt.IsZero() ||
 		!reActor.MatchString(m.CreatedBy) || !reActor.MatchString(m.DraftSavedBy) || !reStackRevision.MatchString(m.DraftRevision) ||
-		len(m.DeployedServices) > maxStackServices {
+		len(m.DeployedServices) > maxStackServices || !m.Adopted.valid() || !ValidStackProfiles(m.DeployedProfiles) {
 		return invalid
 	}
 	if m.DeployedRevision == "" {
-		if m.DeployedAt != nil || m.DeployedBy != "" || len(m.DeployedServices) != 0 {
+		if m.DeployedAt != nil || m.DeployedBy != "" || len(m.DeployedServices) != 0 || len(m.DeployedProfiles) != 0 {
 			return invalid
 		}
 	} else if !reStackRevision.MatchString(m.DeployedRevision) || m.DeployedAt == nil || m.DeployedAt.IsZero() ||
@@ -316,6 +319,10 @@ func (st *stackStore) reconcile() error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		if reStackImportTemp.MatchString(name) {
+			st.cleanImportTemp(name)
+			continue
+		}
 		if !entry.IsDir() || !ValidStackName(name) {
 			st.reportForeign(name)
 			continue

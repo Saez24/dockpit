@@ -109,21 +109,7 @@ func parse(raw []byte, name string, log *slog.Logger, decode func([]byte) (*yaml
 			stack, findings = nil, []Finding{{Code: "yaml_syntax", Structural: true}}
 		}
 	}()
-	if f := inputFinding(raw); f.Code != "" {
-		f.Structural = true
-		return nil, []Finding{f}
-	}
-	if f := flowFinding(raw); f.Code != "" {
-		f.Structural = true
-		return nil, []Finding{f}
-	}
-	root, f := decode(raw)
-	if f.Code != "" {
-		f.Structural = true
-		return nil, []Finding{f}
-	}
-	p := &parser{}
-	p.walk(root, tagStarts(raw))
+	p, root := readTree(raw, decode)
 	if p.failed {
 		return nil, p.findings
 	}
@@ -132,6 +118,34 @@ func parse(raw []byte, name string, log *slog.Logger, decode func([]byte) (*yaml
 		stack = nil
 	}
 	return stack, p.findings
+}
+
+// readTree applies the structural checks and resolves YAML fragments before
+// either the normal parser or the import preparation interprets the schema.
+func readTree(raw []byte, decode func([]byte) (*yaml.Node, Finding)) (*parser, *yaml.Node) {
+	p := &parser{}
+	for _, check := range []func([]byte) Finding{inputFinding, flowFinding} {
+		if f := check(raw); f.Code != "" {
+			f.Structural = true
+			p.findings, p.failed = []Finding{f}, true
+			return p, nil
+		}
+	}
+	root, f := decode(raw)
+	if f.Code != "" {
+		f.Structural = true
+		p.findings, p.failed = []Finding{f}, true
+		return p, nil
+	}
+	p.walk(root, tagStarts(raw), true)
+	if p.failed {
+		return p, nil
+	}
+	root = p.expandFragments(root)
+	if !p.failed {
+		p.walk(root, nil, false)
+	}
+	return p, root
 }
 
 func (p *parser) stack(root location, name string) *Stack {
@@ -160,7 +174,7 @@ func (p *parser) stack(root location, name string) *Stack {
 		case "services":
 			services = n
 		default:
-			return false
+			return extensionKey(key)
 		}
 		return true
 	})
@@ -174,7 +188,7 @@ func (p *parser) stack(root location, name string) *Stack {
 
 // Each fixed-schema object supplies an allowlist. Only known unsupported
 // Compose keywords are disclosed on the negative path.
-var unsupportedKeys = strings.Fields(`include secrets configs models build extends env_file profiles links
+var unsupportedKeys = strings.Fields(`include secrets configs models build extends env_file links
 	external_links volumes_from pid ipc uts userns_mode cgroup cgroup_parent sysctls runtime isolation
 	oom_kill_disable oom_score_adj device_cgroup_rules gpus storage_opt annotations platform scale expose
 	domainname mac_address blkio_config mem_swappiness label_file attach develop provider use_api_socket

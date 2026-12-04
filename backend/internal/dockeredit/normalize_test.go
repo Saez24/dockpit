@@ -136,7 +136,7 @@ func TestNormalizeViolations(t *testing.T) {
 		{"mount nonrecursive", hc("Mounts", []map[string]any{{"Type": "bind", "Source": "/srv/x", "Target": "/x", "BindOptions": map[string]any{"NonRecursive": true}}}), CodePropagation, ""},
 		{"mount unknown key", hc("Mounts", []map[string]any{{"Type": "volume", "Source": "v", "Target": "/x", "Evil": 1}}), CodeUnsupportedField, "HostConfig.Mounts"},
 		{"mount npipe", hc("Mounts", []map[string]any{{"Type": "npipe", "Source": "x", "Target": "/x"}}), CodeMountType, ""},
-		{"tmpfs noexec", hc("Tmpfs", map[string]string{"/run": "rw,noexec"}), CodeUnsupportedField, "HostConfig.Tmpfs"},
+		{"tmpfs unsupported option", hc("Tmpfs", map[string]string{"/run": "rw,nodev"}), CodeUnsupportedField, "HostConfig.Tmpfs"},
 		{"log option", hc("LogConfig", map[string]any{"Type": "json-file", "Config": map[string]string{"tag": "x"}}), CodeUnsupportedField, "HostConfig.LogConfig.Config"},
 		{"log driver syslog", hc("LogConfig", map[string]any{"Type": "syslog"}), CodeInvalidValue, "logging.driver"},
 		{"port range", hc("PortBindings", map[string]any{"8096/tcp": []map[string]string{{"HostIp": "", "HostPort": "8000-8010"}}}), CodeUnsupportedField, "HostConfig.PortBindings"},

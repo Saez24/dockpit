@@ -95,7 +95,7 @@ Unter `/home` gelten engere Regeln als unter den übrigen Wurzeln:
 - Das Heimatverzeichnis und alle Verzeichnisse bis zur Quelle müssen dem Administrator oder root gehören und dürfen für Gruppe oder andere nicht beschreibbar sein.
 - Lege solche Binds möglichst **nur lesend** an. Schreibzugriff ist möglich, die Vorschau warnt dann ausdrücklich.
 
-Die Helper-Unit blendet dafür `/home` schreibgeschützt ein (`ProtectHome=tmpfs` mit `BindReadOnlyPaths=-/home`). Der Helper prüft dort nur Besitzer, Rechte und ACLs und liest keine Dateiinhalte. `/root` und `/run/user` bleiben verdeckt.
+Die Helper-Unit blendet dafür `/home` schreibgeschützt ein (`ProtectHome=tmpfs` mit `BindReadOnlyPaths=-/home`). Für Bind-Quellen prüft der Helper dort nur Besitzer, Rechte und ACLs und liest keine Dateiinhalte. Einzige Ausnahme sind `env_file`-Dateien beim Import von Compose-Projekten (siehe [Import mit `env_file`](#import-mit-env_file-und-secretroots)). `/root` und `/run/user` bleiben verdeckt.
 
 Wer `/home` nicht freigeben will, entfernt den Eintrag `"/home"` aus `bindRoots` in `/etc/dockpit/container-policy.json` und startet den Helper neu:
 
@@ -245,6 +245,173 @@ prüfst die Vorschau und bestätigst die Bereitstellung. Die Anwendung
 unterstützt die in der [Stack-Spezifikation](specs/stack-apply.md#4-compose-teilmenge-b)
 beschriebene Compose-Teilmenge. Änderungen desselben Projekts über die
 Compose-CLI können in der Stack-Liste als Abweichung erscheinen (`drift`).
+
+Vorhandene Compose-Projekte erscheinen unter **Nicht von Dockpit verwaltet**.
+Wähle beim Projekt **Importieren** und lade das dazugehörige Compose-YAML
+hoch. Der Import braucht Verwaltungszugriff und lässt die laufenden
+Container beim Übernehmen in Betrieb. Öffne anschließend den Stack im
+Editor. Vor dem Bereitstellen zeigt die Vorschau, welche Dienste ersetzt
+werden und welche Ressourcen weiterverwendet werden.
+YAML-Anker, Verweise und Merge-Schlüssel werden unterstützt.
+Beim Import eines laufenden Compose-Projekts übernimmt Dockpit die wirksamen
+Umgebungswerte und Host-Mounts der vorhandenen Dienste aus Docker Inspect.
+Dienste ohne laufenden Container löst der Helper über den Projektordner auf
+(siehe [Import mit `env_file`](#import-mit-env_file-und-secretroots)).
+Dafür ist keine zusätzliche Dateiauswahl nötig. Der Entwurf enthält danach
+die aufgelösten Werte und wird wie ein vertraulicher Stack-Entwurf behandelt.
+Für einen neuen Stack ohne laufende Dienste erlaubt **Compose-Datei vorbereiten**
+die Eingabe des absoluten Server-Projektordners und das gezielte Hochladen von
+`env_file`-Dateien. Explizite Werte unter `environment` haben Vorrang.
+
+Dienste mit `profiles` werden bei der Bereitstellung über die Profilauswahl
+aktiviert. Wähle beispielsweise `migration`, prüfe die Vorschau und bestätige
+die Bereitstellung. Das Speichern und Vorbereiten startet keine Container.
+`include` und Variablenersetzung benötigen weiterhin eine angepasste Datei.
+
+Der Import erwartet höchstens einen bestehenden Container pro Dienst
+und prüft, ob die Ressourcen des Projekts zur Datei passen. Der Import
+zeigt bereits den Status der übernommenen Dienste. Verwende für weitere Bereitstellungen des Projekts Dockpit, damit
+Docker Compose oder ein anderer Stack-Manager keine Container außerhalb
+der Vorschau neu anlegt.
+
+### Import mit `env_file` und `secretRoots`
+
+Der Helper bestimmt den Projektordner aus dem Docker-Label
+`com.docker.compose.project.working_dir` der Projekt-Container. Die
+Oberfläche fragt ihn nicht ab. Relative Bind-Quellen setzt der Helper an
+diesen Ordner an und prüft sie danach wie absolute Quellen gegen die Policy.
+
+`env_file` liest der Helper beim Import nur für Dienste ohne laufenden
+Container. Unterstützt ist nur die Langform mit relativem Pfad:
+
+```yaml
+env_file:
+  - path: ./app.env
+    format: raw
+```
+
+Die Kurzform `env_file: .env` meldet `invalid_value`. Ein absoluter Pfad
+oder ein Ziel außerhalb des Projektordners meldet `env_file_outside_project`.
+Die gelesenen Werte stehen danach fest im Entwurf. Spätere Änderungen an der
+Datei auf dem Server übernimmt Dockpit nicht.
+
+**Env-Dateien außerhalb des Projektordners:** Liegen Geheimnisse in einem
+eigenen Ordner, den das YAML über `../` erreicht, gib diesen Ordner in
+`/etc/dockpit/container-policy.json` frei:
+
+```json
+"secretRoots": ["/srv/compose/secrets"]
+```
+
+- Höchstens 8 Einträge. Jeder Eintrag ist ein absoluter Pfad ohne `..` und
+  ohne abschließenden Schrägstrich, mindestens zwei Ebenen tief. Ungültig
+  sind `/mnt`, `/srv`, `/media`, `/home`, `/home/<benutzer>` und Pfade mit
+  Punkt-Segmenten unter `/home` (z. B. `/home/anna/.secrets`). Einträge
+  dürfen nicht ineinander liegen und nicht unter Pfaden, die die Bind-Policy
+  fest sperrt, sowie nicht unter `/var/lib` oder `/var/local/emhttp`.
+- Der Ordner **und alle übergeordneten Verzeichnisse bis `/`** müssen root
+  gehören (Ausnahme siehe `secretRootOwners` unten) und dürfen für Gruppe
+  und andere nicht beschreibbar sein (`0755` oder `0700`). Ein Sticky-Bit
+  (wie bei `/tmp`) gilt nicht als Ausnahme, und auch ACLs dürfen kein
+  Schreibrecht geben. Der Helper prüft das beim Start und bei jedem Lesen
+  erneut, auch für jedes Unterverzeichnis bis zur Datei:
+
+  ```bash
+  sudo chown root:root /srv/compose/secrets
+  sudo chmod 0755 /srv/compose/secrets   # oder 0700
+  namei -l /srv/compose/secrets          # Eigentümer und Rechte aller Ebenen
+  getfacl -p /srv/compose/secrets        # keine Schreibrechte über ACLs
+  ```
+
+- Der Helper liest die Policy nur beim Start. Ungeeignete Einträge verwirft
+  er und meldet `secret root dropped` im Log:
+
+  ```bash
+  sudo systemctl restart dockpit-helper
+  journalctl -u dockpit-helper | grep 'secret root dropped'
+  ```
+
+- Liegt ein Projektordner selbst in einer `secretRoot`, kann der Import auch
+  Dateien aus den Nachbarordnern lesen. Lege Projektordner deshalb nicht in
+  eine `secretRoot`.
+
+**Secrets im eigenen Home (`secretRootOwners`):** Soll die Wurzel unter deinem Home liegen und dir gehören, nenne
+deinen Benutzer zusätzlich in `secretRootOwners`:
+
+```json
+{ "secretRoots": ["/home/saez/compose/secrets"], "secretRootOwners": ["saez"] }
+```
+
+- Höchstens 4 Benutzernamen (Kleinbuchstaben, Ziffern, `_` und `-`, bis 32
+  Zeichen), keine Duplikate, nicht `nobody` oder `dockpit`.
+- **Nur Admins:** Der Benutzer muss Mitglied einer Verwaltungsgruppe des
+  Helpers sein (`--elevate-groups`, Standard `sudo,wheel`, dieselbe Prüfung
+  wie für den Verwaltungszugriff). Die UID muss zwischen 1000 und 65533
+  liegen, das Home muss `/home/<name>` sein. Sonst verwirft der Helper den
+  Benutzer beim Start und meldet `secret root owner dropped` mit Grund im
+  Journal, bei fehlender Gruppe `not an admin group member`.
+- `/` und `/home` müssen weiter root gehören. Ab `/home/<name>` dürfen
+  Verzeichnisse root oder dem Benutzer gehören, aber nur unter dessen eigenem
+  Home. Gruppe und andere dürfen nicht schreiben.
+- **Durchgehende Owner-Kette:** Ab dem ersten Ordner, der dir gehört, müssen
+  alle tieferen Ordner und die Env-Dateien in der Wurzel ebenfalls dir
+  gehören. Root-eigene Ordner oder Dateien darunter lehnt der Helper ab, etwa
+  Bind-Verzeichnisse, die Docker als root angelegt hat. Korrigiere sie mit
+  `sudo chown -R saez:saez /home/saez/compose/secrets`.
+- Die Env-Dateien gehören dir, etwa `saez:saez 0600`. Nimm `0600` oder
+  strenger. Sie dürfen für Gruppe und andere nicht beschreibbar sein und
+  keine Hardlinks haben.
+- **Pflicht:** `fs.protected_hardlinks=1` (Standard auf Debian und Ubuntu).
+- **Ubuntu:** Neue Homes haben dort oft `0775`. Solche Wurzeln verwirft der
+  Helper. Setze das Home auf `0755` oder `0700`.
+- Bei jedem Lesen schlägt der Helper den Benutzer erneut nach. Ist das Konto
+  gelöscht, hat sich UID oder Home geändert oder schlägt der Lookup fehl,
+  lehnt er die Datei ab. Gruppenänderungen und neue Owner wirken erst nach
+  einem Neustart des Helpers.
+- Ohne `secretRootOwners` müssen alle Verzeichnisse root gehören.
+
+Prüfen:
+
+```bash
+id saez                                  # Mitglied von sudo oder wheel?
+sysctl fs.protected_hardlinks            # erwartet: 1
+namei -l /home/saez/compose/secrets      # Eigentümer und Rechte aller Ebenen
+ls -l /home/saez/compose/secrets         # alle Dateien saez, 0600, Linkzahl 1
+getfacl -p /home/saez/compose/secrets    # keine Schreibrechte über ACLs
+sudo systemctl restart dockpit-helper
+journalctl -u dockpit-helper | grep -i "secret root"   # keine "dropped"-Meldung erwartet
+```
+
+Restrisiko: Ein Prozess, der unter deinem Benutzer läuft, kann Dateien in
+der Wurzel ändern und so Werte in einen späteren Import einschleusen. Gib
+deshalb nur deinen eigenen Admin-Benutzer frei.
+
+**Was der Helper liest:** nur reguläre Dateien ohne Symlink und ohne
+Hardlink, höchstens 64 KiB je Datei, gültiges UTF-8 ohne NUL, höchstens 32
+Dateien und 256 KiB je Import. Pfade und Inhalte erscheinen nicht im Log
+oder Audit. Das Audit `stack_import` nennt nur die relativen Dateinamen
+(`env_files`), die Anzahl der aus einer `secretRoot` gelesenen Dateien
+(`env_files_secret`, ohne Pfad) und die Anzahl verworfener und abgelehnter
+Dateien (`env_files_dropped`, `env_files_rejected`).
+
+**Grenzen:**
+
+- Die Helper-Unit blendet `/home` schreibgeschützt ein (`ProtectHome=tmpfs`
+  mit `BindReadOnlyPaths=-/home`), Projekte unter `/home` sind also lesbar.
+  Verdeckt sind `/tmp` (`PrivateTmp`), `/root` und `/run/user`. Projekte
+  dort sieht der Helper nicht, der Import meldet `required_missing`. Lege
+  Compose-Projekte z. B. unter `/srv` oder `/opt` ab.
+- **Unraid:** Ordner unter `/mnt/user` gehören `nobody:users` mit `0777`.
+  Eine `secretRoot` dort besteht die Eigentümerprüfung nicht, der Helper
+  verwirft sie beim Start. Das ist eine
+  Sicherheitsregel. Lege freigegebene Secrets-Ordner außerhalb der
+  Benutzerfreigaben an.
+- Empfohlen: `fs.protected_hardlinks=1` (auf Debian Standard). So können
+  Benutzer keine Hardlinks auf fremde Dateien in einen Projektordner legen:
+
+  ```bash
+  sysctl fs.protected_hardlinks   # erwartet: 1
+  ```
 
 Der Helper speichert Entwürfe und den zuletzt bereitgestellten Stand unter
 `/var/lib/dockpit-helper/stacks/`. `apt remove dockpit` erhält die Stack-Daten

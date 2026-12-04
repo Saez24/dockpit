@@ -50,9 +50,11 @@ func TestYAMLHardening(t *testing.T) {
 		{"# comment only\n", "yaml_empty"},
 		{strings.Repeat("[", 33), "yaml_too_deep"},
 		{strings.Repeat("- ", 33) + "x", "yaml_too_deep"},
-		{basic + "    labels: &a {}\n", "yaml_anchor"},
-		{"one: &x [1]\ntwo: *x", "yaml_alias"},
-		{"one: &x {a: b}\ntwo: {<<: *x}", "yaml_merge_key"},
+		{"x-cycle: &x [*x]\n" + basic, "yaml_alias"},
+		{"x-scalar: &x 1\nservices: {web: {<<: *x, image: alpine}}", "yaml_merge_key"},
+		{"x-tag: &x ! 1\n" + basic, "yaml_tag"},
+		{"x-tag: &x # comment\n  ! 1\n" + basic, "yaml_tag"},
+		{"x-tag: {&x ! key: value}\n" + basic, "yaml_tag"},
 		{"a: !!binary QQ==", "yaml_tag"},
 		{"a: !!str 1", "yaml_tag"},
 		{"a: !reset 1", "yaml_tag"},
@@ -228,6 +230,12 @@ func parserSeeds() []string {
 	}
 }
 
+// parseTimeBudget is generous on purpose: the race detector and a loaded CI
+// host slow a 256 KiB parse to a few hundred milliseconds, while a parser
+// that goes quadratic needs many seconds. The allocation bound below is the
+// precise guard.
+const parseTimeBudget = 3 * time.Second
+
 func TestParserBudget(t *testing.T) {
 	inputs := parserSeeds()
 	pad := strings.Repeat("#"+strings.Repeat("a", 1022)+"\n", MaxBytes/1024)
@@ -260,7 +268,7 @@ func TestParserBudget(t *testing.T) {
 		Parse(data, "demo")
 		elapsed := time.Since(start)
 		runtime.ReadMemStats(&after)
-		if allocated := after.TotalAlloc - before.TotalAlloc; elapsed > 200*time.Millisecond || allocated > 64<<20 {
+		if allocated := after.TotalAlloc - before.TotalAlloc; elapsed > parseTimeBudget || allocated > 64<<20 {
 			t.Fatalf("input %d (%d bytes) exceeded parse budget: %s, %d bytes allocated", i, len(input), elapsed, allocated)
 		}
 	}

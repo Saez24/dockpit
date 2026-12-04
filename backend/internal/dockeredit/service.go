@@ -100,6 +100,12 @@ type Service struct {
 	// StackParse parses drafts for stack validate and preview. The helper
 	// wires the stackspec parse gate; nil answers stack_unavailable.
 	StackParse StackParser
+	// StackPrepareImported resolves draft references against verified Docker snapshots.
+	// The reader serves env files of services without a live container; nil
+	// leaves such services unresolved. Only the helper wires it.
+	StackPrepareImported func(context.Context, []byte, string, map[string]*Inspect, HostEnvReader) ([]byte, []StackFinding)
+	// StackReadHostEnv reads one env file from the host (see ReadHostEnvFile).
+	StackReadHostEnv HostEnvReader
 	// StackAcquire takes a parse slot for the apply check (SA-8.1); nil
 	// answers stack_unavailable on apply.
 	StackAcquire StackParseAcquirer
@@ -465,6 +471,18 @@ type AuditEvent struct {
 	PathsDropped  int
 	CodesDropped  int
 	ValuesDropped int `json:",omitempty"`
+	// EnvFiles are the paths, relative to the project directory or secret
+	// root they were found in, of the env files an import read from the host
+	// (never their contents or those directories), bounded by
+	// [AuditEvent.Bound]; EnvFilesDropped counts those left out and
+	// EnvFilesRejected the read attempts that were refused or found nothing
+	// (count only, no paths). Omitted when zero.
+	EnvFiles         []string `json:",omitempty"`
+	EnvFilesDropped  int      `json:",omitempty"`
+	EnvFilesRejected int      `json:",omitempty"`
+	// EnvFilesSecret is how many of the files came from a secret root
+	// (source=secret) rather than the project directory; a count only.
+	EnvFilesSecret int `json:",omitempty"`
 	// AdjustmentPaths are the paths of the server-side adjustments of
 	// preview and apply_start, bounded by [AdjustmentAuditPaths]. Their
 	// values are never recorded (S-2); AdjustmentsDropped counts the paths

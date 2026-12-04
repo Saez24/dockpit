@@ -82,6 +82,7 @@ func (w *FDWalker) Walk(p string, rule TrustRule) (WalkResult, error) {
 		}
 		// cur is an ancestor directory of the source: check it now that the
 		// owner of the next component is known (C3).
+		rule.at = dirPath
 		if err := w.checkDir(cur, &curSt, i, nextSt.Uid, rule); err != nil {
 			syscall.Close(next)
 			return WalkResult{}, &WalkError{Code: CodeBindUntrustedPath, Path: dirPath, Err: err}
@@ -96,6 +97,12 @@ func (w *FDWalker) Walk(p string, rule TrustRule) (WalkResult, error) {
 			return WalkResult{}, &WalkError{Code: CodeBindSourceType, Path: walked}
 		case i == len(comps)-1 && fmtBits != syscall.S_IFDIR && fmtBits != syscall.S_IFREG:
 			return WalkResult{}, &WalkError{Code: CodeBindSourceType, Path: walked}
+		}
+	}
+	if rule.CheckLeaf {
+		rule.at = walked
+		if err := w.checkDir(cur, &curSt, len(comps), curSt.Uid, rule); err != nil {
+			return WalkResult{}, &WalkError{Code: CodeBindUntrustedPath, Path: walked, Err: err}
 		}
 	}
 	mnt := w.MntID
@@ -116,7 +123,8 @@ func (w *FDWalker) checkDir(fd int, st *syscall.Stat_t, depth int, nextUID uint3
 		return errors.New("not a directory")
 	}
 	isAdmin := func(uid uint32) bool { return rule.HasAdmin && uid == rule.AdminUID }
-	ownerOK := st.Uid == w.RootUID || (rule.AdminFrom > 0 && depth >= rule.AdminFrom && isAdmin(st.Uid))
+	ownerOK := st.Uid == w.RootUID || (rule.AdminFrom > 0 && depth >= rule.AdminFrom && isAdmin(st.Uid)) ||
+		ownsAt(rule.Owners, st.Uid, rule.at, depth)
 	if !ownerOK {
 		return fmt.Errorf("owner %d not trusted", st.Uid)
 	}

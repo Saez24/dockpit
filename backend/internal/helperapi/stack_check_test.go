@@ -58,7 +58,7 @@ func TestStackHelperValidatePreview(t *testing.T) {
 		{"validate duplicate key", "/media/validate", token, `{"yaml":"x","yaml":"y"}`, "", "invalid_input", http.StatusBadRequest},
 		{"validate missing yaml", "/media/validate", token, `{}`, "", "invalid_input", http.StatusBadRequest},
 		{"validate oversize", "/media/validate", token, `{"yaml":"` + strings.Repeat("a", dockeredit.MaxStackValidateBody) + `"}`, "", "invalid_input", http.StatusBadRequest},
-		{"preview oversize", "/media/preview", token, preview(rev.Revision, 30) + strings.Repeat(" ", 1024), "", "invalid_input", http.StatusBadRequest},
+		{"preview oversize", "/media/preview", token, preview(rev.Revision, 30) + strings.Repeat(" ", dockeredit.MaxStackPreviewBody), "", "invalid_input", http.StatusBadRequest},
 		{"preview trailing data", "/media/preview", token, preview(rev.Revision, 30) + "{}", "", "invalid_input", http.StatusBadRequest},
 		{"preview wait too short", "/media/preview", token, preview(rev.Revision, 9), "", "invalid_value", http.StatusUnprocessableEntity},
 		{"preview stale revision", "/media/preview", token, preview(stale, 30), "", "stack_revision_conflict", http.StatusConflict},

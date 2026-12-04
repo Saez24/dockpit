@@ -166,6 +166,9 @@ func (s *Service) stackDiscardMetadata(root *os.Root, name string) (*stackMetada
 	if err != nil {
 		return nil, 0, editErr(ErrCodeStackStorage, err)
 	}
+	if meta.Adopted != nil {
+		return nil, 0, editErr(ErrCodeStackDeployed, nil)
+	}
 	return meta, len(draft), nil
 }
 

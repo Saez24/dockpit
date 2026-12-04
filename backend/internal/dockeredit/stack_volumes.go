@@ -13,10 +13,11 @@ const composeVolumeLabel = "com.docker.compose.volume"
 var reStackResourceKey = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
 
 type stackVolumeSpec struct {
-	key      string
-	name     string
-	external bool
-	labels   map[string]string
+	key         string
+	name        string
+	external    bool
+	labels      map[string]string
+	adoptedHash string
 }
 
 type stackVolumePlan struct {
@@ -55,6 +56,9 @@ func (s *Service) planStackVolume(ctx context.Context, stack string, spec stackV
 	raw, err := s.Engine.VolumeInspect(ctx, spec.name)
 	result := &stackVolumePlan{PlannedVolume: PlannedVolume{Name: spec.name, Driver: "local"}}
 	if errors.Is(err, ErrNotFound) {
+		if spec.adoptedHash != "" {
+			return nil, invalid("volume_name_conflict")
+		}
 		if spec.external {
 			return nil, invalid("volume_external_missing")
 		}
@@ -72,8 +76,13 @@ func (s *Service) planStackVolume(ctx context.Context, stack string, spec stackV
 	if json.Unmarshal(raw, &info) != nil || info.Name != spec.name {
 		return nil, editErr(ErrCodeDockerUnavailable, nil)
 	}
+	dockpit, hasDockpit := info.Labels[dockpitStackLabel]
+	imported := spec.adoptedHash != "" && !hasDockpit && isStackVolumeFingerprint(&info, spec.adoptedHash)
+	if spec.adoptedHash != "" && !imported {
+		return nil, invalid("volume_name_conflict")
+	}
 	if !spec.external && (info.Labels[composeProjectLabel] != stack || info.Labels[composeVolumeLabel] != spec.key ||
-		info.Labels[dockpitStackLabel] != stack || hasSwarmLabel(info.Labels) || info.Driver != "local" || len(info.Options) != 0 ||
+		(!imported && dockpit != stack) || hasSwarmLabel(info.Labels) || info.Driver != "local" || len(info.Options) != 0 ||
 		!maps.Equal(userLabels(info.Labels), userLabels(spec.labels))) {
 		return nil, invalid("volume_name_conflict")
 	}
