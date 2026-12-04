@@ -3,6 +3,12 @@
   <mat-dialog-content [attr.aria-busy]="pending()">
     <div id="stack-preview-summary" data-summary>
       <p>{{ locale.format(services().length === 1 ? 'stacks.list.services.one' : 'stacks.list.services.other', { n: services().length }) }} · {{ summary() }}</p>
+      @if (p().profiles?.length) {
+        <p>{{ locale.format('stacks.profiles.active', { names: p().profiles?.join(', ') ?? '' }) }}</p>
+      }
+      @if (p().inactiveServices?.length) {
+        <p>{{ locale.format('stacks.profiles.inactive', { names: p().inactiveServices?.join(', ') ?? '' }) }}</p>
+      }
       <p class="muted">{{ duration() }}</p>
     </div>
 

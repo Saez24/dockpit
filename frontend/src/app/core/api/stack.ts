@@ -57,6 +57,7 @@ export interface StackSummary {
   name: string;
   state: StackState;
   deployed: boolean;
+  imported?: boolean;
   draftDiffersFromDeployed: boolean;
   /** `''` = noch kein Ergebnis. */
   lastOutcome: StackOutcome | '';
@@ -76,7 +77,9 @@ export interface StackList {
 export interface StackDetail {
   name: string;
   draft?: { yaml: string; revision: string; savedAt: string; savedBy: string };
-  deployed: { revision: string; deployedAt: string; deployedBy: string } | null;
+  deployed: { revision: string; deployedAt: string; deployedBy: string; profiles?: string[] } | null;
+  imported?: boolean;
+  availableProfiles?: string[];
   draftDiffersFromDeployed: boolean;
   state: StackState;
   lastOutcome: StackOutcome | '';
@@ -95,6 +98,19 @@ export interface StackFinding {
 export interface StackSaveResult {
   revision: string;
   findings: StackFinding[];
+  availableProfiles?: string[];
+}
+
+export interface StackPrepareRequest {
+  yaml: string;
+  projectDirectory: string;
+  envFiles: Record<string, string>;
+}
+
+export interface StackPreparedCompose {
+  yaml: string;
+  findings: StackFinding[];
+  availableProfiles: string[];
 }
 
 export interface MissingImage {
@@ -112,6 +128,7 @@ export interface StackPreviewRequest {
   revision: string;
   waitSeconds: number;
   keepBackup: boolean;
+  profiles?: string[];
 }
 
 export interface StackConfirm {
@@ -160,6 +177,8 @@ export interface StackPreview {
   order: string[];
   services: StackPreviewService[];
   keepBackup: boolean;
+  profiles?: string[];
+  inactiveServices?: string[];
   estimatedSeconds: number;
   budgetSeconds: number;
   networksCreated: { name: string; subnets: string[] }[];
@@ -226,6 +245,7 @@ function isSummary(v: unknown): v is StackSummary {
   return isObj(v) && isStackName(v['name'])
     && (v['state'] === 'ok' || v['state'] === 'broken')
     && typeof v['deployed'] === 'boolean' && typeof v['draftDiffersFromDeployed'] === 'boolean'
+    && (v['imported'] === undefined || typeof v['imported'] === 'boolean')
     && isOutcomeOrEmpty(v['lastOutcome']) && typeof v['applying'] === 'boolean'
     && listOf(v['services'], MAX_SERVICES, isServiceStatus) && isCount(v['orphanedServices']);
 }
@@ -250,12 +270,17 @@ export function parseStackSummary(v: unknown): StackSummary {
   return { ...v, lastOutcome: v.lastOutcome || '' };
 }
 
+const isProfile = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,63}$/.test(v);
+const isProfileList = (v: unknown): v is string[] => listOf(v, 16, isProfile) && new Set(v).size === v.length;
+const isOptionalProfiles = (v: unknown): boolean => v === undefined || isProfileList(v);
+
 const isTime = (v: unknown): v is string => isText(v, 64);
 
 /** `GET …/{name}`: prüft u. a. die YAML-Größe (≤ 256 KiB UTF-8). */
 export function parseStackDetail(v: unknown, name: string): StackDetail {
   if (!isObj(v) || v['name'] !== name || (v['state'] !== 'ok' && v['state'] !== 'broken')
-    || typeof v['draftDiffersFromDeployed'] !== 'boolean' || !isOutcomeOrEmpty(v['lastOutcome'])) {
+    || typeof v['draftDiffersFromDeployed'] !== 'boolean' || !isOutcomeOrEmpty(v['lastOutcome'])
+    || (v['imported'] !== undefined && typeof v['imported'] !== 'boolean') || !isOptionalProfiles(v['availableProfiles'])) {
     throw new StackResponseError();
   }
   const draft = v['draft'];
@@ -266,7 +291,7 @@ export function parseStackDetail(v: unknown, name: string): StackDetail {
   }
   const deployed = v['deployed'];
   if (deployed !== null && deployed !== undefined && !(isObj(deployed) && REVISION.test(String(deployed['revision']))
-    && isTime(deployed['deployedAt']) && isText(deployed['deployedBy'], 64))) {
+    && isTime(deployed['deployedAt']) && isText(deployed['deployedBy'], 64) && isOptionalProfiles(deployed['profiles']))) {
     throw new StackResponseError();
   }
   return {
@@ -280,7 +305,10 @@ export function parseStackDetail(v: unknown, name: string): StackDetail {
     deployed: isObj(deployed) ? {
       revision: deployed['revision'] as string, deployedAt: deployed['deployedAt'] as string,
       deployedBy: deployed['deployedBy'] as string,
+      ...(isProfileList(deployed['profiles']) ? { profiles: deployed['profiles'] } : {}),
     } : null,
+    ...(v['imported'] === true ? { imported: true } : {}),
+    ...(isProfileList(v['availableProfiles']) ? { availableProfiles: v['availableProfiles'] } : {}),
     draftDiffersFromDeployed: v['draftDiffersFromDeployed'],
     state: v['state'],
     lastOutcome: (v['lastOutcome'] || '') as StackOutcome | '',
@@ -312,8 +340,20 @@ export function parseFindings(v: unknown): StackFinding[] | null {
 
 export function parseSaveResult(v: unknown): StackSaveResult {
   const findings = isObj(v) ? parseFindings(v['findings'] ?? []) : null;
-  if (!isObj(v) || !REVISION.test(String(v['revision'])) || !findings) throw new StackResponseError();
-  return { revision: v['revision'] as string, findings };
+  if (!isObj(v) || !REVISION.test(String(v['revision'])) || !findings || !isOptionalProfiles(v['availableProfiles'])) {
+    throw new StackResponseError();
+  }
+  return {
+    revision: v['revision'] as string, findings,
+    ...(isProfileList(v['availableProfiles']) ? { availableProfiles: v['availableProfiles'] } : {}),
+  };
+}
+
+export function parsePreparedCompose(v: unknown): StackPreparedCompose {
+  const findings = isObj(v) ? parseFindings(v['findings'] ?? []) : null;
+  if (!isObj(v) || typeof v['yaml'] !== 'string' || !v['yaml'] || utf8Length(v['yaml']) > STACK_YAML_MAX_BYTES
+    || !findings || !isOptionalProfiles(v['availableProfiles'])) throw new StackResponseError();
+  return { yaml: v['yaml'], findings, availableProfiles: isProfileList(v['availableProfiles']) ? v['availableProfiles'] : [] };
 }
 
 function isMissingImage(v: unknown): v is MissingImage {
@@ -360,8 +400,9 @@ export function parseStackPreview(v: unknown, name: string): StackPreview {
     && isTime(v['expiresAt']) && v['confirmName'] === name && v['stack'] === name
     && REVISION.test(String(v['revision']))
     && listOf(v['order'], MAX_SERVICES, (s): s is string => typeof s === 'string' && SERVICE_NAME.test(s))
+    && listOf(v['inactiveServices'] ?? [], MAX_SERVICES, (s): s is string => typeof s === 'string' && SERVICE_NAME.test(s))
     && listOf(v['services'], MAX_SERVICES, isPreviewService)
-    && typeof v['keepBackup'] === 'boolean' && isCount(v['estimatedSeconds']) && isCount(v['budgetSeconds'])
+    && isOptionalProfiles(v['profiles']) && typeof v['keepBackup'] === 'boolean' && isCount(v['estimatedSeconds']) && isCount(v['budgetSeconds'])
     && listOf(v['networksCreated'] ?? [], 8, (n): n is { name: string; subnets: string[] } =>
       isObj(n) && isText(n['name'], 128) && listOf(n['subnets'] ?? [], 8, (s): s is string => isText(s, 64)))
     && listOf(v['volumesCreated'] ?? [], 32, (s): s is string => isText(s, 128))
@@ -371,6 +412,8 @@ export function parseStackPreview(v: unknown, name: string): StackPreview {
     && listOf(v['calls'] ?? [], MAX_CALLS, (c): c is string => isText(c, 4096));
   if (!ok) throw new StackResponseError();
   const p = v as unknown as Partial<StackPreview> & StackPreview;
+  const planned = [...p.order, ...(p.inactiveServices ?? [])];
+  if (planned.length > MAX_SERVICES || new Set(planned).size !== planned.length) throw new StackResponseError();
   return {
     ...p,
     networksCreated: p.networksCreated ?? [],

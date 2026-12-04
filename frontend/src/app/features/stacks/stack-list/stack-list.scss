@@ -1,9 +1,26 @@
 // Stack-Liste (stack-ui.md §3): Spalte ≤ 960 px, eine Karte, Haarlinien zwischen Stacks.
 // Farben: --ok/--bad (Dienststatus), --warn (Drift, Hinweise); --accent nur Hauptaktion und Fokus (D-9).
+@use '@angular/material' as mat;
+@use '../../../shared/styles/density';
+
 :host {
+  @include density.vars;
   display: block;
   max-inline-size: 960px;
   margin-inline: auto;
+}
+
+.compact {
+  @include mat.button-overrides(
+    (
+      filled-container-height: var(--ed-ctl),
+      filled-horizontal-padding: var(--ed-btn-px),
+      filled-label-text-size: var(--ed-text),
+      outlined-container-height: var(--ed-ctl),
+      outlined-horizontal-padding: var(--ed-btn-px),
+      outlined-label-text-size: var(--ed-text),
+    )
+  );
 }
 
 .page-head {
@@ -29,7 +46,6 @@
 
   a,
   button {
-    min-block-size: 44px;
     border-radius: 12px;
   }
   svg {
@@ -99,6 +115,15 @@
 @media (pointer: fine) and (not (any-pointer: coarse)) {
   .stack-link {
     min-block-size: 32px;
+  }
+
+  .compact {
+    @include mat.button-overrides(
+      (
+        filled-touch-target-display: none,
+        outlined-touch-target-display: none,
+      )
+    );
   }
 }
 
@@ -172,7 +197,10 @@
 
 @container stack-card (min-width: 600px) {
   .service {
-    grid-template-columns: minmax(6rem, 1fr) minmax(8rem, 1.3fr) minmax(10rem, 2fr) minmax(9rem, auto);
+    grid-template-columns: minmax(6rem, 1fr) minmax(8rem, 1.3fr) minmax(10rem, 2fr) minmax(
+        9rem,
+        auto
+      );
     grid-template-areas:
       'name container image status'
       '. . sync sync';
@@ -193,7 +221,6 @@
     font-weight: 600;
   }
   a {
-    min-block-size: 44px;
     margin-top: var(--space-2);
   }
 }
@@ -205,16 +232,31 @@
     margin: 0 0 var(--space-2);
     font-size: 1rem;
   }
-  ul {
+  p {
+    margin: 0 0 var(--space-2);
+  }
+}
+
+.project-list {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-5);
+  list-style: none;
+
+  li {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1) var(--space-4);
-    margin: 0 0 var(--space-2);
-    padding: 0;
-    list-style: none;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
   }
-  p {
-    margin: 0;
+
+  li + li {
+    border-top: 1px solid var(--border);
+  }
+
+  .mono {
+    overflow-wrap: anywhere;
   }
 }
 

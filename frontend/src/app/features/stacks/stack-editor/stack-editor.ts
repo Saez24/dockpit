@@ -1,9 +1,10 @@
 import { DatePipe, DOCUMENT } from '@angular/common';
 import {
-  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, OnInit, runInInjectionContext, signal, untracked, viewChild,
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, linkedSignal, OnInit, runInInjectionContext, signal, untracked, viewChild,
 } from '@angular/core';
 import { FormField, form, max, min, required, validate } from '@angular/forms/signals';
 import { MatButton } from '@angular/material/button';
+import { MatCheckbox } from '@angular/material/checkbox';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { createCountdown } from '../../../core/api/retry-after';
@@ -30,11 +31,12 @@ import { findServiceLine, indentEdit, lineRange, Position, positionAt, scaffoldY
 type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'loadError';
 /** Herkunft der angezeigten Befunde (stack-ui.md §5.5). */
 type FindingSource = 'save' | 'check' | 'error';
-type Action = 'save' | 'check' | 'preview' | 'refresh' | 'discard';
+type Action = 'save' | 'prepare' | 'check' | 'preview' | 'refresh' | 'discard';
 
 interface PreviewAttempt {
   revision: string;
   waitSeconds: number;
+  profiles: string[];
   previousRefs?: ReadonlySet<string>;
 }
 
@@ -58,6 +60,8 @@ interface DraftMeta {
   savedAt: string;
   savedBy: string;
   deployed: StackDetail['deployed'];
+  imported: boolean;
+  availableProfiles: string[];
   draftDiffersFromDeployed: boolean;
   broken: boolean;
   hasDraft: boolean;
@@ -88,7 +92,7 @@ type ViolationMessage = (v: { code: string; path: string }) => { key: string; pa
  * Vorschau und Fortschritt einer Bereitstellung sind Teil derselben Seite (§7–§8).
  */
 @Component({
-  imports: [DatePipe, FormField, MatButton, RouterLink, StackJob, StackPullChain],
+  imports: [DatePipe, FormField, MatButton, MatCheckbox, RouterLink, StackJob, StackPullChain],
   providers: [PullHost],
   host: { class: 'stack-page', '(window:beforeunload)': 'onBeforeUnload($event)' },
   templateUrl: './stack-editor.html',
@@ -115,6 +119,11 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   protected readonly phase = signal<Phase>(this.create ? 'ready' : 'loading');
   protected readonly meta = signal<DraftMeta | null>(null);
+  protected readonly availableProfiles = computed(() => this.meta()?.availableProfiles ?? []);
+  protected readonly selectedProfiles = linkedSignal<string[], string[]>({
+    source: this.availableProfiles,
+    computation: (profiles, previous) => previous?.value.filter(profile => profiles.includes(profile)) ?? [],
+  });
 
   // ── Text (E5: nur hier) ──
   private readonly scaffold = scaffoldYaml(this.locale.t('stacks.new.scaffoldComment'));
@@ -146,7 +155,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   });
   protected readonly nameErrors = showFieldErrors;
   protected readonly stackName = computed(() => (this.create ? this.model().name : this.routeName));
-  private readonly nameValid = computed(() => this.f.name().valid());
+  protected readonly nameValid = computed(() => this.f.name().valid());
 
   // ── Befunde ──
   protected readonly findings = signal<StackFinding[]>([]);
@@ -183,7 +192,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   private readonly discardRefused = signal(false);
   protected readonly canDiscard = computed(() => {
     const meta = this.meta();
-    return !this.create && !!meta?.hasDraft && !meta.deployed && !meta.broken && !this.discardRefused();
+    return !this.create && !!meta?.hasDraft && !meta.deployed && !meta.imported && !meta.broken && !this.discardRefused();
   });
   private dialogLifetime: AbortController | null = null;
 
@@ -376,6 +385,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
       savedAt: detail.draft?.savedAt ?? '',
       savedBy: detail.draft?.savedBy ?? '',
       deployed: detail.deployed,
+      imported: detail.imported === true,
+      availableProfiles: detail.availableProfiles ?? [],
       draftDiffersFromDeployed: detail.draftDiffersFromDeployed,
       broken: detail.state === 'broken',
       hasDraft: !!detail.draft,
@@ -434,7 +445,10 @@ export class StackEditor implements OnInit, LeaveGuarded {
         return;
       }
       this.savedText.set(yaml);
-      this.meta.update((m) => m && { ...m, revision: result.revision, savedAt: new Date().toISOString(), savedBy: this.auth.user() ?? '' });
+      this.meta.update((m) => m && {
+        ...m, revision: result.revision, savedAt: new Date().toISOString(), savedBy: this.auth.user() ?? '',
+        availableProfiles: result.availableProfiles ?? [],
+      });
       this.yamlInvalid.set(false);
       this.setFindings(result.findings, 'save', false, yaml);
       const n = result.findings.length;
@@ -442,6 +456,37 @@ export class StackEditor implements OnInit, LeaveGuarded {
         ? this.locale.format(`stacks.editor.savedWithFindings.${n === 1 ? 'one' : 'other'}`, { n })
         : this.locale.t('stacks.editor.saved'));
     });
+  }
+
+  protected async prepareCompose() {
+    if (this.actionsBlocked() || this.readOnly() || (this.create && !this.nameValid())) return;
+    const name = this.stackName();
+    const initialYaml = this.text();
+    this.retryAction = () => void this.prepareCompose();
+    await this.run('prepare', async () => {
+      const { openStackPreparation } = await import('../stack-import-dialog/stack-import-dialog');
+      if (!this.current()) return;
+      const lifetime = new AbortController();
+      this.dialogLifetime = lifetime;
+      try {
+        const prepared = await openStackPreparation(this.injector, name, initialYaml, lifetime.signal);
+        if (!prepared || !this.current() || this.stackName() !== name) return;
+        this.editVersion++;
+        this.setText(prepared.yaml);
+        this.yamlInvalid.set(false);
+        this.setFindings(prepared.findings, 'check', false, prepared.yaml);
+        this.statusText.set(this.locale.t('stacks.import.editorReady'));
+        this.focusAfterRender('#stack-yaml');
+      } finally {
+        this.dialogLifetime = null;
+      }
+    });
+  }
+
+  protected selectProfile(profile: string, checked: boolean) {
+    this.selectedProfiles.update(profiles => checked
+      ? [...new Set([...profiles, profile])]
+      : profiles.filter(value => value !== profile));
   }
 
   protected async check() {
@@ -511,12 +556,13 @@ export class StackEditor implements OnInit, LeaveGuarded {
     const waitSeconds = afterPull?.waitSeconds ?? this.waitModel().seconds;
     if (this.actionsBlocked() || this.job() || !revision || waitSeconds === null) return;
     if (afterPull ? this.dirty() || revision !== afterPull.revision : this.previewReason()) return;
-    const attempt: PreviewAttempt = { revision, waitSeconds, previousRefs: afterPull?.previousRefs };
+    const profiles = afterPull?.profiles ?? this.selectedProfiles();
+    const attempt: PreviewAttempt = { revision, waitSeconds, profiles, previousRefs: afterPull?.previousRefs };
 
     this.retryAction = () => void this.preview();
     await this.run('preview', async () => {
       const [preview, { openStackPreview }] = await Promise.all([
-        this.api.preview(this.routeName, { revision, waitSeconds, keepBackup: false }),
+        this.api.preview(this.routeName, { revision, waitSeconds, keepBackup: false, profiles }),
         import('../stack-preview-dialog/stack-preview-dialog'),
       ]);
       if (!this.current()) return;

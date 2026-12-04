@@ -327,6 +327,7 @@ export class StackPreviewDialog {
     try {
       const next = await this.api.preview(this.data.name, {
         revision: this.data.revision, waitSeconds: this.data.waitSeconds, keepBackup: this.keepBackup(),
+        profiles: this.data.preview.profiles,
       });
       this.busy(false);
       if (this.destroyRef.destroyed) return false;

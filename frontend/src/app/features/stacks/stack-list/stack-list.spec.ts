@@ -1,11 +1,13 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Title } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import de from '../../../../i18n/de.json';
-import { LIST, MEDIA, TEST_STACK } from '../../../core/api/stack.fixtures';
+import { LIST, MEDIA, REV_A, TEST_STACK } from '../../../core/api/stack.fixtures';
+import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { StackList, STACKS_REFRESH_MS } from './stack-list';
@@ -18,6 +20,7 @@ describe('StackList', () => {
   let fixture: ComponentFixture<StackList>;
   let ctrl: HttpTestingController;
   let el: HTMLElement;
+  const canElevate = signal(false);
   const URL = '/api/docker/stacks';
 
   async function settle() {
@@ -33,12 +36,14 @@ describe('StackList', () => {
   const stack = (name: string) => el.querySelector<HTMLElement>(`article[data-stack="${name}"]`)!;
 
   beforeEach(async () => {
+    canElevate.set(false);
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        { provide: AuthService, useValue: { canElevate, requestElevation: async () => canElevate() } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
     });
@@ -119,18 +124,91 @@ describe('StackList', () => {
     await settle();
     const section = el.querySelector('[data-unmanaged]')!;
     expect(section.querySelector('h3')?.textContent).toContain(t['stacks.unmanaged.title']);
-    expect([...section.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['nextcloud', 'immich']);
+    expect([...section.querySelectorAll('.mono')].map((item) => item.textContent)).toEqual(['nextcloud', 'immich']);
     expect(section.querySelector('a')).toBeNull();
-    expect(section.textContent).toContain(t['stacks.unmanaged.importLater']);
+    expect(section.querySelector('[data-action="import"]')).toBeNull();
   });
 
-  it('leer: Einladung mit Button, fremde Projekte trotzdem', async () => {
-    ctrl.expectOne(URL).flush({ stacks: [], unmanagedProjects: ['nextcloud'] });
+  it('leer: Einladung mit Button, wenn keine Projekte gefunden wurden', async () => {
+    ctrl.expectOne(URL).flush({ stacks: [], unmanagedProjects: [] });
     await settle();
     expect(el.querySelector('[data-empty]')?.textContent).toContain(t['stacks.list.emptyTitle']);
     expect(el.querySelector('[data-action="create-empty"]')?.getAttribute('href')).toBe('/stacks/new');
-    expect(el.querySelector('[data-unmanaged]')).not.toBeNull();
+    expect(el.querySelector('[data-unmanaged]')).toBeNull();
     expect(el.querySelector('article')).toBeNull();
+  });
+
+  it('importiert die ausgewählte Compose-Datei und lädt die Stack-Liste neu', async () => {
+    canElevate.set(true);
+    ctrl.expectOne(URL).flush({ stacks: [], unmanagedProjects: ['nextcloud'] });
+    await settle();
+    expect(el.querySelector('[data-empty]')).toBeNull();
+    el.querySelector<HTMLButtonElement>('[data-action="import"]')!.click();
+    const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+    await vi.waitFor(() => expect(overlay.querySelector('#stack-import-file')).not.toBeNull());
+    const setInput = (selector: string, value: string) => {
+      const field = overlay.querySelector<HTMLInputElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const setFile = (selector: string, file: File) => {
+      const field = overlay.querySelector<HTMLInputElement>(selector)!;
+      Object.defineProperty(field, 'files', { value: { item: () => file } });
+      field.dispatchEvent(new Event('change'));
+    };
+    const yaml = 'services:\n  app:\n    image: nginx\n    env_file: [../config.env]\n';
+    const prepared = 'services:\n  app:\n    image: nginx\n    environment: [TOKEN=local]\n';
+    setFile('#stack-import-file', new File([yaml], 'compose.yaml'));
+    await settle();
+    expect(overlay.querySelector<HTMLElement>('#stack-import-context')?.hidden).toBe(true);
+    const form = overlay.querySelector('form')!;
+    const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+    const prepareUrl = `${URL}/nextcloud/prepare`;
+    const importUrl = `${URL}/nextcloud/import`;
+    submit();
+    await settle();
+    ctrl.expectNone(prepareUrl);
+    const runtimeImport = ctrl.expectOne({ method: 'POST', url: importUrl });
+    expect(runtimeImport.request.body).toEqual({ yaml });
+    runtimeImport.flush({ error: 'stack_invalid' }, { status: 422, statusText: 'Unprocessable Entity' });
+    await settle();
+
+    overlay.querySelector<HTMLButtonElement>('[data-action="import-context"]')!.click();
+    await settle();
+    expect(overlay.querySelector<HTMLElement>('#stack-import-context')?.hidden).toBe(false);
+    overlay.querySelector<HTMLButtonElement>('.mat-mdc-outlined-button')!.click();
+    await settle();
+    setInput('#stack-import-ref-0', '../config.env');
+    setFile('#stack-import-env-0', new File(['TOKEN=local\n'], 'config.env'));
+    setInput('#stack-project-directory', '/home/admin/Compose/nextcloud');
+    await settle();
+    await settle();
+    submit();
+    await settle();
+
+    const req = ctrl.expectOne({ method: 'POST', url: prepareUrl });
+    expect(req.request.body).toEqual({ yaml, projectDirectory: '/home/admin/Compose/nextcloud', envFiles: { '../config.env': 'TOKEN=local\n' } });
+    req.flush({ error: 'stack_invalid', findings: [{ code: 'key_unsupported', path: 'build', line: 2, column: 3 }] },
+      { status: 422, statusText: 'Unprocessable Entity' });
+    await settle();
+    expect(overlay.querySelector('[role="alert"]')?.textContent).toContain(t['stackFindings.key_unsupported']);
+    ctrl.expectNone(importUrl);
+
+    submit();
+    await settle();
+    ctrl.expectOne({ method: 'POST', url: prepareUrl }).flush({ yaml: prepared, findings: [], availableProfiles: [] });
+    await settle();
+    const imported = ctrl.expectOne({ method: 'POST', url: importUrl });
+    expect(imported.request.body).toEqual({ yaml: prepared });
+    imported.flush({ revision: REV_A, findings: [] });
+    await vi.waitFor(() => expect(overlay.querySelector('form')).toBeNull());
+    await settle();
+    ctrl.expectOne(URL).flush({ stacks: [{ ...MEDIA, name: 'nextcloud', deployed: false, imported: true }], unmanagedProjects: [] });
+    await settle();
+    expect(el.querySelector('[data-unmanaged]')).toBeNull();
+    expect(stack('nextcloud').querySelector('a')?.getAttribute('href')).toBe('/stacks/nextcloud');
+    expect(stack('nextcloud').querySelector('[data-mark="imported"]')?.textContent).toContain(t['stacks.list.imported']);
+    expect(statusRegion().textContent).toContain(fmt('stacks.import.done', { name: 'nextcloud' }));
   });
 
   it('Docker nicht erreichbar: Hinweis, keine Dienstzeilen, Marken bleiben', async () => {

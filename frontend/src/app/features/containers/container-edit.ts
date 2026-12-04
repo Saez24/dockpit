@@ -172,6 +172,8 @@ class EditLiveRegion {
             <a matButton="filled" [routerLink]="['/stacks', project]" [queryParams]="composeServiceParams()">
               {{ locale.t('stacks.integration.openEditor') }}
             </a>
+          } @else if (importableComposeProject()) {
+            <a matButton="outlined" routerLink="/stacks">{{ locale.t('stacks.integration.openImport') }}</a>
           }
         </section>
       }
@@ -399,6 +401,10 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     if (!project || !this.stackList.hasValue()) return null;
     return this.stackList.value()?.stacks.some(stack => stack.name === project) ? project : null;
   });
+  protected readonly importableComposeProject = computed(() => {
+    const project = this.composeProject();
+    return !!project && this.stackList.hasValue() && this.stackList.value().unmanagedProjects.includes(project);
+  });
   protected readonly composeServiceParams = computed(() => {
     const service = this.inspection()?.spec?.labels?.['com.docker.compose.service'];
     return service && SERVICE_NAME.test(service) ? { service } : null;
@@ -411,7 +417,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
       return service ? this.locale.format('stacks.integration.composeNoticeService', { name: project, service })
         : this.locale.format('stacks.integration.composeNotice', { name: project });
     }
-    return this.locale.format(this.stackList.hasValue()
+    return this.locale.format(this.importableComposeProject()
       ? 'stacks.integration.composeNoticeForeign' : 'stacks.integration.composeNoticeUnknown', { project });
   });
   protected readonly preview = signal<EditPreview | null>(null);

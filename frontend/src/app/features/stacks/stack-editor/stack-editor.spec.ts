@@ -1,3 +1,4 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { HttpHeaders, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
@@ -382,6 +383,27 @@ describe('StackEditor', () => {
     });
   });
 
+  it('übernimmt vorbereiteten Text aus dem Editor als ungespeicherten Entwurf', async () => {
+    await open();
+    const yaml = MEDIA_YAML + '# Eingefügter Text\n';
+    type(yaml);
+    btn('prepare').click();
+    const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+    await vi.waitFor(() => expect(overlay.querySelector('#stack-import-file')).not.toBeNull());
+    const dir = overlay.querySelector<HTMLInputElement>('#stack-project-directory')!;
+    dir.value = '/home/ops/Compose/media';
+    dir.dispatchEvent(new Event('input', { bubbles: true }));
+    overlay.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    const req = http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/prepare' });
+    expect(req.request.body).toEqual({ yaml, projectDirectory: dir.value, envFiles: {} });
+    const prepared = 'services:\n  app:\n    image: nginx\n';
+    req.flush({ yaml: prepared, findings: [], availableProfiles: [] });
+    await vi.waitFor(() => expect(area().value).toBe(prepared));
+    expect(el.querySelector('[data-mark="unsaved"]')).not.toBeNull();
+    http.expectNone({ method: 'PUT', url: '/api/docker/stacks/media' });
+  });
+
   describe('Entwurf verwerfen', () => {
     it('öffnet die Bestätigung nur für unveröffentlichte Entwürfe und leitet nach Erfolg ohne Leave-Guard weiter', async () => {
       await open('media', { ...MEDIA_DETAIL, deployed: null });
@@ -407,6 +429,12 @@ describe('StackEditor', () => {
     it('blendet die Aktion für bereitgestellte Stacks aus', async () => {
       await open();
       expect(btn('discard')).toBeNull();
+    });
+
+    it('blendet die Aktion für importierte Stacks vor der ersten Bereitstellung aus', async () => {
+      await open('media', { ...MEDIA_DETAIL, deployed: null, imported: true });
+      expect(btn('discard')).toBeNull();
+      expect(el.querySelector('.marks')?.textContent).toContain(t['stacks.list.imported']);
     });
   });
 
@@ -448,6 +476,22 @@ describe('StackEditor', () => {
       expect(document.activeElement?.id).toBe('stack-error');
       el.querySelector<HTMLButtonElement>('[data-budget] button')!.click();
       expect(document.activeElement).toBe(wait);
+    });
+
+    it('übermittelt die gewählten Compose-Profile erst mit der Vorschau', async () => {
+      await open('media', { ...MEDIA_DETAIL, availableProfiles: ['migration'] });
+      const checkbox = el.querySelector<HTMLInputElement>('.profiles mat-checkbox input')!;
+      checkbox.click();
+      await settle();
+      http.expectNone(previewUrl);
+      btn('preview').click();
+      const request = http.expectOne({ method: 'POST', url: previewUrl });
+      expect(request.request.body).toEqual({ revision: REV_A, waitSeconds: 30, keepBackup: false, profiles: ['migration'] });
+      request.flush({ ...plan(), profiles: ['migration'] });
+      await vi.waitFor(() => expect(document.querySelector('[data-summary]')?.textContent).toContain('migration'));
+      http.expectNone({ method: 'POST', url: '/api/docker/stacks/media/apply' });
+      TestBed.inject(MatDialog).closeAll();
+      await settle();
     });
 
     it.each([false, true])('fragt nach dem Laden nur bei unverändertem Entwurf erneut an (bearbeitet: %s)', async (edited) => {

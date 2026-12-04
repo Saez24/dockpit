@@ -1,0 +1,67 @@
+@use '@angular/material' as mat;
+@use '../../../shared/styles/density';
+
+:host {
+  @include density.vars;
+  @include mat.button-overrides(
+    (
+      text-container-height: var(--ed-ctl),
+      text-horizontal-padding: var(--ed-btn-px),
+      filled-container-height: var(--ed-ctl),
+      filled-horizontal-padding: var(--ed-btn-px),
+      outlined-container-height: var(--ed-ctl),
+      outlined-horizontal-padding: var(--ed-btn-px),
+    )
+  );
+}
+
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  :host {
+    @include mat.button-overrides(
+      (
+        text-touch-target-display: none,
+        filled-touch-target-display: none,
+        outlined-touch-target-display: none,
+      )
+    );
+  }
+}
+
+input {
+  display: block;
+  width: 100%;
+  min-block-size: var(--ed-ctl);
+  margin-block: .4rem;
+  font-size: var(--ed-fs);
+}
+
+input[type='text'] {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-sm);
+  padding-inline: var(--ed-field-px);
+}
+
+fieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  margin: var(--space-3) 0;
+  min-inline-size: 0;
+  padding: var(--space-3);
+}
+
+.env-row {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-3);
+}
+
+.hint {
+  font-size: var(--ed-hint);
+  color: var(--muted);
+}
+
+mat-dialog-actions {
+  gap: .5rem;
+  flex-wrap: wrap;
+}

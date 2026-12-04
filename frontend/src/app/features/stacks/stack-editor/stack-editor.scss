@@ -225,6 +225,11 @@
     margin-bottom: 0;
   }
 }
+.profiles {
+  border: 0;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+}
 .wait-input {
   inline-size: min(100%, 8rem);
 }
