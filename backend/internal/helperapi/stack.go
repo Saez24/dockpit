@@ -21,6 +21,8 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/docker/stacks/{name}/status", s.handleStackStatus)
 	mux.HandleFunc("GET /v1/docker/stacks/{name}", s.stackElevated("stack_get", s.handleStackGet))
 	mux.HandleFunc("PUT /v1/docker/stacks/{name}", s.stackElevated("stack_save", s.handleStackSave))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/import", s.stackElevated("stack_import", s.handleStackImport))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/prepare", s.stackElevated("stack_prepare", s.handleStackPrepare))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/validate", s.stackElevated("stack_validate", s.handleStackValidate))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/preview", s.stackElevated("stack_preview", s.handleStackPreview))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/discard/preview", s.stackElevated("stack_discard_preview", s.handleStackDiscardPreview))
@@ -135,11 +137,17 @@ func (s *Server) handleStackStatus(w http.ResponseWriter, r *http.Request) {
 	writeStackJSON(w, status, maxEditResponse)
 }
 
-func (s *Server) handleStackGet(w http.ResponseWriter, _ *http.Request, audit *dockeredit.AuditEvent, _ [sha256.Size]byte) {
+func (s *Server) handleStackGet(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, _ [sha256.Size]byte) {
 	result, err := s.Edit.GetStack(audit.Name)
 	if err != nil {
 		stackError(w, audit, err)
 		return
+	}
+	if result.Draft != nil && s.Edit.StackParse != nil {
+		def, _, ok := s.Edit.StackParse(r.Context(), []byte(result.Draft.YAML), audit.Name)
+		if ok {
+			result.AvailableProfiles = def.AvailableProfiles()
+		}
 	}
 	audit.Outcome = "success"
 	if !writeStackJSON(w, result, maxEditResponse) {
@@ -160,11 +168,18 @@ func (s *Server) handleStackSave(w http.ResponseWriter, r *http.Request, audit *
 		stackError(w, audit, err)
 		return
 	}
-	if s.StackParse == nil {
+	var def *dockeredit.StackDefinition
+	var findings []dockeredit.StackFinding
+	var ok bool
+	switch {
+	case s.Edit.StackParse != nil:
+		def, findings, ok = s.Edit.StackParse(r.Context(), []byte(req.YAML), audit.Name)
+	case s.StackParse != nil:
+		findings, ok = s.StackParse(r.Context(), []byte(req.YAML), audit.Name)
+	default:
 		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeStackUnavailable})
 		return
 	}
-	findings, ok := s.StackParse(r.Context(), []byte(req.YAML), audit.Name)
 	if !ok {
 		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeRateLimited})
 		return
@@ -192,10 +207,71 @@ func (s *Server) handleStackSave(w http.ResponseWriter, r *http.Request, audit *
 		return
 	}
 	audit.Outcome, audit.Revision, audit.DeployedRevision = "success", revision, deployedRevision
-	if !writeStackJSON(w, struct {
-		Revision string                    `json:"revision"`
-		Findings []dockeredit.StackFinding `json:"findings"`
-	}{Revision: revision, Findings: findings}, 256<<10) {
+	if !writeStackJSON(w, StackSaveResult{Revision: revision, Findings: findings, AvailableProfiles: def.AvailableProfiles()}, maxStackSaveResponse) {
+		audit.Outcome = "invalid"
+	}
+}
+
+// handleStackPrepare normalizes explicitly supplied Compose inputs in memory.
+func (s *Server) handleStackPrepare(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, _ [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	req, err := dockeredit.DecodeStackPrepare(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackPrepareBody))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
+		return
+	}
+	if s.StackPrepare == nil || s.Edit.StackParse == nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeStackUnavailable})
+		return
+	}
+	raw, findings := s.StackPrepare([]byte(req.YAML), audit.Name, req.ProjectDirectory, req.EnvFiles)
+	if len(findings) == 1 && findings[0].Code == dockeredit.ErrCodeRateLimited {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeRateLimited})
+		return
+	}
+	if raw == nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeStackInvalid, Stack: &dockeredit.StackFailure{Findings: findings}})
+		return
+	}
+	def, findings, ok := s.Edit.StackParse(r.Context(), raw, audit.Name)
+	if !ok {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeRateLimited})
+		return
+	}
+	if def == nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeStackInvalid, Stack: &dockeredit.StackFailure{Findings: findings}})
+		return
+	}
+	if findings == nil {
+		findings = []dockeredit.StackFinding{}
+	}
+	audit.Outcome = "success"
+	auditFindings(audit, findings)
+	if !writeStackJSON(w, StackPrepareResult{YAML: string(raw), AvailableProfiles: def.AvailableProfiles(), Findings: findings}, maxStackPrepareResponse) {
+		audit.Outcome = "invalid"
+	}
+}
+
+// handleStackImport adopts an existing Compose project using an uploaded draft.
+func (s *Server) handleStackImport(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, _ [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	yaml, err := dockeredit.DecodeStackValidate(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackValidateBody))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
+		return
+	}
+	revision, findings, err := s.Edit.ImportStackAudited(r.Context(), audit.User, audit.Name, yaml, audit)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	audit.Outcome, audit.Revision = "success", revision
+	auditFindings(audit, findings)
+	if !writeStackJSON(w, StackSaveResult{Revision: revision, Findings: findings}, maxStackSaveResponse) {
 		audit.Outcome = "invalid"
 	}
 }

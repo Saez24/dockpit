@@ -1,0 +1,535 @@
+package dockeredit
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/user"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// MaxHostEnvFileBytes bounds one env file read from the host during a stack
+// import. The caller (stackspec) additionally bounds the sum per import.
+const MaxHostEnvFileBytes = 64 << 10
+
+const (
+	// hostEnvFileTimeout bounds one file read; a hung file system must not
+	// hold an import (E2). The import as a whole is bounded by stackspec.
+	hostEnvFileTimeout = 2 * time.Second
+	maxHostPathBytes   = 4096
+)
+
+var (
+	// ErrHostEnvMissing reports that the env file does not exist.
+	ErrHostEnvMissing = errors.New("host env file missing")
+	// ErrHostEnvRejected reports a path or file that must not be read. It
+	// carries no detail on purpose: callers map it to a generic finding.
+	ErrHostEnvRejected = errors.New("host env file rejected")
+	// ErrHostEnvOutside reports a path that lies neither in the project
+	// directory nor below an approved secret root.
+	ErrHostEnvOutside = errors.New("host env file outside project")
+)
+
+// HostEnvFile is one env file read from the host. Name is the path relative
+// to the directory the file was opened in (project directory or secret root,
+// never the directory itself); it is what the audit records.
+type HostEnvFile struct {
+	Contents string
+	Name     string
+	// Secret reports that the file came from a secret root, not from the
+	// project directory.
+	Secret bool
+}
+
+// HostEnvReader returns the raw contents of one env file of a Compose
+// project: rel is the clean path of the Compose file's env_file relative to
+// the absolute project directory projectDir and may climb out of it with "..".
+// The reader decides whether the target is acceptable (inside projectDir or
+// below an approved secret root) and validates both arguments again. The
+// caller owns budgeting across files and never reflects contents or paths in
+// an error, log or audit entry.
+type HostEnvReader func(ctx context.Context, projectDir, rel string) (HostEnvFile, error)
+
+// hostEnvExtraDenied are denied in addition to [HardDenyPaths]: library state
+// and the Unraid emhttp state. /usr (and with it /usr/local/emhttp) is part
+// of the hard list.
+var hostEnvExtraDenied = []string{"/var/lib", "/var/local/emhttp"}
+
+// hostEnvGuard decides which paths are ever opened. denied are prefixes (whole
+// path segments, compared case-folded so a case-insensitive /boot cannot be
+// addressed as /BOOT); secretRoots are the approved directories outside a
+// project directory.
+type hostEnvGuard struct {
+	denied      []string
+	secretRoots []string
+	// rootUID is the UID that must own secret roots (0 in production; tests
+	// substitute their own UID); owners may own their directories from
+	// depth 2 on, inside their home.
+	rootUID uint32
+	owners  []SecretOwner
+	// lookup resolves an owner again at every read from an owner chain (L2);
+	// nil rejects such reads.
+	lookup UserLookup
+	// uidOf returns the owner of a file or directory (nil: from its stat).
+	// Tests cannot chown; production never sets it.
+	uidOf func(os.FileInfo) (uint32, bool)
+	// anchor, when set, limits the ancestor check at read time to the
+	// directories below it (tests cannot make /tmp root-owned and quiet).
+	anchor string
+}
+
+func defaultHostEnvDenied() []string {
+	return append(HardDenyPaths(), hostEnvExtraDenied...)
+}
+
+func (g *hostEnvGuard) isDenied(p string) bool {
+	p = strings.ToLower(p)
+	for _, prefix := range g.denied {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidSecretRoot reports whether r may be a secretRoots entry of the policy:
+// an absolute, clean directory name that is neither "/", nor denied, nor an
+// ancestor of a denied path (so "/var" cannot stand for "/var/lib").
+func ValidSecretRoot(r string) bool {
+	if !bindSourceForm(r) || r == "/" || !plainPath(r) {
+		return false
+	}
+	// Depth: /mnt, /srv or /media alone, /home and /home/<user> are far too
+	// broad; below /home no hidden directory (dotfiles, .ssh, .config).
+	parts := strings.Split(r[1:], "/")
+	if len(parts) < 2 || (parts[0] == "home" && len(parts) < 3) {
+		return false
+	}
+	if parts[0] == "home" && slices.ContainsFunc(parts[1:], func(c string) bool { return strings.HasPrefix(c, ".") }) {
+		return false
+	}
+	g := hostEnvGuard{denied: defaultHostEnvDenied()}
+	if g.isDenied(r) {
+		return false
+	}
+	for _, d := range g.denied {
+		if underPath(d, strings.ToLower(r)) {
+			return false
+		}
+	}
+	return true
+}
+
+func plainPath(p string) bool {
+	return p != "" && len(p) <= maxHostPathBytes && utf8.ValidString(p) &&
+		!strings.ContainsFunc(p, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
+}
+
+// hostEnvTarget is where a file is opened: base is the directory handed to
+// os.OpenRoot, name the clean local path below it.
+type hostEnvTarget struct {
+	base, name string
+	// secret is set when base is a secret root rather than the project
+	// directory.
+	secret bool
+}
+
+// resolve validates projectDir and rel and chooses the directory to open in:
+// the project directory when the target lies below it, otherwise the single
+// secret root containing it (secret roots never nest, see the policy). A
+// target equal to a directory itself, or anywhere else, is outside.
+func (g *hostEnvGuard) resolve(projectDir, rel string) (hostEnvTarget, error) {
+	if !plainPath(projectDir) || !path.IsAbs(projectDir) || path.Clean(projectDir) != projectDir ||
+		projectDir == "/" || g.isDenied(projectDir) ||
+		!plainPath(rel) || path.IsAbs(rel) || path.Clean(rel) != rel || rel == "." {
+		return hostEnvTarget{}, ErrHostEnvRejected
+	}
+	target := path.Join(projectDir, rel)
+	if g.isDenied(target) {
+		return hostEnvTarget{}, ErrHostEnvRejected
+	}
+	if strings.HasPrefix(target, projectDir+"/") {
+		return hostEnvTarget{base: projectDir, name: target[len(projectDir)+1:]}, nil
+	}
+	best := ""
+	for _, r := range g.secretRoots {
+		if strings.HasPrefix(target, r+"/") && len(r) > len(best) {
+			best = r
+		}
+	}
+	if best == "" {
+		return hostEnvTarget{}, ErrHostEnvOutside
+	}
+	return hostEnvTarget{base: best, name: target[len(best)+1:], secret: true}, nil
+}
+
+// hostEnvReader serializes host reads: at most one is in flight, so a hung
+// file system can pin at most one goroutine (E2).
+type hostEnvReader struct {
+	slot    chan struct{}
+	timeout time.Duration
+	guard   hostEnvGuard
+	read    func(g *hostEnvGuard, t hostEnvTarget) (string, error)
+}
+
+// NewHostEnvReader returns the production [HostEnvReader]. secretRoots are the
+// approved, already trusted (see [TrustedSecretRoots]) directories outside project
+// directories, owners the users resolved at start (see [ResolveSecretOwners]), looked up
+// again with lookup at every read below an owner's directories;
+// invalid roots are ignored. It is safe for concurrent use.
+// Each read runs in its own goroutine under a hard timeout; while a timed-out
+// read still hangs in the kernel, every further call is rejected immediately
+// instead of piling up goroutines. The hung goroutine ends with its system
+// call.
+func NewHostEnvReader(secretRoots []string, owners []SecretOwner, lookup UserLookup) HostEnvReader {
+	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners), lookup: lookup}
+	for _, r := range secretRoots {
+		if ValidSecretRoot(r) {
+			g.secretRoots = append(g.secretRoots, r)
+		}
+	}
+	return newHostEnvReader(hostEnvFileTimeout, g, readHostEnvFile).Read
+}
+
+func newHostEnvReader(timeout time.Duration, g hostEnvGuard, read func(*hostEnvGuard, hostEnvTarget) (string, error)) *hostEnvReader {
+	return &hostEnvReader{slot: make(chan struct{}, 1), timeout: timeout, guard: g, read: read}
+}
+
+// Read implements [HostEnvReader].
+func (r *hostEnvReader) Read(ctx context.Context, projectDir, rel string) (HostEnvFile, error) {
+	if err := ctx.Err(); err != nil {
+		return HostEnvFile{}, err
+	}
+	t, err := r.guard.resolve(projectDir, rel)
+	if err != nil {
+		return HostEnvFile{}, err
+	}
+	select {
+	case r.slot <- struct{}{}:
+	default:
+		return HostEnvFile{}, ErrHostEnvRejected
+	}
+	type result struct {
+		contents string
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer func() { <-r.slot }()
+		c, err := r.read(&r.guard, t)
+		done <- result{c, err}
+	}()
+	timer := time.NewTimer(r.timeout)
+	defer timer.Stop()
+	select {
+	case res := <-done:
+		if res.err != nil {
+			return HostEnvFile{}, res.err
+		}
+		return HostEnvFile{Contents: res.contents, Name: t.name, Secret: t.secret}, nil
+	case <-ctx.Done():
+		return HostEnvFile{}, ctx.Err()
+	case <-timer.C:
+		return HostEnvFile{}, ErrHostEnvRejected
+	}
+}
+
+// readHostEnvFile is the only place where the import path touches the host
+// file system:
+//
+//   - the file is opened below t.base with [os.Root] and O_NOFOLLOW (the
+//     last segment is never followed), exactly once; everything after open
+//     happens on the same descriptor;
+//   - the real path of the descriptor (/proc/self/fd) must equal
+//     t.base/t.name exactly, so a symlink in any directory, or in the base
+//     itself, is rejected (B2), and so is a real path in the deny list;
+//   - the file must have exactly one link (M1): a hard link planted below
+//     the base to a file elsewhere passes the real path check, since the
+//     link name is a path below the base, but its link count is above one;
+//   - only regular files up to [MaxHostEnvFileBytes] with valid UTF-8 and no
+//     NUL bytes are returned; FIFOs, devices and directories are rejected.
+func readHostEnvFile(g *hostEnvGuard, t hostEnvTarget) (string, error) {
+	if g.isDenied(t.base) || !filepath.IsLocal(t.name) {
+		return "", ErrHostEnvRejected
+	}
+	root, err := os.OpenRoot(t.base)
+	if err != nil {
+		return "", ErrHostEnvRejected
+	}
+	defer root.Close()
+	var owner *SecretOwner
+	if t.secret {
+		var ok bool
+		if owner, ok = secretChain(g, root, t.base, t.name); !ok {
+			return "", ErrHostEnvRejected
+		}
+	}
+	f, err := root.OpenFile(t.name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", ErrHostEnvMissing
+	}
+	if err != nil {
+		return "", ErrHostEnvRejected
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxHostEnvFileBytes {
+		return "", ErrHostEnvRejected
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 {
+		return "", ErrHostEnvRejected
+	}
+	// The owner of a file in a secret root is not checked (it may be
+	// owner:owner 0600); group or others must not be able to change it.
+	if t.secret && info.Mode().Perm()&0o022 != 0 {
+		return "", ErrHostEnvRejected
+	}
+	// Below an owner's directories the helper reads only what the owner could
+	// read itself (L1): the file belongs to the owner, not to root.
+	if owner != nil {
+		if uid, ok := g.ownerOf(info); !ok || uid != owner.UID {
+			return "", ErrHostEnvRejected
+		}
+	}
+	real, err := openFileRealPath(f)
+	if err != nil || real != path.Join(t.base, t.name) || g.isDenied(real) {
+		return "", ErrHostEnvRejected
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxHostEnvFileBytes+1))
+	if err != nil || len(data) > MaxHostEnvFileBytes || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
+		return "", ErrHostEnvRejected
+	}
+	return string(data), nil
+}
+
+// openFileRealPath resolves the path the descriptor really points to,
+// without changing the descriptor's blocking mode (File.Fd would).
+func openFileRealPath(f *os.File) (string, error) {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return "", err
+	}
+	var real string
+	var linkErr error
+	if err := rc.Control(func(fd uintptr) {
+		real, linkErr = os.Readlink("/proc/self/fd/" + strconv.FormatUint(uint64(fd), 10))
+	}); err != nil {
+		return "", err
+	}
+	return real, linkErr
+}
+
+// dirTrusted applies the ownership and mode rule to one directory of a secret
+// root: owned by root or, at depth 2 and below and inside the owner's home, by
+// a configured owner; not writable by group or others (no sticky exception).
+func (g *hostEnvGuard) dirTrusted(info os.FileInfo, dir string, depth int) bool {
+	if !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	uid, ok := g.ownerOf(info)
+	return ok && (uid == g.rootUID || ownsAt(g.owners, uid, dir, depth))
+}
+
+func (g *hostEnvGuard) ownerOf(info os.FileInfo) (uint32, bool) {
+	if g.uidOf != nil {
+		return g.uidOf(info)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Uid, true
+}
+
+func pathDepth(p string) int { return strings.Count(p, "/") }
+
+// chainDir is one directory of the chain from "/" to the directory of a file.
+type chainDir struct {
+	path string
+	info os.FileInfo
+}
+
+// secretChain checks, at every read, the whole chain of directories down to
+// the file: the ancestors of the secret root, the root itself and each
+// directory between it and the file (the rule of [TrustedSecretRoots], minus
+// the ACL). Permissions and owners can change after the start check; anyone
+// who can write to one of these directories could plant what is read.
+//
+// Confused deputy (L1): from the first directory an owner owns, every deeper
+// directory must belong to that same owner. A root-owned directory below it,
+// say one moved into the root, is refused, so the helper never reads with
+// root's rights what only the owner could have reached. owner is that user,
+// nil for a chain of root-owned directories. The owner is looked up again
+// here (L2): a deleted or re-created account (another UID or home) no longer
+// inherits the root.
+//
+// The ancestors are addressed by path, the root and below through the open
+// handle; the later real-path comparison pins the chain to symlink-free
+// directories.
+func secretChain(g *hostEnvGuard, root *os.Root, base, name string) (owner *SecretOwner, ok bool) {
+	var chain []chainDir
+	var ancestors []string
+	for dir := path.Dir(base); ; dir = path.Dir(dir) {
+		ancestors = append(ancestors, dir)
+		if dir == "/" {
+			break
+		}
+	}
+	for _, dir := range slices.Backward(ancestors) {
+		if g.anchor != "" && !strings.HasPrefix(dir, g.anchor+"/") {
+			continue
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return nil, false
+		}
+		chain = append(chain, chainDir{dir, info})
+	}
+	rels := []string{"."}
+	if dir := path.Dir(name); dir != "." {
+		parts := strings.Split(dir, "/")
+		for i := range parts {
+			rels = append(rels, strings.Join(parts[:i+1], "/"))
+		}
+	}
+	for _, rel := range rels {
+		info, err := root.Lstat(rel)
+		if err != nil {
+			return nil, false
+		}
+		chain = append(chain, chainDir{path.Join(base, rel), info})
+	}
+
+	var ownerUID uint32
+	for _, d := range chain {
+		depth := pathDepth(d.path) - btoi(d.path == "/")
+		if !g.dirTrusted(d.info, d.path, depth) {
+			return nil, false
+		}
+		uid, _ := g.ownerOf(d.info) // dirTrusted checked it
+		switch {
+		case owner == nil && uid != g.rootUID:
+			o := g.ownerFor(uid, d.path, depth)
+			if o == nil {
+				return nil, false
+			}
+			owner, ownerUID = o, uid
+		case owner != nil && uid != ownerUID:
+			return nil, false
+		}
+	}
+	if owner != nil && !g.ownerUnchanged(owner) {
+		return nil, false
+	}
+	return owner, true
+}
+
+// ownerFor returns the configured owner of uid for a directory at dir.
+func (g *hostEnvGuard) ownerFor(uid uint32, dir string, depth int) *SecretOwner {
+	if depth < 2 {
+		return nil
+	}
+	for i := range g.owners {
+		if g.owners[i].UID == uid && underPath(dir, g.owners[i].Home) {
+			return &g.owners[i]
+		}
+	}
+	return nil
+}
+
+// ownerUnchanged looks the owner up again and compares UID and home with the
+// state of the start (L2).
+func (g *hostEnvGuard) ownerUnchanged(o *SecretOwner) bool {
+	if g.lookup == nil {
+		return false
+	}
+	uid, home, err := g.lookup(o.Name)
+	return err == nil && uid == o.UID && home == o.Home
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// ValidSecretOwnerName reports whether n may appear in secretRootOwners: a
+// plain account name (lowercase, digits, "_" and "-", at most 32 bytes) that
+// is not a service account.
+func ValidSecretOwnerName(n string) bool { return reHomeName.MatchString(n) && !serviceAccounts[n] }
+
+// minSecretOwnerUID is the lowest UID of a human account; below it are
+// system accounts and root.
+const minSecretOwnerUID = 1000
+
+// maxSecretOwnerUID excludes "nobody" (65534) and the reserved top range.
+const maxSecretOwnerUID = 65533
+
+// UserLookup resolves an account name to its UID and home directory.
+type UserLookup func(name string) (uid uint32, home string, err error)
+
+// LookupUser is the production [UserLookup]: os/user, which reads the passwd
+// database in-process (pure Go without cgo, getpwnam_r with it) and never
+// starts a program or a shell.
+func LookupUser(name string) (uint32, string, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, "", err
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return 0, "", err
+	}
+	return uint32(uid), u.HomeDir, nil
+}
+
+// ResolveSecretOwners resolves the policy's secretRootOwners once, at start.
+// A name that does not resolve, whose UID is below 1000 or above the user
+// range (root and system accounts are never owners), whose home is not
+// /home/<name>, or that is no member of a Dockpit admin group (isAdmin, the
+// helper's own login/elevation rule; nil counts as no) is dropped and logged; roots that need that owner then fail
+// their trust check (fail closed per root, not for the whole start).
+func ResolveSecretOwners(log *slog.Logger, names []string, lookup UserLookup, isAdmin func(name string) bool) []SecretOwner {
+	var owners []SecretOwner
+	for _, n := range names {
+		reason := ""
+		uid, home, err := uint32(0), "", error(nil)
+		switch {
+		case !ValidSecretOwnerName(n):
+			reason = "invalid name"
+		default:
+			uid, home, err = lookup(n)
+			switch {
+			case err != nil:
+				reason = "lookup failed"
+			case uid < minSecretOwnerUID || uid > maxSecretOwnerUID:
+				reason = "uid outside the user range"
+			case home != "/home/"+n:
+				reason = "home is not /home/<name>"
+			case isAdmin == nil || !isAdmin(n):
+				reason = "not an admin group member"
+			}
+		}
+		if reason != "" {
+			if log != nil {
+				log.Warn("secret root owner dropped", "owner", n, "reason", reason)
+			}
+			continue
+		}
+		owners = append(owners, SecretOwner{Name: n, UID: uid, Home: home})
+	}
+	return owners
+}

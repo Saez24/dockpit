@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -240,7 +241,7 @@ func TestCheckBindHome(t *testing.T) {
 		}
 		if tc.code == "" {
 			r := w.rules[tc.source]
-			if want := (TrustRule{AdminUID: 1000, HasAdmin: true, AdminFrom: 2, NoSticky: true}); r != want {
+			if want := (TrustRule{AdminUID: 1000, HasAdmin: true, AdminFrom: 2, NoSticky: true}); !reflect.DeepEqual(r, want) {
 				t.Errorf("CheckBind(%q) walked with %+v, want %+v", tc.source, r, want)
 			}
 		}

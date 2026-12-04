@@ -25,6 +25,7 @@ type StackServiceStatus struct {
 type StackStatus struct {
 	Name                     string               `json:"name"`
 	State                    string               `json:"state"`
+	Imported                 bool                 `json:"imported,omitempty"`
 	Deployed                 bool                 `json:"deployed"`
 	DraftDiffersFromDeployed bool                 `json:"draftDiffersFromDeployed"`
 	LastOutcome              string               `json:"lastOutcome"`
@@ -207,11 +208,19 @@ func (st *stackStore) stackStatus(name string, containers []StackContainer, engi
 	}
 	status.State = "ok"
 	status.Deployed = meta.DeployedRevision != ""
+	status.Imported = meta.Adopted != nil
 	status.DraftDiffersFromDeployed = meta.DraftRevision != meta.DeployedRevision
 	status.LastOutcome = meta.LastOutcome
 	status.Applying = applying
 	if engineOK {
-		status.Services, status.OrphanedServices = stackServiceStatuses(name, meta.DeployedServices, containers)
+		if meta.Adopted != nil && !status.Deployed {
+			status.Services = importedStackServiceStatuses(name, meta.Adopted, containers)
+		} else {
+			status.Services, status.OrphanedServices = stackServiceStatuses(name, meta.DeployedServices, containers)
+			if meta.Adopted != nil {
+				status.OrphanedServices += len(importedStackServiceStatuses(name, meta.Adopted, containers))
+			}
+		}
 	}
 	return status
 }
@@ -253,6 +262,35 @@ func stackServiceStatuses(name string, deployed []deployedStackService, containe
 		statuses = append(statuses, s)
 	}
 	return statuses, orphaned
+}
+
+// importedStackServiceStatuses shows current pinned services without
+// claiming that their configuration matches the uploaded draft.
+func importedStackServiceStatuses(name string, adopted *stackAdoption, containers []StackContainer) []StackServiceStatus {
+	statuses := []StackServiceStatus{}
+	seen := make(map[string]bool, len(adopted.Containers))
+	for _, ct := range containers {
+		service := ct.Labels[composeServiceLabel]
+		_, hasDockpit := ct.Labels[dockpitStackLabel]
+		if ct.ID == "" || ct.Labels[composeProjectLabel] != name || hasDockpit || hasSwarmLabel(ct.Labels) || adopted.Containers[service] != ct.ID || seen[service] {
+			continue
+		}
+		containerName := stackContainerName(ct)
+		if containerName == "" || ReservedName(containerName) {
+			continue
+		}
+		image := ct.Image
+		if !ValidImageRef(image) || reImageID.MatchString(image) {
+			image = ""
+		}
+		seen[service] = true
+		statuses = append(statuses, StackServiceStatus{
+			Service: service, ContainerName: containerName, Image: image,
+			State: stackContainerState(ct.State), Health: stackContainerHealth(ct.Status), Sync: "unknown",
+		})
+	}
+	slices.SortFunc(statuses, func(a, b StackServiceStatus) int { return strings.Compare(a.Service, b.Service) })
+	return statuses
 }
 
 func hasSwarmLabel(labels map[string]string) bool {

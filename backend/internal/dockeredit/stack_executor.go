@@ -296,7 +296,16 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	if def == nil || def.Name != name {
 		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
 	}
-	checked, err := s.checkStack(ctx, user, def, info, false)
+	var profiles []string
+	if nonce.Stack != nil {
+		profiles = nonce.Stack.Profiles
+	}
+	selected, finding := chooseStackProfiles(def, profiles)
+	if finding != nil || len(selected.Services) == 0 {
+		return nil, editErr(ErrCodeConflict, nil)
+	}
+	def = selected
+	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -343,6 +352,7 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 		Revision: nonce.Revision, PlanHash: hex.EncodeToString(digest[:]), KeepBackup: nonce.KeepBackup,
 		Phase: PhasePrepared, StartedAt: s.now().UTC(), DirDev: dev, DirIno: ino,
 		NetworksCreated: []StackJournalNetwork{}, VolumesCreated: []string{},
+		Profiles: slices.Clone(fresh.Profiles), InactiveServices: slices.Clone(fresh.InactiveServices),
 	}
 	for _, sp := range fresh.Services {
 		sv := StackJournalService{
@@ -1312,6 +1322,26 @@ func (s *Service) stackService(ctx context.Context, j *stackJob, sp *stackServic
 // BuildStack on every create path (A2, SA-6), with the network IDs this job
 // verified or created.
 func (s *Service) stackCreateContainer(ctx context.Context, j *stackJob, sp *stackServicePlan, sv *StackJournalService) error {
+	// Docker attaches named volumes by name at create time. An imported
+	// volume must still be the one that was adopted, even during a long job.
+	for _, mount := range sp.Spec.Mounts {
+		if mount.Type != "volume" {
+			continue
+		}
+		for _, volume := range j.plan.Volumes {
+			if volume.Name != mount.Source || volume.AdoptedHash == "" {
+				continue
+			}
+			raw, err := s.Engine.VolumeInspect(ctx, volume.Name)
+			if err != nil {
+				return err
+			}
+			var current VolumeInfo
+			if json.Unmarshal(raw, &current) != nil || !isStackVolumeFingerprint(&current, volume.AdoptedHash) {
+				return errors.New("imported stack volume changed")
+			}
+		}
+	}
 	// M-4: the tag must still name the planned image right before create.
 	if err := s.checkImageRef(ctx, sp.Image, sp.ImageID, msgDocker); err != nil {
 		return err
@@ -1530,7 +1560,10 @@ func (s *Service) stackCommitFiles(r *StackJournal) error {
 	now := s.now().UTC()
 	meta.DeployedRevision, meta.DeployedAt, meta.DeployedBy = r.Revision, &now, r.User
 	meta.LastJobID, meta.LastOutcome = r.JobID, OutcomeApplied
-	meta.DeployedServices = make([]deployedStackService, 0, len(r.Services))
+	meta.DeployedProfiles = slices.Clone(r.Profiles)
+	meta.DeployedServices = slices.DeleteFunc(meta.DeployedServices, func(service deployedStackService) bool {
+		return !slices.Contains(r.InactiveServices, service.Service)
+	})
 	for _, sv := range r.Services {
 		meta.DeployedServices = append(meta.DeployedServices, deployedStackService{
 			Service: sv.Service, ContainerName: sv.ContainerName, ConfigHash: sv.ConfigHash, ImageID: sv.ImageID, Image: sv.Image,

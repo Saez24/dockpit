@@ -146,6 +146,11 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	if len(ev.Mounts) > 0 || ev.MountsDropped > 0 {
 		attrs = append(attrs, "mounts", ev.Mounts, "mounts_dropped", ev.MountsDropped)
 	}
+	// Env files an import read from the host: relative paths only (E4).
+	if len(ev.EnvFiles) > 0 || ev.EnvFilesDropped > 0 || ev.EnvFilesRejected > 0 || ev.EnvFilesSecret > 0 {
+		attrs = append(attrs, "env_files", ev.EnvFiles, "env_files_dropped", ev.EnvFilesDropped,
+			"env_files_rejected", ev.EnvFilesRejected, "env_files_secret", ev.EnvFilesSecret)
+	}
 	return append(attrs, "codes", ev.Codes, "codes_dropped", ev.CodesDropped,
 		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
 		"truncated", ev.Truncated)

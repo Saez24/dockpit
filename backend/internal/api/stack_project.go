@@ -156,7 +156,7 @@ func checkStackDetails(d *dockeredit.StackDetails, name string) error {
 	}
 	if dr := d.Draft; dr != nil {
 		switch {
-		case !validStackYAML(dr.YAML):
+		case !validStackYAML(dr.YAML) || !dockeredit.ValidStackProfiles(d.AvailableProfiles):
 			return stackBad("draft.yaml")
 		case !stackRevisionRe.MatchString(dr.Revision):
 			return stackBad("draft.revision")
@@ -165,7 +165,7 @@ func checkStackDetails(d *dockeredit.StackDetails, name string) error {
 		}
 	}
 	if dp := d.Deployed; dp != nil {
-		if !stackRevisionRe.MatchString(dp.Revision) || dp.DeployedAt.IsZero() || !stackActorRe.MatchString(dp.DeployedBy) {
+		if !stackRevisionRe.MatchString(dp.Revision) || dp.DeployedAt.IsZero() || !stackActorRe.MatchString(dp.DeployedBy) || !dockeredit.ValidStackProfiles(dp.Profiles) {
 			return stackBad("deployed")
 		}
 	}
@@ -173,13 +173,24 @@ func checkStackDetails(d *dockeredit.StackDetails, name string) error {
 }
 
 func checkStackSave(r *helperapi.StackSaveResult) error {
-	if !stackRevisionRe.MatchString(r.Revision) {
+	if !stackRevisionRe.MatchString(r.Revision) || !dockeredit.ValidStackProfiles(r.AvailableProfiles) {
 		return stackBad("revision")
 	}
 	if err := checkStackFindings(r.Findings); err != nil {
 		return err
 	}
 	nonNilSlice(&r.Findings)
+	return nil
+}
+
+func checkStackPrepare(result *helperapi.StackPrepareResult) error {
+	if result.YAML == "" || !validStackYAML(result.YAML) || !dockeredit.ValidStackProfiles(result.AvailableProfiles) {
+		return stackBad("prepared draft")
+	}
+	if err := checkStackFindings(result.Findings); err != nil {
+		return err
+	}
+	nonNilSlice(&result.Findings)
 	return nil
 }
 
@@ -204,6 +215,10 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 		return stackBad("stack")
 	case p.Revision != req.Revision || !stackRevisionRe.MatchString(p.Revision):
 		return stackBad("revision")
+	case !slices.Equal(p.Profiles, req.Profiles):
+		return stackBad("profiles")
+	case len(p.Order)+len(p.InactiveServices) > maxStackServices:
+		return stackBad("inactiveServices")
 	case p.KeepBackup != req.KeepBackup:
 		return stackBad("keepBackup")
 	case p.EstimatedSeconds < 0, p.BudgetSeconds < 0:
@@ -221,6 +236,12 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 			return stackBad("order")
 		}
 		seen[s] = true
+	}
+	for _, service := range p.InactiveServices {
+		if !stackServiceRe.MatchString(service) || seen[service] {
+			return stackBad("inactiveServices")
+		}
+		seen[service] = true
 	}
 	for i := range p.Services {
 		if err := checkStackServicePreview(&p.Services[i]); err != nil {

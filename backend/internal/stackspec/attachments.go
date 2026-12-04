@@ -249,7 +249,12 @@ func (p *parser) mounts(volumes, tmpfs location, stack *Stack, positions map[str
 			items = p.sequence(tmpfs)
 		}
 		for _, at := range items {
-			add(dockeredit.Mount{Type: "tmpfs", Target: p.text(at)}, at)
+			m, code := tmpfsShort(p.text(at))
+			if code != "" {
+				p.add(code, at)
+				continue
+			}
+			add(m, at)
 		}
 	}
 	return mounts
@@ -273,6 +278,51 @@ func volumeShort(value string) (dockeredit.Mount, string) {
 		return dockeredit.Mount{}, "bind_relative"
 	}
 	return m, ""
+}
+
+// tmpfsShort parses the Compose tmpfs target and the supported mount options.
+func tmpfsShort(value string) (dockeredit.Mount, string) {
+	target, options, hasOptions := strings.Cut(value, ":")
+	mount := dockeredit.Mount{Type: "tmpfs", Target: target}
+	if !hasOptions {
+		return mount, ""
+	}
+	seen := map[string]bool{}
+	for option := range strings.SplitSeq(options, ",") {
+		key, value, assigned := strings.Cut(option, "=")
+		identity := key
+		if key == "ro" || key == "rw" {
+			identity = "access"
+		}
+		if seen[identity] {
+			return mount, "duplicate"
+		}
+		seen[identity] = true
+		switch key {
+		case "ro", "rw", "noexec", "nosuid":
+			if assigned {
+				return mount, "invalid_value"
+			}
+			mount.ReadOnly = mount.ReadOnly || key == "ro"
+			mount.TmpfsNoExec = mount.TmpfsNoExec || key == "noexec"
+			mount.TmpfsNoSuid = mount.TmpfsNoSuid || key == "nosuid"
+		case "size":
+			size, ok := parseSize(value)
+			if !ok {
+				return mount, "invalid_value"
+			}
+			mount.TmpfsSizeBytes = size
+		case "mode":
+			if !octalMode.MatchString(value) {
+				return mount, "invalid_value"
+			}
+			mode, _ := strconv.ParseUint(value, 8, 32)
+			mount.TmpfsMode = uint32(mode)
+		default:
+			return mount, "key_unsupported"
+		}
+	}
+	return mount, ""
 }
 
 var octalMode = regexp.MustCompile(`^[0-7]{1,4}$`)

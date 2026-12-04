@@ -116,6 +116,11 @@ func (ev *AuditEvent) Bound() {
 	ev.AdjustmentPaths, dropped = AuditPaths(ev.AdjustmentPaths)
 	ev.AdjustmentsDropped = addDropped(ev.AdjustmentsDropped, dropped)
 
+	ev.EnvFiles, dropped = boundStrings(ev.EnvFiles, MaxAuditPaths, maxPathLen)
+	ev.EnvFilesDropped = addDropped(ev.EnvFilesDropped, dropped)
+	ev.EnvFilesRejected = addDropped(ev.EnvFilesRejected, 0)
+	ev.EnvFilesSecret = addDropped(ev.EnvFilesSecret, 0)
+
 	ev.Mounts, dropped = boundMounts(ev.Mounts)
 	ev.MountsDropped = addDropped(ev.MountsDropped, dropped)
 
@@ -226,6 +231,11 @@ func (ev *AuditEvent) fit(budget int) {
 		ev.Mounts = ev.Mounts[:n-1]
 		ev.MountsDropped = addDropped(ev.MountsDropped, 1)
 	}
+	for n := len(ev.EnvFiles); n > 0 && size > budget; n-- {
+		size -= jsonStringLen(ev.EnvFiles[n-1]) + 1
+		ev.EnvFiles = ev.EnvFiles[:n-1]
+		ev.EnvFilesDropped = addDropped(ev.EnvFilesDropped, 1)
+	}
 	for n := len(ev.AdjustmentPaths); n > 0 && size > budget; n-- {
 		size -= jsonStringLen(ev.AdjustmentPaths[n-1]) + 1
 		ev.AdjustmentPaths = ev.AdjustmentPaths[:n-1]
@@ -241,6 +251,9 @@ func (ev *AuditEvent) fit(budget int) {
 	}
 	if len(ev.Mounts) == 0 {
 		ev.Mounts = nil
+	}
+	if len(ev.EnvFiles) == 0 {
+		ev.EnvFiles = nil
 	}
 }
 
@@ -259,7 +272,7 @@ func (ev *AuditEvent) encodedSize() int {
 	} {
 		n += jsonStringLen(s)
 	}
-	n += jsonListLen(ev.Paths) + jsonListLen(ev.Codes) + jsonListLen(ev.AdjustmentPaths)
+	n += jsonListLen(ev.Paths) + jsonListLen(ev.Codes) + jsonListLen(ev.AdjustmentPaths) + jsonListLen(ev.EnvFiles)
 	n += len("null")
 	for _, m := range ev.Mounts {
 		n += mountLen(m)

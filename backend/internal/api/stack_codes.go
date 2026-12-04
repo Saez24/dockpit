@@ -56,10 +56,11 @@ var stackFindingCodes = setOf(
 	// Compose subset (§4, §14).
 	"type_invalid", "key_unsupported", "required_missing", "service_limit", "service_name_invalid",
 	"project_name_mismatch", "version_obsolete", "container_name_duplicate", "command_string_unsupported",
-	"env_passthrough_unsupported", "env_duplicate", "label_duplicate", "extra_host_duplicate", "invalid_value",
+	"env_passthrough_unsupported", "env_file_outside_project", "env_duplicate", "label_duplicate", "extra_host_duplicate", "invalid_value",
 	"interpolation_unsupported", "network_mode_unsupported", "bind_relative", "anonymous_volume_unsupported",
 	"volume_unknown", "value_conflict", "privileged_forbidden", "pull_policy_unsupported", "depends_on_unknown",
 	"depends_on_cycle", "depends_on_condition_unsupported", "depends_on_requires_healthcheck",
+	"stack_profile_unknown", "stack_profile_dependency_inactive",
 	// Networks and volumes (§4.4, §4.5, ST-20).
 	"network_unknown", "network_external_missing", "network_driver_unsupported", "network_name_conflict",
 	"network_config_changed", "network_subnet_overlap", "network_subnet_host_overlap", "network_subnet_not_private",

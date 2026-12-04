@@ -194,7 +194,7 @@ func (s *Service) readStackSubnets(ctx context.Context) (*stackSubnetState, erro
 // planStackNetworks applies stack spec §4.4 and ST-20 rules 1-7 and 9 to the
 // declared networks without modifying Docker. Findings are content problems
 // (stack_invalid); an error means the state could not be read.
-func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (*stackNetworkResult, error) {
+func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition, adoptedIDs map[string]string) (*stackNetworkResult, error) {
 	state, err := s.readStackSubnets(ctx)
 	if err != nil {
 		return nil, err
@@ -215,7 +215,7 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 			continue
 		}
 		names[name] = key
-		plan, findings, err := s.planStackNetwork(ctx, def.Name, key, def.Networks[key], pol)
+		plan, findings, err := s.planStackNetwork(ctx, def.Name, key, def.Networks[key], pol, adoptedIDs[name])
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +256,7 @@ func (s *Service) planStackNetworks(ctx context.Context, def *StackDefinition) (
 }
 
 // planStackNetwork plans one declared network.
-func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n StackNetwork, pol *Policy) (*stackNetworkPlan, []StackFinding, error) {
+func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n StackNetwork, pol *Policy, adoptedID string) (*stackNetworkPlan, []StackFinding, error) {
 	path := stackResourcePath("networks", key)
 	invalid := func(code string) (*stackNetworkPlan, []StackFinding, error) {
 		return nil, []StackFinding{{Code: code, Path: path}}, nil
@@ -287,6 +287,9 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 	}
 	info, err := s.inspectStackNetwork(ctx, n.Name)
 	if errors.Is(err, ErrNotFound) {
+		if adoptedID != "" {
+			return invalid(CodeNetworkNameConflict)
+		}
 		if n.External {
 			return invalid(CodeNetworkExternalMissing)
 		}
@@ -294,6 +297,11 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	dockpit, hasDockpit := info.Labels[dockpitStackLabel]
+	imported := adoptedID != "" && info.ID == adoptedID && !hasDockpit
+	if adoptedID != "" && !imported {
+		return invalid(CodeNetworkNameConflict)
 	}
 	plan := &stackNetworkPlan{
 		Key: key, Name: n.Name, ID: info.ID, Project: !n.External, Driver: info.Driver, Scope: info.Scope,
@@ -307,7 +315,7 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 		return plan, nil, nil
 	}
 	if info.Labels[composeProjectLabel] != stack || info.Labels[composeNetworkLabel] != key ||
-		info.Labels[dockpitStackLabel] != stack || hasSwarmLabel(info.Labels) || !reHex64.MatchString(info.ID) {
+		(!imported && dockpit != stack) || hasSwarmLabel(info.Labels) || !reHex64.MatchString(info.ID) {
 		return invalid(CodeNetworkNameConflict)
 	}
 	if info.Driver != "bridge" || info.Scope != "local" || info.Internal != n.Internal || info.EnableIPv6 != n.EnableIPv6 ||

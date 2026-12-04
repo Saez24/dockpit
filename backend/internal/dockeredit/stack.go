@@ -136,12 +136,15 @@ type StackDeployment struct {
 	Revision   string    `json:"revision"`
 	DeployedAt time.Time `json:"deployedAt"`
 	DeployedBy string    `json:"deployedBy"`
+	Profiles   []string  `json:"profiles,omitempty"`
 }
 
 // StackDetails is the elevated response for one stack.
 type StackDetails struct {
 	Name                     string           `json:"name"`
 	Draft                    *StackDraft      `json:"draft"`
+	AvailableProfiles        []string         `json:"availableProfiles,omitempty"`
+	Imported                 bool             `json:"imported,omitempty"`
 	Deployed                 *StackDeployment `json:"deployed"`
 	DraftDiffersFromDeployed bool             `json:"draftDiffersFromDeployed"`
 	State                    string           `json:"state"`
@@ -175,11 +178,12 @@ func (s *Service) GetStack(name string) (*StackDetails, error) {
 		result.Draft = &StackDraft{YAML: string(draft), Revision: stackRevision(draft)}
 	}
 	if meta != nil {
+		result.Imported = meta.Adopted != nil
 		if result.Draft != nil {
 			result.Draft.SavedAt, result.Draft.SavedBy = meta.DraftSavedAt, meta.DraftSavedBy
 		}
 		if meta.DeployedAt != nil {
-			result.Deployed = &StackDeployment{Revision: meta.DeployedRevision, DeployedAt: *meta.DeployedAt, DeployedBy: meta.DeployedBy}
+			result.Deployed = &StackDeployment{Revision: meta.DeployedRevision, DeployedAt: *meta.DeployedAt, DeployedBy: meta.DeployedBy, Profiles: meta.DeployedProfiles}
 		}
 		result.LastOutcome = meta.LastOutcome
 	}

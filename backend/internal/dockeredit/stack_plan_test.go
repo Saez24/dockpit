@@ -460,7 +460,7 @@ func TestStackPreviewAliases(t *testing.T) {
 func TestStackBaselineDropsReservedLabels(t *testing.T) {
 	f := newStackPlanFixture(t)
 	f.deploy(t, "app", "running", strings.Repeat("0", 64))
-	b, old, err := f.s.stackBaseline(t.Context(), testStackName, "app", f.e.containersByLabel[0], "/var/lib/docker")
+	b, old, err := f.s.stackBaseline(t.Context(), testStackName, "app", f.e.containersByLabel[0], "/var/lib/docker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -501,7 +501,7 @@ func TestStackBaselineDropsReservedLabels(t *testing.T) {
 			raw, _ := json.Marshal(doc)
 			e := &fakeStackEngine{fakeEngine: &fakeEngine{containers: map[string][]byte{jfID: raw}, images: f.e.images}}
 			s := &Service{Engine: e, Host: f.h, Policy: DefaultPolicy()}
-			if _, _, err := s.stackBaseline(t.Context(), testStackName, "app", f.e.containersByLabel[0], ""); !isCode(err, tt.code) {
+			if _, _, err := s.stackBaseline(t.Context(), testStackName, "app", f.e.containersByLabel[0], "", nil); !isCode(err, tt.code) {
 				t.Errorf("stackBaseline = %v, want %s", err, tt.code)
 			}
 		})
@@ -520,7 +520,7 @@ func TestStackBaselineUnsupportedField(t *testing.T) {
 	doc["HostConfig"].(map[string]any)["CpuQuota"] = 50000
 	raw, _ := json.Marshal(doc)
 	f.e.containers[jfID] = raw
-	b, old, err := f.s.stackBaseline(t.Context(), testStackName, "app", f.e.containersByLabel[0], "")
+	b, old, err := f.s.stackBaseline(t.Context(), testStackName, "app", f.e.containersByLabel[0], "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +638,7 @@ func TestStackNetworksPassBridges(t *testing.T) {
 	m := StackNetworkInfo{ID: strings.Repeat("3", 64), Name: "web", Driver: "bridge"}
 	m.IPAM.Config = []IPAMPool{{Subnet: "172.18.0.0/16"}}
 	f.e.networkList = append(f.e.networkList, n, m)
-	if _, err := f.s.planStackNetworks(t.Context(), f.def); err != nil {
+	if _, err := f.s.planStackNetworks(t.Context(), f.def, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string][]netip.Prefix{
@@ -769,7 +769,7 @@ func TestStackNetworksUnparsableDockerSubnet(t *testing.T) {
 			n := StackNetworkInfo{ID: strings.Repeat("2", 64), Name: "odd", Driver: "bridge"}
 			n.IPAM.Config = []IPAMPool{{Subnet: tt.subnet}}
 			f.e.networkList = append(f.e.networkList, n)
-			_, err := f.s.planStackNetworks(t.Context(), f.def)
+			_, err := f.s.planStackNetworks(t.Context(), f.def, nil)
 			if code, _ := stackErrCode(err); code != tt.code {
 				t.Errorf("planStackNetworks = %v, want %q", err, tt.code)
 			}

@@ -263,6 +263,8 @@ type Server struct {
 	// StackParse is provided by the helper binary so dockpitd's socket
 	// client never links the YAML decoder.
 	StackParse func(context.Context, []byte, string) ([]dockeredit.StackFinding, bool)
+	// StackPrepare resolves Compose inputs in memory in the helper binary.
+	StackPrepare func([]byte, string, string, map[string]string) ([]byte, []dockeredit.StackFinding)
 	// DockerAudit receives the authenticated actor, validated container and outcome.
 	DockerAudit func(action, outcome, user, container string)
 	// Edit implements the container edit operations (optional; nil keeps

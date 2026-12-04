@@ -94,6 +94,8 @@ type Mount struct {
 	ReadOnly       bool   `json:"readOnly"`
 	TmpfsSizeBytes int64  `json:"tmpfsSizeBytes"`
 	TmpfsMode      uint32 `json:"tmpfsMode"`
+	TmpfsNoExec    bool   `json:"tmpfsNoExec,omitempty"`
+	TmpfsNoSuid    bool   `json:"tmpfsNoSuid,omitempty"`
 }
 
 // Device is a host device passed into the container. It must be released by
@@ -758,7 +760,7 @@ func (v *validator) mounts(ms []Mount) {
 			v.add(CodeInvalidValue, p+".type")
 			continue
 		}
-		if m.TmpfsSizeBytes != 0 || m.TmpfsMode != 0 {
+		if m.TmpfsSizeBytes != 0 || m.TmpfsMode != 0 || m.TmpfsNoExec || m.TmpfsNoSuid {
 			v.add(CodeInvalidValue, p)
 		}
 	}

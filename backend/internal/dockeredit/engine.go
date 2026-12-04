@@ -300,10 +300,13 @@ func parseAPI(v string) ([2]int, bool) {
 
 // VolumeInfo is the subset of GET /volumes/{name}.
 type VolumeInfo struct {
-	Name    string            `json:"Name"`
-	Driver  string            `json:"Driver"`
-	Options map[string]string `json:"Options"`
-	Labels  map[string]string `json:"Labels"`
+	CreatedAt  string            `json:"CreatedAt"`
+	Mountpoint string            `json:"Mountpoint"`
+	Scope      string            `json:"Scope"`
+	Name       string            `json:"Name"`
+	Driver     string            `json:"Driver"`
+	Options    map[string]string `json:"Options"`
+	Labels     map[string]string `json:"Labels"`
 }
 
 // APIVersionAtLeast reports whether the "major.minor" API version have is

@@ -195,6 +195,7 @@ func newStackEnv(t *testing.T) *stackEnv {
 		"GET " + stHelper + "/status":           stackJSON(200, validStackStatus()),
 		"GET " + stHelper:                       stackJSON(200, validStackDetails()),
 		"PUT " + stHelper:                       stackJSON(200, map[string]any{"revision": stRev, "findings": []any{map[string]any{"code": "version_obsolete", "path": "version", "line": 1, "column": 1}}}),
+		"POST " + stHelper + "/import":          stackJSON(200, map[string]any{"revision": stRev, "findings": []any{}}),
 		"POST " + stHelper + "/validate":        stackJSON(200, map[string]any{"valid": true, "findings": []any{}, "missingImages": []any{map[string]any{"service": "app", "ref": "nginx:1"}}}),
 		"POST " + stHelper + "/preview":         stackJSON(200, validStackPreview()),
 		"POST " + stHelper + "/apply":           stackJSON(202, map[string]any{"jobId": testJob}),
@@ -212,7 +213,7 @@ func newStackEnv(t *testing.T) *stackEnv {
 	return &stackEnv{pullEnv: pe, fake: h, s: pe.loginAs(t, "alex")}
 }
 
-// TestStackRoutesFlow covers all ten routes: helper path, bearer, newly
+// TestStackRoutesFlow covers the stack routes: helper path, bearer, newly
 // serialised bodies, projection, no-store and one audit event per
 // operation without YAML or nonces (§15, §16).
 func TestStackRoutesFlow(t *testing.T) {
@@ -228,6 +229,7 @@ func TestStackRoutesFlow(t *testing.T) {
 		{"GET", stBase, "", 200, "GET " + stHelper, "", true},
 		{"PUT", stBase, "{ \"yaml\": \"services: {}\\n# " + stSecret + " <&>\",\n \"baseRevision\": \"\" }", 200,
 			"PUT " + stHelper, `{"yaml":"services: {}\n# ` + stSecret + ` <&>","baseRevision":""}`, true},
+		{"POST", stBase + "/import", `{ "yaml": "x: ` + stSecret + `" }`, 200, "POST " + stHelper + "/import", `{"yaml":"x: ` + stSecret + `"}`, true},
 		{"POST", stBase + "/validate", `{"yaml":"x: ` + stSecret + `"}`, 200, "POST " + stHelper + "/validate", `{"yaml":"x: ` + stSecret + `"}`, true},
 		{"POST", stBase + "/preview", " " + stPreviewB, 200, "POST " + stHelper + "/preview", stPreviewB, true},
 		{"POST", stBase + "/apply", stConfirm, 202, "POST " + stHelper + "/apply", stConfirm, true},
@@ -254,7 +256,7 @@ func TestStackRoutesFlow(t *testing.T) {
 			t.Errorf("%s %s: helper bearer %q", tt.method, tt.path, bearer)
 		}
 	}
-	for op, outcome := range map[string]string{"get": "success", "save": "success", "validate": "success",
+	for op, outcome := range map[string]string{"get": "success", "save": "success", "import": "success", "validate": "success",
 		"preview": "success", "apply_start": "success", "discard_preview": "success", "discard": "discarded"} {
 		l := auditLines(t, e.logs, "docker_stack_"+op)
 		if len(l) != 1 || l[0]["outcome"] != outcome || l[0]["name"] != stName || l[0]["kind"] != "stack" || l[0]["user"] != "alex" {
@@ -303,13 +305,16 @@ func TestStackRequestRejections(t *testing.T) {
 		{"unknown field", "PUT", stBase, `{"yaml":"","x":1}`, nil, 400, "invalid_input"},
 		{"two values", "PUT", stBase, `{"yaml":""}{}`, nil, 400, "invalid_input"},
 		{"duplicate key", "PUT", stBase, `{"yaml":"a","yaml":"b"}`, nil, 400, "invalid_input"},
+		{"import yaml missing", "POST", stBase + "/import", `{}`, nil, 400, "invalid_input"},
+		{"import rejects base revision", "POST", stBase + "/import", `{"yaml":"a", "baseRevision":""}`, nil, 400, "invalid_input"},
+		{"import too large", "POST", stBase + "/import", `{"yaml":"` + big + `"}`, nil, 400, "invalid_input"},
 		{"yaml missing", "POST", stBase + "/validate", `{}`, nil, 400, "invalid_input"},
 		{"yaml too large", "PUT", stBase, `{"yaml":"` + big + `"}`, nil, 400, "invalid_input"},
 		{"validate too large", "POST", stBase + "/validate", `{"yaml":"` + big + `"}`, nil, 400, "invalid_input"},
 		{"yaml invalid utf-8", "PUT", stBase, "{\"yaml\":\"a\xff\"}", nil, 400, "invalid_input"},
 		{"base revision", "PUT", stBase, `{"yaml":"","baseRevision":"short"}`, nil, 400, "invalid_input"},
 		{"preview range", "POST", stBase + "/preview", strings.Replace(stPreviewB, "30", "5", 1), nil, 422, "invalid_input"},
-		{"preview too large", "POST", stBase + "/preview", `{"revision":"` + strings.Repeat(" ", 1100) + `"}`, nil, 400, "invalid_input"},
+		{"preview too large", "POST", stBase + "/preview", `{"revision":"` + strings.Repeat(" ", dockeredit.MaxStackPreviewBody) + `"}`, nil, 400, "invalid_input"},
 		{"apply nonce", "POST", stBase + "/apply", `{"confirmNonce":"x","confirmName":"media"}`, nil, 400, "invalid_input"},
 		{"discard unknown", "POST", stBase + "/discard", `{"confirmNonce":"` + testNonce + `","confirmName":"media","x":1}`, nil, 400, "invalid_input"},
 		{"discard preview body", "POST", stBase + "/discard/preview", `{}`, nil, 400, "invalid_input"},
@@ -385,6 +390,20 @@ func TestStackLargeBodies(t *testing.T) {
 	}
 	if _, body, _ := e.fake.last(); body != `{"yaml":"`+strings.Repeat("<", maxStackYAML)+`","baseRevision":""}` {
 		t.Errorf("forwarded body has %d bytes", len(body))
+	}
+
+	for _, tt := range []struct {
+		session *session
+		status  int
+	}{{nil, http.StatusUnauthorized}, {plain, http.StatusForbidden}, {e.s, http.StatusOK}} {
+		before := e.fake.callCount()
+		w := e.do("POST", stBase+"/import", largeSaveBody(), nil, tt.session)
+		if w.Code != tt.status {
+			t.Errorf("large import = %d, want %d", w.Code, tt.status)
+		}
+		if (e.fake.callCount() > before) != (tt.status == http.StatusOK) {
+			t.Error("large import helper request crossed the elevation gate")
+		}
 	}
 
 	// Three concurrent saves: the third is 429 with Retry-After 2.

@@ -66,6 +66,7 @@ type stackOld struct {
 	anon            []AnonymousVolume
 	adjustments     []Adjustment
 	diffUnavailable bool
+	adopted         bool
 }
 
 // stackServiceCheck is one service after step 11.
@@ -140,6 +141,7 @@ type stackVolumeDigest struct {
 	OptionsHash string            `json:"optionsHash"`
 	Labels      map[string]string `json:"labels"`
 	Bind        *Identity         `json:"bind"`
+	AdoptedHash string            `json:"adoptedHash,omitempty"`
 }
 
 // stackEngineInfo is step 6: API, rootless and DockerRootDir. An engine
@@ -159,14 +161,14 @@ func (s *Service) stackEngineInfo(ctx context.Context) (EngineInfo, error) {
 // checkStack runs steps 8-13 of stack spec §9 against Docker and the host.
 // With validate set, missing images are a hint and the affected services
 // skip the host checks; otherwise they end the check (step 9).
-func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinition, info EngineInfo, validate bool) (*stackChecked, error) {
+func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinition, info EngineInfo, validate bool, adopted *stackAdoption) (*stackChecked, error) {
 	if def == nil || !ValidStackName(def.Name) || len(def.Order) != len(def.Services) {
 		return nil, editErr(ErrCodeInvalid, errors.New("incomplete stack definition"))
 	}
 	res := &stackChecked{info: info}
 	var err error
 	// Step 8 (ST-30, SA-17).
-	if res.inv, err = s.readStackInventory(ctx, def.Name); err != nil {
+	if res.inv, err = s.readStackInventoryWithAdoption(ctx, def.Name, adopted, false); err != nil {
 		return nil, err
 	}
 	// Step 9.
@@ -188,7 +190,11 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 		return res, nil
 	}
 	// Step 10: networks with ST-20, then volumes.
-	if res.networks, err = s.planStackNetworks(ctx, def); err != nil {
+	var networkIDs, volumeHashes map[string]string
+	if adopted != nil {
+		networkIDs, volumeHashes = adopted.Networks, adopted.Volumes
+	}
+	if res.networks, err = s.planStackNetworks(ctx, def, networkIDs); err != nil {
 		return nil, err
 	}
 	if len(res.networks.findings) != 0 {
@@ -210,7 +216,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 			continue
 		}
 		volumeNames[v.Name] = true
-		plan, err := s.planStackVolume(ctx, def.Name, stackVolumeSpec{key: key, name: v.Name, external: v.External, labels: v.Labels}, env)
+		plan, err := s.planStackVolume(ctx, def.Name, stackVolumeSpec{key: key, name: v.Name, external: v.External, labels: v.Labels, adoptedHash: volumeHashes[v.Name]}, env)
 		if fs, code, ok := stackFindings(err, path); ok {
 			res.fail(code, fs...)
 			continue
@@ -220,7 +226,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 		}
 		res.volumes = append(res.volumes, stackVolumeDigest{
 			Key: key, Name: plan.Name, External: v.External, Exists: plan.Exists, Driver: plan.Driver,
-			OptionsHash: plan.OptionsHash, Labels: plan.Labels, Bind: plan.Bind,
+			OptionsHash: plan.OptionsHash, Labels: plan.Labels, Bind: plan.Bind, AdoptedHash: volumeHashes[v.Name],
 		})
 	}
 	if len(res.findings) != 0 {
@@ -252,7 +258,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 		b := &baseline{Kind: KindCreate, DockerRootDir: info.DockerRootDir}
 		if row, exists := res.inv.containers[name]; exists {
 			sv.row = row
-			if b, sv.old, err = s.stackBaseline(ctx, def.Name, name, row, info.DockerRootDir); err != nil {
+			if b, sv.old, err = s.stackBaseline(ctx, def.Name, name, row, info.DockerRootDir, adopted); err != nil {
 				return nil, err
 			}
 		}
@@ -334,11 +340,13 @@ func stackServiceSpec(def *StackDefinition, service string) EditSpec {
 // ST-32). Reserved labels never enter OldLabels, so label_reserved is never
 // exempt. Without a usable normalisation the create baseline applies: only
 // the own name and the own port stay exempt.
-func (s *Service) stackBaseline(ctx context.Context, stack, service string, row StackContainer, dockerRoot string) (*baseline, *stackOld, error) {
+func (s *Service) stackBaseline(ctx context.Context, stack, service string, row StackContainer, dockerRoot string, adopted *stackAdoption) (*baseline, *stackOld, error) {
 	if !reHex64.MatchString(row.ID) {
 		return nil, nil, editErr(ErrCodeStackAmbiguous, errors.New("stack container without full id"))
 	}
-	old := &stackOld{id: row.ID, state: row.State, running: row.State == "running", stopTimeout: 10}
+	_, hasDockpit := row.Labels[dockpitStackLabel]
+	imported := !hasDockpit && adopted != nil && adopted.Containers[service] == row.ID
+	old := &stackOld{id: row.ID, state: row.State, running: row.State == "running", stopTimeout: 10, adopted: imported}
 	create := &baseline{Kind: KindCreate, ContainerID: row.ID, DockerRootDir: dockerRoot}
 	raw, err := s.Engine.ContainerInspect(ctx, row.ID, false)
 	if errors.Is(err, ErrNotFound) {
@@ -350,40 +358,43 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 	old.stopTimeout = stackStopTimeout(raw)
 	in, err := ParseInspect(raw)
 	if err != nil {
-		old.diffUnavailable = true
-		return create, old, nil
+		return old.withoutDiff(create)
 	}
 	labels := in.Config.Labels
+	dockpit, hasDockpit := labels[dockpitStackLabel]
 	if in.ID != row.ID {
 		return nil, nil, editErr(ErrCodeConflict, errors.New("inspect returned another container"))
 	}
 	// hasSwarmLabel is the only Swarm check of the baseline: the container
 	// must carry the Compose project label, and Compose wins in
 	// [stackLabel], so Normalize never reports swarm_managed here (RM-18).
-	if labels[composeProjectLabel] != stack || labels[dockpitStackLabel] != stack ||
+	if labels[composeProjectLabel] != stack || (old.adopted && hasDockpit || !old.adopted && dockpit != stack) ||
 		labels[composeServiceLabel] != service || hasSwarmLabel(labels) {
 		return nil, nil, editErr(ErrCodeStackAmbiguous, errors.New("stack container labels changed"))
 	}
 	old.revision, old.state, old.running = in.Revision, in.State.Status, in.State.Running
 	imgRaw, err := s.Engine.ImageInspect(ctx, in.ImageID)
 	if errors.Is(err, ErrNotFound) {
-		old.diffUnavailable = true
-		return create, old, nil
+		return old.withoutDiff(create)
 	}
 	if err != nil {
 		return nil, nil, editErr(ErrCodeDockerUnavailable, err)
 	}
 	img, err := ParseImage(imgRaw)
 	if err != nil {
-		old.diffUnavailable = true
-		return create, old, nil
+		return old.withoutDiff(create)
 	}
 	n := Normalize(in, img, s.Policy, s.Host.NumCPU())
-	if slices.ContainsFunc(n.Violations, func(v Violation) bool { return v.Code == CodeUnsupportedField }) {
+	if slices.ContainsFunc(n.Violations, func(v Violation) bool {
+		if !imported {
+			return v.Code == CodeUnsupportedField
+		}
+		return v.Code != CodeComposeManaged && v.Code != CodeLabelReserved
+	}) {
 		old.diffUnavailable = true
 	}
 	if old.diffUnavailable {
-		return create, old, nil
+		return old.withoutDiff(create)
 	}
 	spec := *n.Spec
 	spec.Labels = make(map[string]string, len(n.Spec.Labels))
@@ -396,6 +407,16 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 	return &baseline{
 		Kind: KindStack, ContainerID: row.ID, Spec: &spec, OldLabels: spec.Labels, DockerRootDir: dockerRoot,
 	}, old, nil
+}
+
+// withoutDiff permits the established native fallback but requires a
+// complete source baseline before replacing a foreign Compose container.
+func (old *stackOld) withoutDiff(create *baseline) (*baseline, *stackOld, error) {
+	if old.adopted {
+		return nil, nil, editErr(ErrCodeStackUnsupported, nil)
+	}
+	old.diffUnavailable = true
+	return create, old, nil
 }
 
 // stackStopTimeout reads Config.StopTimeout without the full inspect
@@ -556,14 +577,16 @@ type StackOrphan struct {
 // form is the plan digest input: only values that do not drift without a
 // real change, every list sorted or in dependency order (SA-11).
 type stackPlan struct {
-	Stack       string              `json:"stack"`
-	Revision    string              `json:"revision"`
-	Order       []string            `json:"order"`
-	Services    []stackServicePlan  `json:"services"`
-	Networks    []stackNetworkPlan  `json:"networks"`
-	Volumes     []stackVolumeDigest `json:"volumes"`
-	Orphans     []StackOrphan       `json:"orphans"`
-	HostNetHash string              `json:"hostNetHash"`
+	Stack            string              `json:"stack"`
+	Revision         string              `json:"revision"`
+	Order            []string            `json:"order"`
+	Services         []stackServicePlan  `json:"services"`
+	Networks         []stackNetworkPlan  `json:"networks"`
+	Volumes          []stackVolumeDigest `json:"volumes"`
+	Orphans          []StackOrphan       `json:"orphans"`
+	HostNetHash      string              `json:"hostNetHash"`
+	Profiles         []string            `json:"profiles,omitempty"`
+	InactiveServices []string            `json:"inactiveServices,omitempty"`
 }
 
 // digest hashes the canonical plan.
@@ -580,6 +603,7 @@ func (p *stackPlan) digest() ([sha256.Size]byte, error) {
 func buildStackPlan(def *StackDefinition, revision string, c *stackChecked) (*stackPlan, error) {
 	p := &stackPlan{
 		Stack: def.Name, Revision: revision, Order: slices.Clone(def.Order),
+		Profiles: slices.Clone(def.SelectedProfiles), InactiveServices: slices.Clone(def.InactiveServices),
 		Networks: c.networks.plans, Volumes: c.volumes, Orphans: []StackOrphan{}, HostNetHash: c.networks.hostHash,
 	}
 	if p.Networks == nil {
@@ -608,7 +632,7 @@ func buildStackPlan(def *StackDefinition, revision string, c *stackChecked) (*st
 				return nil, stackErr(ErrCodeStackServiceState, nil, &StackFailure{Service: sv.name, State: stackStateCode(sv.old.state)})
 			}
 			sp.OldID, sp.OldRevision = sv.old.id, sv.old.revision
-			same := sv.row.Labels[composeHashLabel] == hash && sv.row.ImageID == sv.chk.imageID
+			same := !sv.old.adopted && sv.row.Labels[composeHashLabel] == hash && sv.row.ImageID == sv.chk.imageID
 			switch {
 			case !same:
 				sp.Action = StackActionReplace
@@ -628,7 +652,7 @@ func buildStackPlan(def *StackDefinition, revision string, c *stackChecked) (*st
 		changed = changed || !v.Exists
 	}
 	for _, service := range slices.Sorted(maps.Keys(c.inv.containers)) {
-		if _, declared := def.Services[service]; !declared {
+		if _, declared := def.Services[service]; !declared && !slices.Contains(def.InactiveServices, service) {
 			row := c.inv.containers[service]
 			p.Orphans = append(p.Orphans, StackOrphan{Service: service, ContainerID: row.ID, Name: stackContainerName(row)})
 		}

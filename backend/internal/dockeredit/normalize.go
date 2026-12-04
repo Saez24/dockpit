@@ -592,6 +592,31 @@ func parseTmpfsOpts(opts string, m *Mount) bool {
 	}
 	for o := range strings.SplitSeq(opts, ",") {
 		k, val, ok := strings.Cut(o, "=")
+		switch o {
+		case "rw":
+			if ok {
+				return false
+			}
+			continue
+		case "ro":
+			if ok {
+				return false
+			}
+			m.ReadOnly = true
+			continue
+		case "noexec":
+			if ok {
+				return false
+			}
+			m.TmpfsNoExec = true
+			continue
+		case "nosuid":
+			if ok {
+				return false
+			}
+			m.TmpfsNoSuid = true
+			continue
+		}
 		if !ok {
 			return false
 		}

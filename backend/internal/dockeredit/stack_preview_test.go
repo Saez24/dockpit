@@ -53,13 +53,13 @@ func FuzzDecodeStackPreview(f *testing.F) {
 func TestStackPreviewDraft(t *testing.T) {
 	s, _ := newStackService(t)
 	revision := saveTestStack(t, s, testStackName)
-	draft, err := s.stackPreviewDraft(testStackName, revision)
+	draft, _, err := s.stackPreviewDraft(testStackName, revision)
 	if err != nil || string(draft) != testStackYAML {
 		t.Fatalf("stackPreviewDraft = (%q, %v), want saved YAML", draft, err)
 	}
 	assertConflict := func(rev string) {
 		t.Helper()
-		draft, err := s.stackPreviewDraft(testStackName, rev)
+		draft, _, err := s.stackPreviewDraft(testStackName, rev)
 		var failure *Error
 		if draft != nil || !errors.As(err, &failure) || failure.Code != ErrCodeStackRevision {
 			t.Errorf("stackPreviewDraft = (%q, %v), want revision conflict", draft, err)
@@ -71,7 +71,7 @@ func TestStackPreviewDraft(t *testing.T) {
 	}
 	// §6.2 (Nachtrag 2026-11-29): a draft that no longer hashes to
 	// draftRevision is a storage fault and marks the stack broken.
-	draft, err = s.stackPreviewDraft(testStackName, revision)
+	draft, _, err = s.stackPreviewDraft(testStackName, revision)
 	var failure *Error
 	if draft != nil || !errors.As(err, &failure) || failure.Code != ErrCodeStackStorage {
 		t.Errorf("stackPreviewDraft after tampering = (%q, %v), want stack_storage_invalid", draft, err)

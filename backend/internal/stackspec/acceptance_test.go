@@ -16,8 +16,8 @@ func TestUnsupportedComposeKeys(t *testing.T) {
 		indent string
 		keys   string
 	}{
-		{"", "include secrets configs models x-template"},
-		{"    ", "build extends env_file secrets configs profiles links external_links volumes_from pid ipc uts userns_mode cgroup cgroup_parent sysctls runtime isolation oom_kill_disable oom_score_adj device_cgroup_rules gpus storage_opt annotations platform scale expose domainname mac_address blkio_config mem_swappiness label_file attach develop provider models use_api_socket post_start pre_stop pre_start credential_spec"},
+		{"", "include secrets configs models"},
+		{"    ", "build extends env_file secrets configs links external_links volumes_from pid ipc uts userns_mode cgroup cgroup_parent sysctls runtime isolation oom_kill_disable oom_score_adj device_cgroup_rules gpus storage_opt annotations platform scale expose domainname mac_address blkio_config mem_swappiness label_file attach develop provider models use_api_socket post_start pre_stop pre_start credential_spec"},
 	}
 	for _, group := range groups {
 		for _, key := range strings.Fields(group.keys) {

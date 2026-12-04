@@ -23,10 +23,11 @@ const StackClientTimeout = 30 * time.Second
 // ST-16); validate and preview share the helper's constants. Error bodies
 // are bounded by maxEditResponse like every helper answer.
 const (
-	maxStackListResponse  = 1 << 20
-	maxStackGetResponse   = 1 << 20
-	maxStackSaveResponse  = 256 << 10
-	maxStackSmallResponse = 64 << 10
+	maxStackListResponse    = 1 << 20
+	maxStackGetResponse     = 1 << 20
+	maxStackSaveResponse    = 256 << 10
+	maxStackSmallResponse   = 64 << 10
+	maxStackPrepareResponse = dockeredit.MaxStackSaveBody + maxStackSaveResponse
 )
 
 // StackFailure is a classified error answer of a stack route. It never
@@ -58,8 +59,16 @@ type StackValidateBody struct {
 
 // StackSaveResult is the answer of save.
 type StackSaveResult struct {
-	Revision string                    `json:"revision"`
-	Findings []dockeredit.StackFinding `json:"findings"`
+	Revision          string                    `json:"revision"`
+	AvailableProfiles []string                  `json:"availableProfiles,omitempty"`
+	Findings          []dockeredit.StackFinding `json:"findings"`
+}
+
+// StackPrepareResult contains the canonical YAML and its profile names.
+type StackPrepareResult struct {
+	YAML              string                    `json:"yaml"`
+	AvailableProfiles []string                  `json:"availableProfiles,omitempty"`
+	Findings          []dockeredit.StackFinding `json:"findings"`
 }
 
 // StackJob is the answer of apply.
@@ -85,6 +94,16 @@ func (c *Client) StackGet(ctx context.Context, name, token string, out *dockered
 // StackSave saves a draft (docker.stack.save).
 func (c *Client) StackSave(ctx context.Context, name, token string, in *StackSaveBody, out *StackSaveResult) error {
 	return c.stackNamed(ctx, http.MethodPut, name, "", token, in, http.StatusOK, maxStackSaveResponse, out)
+}
+
+// StackPrepare canonicalizes explicit Compose inputs without saving a stack.
+func (c *Client) StackPrepare(ctx context.Context, name, token string, in *dockeredit.StackPrepareRequest, out *StackPrepareResult) error {
+	return c.stackNamed(ctx, http.MethodPost, name, "/prepare", token, in, http.StatusOK, maxStackPrepareResponse, out)
+}
+
+// StackImport stores the uploaded draft and adopts the current Compose project.
+func (c *Client) StackImport(ctx context.Context, name, token string, in *StackValidateBody, out *StackSaveResult) error {
+	return c.stackNamed(ctx, http.MethodPost, name, "/import", token, in, http.StatusOK, maxStackSaveResponse, out)
 }
 
 // StackValidate checks YAML without saving it (docker.stack.validate).
