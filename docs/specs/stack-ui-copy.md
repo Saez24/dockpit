@@ -459,6 +459,7 @@ Alle Codes aus Spec §14, Abschnitt „Neue Befundcodes“ (Z. 731, 53 Codes). D
 | stackFindings.container_name_duplicate | Dieser Containername ist im Stack schon vergeben. | Befund. |
 | stackFindings.command_string_unsupported | Dieser Befehl lässt sich nicht eindeutig trennen. Schreibe ihn als Liste, ein Wort je Eintrag. | Befund. |
 | stackFindings.env_passthrough_unsupported | Variablen ohne Wert kann Dockpit nicht übernehmen. Gib einen Wert an. | Befund. |
+| stackFindings.env_file_outside_project | Diese env_file liegt außerhalb des Projektordners und jeder freigegebenen Secrets-Wurzel. Lege die Datei in den Projektordner oder bitte den Admin, den Ordner freizugeben. | Befund beim Import (Spec §7.5.1, Nachtrag 2026-12-04). Text aus `de.json` übernommen. Hinweis: „Admin“ und die Länge des ersten Satzes (13 Wörter) liegen im Rahmen; Jelena prüft die Duzform „bitte den Admin“. |
 | stackFindings.env_duplicate | Diese Variable steht im Dienst schon. | Befund. |
 | stackFindings.label_duplicate | Dieser Label-Schlüssel steht im Dienst schon. | Befund. |
 | stackFindings.extra_host_duplicate | Dieser Host-Eintrag steht schon in der Liste. | Befund. |

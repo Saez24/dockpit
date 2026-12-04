@@ -60,8 +60,8 @@ Stacks                                                     [+ Neuer Stack]
 │   Noch keine Dienste bereitgestellt.                                     │
 └──────────────────────────────────────────────────────────────────────────┘
 Nicht von Dockpit verwaltet                                    (h3)
-  nextcloud · immich                                           (Text, keine Links)
-  Diese Compose-Projekte zeigt Dockpit nur an. Import folgt.
+  nextcloud                                                    [Importieren]
+  immich                                                       [Importieren]
 ```
 
 - **Kopf:** `h2#stacks-title` (`tabindex="-1"`) links, rechts `a[matButton="filled"]` „Neuer Stack“ (`/stacks/new`, Plus-Icon wie „Neu“ in der Container-Liste). Bei `stack_unavailable` wird daraus ein gesperrter, fokussierbarer Button (`disabledInteractive`) mit sichtbarem Grund `stacks.list.newUnavailable`, wie `containers.newUnavailable`.
@@ -71,7 +71,7 @@ Nicht von Dockpit verwaltet                                    (h3)
   - Darunter Hinweiszeilen (Drift, Ergebnis, Ablage), danach die Dienste.
 - **Dienste** als `<ul role="list">` mit Spaltenraster ab 600 px (Container-Query auf der Karte): `Dienst (mono) | Container (muted) | Image (muted, mono, overflow-wrap:anywhere) | Status | Health`. Eine sichtbare Kopfzeile gibt es nicht. Jede Zeile trägt einen `visually-hidden`-Satz für Screenreader („Dienst app, Container media-app-1, läuft, gesund“).
 - **Unter 600 px:** Je Dienst zwei Zeilen. Oben Dienstname, Status und Health, darunter Container und Image in muted.
-- **„Nicht von Dockpit verwaltet“:** eigener Abschnitt unter der Karte (`section` + `h3`), nur wenn `unmanagedProjects` nicht leer ist. Die Namen stehen als Liste in mono, ohne Links, dazu der Hinweis `stacks.list.unmanagedHint` („Import folgt“).
+- **„Nicht von Dockpit verwaltet“:** eigener Abschnitt unter der Karte (`section` + `h3`), nur wenn `unmanagedProjects` nicht leer ist. Die Namen stehen als Liste in mono. Unterstützte Projektnamen erhalten einen Button „Importieren“. Der Dialog wählt eine Compose-YAML-Datei aus und zeigt Befunde des Helpers an. Der Import braucht Verwaltungszugriff und aktualisiert nach Erfolg die Liste. Die Buttons der Liste verwenden die kompakte Dichte der Editor-Controls mit 44 px auf Touch-Geräten.
 
 ### 3.2 Zustände und Marken
 
@@ -553,7 +553,7 @@ Liefert `inspect` die Verletzung `compose_managed`, ersetzt ein Hinweisblock das
 | Fall | Hinweis | Aktion |
 |---|---|---|
 | `project` vorhanden **und** in der Stack-Liste (Dockpit-Stack) | `stacks.editRedirect.managed` (`{stack}`, `{service}`) | `a[matButton="filled"]` „Im Stack-Editor öffnen“ → `['/stacks', project]` mit `queryParams: { service }`. Dienst aus dem Label `com.docker.compose.service` der Inspektion, nur wenn er die Dienstnamenregel erfüllt, sonst ohne `?service` |
-| `project` vorhanden, aber nicht in der Stack-Liste (fremdes Compose-Projekt) | `stacks.editRedirect.foreign` (`{project}`): Ändern über die Konsole, Import folgt | Textlink „Zur Stack-Übersicht“ → `/stacks` (dort steht das Projekt unter „Nicht von Dockpit verwaltet“) |
+| `project` vorhanden, aber nicht in der Stack-Liste (fremdes Compose-Projekt) | `stacks.editRedirect.foreign` (`{project}`): Import über die Stack-Übersicht | Textlink „Zur Stack-Übersicht“ → `/stacks` (dort steht das Projekt unter „Nicht von Dockpit verwaltet“) |
 | `project` vorhanden, Stack-Liste nicht ladbar | `stacks.editRedirect.unknown` (`{project}`) | Textlink „Stacks öffnen“ → `/stacks` |
 | **`project` fehlt** (ungültiger Projektname, offener Punkt von Lukas) | `stacks.editRedirect.invalidProject`: gehört zu einem Compose-Projekt, dessen Namen Dockpit nicht verwalten kann. Ändern über die Konsole | **kein Button, kein Link zu Stacks**. Nur der vorhandene Zurück-Link. Begründung in §13 D-1 |
 

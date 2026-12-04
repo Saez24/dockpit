@@ -24,7 +24,7 @@ Anforderungen tragen die Kennung **ST-n**, Testfälle **ST-T-n**.
 
 **Nicht im Umfang (Abgrenzung):**
 
-- **Phase E:** Import vorhandener, nicht von Dockpit angelegter Compose-Projekte; `down`, Entfernen bereitgestellter Stacks, Entfernen verwaister Dienste, Netzwerke und Volumes eines Stacks.
+- **Phase E:** Übernahme vorhandener Compose-Projekte (§7.5); `down`, Entfernen bereitgestellter Stacks und Aufräumen verwaister Ressourcen.
 - **Phase F:** Verwaltung von Netzwerken außerhalb von Stacks, Registry-Anmeldung, CodeMirror als Editor.
 - Image-Pull innerhalb des Apply-Jobs (die Oberfläche nutzt den bestehenden Pull-Job, §11.1), Tag-Updates (`pull_policy: always`), `build`.
 - Ausführen von `docker compose` oder eines anderen Compose-Programms (Entscheidung §3).
@@ -82,7 +82,8 @@ Quelle der Bedeutung: Compose Specification (`compose-spec/compose-spec`, Abschn
 | `volumes` | optional, ≤ 32 Einträge, §4.5 |
 | `name` | optional. Ist es gesetzt, muss es byte-genau dem Stack-Namen entsprechen, sonst `project_name_mismatch` |
 | `version` | wird angenommen und ignoriert, Hinweis `version_obsolete` (Compose behandelt den Schlüssel ebenso als veraltet) |
-| `include`, `secrets`, `configs`, `models`, `x-*` und alle anderen | `key_unsupported` |
+| `x-*` | Erweiterungsfelder für wiederverwendbare YAML-Werte, ohne eigene Engine-Wirkung |
+| `include`, `secrets`, `configs`, `models` und alle anderen | `key_unsupported` |
 
 ### 4.2 Dienst-Schlüssel (Allowlist) und Abbildung auf `EditSpec`
 
@@ -118,13 +119,32 @@ Dienstname: `^[a-z0-9][a-z0-9_-]{0,27}$` (`service_name_invalid`). Der Container
 | `group_add` | Liste | `groupAdd` |
 | `depends_on` | §4.3 | Reihenfolge, nicht im `EditSpec` |
 | `pull_policy` | `missing`, `if_not_present`, `never` (alle: Image muss lokal sein) | – ; `always`, `build`, `daily`, `weekly`, `every_*` → `pull_policy_unsupported` |
-| **alle anderen**, ausdrücklich auch `build`, `extends`, `env_file`, `secrets`, `configs`, `profiles`, `links`, `external_links`, `volumes_from`, `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`, `cgroup_parent`, `sysctls`, `runtime`, `isolation`, `oom_kill_disable`, `oom_score_adj`, `device_cgroup_rules`, `gpus`, `storage_opt`, `annotations`, `platform`, `scale`, `expose`, `domainname`, `mac_address` (Dienst-Ebene), `blkio_config`, `mem_swappiness`, `label_file`, `attach`, `develop`, `provider`, `models`, `use_api_socket`, `post_start`, `pre_stop`, `pre_start`, `credential_spec` | `key_unsupported` mit Pfad. Bei `build`, `use_api_socket`, `provider`, `post_start`, `pre_stop`, `pre_start` zusätzlich ein eigener Hinweistext, warum Dockpit sie nie unterstützt |
+| **alle anderen**, ausdrücklich auch `build`, `extends`, `secrets`, `configs`, `links`, `external_links`, `volumes_from`, `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`, `cgroup_parent`, `sysctls`, `runtime`, `isolation`, `oom_kill_disable`, `oom_score_adj`, `device_cgroup_rules`, `gpus`, `storage_opt`, `annotations`, `platform`, `scale`, `expose`, `domainname`, `mac_address` (Dienst-Ebene), `blkio_config`, `mem_swappiness`, `label_file`, `attach`, `develop`, `provider`, `models`, `use_api_socket`, `post_start`, `pre_stop`, `pre_start`, `credential_spec` | `key_unsupported` mit Pfad. Bei `build`, `use_api_socket`, `provider`, `post_start`, `pre_stop`, `pre_start` zusätzlich ein eigener Hinweistext, warum Dockpit sie nie unterstützt |
 
 **Hinweise:**
 
 - Die Übersetzung erzeugt ein `EditSpec` **ohne** Systemlabels. Compose- und Dockpit-Labels kommen erst in `BuildStack` (§7.2) hinzu, nach allen Prüfungen.
 - Netzwerk-Aliase (**ST-23**, SA-15): Jeder Dienst erhält den Alias `<dienst>` **nur in Projektnetzwerken** (`<stack>_<schlüssel>`), wie bei Compose, damit Dienste sich über den Namen erreichen. In `external`-Netzwerken setzt der Helper **nie** einen Alias, damit ein Stack in einem geteilten Netzwerk keine fremden Namen wie `db` überdecken kann. Dort gelten nur die ausdrücklich im YAML angegebenen `aliases`. Der erzeugte Alias erfüllt die Dienstnamen-Regel. Eigene `aliases` aus dem YAML unterliegen der Hostname-Regel aus Edit-Spec §4. Die Vorschau zeigt die Aliase je Dienst und Netzwerk (§10.2).
 - Ohne `networks` und `network_mode` tritt ein Dienst dem Projektnetzwerk `<stack>_default` bei (Compose-Verhalten). Dockpit legt es nur an, wenn mindestens ein Dienst es nutzt.
+
+### 4.2.1 Projektkontext und Profile
+
+`prepare` ergänzt einen vom Administrator angegebenen absoluten
+Projektordner und hochgeladene Env-Dateiinhalte. Relative Bind-Quellen
+werden mit Linux-Pfadregeln aufgelöst und danach durch dieselbe
+Bind-Policy wie absolute Quellen geprüft. `prepare` berührt das
+Hostdateisystem nicht, der Helper liest dafür keine Hostdateien. Das gilt
+nur für `prepare`: Der Import erkannter Compose-Projekte liest `env_file`
+vom Host (§7.5.1). `env_file` wird in der Langform mit `path` und `format: raw`
+unterstützt. Spätere Dateien überschreiben frühere Werte, explizite
+`environment`-Einträge überschreiben die Dateiinhalte. Die normalisierte
+Datei enthält diese Werte und wird wie ein vertraulicher Entwurf behandelt.
+
+`profiles` enthält die Profilnamen eines Dienstes. Ohne Auswahl plant die
+Vorschau ausschließlich Dienste ohne Profil. Ausgewählte Profile werden an
+die Vorschau und Bestätigung gebunden und erst durch Apply bereitgestellt.
+Abhängigkeiten auf inaktive Dienste blockieren die Vorschau. Inaktive
+Dienste und ihre bestehenden Ressourcen werden erhalten.
 
 ### 4.3 `depends_on`
 
@@ -199,7 +219,7 @@ Jeder Verstoß ergibt `volume_name_conflict`. Anders als bei Netzwerken gibt es 
 ### 4.6 Interpolation, `.env`, `extends`, `include`
 
 - **ST-10 Keine Interpolation in Phase D** (Nutzerentscheidung U4). Ein `$`, gefolgt von `{` oder `[A-Za-z_]`, in irgendeinem Wert **und in jedem Mapping-Schlüssel** (SA-14, z. B. ein Label- oder Env-Name `${X}`) ergibt `interpolation_unsupported` (Pfad, Zeile, Spalte). `$$` wird wie bei Compose zu einem `$` (Compose Spec §12: „`$$` … literal dollar sign“). Ein einzelnes `$` vor einem anderen Zeichen bleibt erhalten. Begründung: Mögliche Quellen wären die Umgebung des Helpers (root, Leck) oder eine `.env`-Datei, die eine eigene Ablage, Rechte und Prüfung bräuchte. Stack-Variablen über die Oberfläche kommen in einer späteren Phase mit eigener Ablage für Geheimnisse (U4).
-- **Keine `.env`-Datei**, kein `env_file`. Im Stack-Verzeichnis liest der Helper nur seine eigenen Dateien (§6.2).
+- **Keine `.env`-Datei.** Im Stack-Verzeichnis liest der Helper nur seine eigenen Dateien (§6.2). `env_file` gibt es nur in der Langform mit `format: raw` und nur beim Übernehmen eines Projekts: bei `prepare` als hochgeladener Inhalt (§4.2.1), beim Import erkannter Compose-Projekte aus dem Projektordner auf dem Host (§7.5.1). Die Werte werden in den Entwurf eingefroren. Gespeicherte Entwürfe, Vorschau und Apply lesen nie eine `env_file`.
 - `extends`, `include` → `key_unsupported`. Sie würden weitere Dateien laden.
 
 ## 5. YAML-Härtung (ST-11)
@@ -227,8 +247,8 @@ Reihenfolge im Parser `stackspec.Parse(raw []byte) (*Stack, []Finding)`. Die ers
    - Regressionstest über den gesamten Fuzz-Korpus: Eine Eingabe mit 256 KiB wird in ≤ 200 ms und mit ≤ 64 MiB Allokation verarbeitet (`testing.AllocsPerRun` bzw. `runtime.MemStats`).
 4. **Knotenprüfung** (eigener Walker über `yaml.Node`, iterativ mit expliziter Tiefe):
    - Tiefe ≤ 32 (`yaml_too_deep`), Knoten ≤ 20 000 (`yaml_too_many_nodes`), Einträge je Mapping/Liste ≤ 1024, Skalar ≤ 32 KiB.
-   - **Anker und Aliase:** jeder Knoten mit `Anchor != ""` → `yaml_anchor`, jeder `AliasNode` → `yaml_alias`. yaml/v3 gibt beim Dekodieren in `yaml.Node` den Baum unverändert zurück und löst Aliase **nicht** auf (`decode.go`, `unmarshal`: `if out.Type() == nodeType { out.Set(…); return true }`, v3.0.6). Dockpit lehnt sie ab. Damit ist ein Billion-Laughs-Angriff ausgeschlossen, und das Alias-Verhältnislimit von yaml/v3 (`allowedAliasRatio`) wird nicht gebraucht.
-   - **Merge-Keys:** Schlüssel `<<` → `yaml_merge_key`.
+   - **Anker und Aliase:** werden vor der Schemaübersetzung mit Zyklenerkennung aufgelöst. Die Expansion ist auf 20 000 Knoten, Tiefe 32 und 256 KiB Skalarinhalt begrenzt. Zyklische oder unauflösbare Verweise ergeben `yaml_alias`.
+   - **Merge-Keys:** `<<` übernimmt eine Zuordnung oder eine Liste von Zuordnungen. Explizite Schlüssel haben Vorrang. Bei mehreren Quellen gewinnt die erste Zuordnung. Ungültige Merge-Werte ergeben `yaml_merge_key`. Doppelte explizite Schlüssel bleiben unzulässig.
    - **Tags:** jeder Knoten mit ausdrücklichem Tag (`Style & yaml.TaggedStyle`, etwa `!!binary`, `!!str`, `!reset`, `!override`, eigene Tags) → `yaml_tag`. Erlaubt sind nur die aufgelösten Standard-Tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!map`, `!!seq`.
    - **Schlüssel:** nur einfache Skalare mit Tag `!!str` (kein `? `-Komplexschlüssel, kein `null`, keine Zahl als Schlüssel außer als Quelltext bei Labels/Env, dort als String) → `yaml_complex_key`. **Doppelte Schlüssel** auf jeder Ebene → `yaml_duplicate_key` mit beiden Zeilen. Verglichen wird der **dekodierte** String (`node.Value`), unabhängig vom Quoting: `a`, `"a"`, `'a'` und `"\x61"` sind gleich (SA-5). Der Vergleich ist exakt (YAML-Schlüssel sind schreibungsabhängig). Die zusätzlichen Regeln für Listenformen (Labels, Env, `extra_hosts`) stehen in §4.2.
 5. **ST-22 Zahlen und Typen (SA-4):**
@@ -260,7 +280,7 @@ Damit kann ein Geheimnis, das als unbekannter Schlüssel oder als Listeneintrag 
 
 - `^[a-z0-9][a-z0-9_-]{0,31}$`: Compose-Projektnamensregel (Compose Spec 02-model: „lowercase letters, decimal digits, dashes, and underscores, and must begin with a lowercase letter or decimal digit“), auf 32 Zeichen begrenzt, damit `<stack>-<dienst>-1` ≤ 63 bleibt. Damit erfüllt jeder Stack-Name auch RM-4.
 - Nicht erlaubt: Namen, die `-dockpit-bak-` enthalten. Für die Neuanlage ist `new` wegen der Editor-Route `/stacks/new` reserviert (`400 invalid_input`). Bereits vorhandene Stacks mit diesem Namen bleiben per API verwaltbar.
-- **Fremdes Compose-Projekt:** Gibt es einen Container, ein Netzwerk oder ein Volume mit `com.docker.compose.project=<name>` **ohne** `io.dockpit.stack=<name>`, ist der Name belegt (`stack_name_foreign`). Geprüft wird beim Anlegen (`save` ohne Basisrevision) und in jeder Vorschau. Die Übernahme ist Import (Phase E). Ist Docker beim Anlegen nicht erreichbar → `503 docker_unavailable` (fail closed).
+- **Fremdes Compose-Projekt:** Gibt es einen Container, ein Netzwerk oder ein Volume mit `com.docker.compose.project=<name>` **ohne** `io.dockpit.stack=<name>`, ist der Name belegt (`stack_name_foreign`). Geprüft wird beim Anlegen (`save` ohne Basisrevision) und in jeder Vorschau. Die Übernahme erfolgt durch den Import (§7.5). Ist Docker beim Anlegen nicht erreichbar → `503 docker_unavailable` (fail closed).
 
 ### 6.2 Layout (ST-13)
 
@@ -352,6 +372,181 @@ Je Dienst entsteht ein `ServicePlan`: geprüftes `EditSpec` mit expandierten Ger
 - Zielt auf Erkennung: `docker compose ls`, `-p <name> ps`, `logs`, `stop`, `start`, `down`.
 - Nicht unterstützt: `docker compose up` für einen Dockpit-Stack. Compose berechnet einen anderen Hash und legt die Container neu an, nach eigener Lesart der Datei. Danach meldet die Stack-Liste den Dienst als `drift` (§12). Dasselbe gilt für Werkzeuge, die Container automatisch neu anlegen, etwa Watchtower, Portainer und Dockge (E2). `INSTALL.md` beschreibt das.
 - `down` von der Konsole entfernt auch Projektnetzwerke. Der nächste Apply legt sie neu an.
+
+### 7.5 Import vorhandener Compose-Projekte
+
+Der Import verwendet den Projektnamen aus der Stack-Liste und das vom
+Administrator ausgewählte Compose-YAML. Die Datei wird mit derselben
+Compose-Teilmenge und den Richtlinien des Planers geprüft. Docker-Labels
+dienen der Inventarsuche und liefern den Projektordner (§7.5.1). Die
+Compose-Datei selbst liest der Helper nie vom Host, sie kommt immer aus dem
+Upload. Je deklariertem Dienst gibt es höchstens einen Container.
+
+Dienste mit Live-Container übernehmen `env_file`-Werte und relative
+Bind-Quellen aus den geprüften Docker-Inspect-Daten. Dienste ohne
+Live-Container löst der Helper über den Projektordner auf (§7.5.1), ohne
+Upload und ohne vom Client angegebenen Ordner.
+
+Der Helper speichert den Anfangsentwurf zusammen mit den bestätigten
+Identitäten der übernommenen Objekte. Für diese Ressourcen ergänzt die
+gespeicherte Identität die Eigentumsprüfung aus ST-30. Bei Containern und
+Netzen gilt die vollständige Engine-ID, bei lokalen Volumes ein
+Fingerabdruck der Inspect-Metadaten. Änderungen der Ressourcenidentität
+erfordern eine erneute Prüfung. Der Import ruft keine schreibende
+Docker-Operation auf.
+
+Liste und Detail kennzeichnen die Übernahme mit `imported: true`. Die
+Dienstzustände sind bereits vor der ersten Bereitstellung durch Dockpit
+sichtbar. Erst die bestätigte Bereitstellung setzt die Deployment-Revision.
+
+### 7.5.1 Host-`env_file` und relative Binds beim Import (Nachtrag 2026-12-04)
+
+**Projektordner.** Quelle ist ausschließlich das Docker-Label
+`com.docker.compose.project.working_dir` der Projekt-Container, nie der
+Client. Alle Container des Projekts müssen denselben Wert tragen. Der Wert
+ist absolut und sauber (`path.Clean` ändert ihn nicht) und liegt nicht in
+der Denylist (unten). Trägt das Image das Label selbst, ist die Herkunft
+nicht eindeutig. Jede dieser Abweichungen ergibt `stack_state_ambiguous`
+(fail closed).
+
+**Relative Bind-Quellen** werden zu `path.Join(Projektordner, source)`. Die
+Bind-Policy (Edit-Spec §5.2) prüft das Ergebnis danach unverändert.
+
+**`env_file`.** Nur die Langform mit `path`, `format: raw` und optional
+`required`, mit relativem Pfad:
+
+| Form | Ergebnis |
+|---|---|
+| String-Form (`env_file: .env` oder Liste von Strings) | `invalid_value` |
+| absoluter Pfad | `env_file_outside_project` |
+| relativ, Ziel im Projektordner | wird gelesen |
+| relativ mit `../`, Ziel unter einer `secretRoots`-Wurzel | wird gelesen |
+| relativ mit `../`, Ziel außerhalb beider | `env_file_outside_project` |
+| Datei fehlt oder ist für den Helper unsichtbar | `required_missing` |
+
+Dienste mit Live-Container behalten die Werte aus Docker-Inspect. Gelesen
+wird nur für Dienste ohne Live-Container. Die gelesenen Werte werden im
+Entwurf eingefroren. Spätere Änderungen an der Datei auf dem Host wirken
+nicht mehr. Neue Werte trägt der Admin im Entwurf ein.
+
+**`secretRoots`** in `/etc/dockpit/container-policy.json` (vom Admin, nie
+über die API):
+
+- höchstens 8 Einträge, jeweils absolut und sauber, nicht in der Denylist,
+  keine Verschachtelung untereinander,
+- **Mindesttiefe 2:** ungültig sind `/mnt`, `/srv`, `/media`, `/home`,
+  `/home/<benutzer>` und Pfade mit Punkt-Segmenten unter `/home`
+  (z. B. `/home/anna/.secrets`),
+- **Vertrauensregel für Verzeichnisse** (Wurzel, alle Vorfahren bis `/` und
+  alle Zwischenverzeichnisse bis zur Datei):
+  - `/` und `/home` gehören immer root.
+  - Ohne `secretRootOwners` gehören alle Verzeichnisse root.
+  - Mit `secretRootOwners` (Nachtrag 2026-12-04, unten) darf ein Verzeichnis
+    ab Tiefe 2 root **oder** einem freigegebenen Owner gehören, aber nur
+    unter `/home/<owner>`.
+  - **Owner-Kette (Auflage L2):** Ab dem ersten Verzeichnis, das dem Owner
+    gehört, müssen alle tieferen Verzeichnisse und die Dateien in der Wurzel
+    ebenfalls dem Owner gehören. Root-eigene Ordner oder Dateien unter einer
+    Owner-Wurzel werden abgelehnt, etwa von Docker als root angelegte
+    Bind-Verzeichnisse.
+  - Unverändert: kein Schreibrecht für Gruppe und andere (`0755`/`0700`),
+    keine Ausnahme für Sticky-Verzeichnisse, kein Schreibrecht über ACLs,
+    Symlink-, Realpath- und Denylist-Prüfungen.
+- **Prüfung beim Start (`TrustedSecretRoots`):** Vertrauensregel für Wurzel
+  und Vorfahren. Sonst wird der Eintrag verworfen, das Helper-Log meldet
+  `secret root dropped` mit Grund (ohne Details an Clients).
+- **Prüfung bei jedem Lesen:** dieselbe Regel erneut für alle Vorfahren bis
+  `/` und jedes Zwischenverzeichnis bis zur Datei, sonst wird die Datei
+  nicht gelesen.
+- **Dateien in der Wurzel:** In einer root-Kette gehören sie root, in einer
+  Owner-Kette dem Owner (z. B. `saez:saez 0600`). Empfohlen ist `0600` oder
+  strenger, Pflicht sind `mode & 0o022 == 0` und `Nlink == 1`.
+- Die Policy wird nur beim Start des Helpers gelesen. Änderungen wirken erst
+  nach einem Neustart.
+
+**`secretRootOwners`** (Nachtrag 2026-12-04, Auflagen L1–L3 eingearbeitet,
+von Elena freigegeben am 2026-12-04), etwa `"secretRootOwners": ["saez"]`:
+
+- höchstens 4 Benutzernamen nach `^[a-z_][a-z0-9_-]{0,31}$`, keine Duplikate,
+  keine Dienstkonten `nobody` oder `dockpit`,
+- **Beim Start:** Auflösung über `os/user.Lookup` (keine Shell). Die UID liegt
+  in 1000…65533, das Home ist `/home/<name>`. **Auflage L1:** Der Owner muss
+  Mitglied einer Verwaltungsgruppe des Helpers sein (`--elevate-groups`,
+  Standard `sudo,wheel`, dieselbe Prüfung wie für den Verwaltungszugriff).
+  Sonst wird der Owner verworfen, das Journal meldet
+  `secret root owner dropped` mit Grund (bei fehlender Gruppe
+  `not an admin group member`).
+- **Bei jedem Lesen aus einer Owner-Kette (Auflage L3):** Der Benutzer wird
+  erneut nachgeschlagen. Hat sich UID oder Home geändert, ist das Konto
+  gelöscht oder schlägt der Lookup fehl, wird die Datei abgelehnt (fail
+  closed).
+- Gruppenmitgliedschaften werden nur beim Start geprüft. Gruppenänderungen
+  und neue Owner wirken erst nach einem Neustart des Helpers.
+- **Pflicht:** `fs.protected_hardlinks=1` (Standard auf Debian und Ubuntu).
+- Homes mit `0775` (Ubuntu-Standard für neue Benutzer) bestehen die
+  Vertrauensregel nicht. Die Wurzel darunter wird verworfen.
+
+**Denylist** (ohne Rücksicht auf Groß- und Kleinschreibung):
+`HardDenyPaths` der Bind-Policy, zusätzlich `/var/lib` und
+`/var/local/emhttp`.
+
+**Härtung des Lesers:**
+
+- Öffnen über `os.OpenRoot` auf Projektordner bzw. `secretRoot`, jede Datei
+  mit `O_NOFOLLOW`. Danach muss der Realpfad des geöffneten Deskriptors
+  (über `/proc/self/fd`) dem erwarteten Pfad entsprechen.
+- Nur reguläre Dateien mit `Nlink == 1`. Hardlinks werden abgelehnt, auch
+  das Original.
+- Höchstens 64 KiB je Datei, gültiges UTF-8 ohne NUL. Je Import höchstens
+  32 Dateien und zusammen 256 KiB.
+- Zeitgrenzen: 2 s je Datei, 5 s je Import. Ein Semaphor mit einem Platz
+  begrenzt die Lesevorgänge. Hängt ein Dateisystem, werden weitere Reads
+  sofort abgelehnt, statt sich aufzustauen.
+- Der Inhalt wird nur von `parseRawEnv` ausgewertet. Pfade und Inhalte
+  erscheinen nie in Befunden, Logs oder Audit.
+
+**Audit `stack_import`:** zusätzlich `env_files` (relative Namen, wie im
+YAML), `env_files_secret` (Anzahl der aus einer `secretRoot` gelesenen
+Dateien, kein Pfad), `env_files_dropped` und `env_files_rejected` (jeweils
+Anzahl).
+
+**Grenzen der Sichtbarkeit:**
+
+- Die Helper-Unit setzt `ProtectHome=tmpfs` mit `BindReadOnlyPaths=-/home`
+  und `PrivateTmp`. `/home` ist für den Helper lesbar. Verdeckt sind `/tmp`
+  (`PrivateTmp`), `/root` und `/run/user`. Projekte dort ergeben
+  `required_missing`.
+- Auf Unraid gehören `/mnt/user`-Pfade `nobody:users` mit `0777`. Eine
+  `secretRoot` dort scheitert an der Eigentümerprüfung und wird beim Start
+  verworfen. Das ist eine Sicherheitsregel und wird nicht gelockert.
+- Empfohlen ist `fs.protected_hardlinks=1`, damit Benutzer keine Hardlinks
+  auf fremde Dateien in den Projektordner legen können. Für Owner-Wurzeln
+  (`secretRootOwners`) ist es Pflicht.
+- Liegt der Projektordner selbst in einer `secretRoot`, sind dessen
+  Nachbarordner über `../` lesbar.
+
+**Restrisiko:** Ein Admin mit Verwaltungszugriff kann über den Import
+Env-Dateien aus dem Projektordner und den freigegebenen `secretRoots` in
+einen Entwurf übernehmen und danach über `get` lesen. Das ist eine neue,
+lesende Fähigkeit des Helpers. Sie ist auf vom Admin freigegebene Orte
+begrenzt und über das Audit nachvollziehbar.
+
+**Restrisiko `secretRootOwners`:** Ein Prozess, der als Owner läuft, kann
+Dateien in der Wurzel ändern und so Werte in einen Import einschleusen. Der
+Owner ist hier der Admin selbst, und Docker-Zugriff ist ohnehin root-gleich.
+Das ist ein bewusst eingegrenztes Zugeständnis: nur ausdrücklich genannte
+Benutzer aus einer Verwaltungsgruppe (L1), nur unter ihrem eigenen Home, mit
+durchgehender Owner-Kette (L2), erneutem Lookup bei jedem Lesen (L3), ohne
+Schreibrecht für andere und mit `fs.protected_hardlinks=1`.
+
+**Status:** umgesetzt. Sicherheitsreview Host-Dateizugriff von Elena
+freigegeben (2026-12-04, nach den Korrekturen N1 und M1).
+`secretRootOwners`: umgesetzt, Auflagen L1–L3 eingearbeitet, von Elena
+freigegeben (2026-12-04). Einschränkung: Die Mitgliedschaft in der
+Verwaltungsgruppe wird nur beim Start geprüft, Änderungen wirken erst nach
+einem Neustart des Helpers. Offen: L-A (Gruppenprüfung bei jedem Lesen),
+L-B (Zeitbudget von `TestParserBudget` nach `race`/`norace` getrennt). Zielserver-Abnahme
+offen.
 
 ## 8. Operationskatalog (Helper-Socket)
 
@@ -678,7 +873,7 @@ Bis dahin gilt `409 busy` für alle Jobs. Für Stack-Jobs ersetzt diese Regel di
 - Dienste aus `deployedServices`. `state` ∈ `running`, `exited`, `created`, `paused`, `restarting`, `removing`, `dead`, `missing`. `health` ∈ `healthy`, `unhealthy`, `starting`, `none`, aus dem `Status`-Text der Containerliste nach festem Muster (VM prüfen, sonst `none`). Keine Docker-Rohtexte.
 - `sync` ∈ `in_sync` (Label `com.docker.compose.config-hash` == `deployedServices[].configHash` **und** `.ImageID` == `deployedServices[].imageId`), `drift` (eines davon weicht ab, etwa nach `docker compose up` auf der Konsole oder nach Watchtower), `unknown` (Container fehlt oder Labels unvollständig). Ein Container zählt nur nach ST-30 (beide Labels gleich dem Stack-Namen, Service-Label vorhanden).
 - `orphanedServices`: Anzahl der Container nach ST-30, deren Dienst nicht in `deployedServices` steht.
-- `unmanagedProjects`: Projektnamen aus `com.docker.compose.project` ohne Dockpit-Stack, nur wenn sie RM-4 erfüllen, höchstens 64. Grundlage für den Import in Phase E.
+- `unmanagedProjects`: Projektnamen aus `com.docker.compose.project` ohne Dockpit-Stack, nur wenn sie RM-4 erfüllen, höchstens 64. Quelle für die Projektauswahl beim Import.
 - Budget 5 s. Docker nicht erreichbar → Stacks mit `services: []` und `dockerUnavailable: true`.
 - `GET /v1/docker/stacks/{name}/status` liefert denselben Eintrag für einen Stack aus demselben Cache.
 
@@ -708,7 +903,7 @@ Feste Whitelist in `dockpitd` (wie RM-6). Jede andere Kombination wird zu `502 d
 | 404 | `stack_not_found` *(neu)* | Stack existiert nicht |
 | 409 | `stack_exists` *(neu)* | Anlegen eines vorhandenen Namens |
 | 409 | `stack_revision_conflict` *(neu)* | Entwurf wurde inzwischen geändert: Die Revision des Clients (bzw. der Nonce) passt nicht zu `draftRevision` (parallele Bearbeitung) |
-| 409 | `stack_name_foreign` *(neu)* | Compose-Projekt mit diesem Namen existiert ohne Dockpit (Import: Phase E) |
+| 409 | `stack_name_foreign` *(neu)* | Compose-Projekt mit diesem Namen muss vor dem Bearbeiten importiert werden |
 | 409 | `stack_state_ambiguous` *(neu)* | mehrere Container je Dienst |
 | 409 | `stack_service_state` *(neu)*, + `service`, `state` | Dienst `paused`, `restarting`, `removing`, `dead` |
 | 409 | `stack_storage_invalid` *(neu)* | Ablage des Stacks unbrauchbar (u. a. Hash des Entwurfs passt nicht zu `draftRevision` oder Hash von `deployed.yaml` nicht zu `deployedRevision`, §6.2), unerwarteter Eintrag bei `discard`, Stack-Verzeichnis während eines Jobs ersetzt (ST-39); im Jobstatus als `code` |
@@ -728,7 +923,7 @@ Feste Whitelist in `dockpitd` (wie RM-6). Jede andere Kombination wird zu `502 d
 | 503 | `stack_unavailable` *(neu)* | Edit-Modul aus, `stacks/` unbrauchbar (ST-28) oder Route im Helper fehlt |
 | 503 | `docker_unavailable` | bestehend |
 
-**Neue Befundcodes** (in `findings`; jeder braucht `stackFindings.<code>`): `yaml_too_large`, `yaml_encoding` (auch für die Zeichen aus ST-25, mit Position), `yaml_empty`, `yaml_too_deep`, `yaml_syntax`, `yaml_multi_document`, `yaml_too_many_nodes`, `yaml_anchor`, `yaml_alias`, `yaml_merge_key`, `yaml_tag`, `yaml_complex_key`, `yaml_duplicate_key`, `findings_truncated`, `type_invalid`, `key_unsupported`, `required_missing`, `service_limit`, `service_name_invalid`, `project_name_mismatch`, `version_obsolete` (Hinweis), `container_name_duplicate`, `command_string_unsupported` (ST-21), `env_passthrough_unsupported`, `env_duplicate`, `label_duplicate`, `extra_host_duplicate`, `invalid_value`, `interpolation_unsupported`, `network_mode_unsupported`, `bind_relative`, `anonymous_volume_unsupported`, `volume_unknown`, `value_conflict`, `privileged_forbidden`, `pull_policy_unsupported`, `depends_on_unknown`, `depends_on_cycle`, `depends_on_condition_unsupported`, `depends_on_requires_healthcheck`, `network_unknown`, `network_external_missing`, `network_driver_unsupported`, `network_name_conflict`, `network_config_changed`, `network_subnet_overlap` (ST-20 Regeln 6, 7; auch als Jobstatus-`code` nach `create`, SA-1.2), `network_subnet_host_overlap` (ST-20 Regel 5; auch Jobstatus-`code`), `network_subnet_not_private`, `network_ipv6_requires_subnet`, `network_key_invalid`, `volume_key_invalid`, `volume_external_missing`, `volume_name_conflict`. Dazu kommen alle bestehenden Codes aus `violation.go`.
+**Neue Befundcodes** (in `findings`; jeder braucht `stackFindings.<code>`): `yaml_too_large`, `yaml_encoding` (auch für die Zeichen aus ST-25, mit Position), `yaml_empty`, `yaml_too_deep`, `yaml_syntax`, `yaml_multi_document`, `yaml_too_many_nodes`, `yaml_anchor`, `yaml_alias`, `yaml_merge_key`, `yaml_tag`, `yaml_complex_key`, `yaml_duplicate_key`, `findings_truncated`, `type_invalid`, `key_unsupported`, `required_missing`, `service_limit`, `service_name_invalid`, `project_name_mismatch`, `version_obsolete` (Hinweis), `container_name_duplicate`, `command_string_unsupported` (ST-21), `env_passthrough_unsupported`, `env_duplicate`, `label_duplicate`, `extra_host_duplicate`, `invalid_value`, `interpolation_unsupported`, `network_mode_unsupported`, `bind_relative`, `anonymous_volume_unsupported`, `volume_unknown`, `value_conflict`, `privileged_forbidden`, `pull_policy_unsupported`, `depends_on_unknown`, `depends_on_cycle`, `depends_on_condition_unsupported`, `depends_on_requires_healthcheck`, `network_unknown`, `network_external_missing`, `network_driver_unsupported`, `network_name_conflict`, `network_config_changed`, `network_subnet_overlap` (ST-20 Regeln 6, 7; auch als Jobstatus-`code` nach `create`, SA-1.2), `network_subnet_host_overlap` (ST-20 Regel 5; auch Jobstatus-`code`), `network_subnet_not_private`, `network_ipv6_requires_subnet`, `network_key_invalid`, `volume_key_invalid`, `volume_external_missing`, `volume_name_conflict`, `env_file_outside_project` (Import, §7.5.1: `env_file` absolut oder außerhalb von Projektordner und `secretRoots`). Dazu kommen alle bestehenden Codes aus `violation.go`.
 
 **Neue Fehlercodes außerhalb von `findings`, die das Frontend als `errors.<code>` braucht:** `stack_not_found`, `stack_exists`, `stack_revision_conflict`, `stack_name_foreign`, `stack_state_ambiguous`, `stack_service_state`, `stack_storage_invalid`, `stack_deployed`, `yaml_invalid`, `stack_invalid`, `stack_limit`, `stack_unsupported`, `stack_budget_exceeded`, `stack_unavailable`, `edit_in_progress`, `not_found`. Jobstatus zusätzlich: `outcome=interrupted`, als `code` unter anderem `network_config_changed` (Abgleich nach `networks/create`, §11.3 Schritt 1), `timeout` (§11.7), die Netzwerkcodes aus SA-1.2 und `stack_storage_invalid`, dazu das Feld `step` (Katalog §11.6). `dockpitd` setzt `code` und `step` auf eine Whitelist; `de.json` braucht je Code und Schritt einen Eintrag.
 
@@ -792,7 +987,7 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 ## 17. Frontend (Vertrag, Details Kilian, Isabel, Jelena)
 
 - **Navigation:** Hauptmenüpunkt „Stacks“ neben „Container“. Routen `/stacks` (Liste), `/stacks/new` (Name + leeres YAML-Gerüst), `/stacks/:name` (Editor), lazy geladen.
-- **Liste:** je Stack Name, Zustand, Dienste mit Status- und Health-Chip, Hinweis „Entwurf nicht bereitgestellt“, `drift` als Warnung („außerhalb von Dockpit geändert“), verwaiste Dienste als Anzahl. Ein eigener Abschnitt „Nicht von Dockpit verwaltet“ zeigt `unmanagedProjects` als Text mit dem Hinweis „Import folgt“. Die Liste ist ohne Verwaltungszugriff sichtbar.
+- **Liste:** je Stack Name, Zustand, Dienste mit Status- und Health-Chip, Hinweis „Entwurf nicht bereitgestellt“, `drift` als Warnung („außerhalb von Dockpit geändert“), verwaiste Dienste als Anzahl. Ein eigener Abschnitt „Nicht von Dockpit verwaltet“ zeigt `unmanagedProjects` mit einer Importaktion je unterstütztem Projekt. Die Liste ist ohne Verwaltungszugriff sichtbar.
 - **Geheimnisse im Browser (E5):** Der Entwurf liegt nur im Speicher der Editor-Komponente. Kein `localStorage`/`sessionStorage`/IndexedDB, nichts in URL oder Query, kein Autosave, kein Übernehmen in einen globalen Store. Beim Verlassen der Route wird der Inhalt verworfen.
 - **Editor (Phase D):** `<textarea>` mit Monospace-Schrift, `spellcheck="false"`, Tab-Taste fügt zwei Leerzeichen ein, Zeilen-/Spaltenanzeige. CodeMirror folgt in Phase F. Öffnen verlangt Verwaltungszugriff (`get`). Buttons „Speichern“, „Prüfen“, „Vorschau und bereitstellen“. Ungespeicherte Änderungen: Rückfrage beim Verlassen. „Vorschau“ ist nur bei gespeichertem, unverändertem Entwurf aktiv.
 - **Befunde:** Liste mit Code-Text, Pfad und `Zeile:Spalte`. Ein Klick setzt die Auswahl im Textfeld auf die Zeile. Befunde beim Speichern werden angezeigt, blockieren das Speichern aber nicht (§8.1).
@@ -808,7 +1003,7 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 - **Bearbeiten:** `compose_managed` → statt des schreibgeschützten Formulars ein Hinweis mit dem Button „Im Stack-Editor öffnen“ (`/stacks/<name>?service=<dienst>`). Der Editor springt zur ersten Zeile von `services.<dienst>`. Voraussetzung RM-18 (Edit-Erkennung über `StackManaged`) ist erfüllt (`cff0a9a`, `f0e2e28`, Elena 2026-11-30): Edit-`inspect` liefert `compose_managed` mit `Project` nur bei gültigem Projektnamen (RM-4).
 - **Entfernen:** RM-7 bleibt. Der Hinweistext verweist auf „Stacks“. Ganze Stacks entfernen kommt mit Phase E.
 - **Duplizieren:** Compose-Container bleiben ausgeschlossen (Create-Spec O6).
-- **Policy:** kein neuer Schlüssel in `container-policy.json`.
+- **Policy:** in Phase D kein neuer Schlüssel in `container-policy.json`. Nachtrag 2026-12-04: `secretRoots` und `secretRootOwners` für das Lesen von `env_file` beim Import (§7.5.1).
 
 ## 19. Pflichten für die Implementierung (Gregor)
 
@@ -856,8 +1051,11 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 | Datenverlust | `v=false` immer, Volumes nie gelöscht, Netzwerke nur eigene leere im Rollback |
 | Informationsabfluss | `get` nur mit Erhöhung und Audit; Befunde ohne Werte; Liste ohne YAML |
 | Ressourcen | Rate-Limits, Gate, ein Job helperweit, 64 Stacks, 16 Dienste |
+| **Neue Fähigkeit Host-Lesen beim Import (§7.5.1):** Admin oder manipuliertes Docker-Label lässt den Helper als root beliebige Dateien lesen (Symlink, Hardlink, `../`, Gerätedatei, hängendes NFS) | Projektordner nur aus übereinstimmenden Container-Labels, nie vom Client, Image-Label → `stack_state_ambiguous`; Ziele nur im Projektordner oder in `secretRoots` (Vorfahren bis `/` und Zwischenverzeichnisse beim Start und bei jedem Lesen root-eigen, mit `secretRootOwners` ab Tiefe 2 unter `/home/<owner>` auch Owner-eigen, dann durchgehende Owner-Kette bis zu den Dateien (L2), Owner nur aus Verwaltungsgruppe (L1, nur beim Start geprüft), erneuter Lookup bei jedem Lesen (L3), `fs.protected_hardlinks=1` Pflicht; von Elena freigegeben (2026-12-04); ohne Group/Other- und ACL-Schreibrecht, keine Sticky-Ausnahme, Neustart nötig); Denylist; `os.OpenRoot`, `O_NOFOLLOW`, Realpath-Gleichheit, `Nlink == 1`, nur reguläre Dateien, Größen-, Anzahl- und Zeitgrenzen, Semaphor mit einem Platz; Inhalt nur über `parseRawEnv`, nie in Befunden, Logs oder Audit |
 
 Restrisiko: Ein Admin mit Verwaltungszugriff kann im Rahmen der Host-Policy beliebige Stacks bereitstellen. Das ist gewollt und durch das Audit nachvollziehbar. Die Stack-Dateien liegen im Klartext mit `0600 root` im Zustandsverzeichnis des Helpers, wie Env-Werte im Docker-Datenverzeichnis.
+
+Restrisiko Import (§7.5.1): Ein Admin mit Verwaltungszugriff liest über den Import Env-Dateien aus dem Projektordner und den freigegebenen `secretRoots` in einen Entwurf. Liegt ein Projektordner in einer `secretRoot`, sind auch dessen Nachbarordner erreichbar. Das ist auf vom Admin freigegebene Orte begrenzt und im Audit (`env_files`, `env_files_secret`, `env_files_dropped`, `env_files_rejected`) nachvollziehbar. Von Elena akzeptiert mit der Freigabe vom 2026-12-04 (nach N1/M1). Zusätzlich mit `secretRootOwners` (Auflagen L1–L3 eingearbeitet, von Elena freigegeben am 2026-12-04; die Gruppenmitgliedschaft wird nur beim Start geprüft, Änderungen wirken erst nach einem Neustart, Folgeaufgabe L-A): Ein Prozess, der als freigegebener Owner läuft, kann Dateien in dessen Wurzel ändern und so Werte in einen Import einschleusen. Der Owner ist der Admin, Docker-Zugriff ist root-gleich. Das ist ein bewusst eingegrenztes Zugeständnis.
 
 ## 22. Testplan
 
@@ -869,7 +1067,7 @@ Unit-Tests ohne Docker und ohne root, tabellengetrieben, Fake-Engine. Alle mit `
 |---|---|---|
 | ST-T-1 | Größe 256 KiB + 1, ungültiges UTF-8, BOM, NUL, `\r` allein, Zeile > 8 KiB, leere Datei | jeweils der Code aus §5 Stufe 1 |
 | ST-T-2 | `[[[[…` mit 33 Ebenen, Block-Verschachtelung mit 33 Ebenen | `yaml_too_deep` (vor bzw. nach dem Parser) |
-| ST-T-3 | Billion Laughs mit Ankern; einzelner Anker ohne Alias; Alias; `<<: *x` | `yaml_anchor` / `yaml_alias` / `yaml_merge_key`, ohne Speicherwachstum (Allokationsgrenze im Test) |
+| ST-T-3 | Anker, Alias, Merge und zyklische oder exponentielle Verweise | Gültige Verweise auflösen, ungültige oder übergroße Expansion begrenzt ablehnen |
 | ST-T-4 | `!!binary`, `!!str 1`, `!reset`, `!override`, `!custom` | `yaml_tag` |
 | ST-T-5 | Doppelter Schlüssel auf Top-, Dienst- und Env-Ebene; `? [a]: b`; Schlüssel `1`; Schlüssel `null` | `yaml_duplicate_key` mit beiden Zeilen / `yaml_complex_key` |
 | ST-T-6 | Zwei Dokumente; `---` am Anfang | `yaml_multi_document` / angenommen |
