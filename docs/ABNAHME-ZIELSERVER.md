@@ -223,6 +223,31 @@ Erwartet: Prüfsumme wie in Schritt 4. Nach dem Neustart **kein** `policy reject
 
 - [ ] Ergebnis: offen · Messwert (Prüfsumme gleich ja/nein): · Bemerkung:
 
+## 10. Ressourcenverbrauch von Dockpit (lesend)
+
+Ziel: so wenig Server-Ressourcen wie möglich. Die Werte sind **Obergrenzen**, Ergebnisse darunter sind besser. Maßgeblich
+ist der Server, nicht der Browser. Referenzserver (Unraid, 2026-12-17): 8 Kerne, 29 GiB RAM, 18 laufende von 27 Containern,
+Host zu 96 % im Leerlauf.
+
+| Prozess | Zustand | Obergrenze |
+|---|---|---|
+| `dockpitd` | kein Zuschauer | 20 MB RSS, CPU nahe 0 |
+| `dockpitd` | Dashboard offen | 30 MB RSS, unter 1 % eines Kerns |
+| `dockpit-helper` | Container-Seite offen | 30 MB RSS, unter 1 % eines Kerns |
+| Dockpit gesamt | Dashboard offen | unter 2 % eines Kerns, 60 MB RSS |
+
+Jeweils 5 Minuten messen (Ruhe, Dashboard offen, Container-Seite offen). Unraid hat kein systemd, daher mit `ps`/`pidstat`:
+
+```bash
+for p in dockpitd dockpit-helper; do ps -C "$p" -o pid,rss,etimes,cputimes,comm; done   # vorher und nachher, CPU = Differenz von cputimes
+pidstat -u -r -p "$(pgrep -d, -x 'dockpitd|dockpit-helper')" 5 60                        # falls sysstat vorhanden
+```
+
+Zusätzlich die Last des Docker-Daemons mit offener Container-Seite gegen die Ruhe vergleichen, denn dort entsteht bei den
+Stats-Abfragen die meiste Arbeit: `ps -C dockerd -o pid,rss,cputimes`.
+
+- [ ] Ergebnis: offen · Messwerte (RSS, CPU je Zustand, `dockerd`-Differenz): · Bemerkung:
+
 ## Abschluss
 
 | Feld | Eintrag |
