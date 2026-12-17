@@ -188,7 +188,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ **Server-Ressourcenziele (2026-12-17):** So wenig CPU und RAM wie möglich, die Werte sind Obergrenzen: `dockpitd` unter 20 MB RSS ohne Zuschauer und unter 30 MB mit Dashboard (unter 1 % eines Kerns), `dockpit-helper` unter 30 MB (unter 1 %), zusammen unter 2 % eines Kerns und 60 MB. Referenz (Messung auf dem bisherigen Unraid-Server, Größenordnung für den künftigen Debian-Server): 8 Kerne, 29 GiB RAM, 18 laufende von 27 Containern, Host zu 96 % im Leerlauf, Docker 29.8.2 (API 1.56). Messschritt: `ABNAHME-ZIELSERVER.md` Abschnitt 10. Bisherige Messung (`API.md` „Ressourcenverbrauch“) stammt von einer VM ohne Docker und gilt nur für `dockpitd`.
   - ⏳ Größter Hebel ist der Stats-Pfad: Die Container-Seite fragt alle 5 s je laufendem Container einzeln `stats?stream=false&one-shot=false` ab (höchstens 4 parallel). Der Docker-Daemon wartet je Aufruf etwa 1 s auf das zweite Sample (Annahme, noch nicht gemessen). Plan: (1) Messung vorher auf dem Zielserver, (2) `one-shot=true` mit CPU-Differenz aus dem letzten Sample je Container (Lars spezifiziert, Gregor setzt um, Elena prüft), (3) später cgroup-Dateien statt Docker-Stats-API (siehe 0.2.2 „Später“).
 
-## 0.3 – Benutzer & Gruppen (Verwaltung entfällt, übernimmt Cockpit; nur das Erhöhungs-Token bleibt)
+## 0.3 – Benutzer & Gruppen (Verwaltung entfällt, übernimmt Cockpit; das Erhöhungs-Token bleibt, weil alle ändernden Docker-Operationen es brauchen: Aktionen, Bearbeiten, Entfernen, Stacks)
 - ~~Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)~~ → Cockpit
 - **Erhöhungs-Token vom Helper** (Verteidigung in der Tiefe, Design Lars):
   - ✅ `/v1/elevate` stellt für Docker-Lifecycle-Aktionen zufällige Token aus (Helper speichert SHA-256; 15 min gleitend / 60 min absolut; max. 4 je Benutzer, 64 gesamt)
@@ -405,6 +405,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - Vorlage-Wechsel per URL auf `/containers/new` (neues `?from=` ohne Neuladen der Seite).
   - Bundle beobachten: initial 93,84 → 93,96 kB übertragen (geschätzt).
 - Geplant (Formular): P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
+- Geplant (später, Wunsch 2026-12-17): Schnellanpassung von IP-Adresse und DNS-Server je Container, ohne den vollen Editor zu öffnen. Hintergrund: Manche Container sollen über den Pi-hole auflösen. Der Editor kann das schon (IPv4/IPv6 je Netzwerk, Felder `dns`, `dnsSearch`, `dnsOptions`, `extraHosts`). Neu wäre ein kurzer Dialog, optional mit einer Vorgabe „Pi-hole“ (DNS-Server) für mehrere Container auf einmal. Es gilt derselbe Ablauf wie beim Bearbeiten (Vorschau, Ersatz mit Journal und Rollback, Namenseingabe). Eigene Spezifikation (Lars), Umsetzung Gregor/Kilian, Review Elena. Der Unraid-XML-Import (P3) bleibt ausdrücklich geplant.
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
 
