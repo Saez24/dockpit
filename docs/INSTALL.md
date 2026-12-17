@@ -90,7 +90,7 @@ Standardmäßig sind Bind-Quellen unter `/srv`, `/mnt`, `/media` und `/home` vor
 
 Unter `/home` gelten engere Regeln als unter den übrigen Wurzeln:
 
-- Erlaubt ist nur ein Pfad **im eigenen Heimatverzeichnis** des angemeldeten Administrators, frühestens eine Ebene darunter, also etwa `/home/anna/fotos`. `/home` selbst, `/home/anna` und die Heimatverzeichnisse anderer Benutzer werden abgelehnt.
+- Erlaubt ist nur ein Pfad **im eigenen Heimatverzeichnis** des angemeldeten Administrators, frühestens eine Ebene darunter, also etwa `/home/<benutzer>/fotos`. `/home` selbst, `/home/<benutzer>` und die Heimatverzeichnisse anderer Benutzer werden abgelehnt.
 - Pfadkomponenten, die mit `.` beginnen (`.ssh`, `.config`, `.docker` …), werden abgelehnt.
 - Das Heimatverzeichnis und alle Verzeichnisse bis zur Quelle müssen dem Administrator oder root gehören und dürfen für Gruppe oder andere nicht beschreibbar sein.
 - Lege solche Binds möglichst **nur lesend** an. Schreibzugriff ist möglich, die Vorschau warnt dann ausdrücklich.
@@ -306,7 +306,7 @@ eigenen Ordner, den das YAML über `../` erreicht, gib diesen Ordner in
 - Höchstens 8 Einträge. Jeder Eintrag ist ein absoluter Pfad ohne `..` und
   ohne abschließenden Schrägstrich, mindestens zwei Ebenen tief. Ungültig
   sind `/mnt`, `/srv`, `/media`, `/home`, `/home/<benutzer>` und Pfade mit
-  Punkt-Segmenten unter `/home` (z. B. `/home/anna/.secrets`). Einträge
+  Punkt-Segmenten unter `/home` (z. B. `/home/<benutzer>/.secrets`). Einträge
   dürfen nicht ineinander liegen und nicht unter Pfaden, die die Bind-Policy
   fest sperrt, sowie nicht unter `/var/lib` oder `/var/local/emhttp`.
 - Der Ordner **und alle übergeordneten Verzeichnisse bis `/`** müssen root
@@ -339,7 +339,7 @@ eigenen Ordner, den das YAML über `../` erreicht, gib diesen Ordner in
 deinen Benutzer zusätzlich in `secretRootOwners`:
 
 ```json
-{ "secretRoots": ["/home/saez/compose/secrets"], "secretRootOwners": ["saez"] }
+{ "secretRoots": ["/home/<admin>/compose/secrets"], "secretRootOwners": ["<admin>"] }
 ```
 
 - Höchstens 4 Benutzernamen (Kleinbuchstaben, Ziffern, `_` und `-`, bis 32
@@ -357,8 +357,8 @@ deinen Benutzer zusätzlich in `secretRootOwners`:
   alle tieferen Ordner und die Env-Dateien in der Wurzel ebenfalls dir
   gehören. Root-eigene Ordner oder Dateien darunter lehnt der Helper ab, etwa
   Bind-Verzeichnisse, die Docker als root angelegt hat. Korrigiere sie mit
-  `sudo chown -R saez:saez /home/saez/compose/secrets`.
-- Die Env-Dateien gehören dir, etwa `saez:saez 0600`. Nimm `0600` oder
+  `sudo chown -R <admin>:<admin> /home/<admin>/compose/secrets`.
+- Die Env-Dateien gehören dir, etwa `<admin>:<admin> 0600`. Nimm `0600` oder
   strenger. Sie dürfen für Gruppe und andere nicht beschreibbar sein und
   keine Hardlinks haben.
 - **Pflicht:** `fs.protected_hardlinks=1` (Standard auf Debian und Ubuntu).
@@ -373,11 +373,11 @@ deinen Benutzer zusätzlich in `secretRootOwners`:
 Prüfen:
 
 ```bash
-id saez                                  # Mitglied von sudo oder wheel?
+id <admin>                                  # Mitglied von sudo oder wheel?
 sysctl fs.protected_hardlinks            # erwartet: 1
-namei -l /home/saez/compose/secrets      # Eigentümer und Rechte aller Ebenen
-ls -l /home/saez/compose/secrets         # alle Dateien saez, 0600, Linkzahl 1
-getfacl -p /home/saez/compose/secrets    # keine Schreibrechte über ACLs
+namei -l /home/<admin>/compose/secrets      # Eigentümer und Rechte aller Ebenen
+ls -l /home/<admin>/compose/secrets         # alle Dateien <admin>, 0600, Linkzahl 1
+getfacl -p /home/<admin>/compose/secrets    # keine Schreibrechte über ACLs
 sudo systemctl restart dockpit-helper
 journalctl -u dockpit-helper | grep -i "secret root"   # keine "dropped"-Meldung erwartet
 ```
@@ -424,6 +424,8 @@ für Compose-CLI, Rollback, Recovery, Netzwerk, Health, Kompatibilität und
 Paketlebenszyklus steht aus.
 
 ## Teststatus
+Die Vorlagen zum Ausfüllen stehen in [ABNAHME.md](ABNAHME.md) (Wegwerf-VMs Debian 13 und 12, einschließlich Sicherheits-Gate) und in [ABNAHME-ZIELSERVER.md](ABNAHME-ZIELSERVER.md) (Zielserver, getrennt). Ergebnisse stehen erst nach dem Ausfüllen dort; dieser Abschnitt bleibt der Überblick.
+
 Geprüft (Debian 13, amd64, VM; ältere Einzelprüfungen zusätzlich in einem Ubuntu-24.04-Container ohne systemd): Installation per `apt`, Ersteinrichtung mit Einrichtungscode (falscher Code, schwaches Passwort,
 reservierter Name, zweite Einrichtung abgewiesen), Login über PAM, Verwaltungszugriff (ohne Rechte 403, falsches Passwort 401,
 mit Rechten ok, Abgabe), Benutzer ohne `sudo` kann nicht erhöhen, TLS, Container-Liste/Statistiken/Start/Stop/Neustart gegen einen
