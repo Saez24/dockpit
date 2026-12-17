@@ -1,5 +1,7 @@
 # Abnahmeprotokoll Zielserver (Vorlage)
 
+> Stand 2026-12-17: Der Zielserver wird ein Debian-Server (Umstieg von Unraid, siehe ROADMAP „Abgrenzung zu Cockpit“). Die Unraid-Hinweise und Schritt 6b gelten nur noch für den bisherigen Server und entfallen, sobald der Umstieg vollzogen ist.
+
 Dieses Dokument ist eine **Vorlage zum Ausfüllen** für den **echten Zielserver**. Es ist getrennt vom VM-Protokoll
 [ABNAHME.md](ABNAHME.md) und hat eigene Regeln. Es enthält keine Ergebnisse; jedes Ergebnisfeld steht auf `offen`, bis
 jemand den Schritt ausgeführt und mit Datum belegt hat.
