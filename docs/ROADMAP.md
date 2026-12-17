@@ -160,11 +160,12 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Vor dem Release auf Debian 12/13 prüfen: Neuinstallation und Upgrade vom bisherigen Paket, Start beider Dienste, Setup-Code und Kontoanlage, echte PAM-Anmeldung, Verwaltungszugriff und Dashboard. Paketentfernung und Purge stehen ebenfalls aus. In der Review-Sitzung war keine Debian-VM erreichbar.
 - SMART-Helper (`GET /v1/drives/smart`, Spec in `API.md`), offene Punkte aus Elenas Review:
   - K1 Helper-Unit härten: `CapabilityBoundingSet=` mit `CAP_SYS_RAWIO` (SATA) + `CAP_SYS_ADMIN` (NVMe), `DevicePolicy=closed` + `DeviceAllow=block-sd r`, `block-blkext r`, `char-nvme r`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`; `systemd-analyze security` festhalten; VM-Test mit SATA und NVMe
-  - K2 `smartmontools` von `Depends` nach `Recommends` (zieht sonst den `smartd`-Daemon mit), Hinweis in `INSTALL.md`
+  - ✅ K2 `smartmontools` von `Depends` nach `Recommends` (2026-12-17), Hinweis in `INSTALL.md`; Helper toleriert fehlendes `smartctl`
+  - ✅ K1 Unit-Härtung ist in `dockpit-helper.service` umgesetzt; offen bleibt der VM-Test mit SATA und NVMe samt `systemd-analyze security`-Protokoll
   - K3–K6 umgesetzt und lokal mit dem Go-Gate geprüft. Helper-Fehler werden gedrosselt protokolliert. SMART filtert vor dem Gerätelimit, übernimmt Teilergebnisse innerhalb des Scan-Budgets und überspringt bereits hängende Geräte. Die Helper-Geräteerkennung liest keine hwmon-Temperaturen.
   - Standard: `linux-standards` §4 um `CAP_SYS_ADMIN` für NVMe ergänzen (`/devteam:standards-refresh linux`)
   - Die Blockgerät-Prüfung in `drivesmart` ist als `isBlockDevice` isoliert. Die Tests prüfen die Ablehnung regulärer Dateien und Symlinks. Echte SATA-/NVMe-Geräte bleiben Teil der Hardwareprüfung.
-  - Regel-Konflikt: `.claude/rules/linux.md` verlangt Erhöhung + Audit für *jede* Helper-Operation, `linux-standards` §1 nur für ändernde → Regeldatei auf „jede ändernde Operation“ präzisieren (User-Entscheidung)
+  - ✅ Regel-Konflikt entschieden (2026-12-17): `.claude/rules/linux.md` verlangt Erhöhung und Audit nur für ändernde Operationen, wie `linux-standards` §1
 
 ## 0.3 – Benutzer & Gruppen
 - Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)
