@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Title } from '@angular/platform-browser';
-import { provideRouter } from '@angular/router';
+import { Navigation, provideRouter, Router } from '@angular/router';
 import de from '../../../../i18n/de.json';
 import { LIST, MEDIA, REV_A, TEST_STACK } from '../../../core/api/stack.fixtures';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -191,7 +191,8 @@ describe('StackList', () => {
     req.flush({ error: 'stack_invalid', findings: [{ code: 'key_unsupported', path: 'build', line: 2, column: 3 }] },
       { status: 422, statusText: 'Unprocessable Entity' });
     await settle();
-    expect(overlay.querySelector('[role="alert"]')?.textContent).toContain(t['stackFindings.key_unsupported']);
+    expect(overlay.querySelector('[role="alert"] ul')).toBeNull();
+    expect(overlay.querySelector('mat-dialog-content')?.textContent).toContain(t['stackFindings.key_unsupported']);
     ctrl.expectNone(importUrl);
 
     submit();
@@ -244,11 +245,33 @@ describe('StackList', () => {
     await settle();
     expect(el.querySelectorAll('article')).toHaveLength(2);
     expect(alertRegion().textContent).toContain(t['stacks.list.error']);
-    alertRegion().querySelector('button')!.click();
+    expect(alertRegion().querySelector('button')).toBeNull();
+    document.body.appendChild(el);
+    const retry = el.querySelector<HTMLButtonElement>('[data-action="retry-list"]')!;
+    retry.focus();
+    retry.click();
     await settle();
     ctrl.expectOne(URL).flush(LIST);
     await settle();
     expect(alertRegion().textContent?.trim()).toBe('');
+    expect(document.activeElement?.id).toBe('stacks-title');
+    el.remove();
+  });
+
+  it('fokussiert „Secrets-Ordner“ aus dem Router-State erst mit geladener Liste', async () => {
+    fixture.destroy();
+    ctrl.match(URL);
+    vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue(
+      { extras: { state: { secretFolders: true } } } as unknown as Navigation);
+    fixture = TestBed.createComponent(StackList);
+    el = fixture.nativeElement;
+    document.body.appendChild(el);
+    await settle();
+    expect(document.activeElement?.id).not.toBe('secret-folders-title');
+    ctrl.match(URL).filter((r) => !r.cancelled).forEach((r) => r.flush(LIST));
+    await settle();
+    expect(document.activeElement?.id).toBe('secret-folders-title');
+    el.remove();
   });
 
   it('falsche Antwortform: Fehler statt halb gerenderter Daten', async () => {

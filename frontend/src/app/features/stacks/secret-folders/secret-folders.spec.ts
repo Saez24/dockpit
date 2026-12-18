@@ -9,6 +9,8 @@ import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { SecretFolders } from './secret-folders';
+import { SecretFolderDialog } from './secret-folder-dialog';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 
 const t = de as Record<string, string>;
 const URL = '/api/docker/stack-folders';
@@ -82,10 +84,10 @@ describe('SecretFolders', () => {
     await vi.waitFor(() => expect(overlay.querySelector('#secret-folder-name')).not.toBeNull());
     await settle();
     const submit = overlay.querySelector<HTMLButtonElement>('[type="submit"]')!;
-    expect(submit.disabled).toBe(true);
+    expect(submit.getAttribute('aria-disabled')).toBe('true');
     type(overlay.querySelector<HTMLInputElement>('#secret-folder-name')!, name);
     await settle();
-    expect(submit.disabled).toBe(false);
+    expect(submit.getAttribute('aria-disabled')).not.toBe('true');
     submit.click();
     await settle();
   }
@@ -289,5 +291,138 @@ describe('SecretFolders', () => {
     type(el.querySelector<HTMLInputElement>('#secret-folder-path')!, 'compose/new');
     await settle();
     expect(el.querySelector('.result')).toBeNull();
+  });
+
+  const button = (action: string) => el.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
+
+  async function attached(list: object = LIST) {
+    await load(list);
+    document.body.appendChild(el);
+  }
+
+  it('sperrt Buttons nur fokussierbar: der Fokus bleibt bei einem 409 auf „Prüfen“', async () => {
+    await attached();
+    type(el.querySelector<HTMLInputElement>('#secret-folder-path')!, 'compose/new');
+    button('check').focus();
+    button('check').click();
+    await settle();
+    expect(button('check').disabled).toBe(false);
+    expect(button('check').getAttribute('aria-disabled')).toBe('true');
+    button('check').click(); // gesperrt: keine zweite Anfrage
+    ctrl.expectOne(`${URL}/preview`).flush({ error: 'conflict' }, { status: 409, statusText: 'x' });
+    await settle();
+    expect(document.activeElement).toBe(button('check'));
+    el.remove();
+  });
+
+  it('gibt den Fokus nach Abbrechen des Dialogs an „Freigeben“ zurück', async () => {
+    await attached();
+    await check('compose/new');
+    ctrl.expectOne(`${URL}/preview`).flush(preview());
+    await settle();
+    button('release').focus();
+    button('release').click();
+    await vi.waitFor(() => expect(overlay.querySelector('#secret-folder-name')).not.toBeNull());
+    await settle();
+    [...overlay.querySelectorAll('button')].find((b) => b.textContent!.trim() === t['common.cancel'])!.click();
+    await vi.waitFor(() => {
+      TestBed.tick();
+      expect(document.activeElement).toBe(button('release'));
+    });
+    el.remove();
+  });
+
+  it('fokussiert nach dem Freischalten die Abschnittsüberschrift', async () => {
+    elevated.set(false);
+    await create();
+    document.body.appendChild(el);
+    requestElevation.mockImplementationOnce(async () => {
+      elevated.set(true);
+      return true;
+    });
+    button('unlock').click();
+    await settle();
+    ctrl.expectOne(URL).flush(LIST);
+    await settle();
+    expect(document.activeElement?.id).toBe('secret-folders-title');
+    el.remove();
+  });
+
+  it('hält „Erneut versuchen“ außerhalb des alert und fokussiert danach die Überschrift', async () => {
+    await create();
+    document.body.appendChild(el);
+    ctrl.expectOne(URL).flush({ error: 'internal' }, { status: 500, statusText: 'x' });
+    await settle();
+    expect(el.querySelector('[role="alert"] button')).toBeNull();
+    button('retry').click();
+    await settle();
+    ctrl.expectOne(URL).flush(LIST);
+    await settle();
+    expect(document.activeElement?.id).toBe('secret-folders-title');
+    el.remove();
+  });
+
+  it('zeigt die Wartezeit sichtbar und verknüpft sie mit „Prüfen“', async () => {
+    await load();
+    await check('compose/new');
+    ctrl.expectOne(`${URL}/preview`).flush({ error: 'busy' }, { status: 429, statusText: 'x', headers: { 'Retry-After': '5' } });
+    await settle();
+    expect(button('check').getAttribute('aria-describedby')).toBe('secret-folder-retry');
+    expect(el.querySelector('#secret-folder-retry')!.textContent).toContain('5 s');
+  });
+
+  it('nennt den Pfad im Namen von „Freigabe entfernen“ hinter dem sichtbaren Text', async () => {
+    await load();
+    expect(button('revoke').getAttribute('aria-label')).toBe(`${t['secretFolders.revoke.action']}: /home/anna/compose/secrets`);
+  });
+
+  it('sagt Warnungen nach der Freigabe in einer dauerhaften Statusregion an', async () => {
+    await load();
+    const live = el.querySelector('[data-warnings-live]')!;
+    expect(live.getAttribute('role')).toBe('status');
+    await check('compose/new');
+    ctrl.expectOne(`${URL}/preview`).flush(preview());
+    await settle();
+    button('release').click();
+    await confirm('compose/new');
+    ctrl.expectOne(`${URL}/apply`).flush({ folder: folder({ path: 'compose/new' }), applied: [], undoCommands: [], warnings: ['loose_mode'] });
+    await reloaded();
+    expect(el.querySelector('[data-warnings-live]')).toBe(live);
+    expect(live.textContent).toContain(t['secretFolders.warning.loose_mode']);
+  });
+});
+
+describe('SecretFolderDialog: Ansage der Gültigkeit', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('sagt nur „läuft gleich ab“ und den Ablauf an, nicht jede Sekunde', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: MAT_DIALOG_DATA, useValue: {
+          mode: 'release', path: 'a', fullPath: '/home/anna/a', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          loose: [], looseWarning: false, submit: async () => undefined,
+        } },
+        { provide: MatDialogRef, useValue: { close: vi.fn() } },
+        { provide: LOCALE_LOADER, useValue: async () => de },
+      ],
+    });
+    await TestBed.inject(LocaleService).init();
+    vi.useFakeTimers();
+    const fixture = TestBed.createComponent(SecretFolderDialog);
+    const element = fixture.nativeElement as HTMLElement;
+    const live = () => element.querySelector('[role="status"]')!.textContent!.trim();
+    const advance = (ms: number) => {
+      vi.advanceTimersByTime(ms);
+      fixture.detectChanges();
+    };
+    advance(1000);
+    expect(element.querySelector('[data-countdown]')!.hasAttribute('role')).toBe(false);
+    expect(live()).toBe('');
+    advance(40_000);
+    expect(live()).toBe(t['stacks.preview.expiresSoon']);
+    advance(20_000);
+    expect(live()).toBe(t['secretFolders.confirm.expired']);
+    fixture.destroy();
   });
 });

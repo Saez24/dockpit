@@ -68,7 +68,22 @@ export class StackList {
   constructor() {
     reloadEvery(STACKS_REFRESH_MS, this.list);
     const state = inject(Router).currentNavigation()?.extras.state;
-    if (state?.['secretFolders'] === true) afterNextRender(() => this.secretFolders().focusTitle());
+    if (state?.['secretFolders'] === true) {
+      // Erst mit geladener Liste (oder Ladefehler): sonst schiebt der Inhalt darüber den Abschnitt weg.
+      const waiting = effect(() => {
+        if (!this.loaded() && !this.errorState()) return;
+        waiting.destroy();
+        afterNextRender(() => this.secretFolders().focusTitle(), { injector: this.injector });
+      });
+    }
+    // Verschwindet der fokussierte „Erneut versuchen“ nach Erfolg, geht der Fokus auf die Überschrift.
+    effect(() => {
+      if (this.errorState()) return;
+      const active = this.host.nativeElement.ownerDocument.activeElement;
+      if (active?.matches('[data-action="retry-list"]')) {
+        afterNextRender(() => this.focusTitle(), { injector: this.injector });
+      }
+    });
     const discarded: unknown = state?.['discarded'];
     if (isStackName(discarded)) {
       afterNextRender(() => {

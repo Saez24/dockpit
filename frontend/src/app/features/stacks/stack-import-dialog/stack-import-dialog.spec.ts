@@ -258,6 +258,149 @@ describe('StackImportDialog: gelesene Env-Dateien', () => {
   });
 });
 
+describe('StackImportDialog: Fokus, Ansagen und Feldfehler', () => {
+  async function setup(importCompose: unknown = vi.fn()) {
+    await configure(importCompose, [
+      { provide: MAT_DIALOG_DATA, useValue: { project: 'media' } },
+      { provide: MatDialogRef, useValue: { close: vi.fn() } },
+    ]);
+    const fixture = TestBed.createComponent(StackImportDialog);
+    const element = fixture.nativeElement as HTMLElement;
+    document.body.appendChild(element);
+    const settle = async () => {
+      for (let i = 0; i < 4; i++) {
+        TestBed.tick();
+        await new Promise(r => setTimeout(r, 0));
+      }
+    };
+    await settle();
+    const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) => element.querySelector<T>(selector)!;
+    const click = async (selector: string) => {
+      get(selector).click();
+      await settle();
+    };
+    const choose = async (selector: string, content: string) => {
+      const input = get<HTMLInputElement>(selector);
+      Object.defineProperty(input, 'files', { configurable: true, value: { item: () => new File([content], 'f') } });
+      input.dispatchEvent(new Event('change'));
+      await settle();
+    };
+    const type = async (selector: string, value: string) => {
+      const input = get<HTMLInputElement>(selector);
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await settle();
+    };
+    return { element, settle, get, click, choose, type };
+  }
+
+  const paths = (element: HTMLElement) => [...element.querySelectorAll<HTMLInputElement>('.env-row input[type="text"]')];
+
+  it('fokussiert neue Env-Zeilen, nach dem Entfernen die Nachbarzeile bzw. „hinzufügen“', async () => {
+    const { element, click } = await setup();
+    await click('[data-action="import-context"]');
+    await click('[data-action="add-env"]');
+    expect(document.activeElement).toBe(paths(element)[0]);
+    await click('[data-action="add-env"]');
+    expect(document.activeElement).toBe(paths(element)[1]);
+
+    const groups = element.querySelectorAll('.env-row[role="group"]');
+    expect(groups[1].getAttribute('aria-label')).toBe('Env-Datei 2');
+    const remove = element.querySelectorAll<HTMLButtonElement>('[data-action="remove-env"]');
+    expect(remove[1].getAttribute('aria-label')).toBe(`${de['stacks.import.removeEnvFile']}: Env-Datei 2`);
+
+    const second = paths(element)[1];
+    remove[0].click();
+    TestBed.tick();
+    await new Promise(r => setTimeout(r, 0));
+    expect(document.activeElement).toBe(second);
+    await click('[data-action="remove-env"]');
+    expect(document.activeElement?.getAttribute('data-action')).toBe('add-env');
+    element.remove();
+  });
+
+  it('verknüpft Eingabefehler mit dem Feld, nennt die Zeilennummer und fokussiert es', async () => {
+    const { element, get, click, choose, type } = await setup();
+    await choose('#stack-import-file', 'services: {}');
+    await click('[data-action="import-context"]');
+    await type('#stack-project-directory', 'relativ');
+    await click('[type="submit"]');
+    const directory = get<HTMLInputElement>('#stack-project-directory');
+    expect(document.activeElement).toBe(directory);
+    expect(directory.getAttribute('aria-invalid')).toBe('true');
+    expect(directory.getAttribute('aria-describedby')).toBe('stack-project-directory-help stack-import-error');
+
+    await type('#stack-project-directory', '');
+    await click('[data-action="add-env"]');
+    await type('.env-row input[type="text"]', 'app.env');
+    await click('[type="submit"]');
+    const fileInput = get<HTMLInputElement>('.env-row input[type="file"]');
+    expect(document.activeElement).toBe(fileInput);
+    expect(fileInput.getAttribute('aria-invalid')).toBe('true');
+    expect(fileInput.getAttribute('aria-describedby')).toBe('stack-import-error');
+    expect(directory.hasAttribute('aria-invalid')).toBe(false);
+    expect(get('#stack-import-error').textContent).toBe(`Env-Datei 1: ${de['stacks.import.envFileIncomplete']}`);
+    // Sichtbar steht der Text direkt unter dem Feld, die alert-Kopie ist nur für Screenreader.
+    expect(get('#stack-import-error').classList).toContain('visually-hidden');
+    expect(fileInput.nextElementSibling?.textContent).toContain(de['stacks.import.envFileIncomplete']);
+    element.remove();
+  });
+
+  it('setzt den Feldfehler beim Korrigieren eines Textfelds zurück', async () => {
+    const { element, get, click, choose, type } = await setup();
+    await choose('#stack-import-file', 'services: {}');
+    await click('[data-action="import-context"]');
+    await type('#stack-project-directory', 'relativ');
+    await click('[type="submit"]');
+    await type('#stack-project-directory', '/srv');
+    const directory = get('#stack-project-directory');
+    expect(directory.hasAttribute('aria-invalid')).toBe(false);
+    expect(directory.getAttribute('aria-describedby')).toBe('stack-project-directory-help');
+    expect(element.querySelector('#stack-import-error, [data-field-error]')).toBeNull();
+    element.remove();
+  });
+
+  it('sagt den laufenden Import an und behält nach 422 den Fokus im Dialog, Listen außerhalb des alert', async () => {
+    let fail!: (error: unknown) => void;
+    const importCompose = vi.fn(() => new Promise((_, reject) => (fail = reject)));
+    const { element, settle, get, click, choose } = await setup(importCompose);
+    const live = get('[data-live]');
+    expect(live.getAttribute('role')).toBe('status');
+    expect(live.textContent!.trim()).toBe('');
+    await choose('#stack-import-file', 'services: {}');
+    get('[type="submit"]').focus();
+    await click('[type="submit"]');
+    expect(live.textContent!.trim()).toBe(de['stacks.import.busy']);
+    expect(get('[type="submit"]').disabled).toBe(false);
+    expect(get('[type="submit"]').getAttribute('aria-disabled')).toBe('true');
+    await click('[type="submit"]');
+    expect(importCompose).toHaveBeenCalledTimes(1);
+
+    fail(new HttpErrorResponse({ status: 422, error: {
+      error: 'stack_invalid', findings: [{ code: 'env_file_outside_project', path: 'services.app.env_file', line: 3, column: 1 }],
+    } }));
+    await settle();
+    expect(document.activeElement).toBe(get('[type="submit"]'));
+    expect(live.textContent!.trim()).toBe('');
+    const alert = get('[role="alert"]');
+    expect(alert.querySelector('ul, app-env-file-hint')).toBeNull();
+    expect(element.querySelector('app-env-file-hint')).not.toBeNull();
+    element.remove();
+  });
+
+  it('sagt „Liste gekürzt“ im Ergebnisschritt in derselben Region an', async () => {
+    const importCompose = vi.fn(async () => response({ envFiles: FILES, envFilesTruncated: true }));
+    const { element, get, click, choose } = await setup(importCompose);
+    const live = get('[data-live]');
+    await choose('#stack-import-file', 'services: {}');
+    await click('[type="submit"]');
+    expect(element.querySelector('table[role="table"]')).not.toBeNull();
+    expect(get('[data-live]')).toBe(live);
+    expect(live.textContent!.trim()).toBe(de['stacks.import.read.truncated']);
+    element.remove();
+  });
+});
+
 describe('parseImportResult', () => {
   it('verwirft ungültige Einträge und meldet die Liste dann als unvollständig', () => {
     const result = response({ envFiles: [FILES[0], { service: 'app', name: 'x', source: 'other' }, null], envFilesTruncated: false });

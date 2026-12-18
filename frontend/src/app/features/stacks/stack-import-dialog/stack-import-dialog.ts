@@ -92,6 +92,14 @@ export class StackImportDialog {
   protected readonly report = signal<Pick<StackImportResult, 'envFiles' | 'envFilesTruncated'> | null>(null);
   private readonly title = viewChild.required<ElementRef<HTMLElement>>('heading');
   private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** ID des Feldes, zu dem `error` gehört (`aria-invalid`, `aria-describedby`, Fokus). */
+  protected readonly invalid = signal<string | null>(null);
+  protected readonly announcement = computed(() => {
+    if (this.report()?.envFilesTruncated) return this.locale.t('stacks.import.read.truncated');
+    if (!this.busy() || this.report()) return '';
+    return this.locale.t(this.isImport ? 'stacks.import.busy' : 'stacks.import.preparing');
+  });
   /** Die Dateinamen wurden verworfen; der Dialog schließt und zeigt auch kein Formular mehr. */
   protected readonly discarded = signal(false);
   /** Benutzer, dem der gespeicherte Import gehört. */
@@ -118,18 +126,19 @@ export class StackImportDialog {
   }
 
   protected choose(file: File | null) {
+    if (this.busy()) return;
     this.file.set(null);
     this.rejectedFile.set(false);
     this.clearFeedback();
     if (!file) return;
     if (file.size > STACK_YAML_MAX_BYTES) {
       this.rejectedFile.set(true);
-      this.error.set(this.locale.t('stackFindings.yaml_too_large'));
+      this.reject('stack-import-file', 'stackFindings.yaml_too_large');
       return;
     }
     if (!file.size) {
       this.rejectedFile.set(true);
-      this.error.set(this.locale.t('stackFindings.yaml_empty'));
+      this.reject('stack-import-file', 'stackFindings.yaml_empty');
       return;
     }
     this.file.set(file);
@@ -145,17 +154,30 @@ export class StackImportDialog {
     this.ref.close('folders');
   }
 
+  protected toggleContext() {
+    if (!this.busy()) this.showContext.set(!this.showContext());
+  }
+
   protected addEnvFile() {
-    this.model.update(model => ({ ...model, refs: [...model.refs, { id: this.nextId++, path: '' }] }));
+    if (this.busy() || this.model().refs.length >= ENV_FILES_MAX) return;
+    const id = this.nextId++;
+    this.model.update(model => ({ ...model, refs: [...model.refs, { id, path: '' }] }));
+    this.focusAfterRender(`#stack-import-ref-${id}`);
   }
 
   protected removeEnvFile(id: number) {
+    if (this.busy()) return;
+    const index = this.model().refs.findIndex(row => row.id === id);
     this.model.update(model => ({ ...model, refs: model.refs.filter(row => row.id !== id) }));
     this.envFiles.delete(id);
     this.clearFeedback();
+    const rows = this.model().refs;
+    const next = rows[index] ?? rows[index - 1];
+    this.focusAfterRender(next ? `#stack-import-ref-${next.id}` : '[data-action="add-env"]');
   }
 
   protected chooseEnv(id: number, file: File | null) {
+    if (this.busy()) return;
     if (file) this.envFiles.set(id, file);
     else this.envFiles.delete(id);
     this.clearFeedback();
@@ -174,13 +196,15 @@ export class StackImportDialog {
     try {
       const file = this.file();
       const yaml = file ? await this.readFile(file) : this.data.initialYaml ?? '';
-      if (!yaml || this.destroyRef.destroyed) return;
+      if (this.destroyRef.destroyed) return;
+      if (yaml === null) this.reject('stack-import-file', 'stacks.import.readError');
+      if (!yaml) return;
       let prepared: StackPreparedCompose | undefined;
       let context: { projectDirectory: string; envFiles: Record<string, string> } | undefined;
       if (this.showContext()) {
         const { projectDirectory, refs } = this.model();
         if (projectDirectory && !projectDirectory.startsWith('/')) {
-          this.error.set(this.locale.t('stacks.import.absoluteDirectory'));
+          this.reject('stack-project-directory', 'stacks.import.absoluteDirectory');
           return;
         }
         const envFiles = await this.readEnvFiles(refs);
@@ -217,6 +241,8 @@ export class StackImportDialog {
       if (!this.destroyRef.destroyed) {
         this.busy.set(false);
         this.ref.disableClose = false;
+        const field = this.invalid();
+        if (field) this.focusAfterRender(`#${field}`);
       }
     }
   }
@@ -227,8 +253,36 @@ export class StackImportDialog {
     afterNextRender(() => this.title().nativeElement.focus(), { injector: this.injector });
   }
 
+  private focusAfterRender(selector: string) {
+    afterNextRender(() => {
+      const host = this.host.nativeElement;
+      host.querySelector<HTMLElement>(selector)?.focus();
+      // Der Fehlertext unter dem Feld kann sonst unter dem Rand des Dialoginhalts liegen.
+      host.querySelector('[data-field-error]')?.scrollIntoView?.({ block: 'nearest' });
+    }, { injector: this.injector });
+  }
+
+  /** Wird das beanstandete Textfeld geändert, gilt sein Fehler nicht mehr. */
+  protected correct(field: string) {
+    if (this.invalid() !== field) return;
+    this.invalid.set(null);
+    this.error.set('');
+  }
+
+  /** Eingabefehler an einem Feld; `row` ist die sichtbare Nummer der Env-Zeile. */
+  private reject(field: string, key: string, row?: number) {
+    const text = this.locale.t(key);
+    this.error.set(row ? this.locale.format('stacks.import.envRowError', { n: row, text }) : text);
+    this.invalid.set(field);
+  }
+
+  protected describedBy(field: string, base = ''): string | null {
+    return [base, this.invalid() === field ? 'stack-import-error' : ''].filter(Boolean).join(' ') || null;
+  }
+
   private clearFeedback() {
     this.error.set('');
+    this.invalid.set(null);
     this.findings.set([]);
     this.missingImages.set([]);
   }
@@ -237,20 +291,25 @@ export class StackImportDialog {
     const files: [string, string][] = [];
     const paths = new Set<string>();
     let bytes = 0;
-    for (const { id, path } of refs) {
+    for (const [index, { id, path }] of refs.entries()) {
       const file = this.envFiles.get(id);
-      if (!path.trim() || utf8Length(path) > 1024 || !file || paths.has(path)) {
-        this.error.set(this.locale.t('stacks.import.envFileIncomplete'));
+      const pathInvalid = !path.trim() || utf8Length(path) > 1024 || paths.has(path);
+      if (pathInvalid || !file) {
+        this.reject(`stack-import-${pathInvalid ? 'ref' : 'env'}-${id}`, 'stacks.import.envFileIncomplete', index + 1);
         return null;
       }
       bytes += file.size;
       if (file.size > ENV_FILE_MAX_BYTES || bytes > ENV_FILES_MAX_BYTES) {
-        this.error.set(this.locale.t('stacks.import.envFilesTooLarge'));
+        this.reject(`stack-import-env-${id}`, 'stacks.import.envFilesTooLarge', index + 1);
         return null;
       }
       paths.add(path);
       const content = await this.readFile(file);
-      if (content === null || this.destroyRef.destroyed) return null;
+      if (this.destroyRef.destroyed) return null;
+      if (content === null) {
+        this.reject(`stack-import-env-${id}`, 'stacks.import.readError', index + 1);
+        return null;
+      }
       files.push([path, content]);
     }
     return Object.fromEntries(files);
@@ -290,7 +349,6 @@ export class StackImportDialog {
       const bytes = await file.arrayBuffer();
       return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
-      if (!this.destroyRef.destroyed) this.error.set(this.locale.t('stacks.import.readError'));
       return null;
     }
   }

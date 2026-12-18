@@ -8,7 +8,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { createCountdown } from '../../../core/api/retry-after';
 import { LocaleService } from '../../../core/i18n/locale.service';
-import { minutesSeconds, stackNonceSeconds } from '../shared/stack-errors';
+import { minutesSeconds, STACK_EXPIRES_SOON_SECONDS, stackNonceSeconds } from '../shared/stack-errors';
 
 export interface SecretFolderDialogData {
   mode: 'release' | 'revoke';
@@ -69,13 +69,15 @@ export async function openSecretFolderDialog(
         }
         <label for="secret-folder-name">{{ locale.format('secretFolders.confirm.typeName', { name: data.path }) }}</label>
         <input id="secret-folder-name" [formField]="fields.name" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <p role="status" class="muted">
+        <p class="muted" data-countdown>
           {{ seconds() ? locale.format('stacks.preview.expiresIn', { time: expiryText() }) : locale.t('secretFolders.confirm.expired') }}
         </p>
+        <!-- Angesagt werden nur „läuft gleich ab“ und der Ablauf, nicht jede Sekunde. -->
+        <p class="visually-hidden" role="status">{{ announcement() }}</p>
       </mat-dialog-content>
       <mat-dialog-actions align="end">
-        <button matButton type="button" [disabled]="busy()" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
-        <button matButton="filled" type="submit" [class.destructive]="!release" [disabled]="!canSubmit()">
+        <button matButton type="button" disabledInteractive [disabled]="busy()" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
+        <button matButton="filled" type="submit" [class.destructive]="!release" disabledInteractive [disabled]="!canSubmit()">
           {{ locale.t(release ? 'secretFolders.release.submit' : 'secretFolders.revoke.submit') }}
         </button>
       </mat-dialog-actions>
@@ -87,7 +89,7 @@ export async function openSecretFolderDialog(
     .warn { color: var(--warn); }
     input { display: block; box-sizing: border-box; inline-size: min(100%, 24rem); min-block-size: 44px; margin-block: .4rem; padding-inline: var(--space-2); font-family: var(--font-mono); color: var(--text); background: var(--bg); border: 1px solid var(--field-outline); border-radius: var(--r-sm); }
     mat-dialog-actions { gap: .5rem; flex-wrap: wrap; }
-    .destructive:not(:disabled) { background: var(--bad); color: var(--bg); }
+    .destructive:not([aria-disabled='true']) { background: var(--bad); color: var(--bg); }
   `,
 })
 export class SecretFolderDialog {
@@ -99,6 +101,11 @@ export class SecretFolderDialog {
   private readonly expiry = createCountdown();
   protected readonly seconds = this.expiry.seconds;
   protected readonly expiryText = computed(() => minutesSeconds(this.seconds()));
+  protected readonly announcement = computed(() => {
+    const seconds = this.seconds();
+    if (!seconds) return this.locale.t('secretFolders.confirm.expired');
+    return seconds <= STACK_EXPIRES_SOON_SECONDS ? this.locale.t('stacks.preview.expiresSoon') : '';
+  });
   private readonly typed = signal({ name: '' });
   protected readonly fields = form(this.typed);
   protected readonly busy = signal(false);
