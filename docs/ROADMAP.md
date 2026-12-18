@@ -44,7 +44,7 @@ Reihenfolge der nächsten Blöcke: **Backend-Härtung → Frontend → Packaging
 
 ## 0.2.3 – Härtung (Review-Runde) ✅
 Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `feature/backend-hardening`.
-- ✅ Go 1.26 / Toolchain go1.27.4, `log/slog`, Graceful Shutdown
+- ✅ Go 1.26 / Toolchain go1.27.5, `log/slog`, Graceful Shutdown
 - ✅ Security-Header, CSP mit Nonce pro Antwort (`__CSP_NONCE__` in `index.html`), `http.CrossOriginProtection`
 - ✅ SPA-Auslieferung über `os.Root`, kein Verzeichnislisting, Dotfiles → 404
 - ✅ Einheitliche Fehlercodes `{"error":"code"}` (+ `message` nur bei `invalid_input`), `X-Request-ID`
@@ -393,7 +393,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
           - ⏳ VM-Prüfung: `sysctl fs.protected_hardlinks=0` und Neustart verwerfen den Owner (`secret root owner dropped`).
         - (d) Fehlercode bei Zwischenverzeichnis mit falschen Rechten in die Doku aufnehmen (Gregor).
         - (e) Befundtext `env_file_outside_project` prüfen (Jelena).
-        - (f) `govulncheck` als `tool`-Eintrag in `go.mod`. Offen: Der Eintrag zöge weitere Module in `go.mod`, Entscheidung des Nutzers steht aus.
+        - ✅ (f) `govulncheck` läuft in der CI (Job `Go`, feste Version v1.11.0, 2026-12-18). Kein `tool`-Eintrag in `go.mod`, weil er weitere Module hineinzöge; die Version wird in `ci.yml` und README von Hand angehoben.
         - (g) Zielserver-Abnahme: `/home`, `/tmp`, Owner-Home, Ubuntu-Home mit `0775`, Unraid `/mnt/user` (umfasst Offen (c) oben).
         - Restrisiko Host-Lesepfad: VM-Schritt 4.11 (`ABNAHME.md`) und die Start-Log-Meldungen belegen den Lesepfad auf dem echten Zielserver nicht (eigenes `/home`-Dateisystem ZFS/NFS/Btrfs, Default-ACLs, sssd/LDAP, AppArmor/SELinux). Regel in `ABNAHME-ZIELSERVER.md` Schritt 1: Entspricht der Host der VM, gelten Offen (c) und (g) als erfüllt. Unraid ist ausgenommen (kein systemd, Neustart- und Logweg trägt der Tester ein). Weicht der Host ab, bleibt der Lesepfad offen bis zur Stufe „Prüfen“ des Verzeichnis-Assistenten (Schritt 3, P1).
       - ⏳ 3. Verzeichnis-Assistent für den Stack-Import (geplant, Plan Lukas/Max 2026-12-04). Ziel: Der Admin legt unter `/home/<angemeldeter Admin>/<Name>` (genau eine Ebene, nie oberhalb) die festen Ordner `compose`, `secrets` und `volumes` fest. Der Admin stammt aus der Sitzung des Helpers, nie aus dem Request. Nur `secrets` wird `secretRoot`.
@@ -420,6 +420,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 ## Releases & Plattformen ⏳ (Niko CI/Releases, Lars Paketierung)
 - Paketversion aus dem Git-Tag (`vX.Y.Z`), mit Entwicklungsversion für lokale Builds und optionalem `VERSION`-Override.
 - GitHub-Workflow für Go und Angular auf PRs und `main`. Tags auf `main` erzeugen nach den Gates ein Debian-amd64-Paket und `SHA256SUMS` für GitHub Releases. Erster Lauf auf GitHub (PR `feature/docker-proxy`, 2026-11-27) grün; Debian-Release-Job erst beim ersten Tag erprobt.
+- `govulncheck` im Job `Go` sperrt Paket und Release bei erreichbaren Befunden; erster CI-Lauf mit diesem Schritt steht aus.
 - arm64: `dockpitd` per `GOARCH=arm64` (ohne cgo), Helper mit cgo/PAM → Cross-Compiler oder nativer arm64-Runner; RAPL/hwmon/DMI auf ARM tolerant
 - RPM (Fedora/RHEL-Familie): PAM-Stack, Gruppe `wheel` statt `sudo`, SELinux-Kontexte, `useradd`-Unterschiede
 - Arch Linux: PKGBUILD (AUR), systemd-Units wiederverwenden

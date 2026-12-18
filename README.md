@@ -270,7 +270,7 @@ danach mit entfernen. Prüfe die Liste, bevor du bestätigst.
 ## Entwicklung
 
 **Voraussetzungen**
-- Go ≥ 1.26 (`go.mod`: `go 1.26`, Toolchain `go1.27.4` – wird bei Bedarf automatisch geladen, sofern `GOTOOLCHAIN` es erlaubt)
+- Go ≥ 1.26 (`go.mod`: `go 1.26`, Toolchain `go1.27.5` – wird bei Bedarf automatisch geladen, sofern `GOTOOLCHAIN` es erlaubt)
 - `gcc` und `libpam0g-dev` für den Helper (cgo/PAM); der Web-Dienst baut ohne cgo
 - Node.js 26 (`.nvmrc`) mit npm (Frontend: Angular 22.3, TypeScript 6.0, Vitest). Node wird nur zum
   Entwickeln und Bauen gebraucht – auf dem Server liefert `dockpitd` die fertig gebaute Oberfläche aus.
@@ -304,7 +304,7 @@ gofmt -l backend                   # Ausgabe muss leer sein
 (cd frontend && npx ng build && npx ng test)
 ```
 
-`govulncheck` wird separat installiert (`go install golang.org/x/vuln/cmd/govulncheck@latest`).
+`govulncheck` wird separat installiert (`go install golang.org/x/vuln/cmd/govulncheck@v1.11.0`). Dieselbe Version läuft in der CI (Job `Go`, `.github/workflows/ci.yml`) bei Pull Requests, auf `main` und bei Release-Tags; bei erreichbaren Befunden schlägt der Lauf fehl und es wird nichts veröffentlicht. Die Version wird in beiden Dateien von Hand angehoben.
 
 **Konventionen**
 - Ein Hauptzweig `main`; gearbeitet wird auf kurzlebigen `feature/…`-Zweigen, Merge per Pull Request.
