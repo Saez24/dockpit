@@ -6,11 +6,17 @@ import { LocaleService } from '../../../core/i18n/locale.service';
 /** Codes, die laut stack-folders.md §6 eine Freigabe nie blockieren; die Antwort nennt das nicht selbst. */
 const NOTES = new Set(['loose_mode', 'symlink_entry', 'hardlinked', 'special_file', 'name_unsupported', 'contains_compose_files', 'tree_too_large']);
 
+/** Obergrenze des Helpers je Antwort; ist sie erreicht, können Befunde fehlen. */
+const MAX_FINDINGS = 200;
+
 /** Befunde als Text mit Symbol; kopierbare Befehle (§6.1) nur, wenn der Server sie liefert. */
 @Component({
   selector: 'app-secret-folder-findings',
   imports: [MatButton],
   template: `
+    @if (findings().length >= maxFindings) {
+      <p class="warn" data-truncated>{{ locale.t('secretFolders.finding.truncated') }}</p>
+    }
     <ul role="list">
       @for (finding of findings(); track $index) {
         <li [class.note]="isNote(finding)" [attr.data-finding]="finding.code">
@@ -58,6 +64,7 @@ export class SecretFolderFindings {
   readonly findings = input.required<SecretFolderFinding[]>();
   readonly home = input.required<string>();
   protected readonly copied = signal('');
+  protected readonly maxFindings = MAX_FINDINGS;
 
   protected isNote(finding: SecretFolderFinding): boolean {
     return NOTES.has(finding.code);

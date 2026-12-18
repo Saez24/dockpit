@@ -1,4 +1,4 @@
-import { afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, linkedSignal, signal } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, linkedSignal, signal, untracked } from '@angular/core';
 import { FormField, form } from '@angular/forms/signals';
 import { MatButton } from '@angular/material/button';
 import { secretFoldersResource } from '../../../core/api/resources';
@@ -41,11 +41,18 @@ export class SecretFolders {
 
   protected readonly canElevate = this.auth.canElevate;
   protected readonly elevated = this.auth.elevated;
-  private readonly list = secretFoldersResource(() => this.auth.elevated());
-  /** Bleibt beim Neuladen stehen; ohne Verwaltungszugriff leer. */
-  protected readonly data = linkedSignal<{ status: string; value: SecretFolderList | undefined }, SecretFolderList | undefined>({
-    source: () => ({ status: this.list.status(), value: this.list.hasValue() ? this.list.value() : undefined }),
-    computation: ({ status, value }, prev) => (status === 'idle' || status === 'error' ? undefined : value ?? prev?.value),
+  /** Wem die angezeigten Daten gehören: Benutzer mit Verwaltungszugriff. */
+  private readonly owner = computed(() => (this.auth.elevated() ? this.auth.user() : null));
+  private readonly list = secretFoldersResource(this.owner);
+  /** Bleibt beim Neuladen stehen, aber nie über Ablauf oder Benutzerwechsel hinweg. */
+  protected readonly data = linkedSignal<
+    { owner: string | null; status: string; value: SecretFolderList | undefined }, SecretFolderList | undefined
+  >({
+    source: () => ({ owner: this.owner(), status: this.list.status(), value: this.list.hasValue() ? this.list.value() : undefined }),
+    computation: ({ owner, status, value }, prev) => {
+      if (!owner || status === 'idle' || status === 'error') return undefined;
+      return value ?? (prev?.source.owner === owner ? prev.value : undefined);
+    },
   });
   protected readonly loadError = computed(() => (this.list.status() === 'error' ? this.locale.errorText(this.list.error()) : ''));
   protected readonly denied = computed(() => stackErrorCode(this.list.error()) === 'elevation_required');
@@ -69,6 +76,21 @@ export class SecretFolders {
   protected readonly releasedLoose = signal<string[]>([]);
   protected readonly releasedWarnings = signal<string[]>([]);
   protected readonly loose = computed(() => this.looseEntries(this.result()));
+  /** Die Warnung zählt alle Befunde, die Liste ist auf 200 gekappt: Dateien können fehlen. */
+  protected readonly looseWarning = computed(() => !!this.result()?.warnings.includes('loose_mode') || this.loose().length > 0);
+
+  constructor() {
+    effect(() => {
+      this.owner();
+      untracked(() => {
+        // Auch ohne Leser neu berechnen, damit die alte Liste nicht als Vorwert bleibt.
+        this.data();
+        this.preview.set(null);
+        this.model.set({ path: '' });
+        this.clearFeedback();
+      });
+    });
+  }
 
   focusTitle() {
     this.host.nativeElement.querySelector<HTMLElement>('#secret-folders-title')?.focus();
@@ -113,9 +135,9 @@ export class SecretFolders {
       this.pathInvalid.set(true);
       return;
     }
-    await this.run(async () => {
+    await this.run(async (stale) => {
       const preview = await this.api.preview(path);
-      if (this.destroyRef.destroyed) return;
+      if (stale()) return;
       this.preview.set(preview);
       this.focusAfterRender('#secret-folder-result');
     });
@@ -128,7 +150,7 @@ export class SecretFolders {
     let warnings: string[] = [];
     await this.run(() => this.confirm({
       mode: 'release', path: preview.path, fullPath: `${this.home()}/${preview.path}`,
-      expiresAt: preview.expiresAt, loose: this.looseEntries(preview),
+      expiresAt: preview.expiresAt, loose: this.looseEntries(preview), looseWarning: this.looseWarning(),
       submit: async (confirmName) => {
         warnings = (await this.api.apply({ confirmNonce: preview.confirmNonce, confirmName })).warnings;
       },
@@ -144,12 +166,12 @@ export class SecretFolders {
   protected async revoke(folder: SecretFolder) {
     if (folder.source !== 'ui' || this.busy()) return;
     this.clearFeedback();
-    await this.run(async () => {
+    await this.run(async (stale) => {
       const preview = await this.api.revokePreview(folder.id);
-      if (this.destroyRef.destroyed) return;
+      if (stale()) return;
       const fullPath = `/home/${preview.owner}/${preview.path}`;
       await this.confirm({
-        mode: 'revoke', path: preview.confirmName, fullPath, expiresAt: preview.expiresAt, loose: [],
+        mode: 'revoke', path: preview.confirmName, fullPath, expiresAt: preview.expiresAt, loose: [], looseWarning: false,
         owner: { name: preview.owner, uid: preview.ownerUid, own: preview.own, createdAt: preview.createdAt },
         submit: (confirmName) => this.api.revoke(preview.id, { confirmNonce: preview.confirmNonce, confirmName }),
       }, () => this.done.set(this.locale.format('secretFolders.revoke.done', { path: fullPath })));
@@ -157,10 +179,11 @@ export class SecretFolders {
   }
 
   private async confirm(data: SecretFolderDialogData, done: () => void, spent?: () => void) {
+    const stale = this.staleCheck();
     const { openSecretFolderDialog } = await import('./secret-folder-dialog');
-    if (this.destroyRef.destroyed) return;
+    if (stale()) return;
     const result = await openSecretFolderDialog(this.injector, data);
-    if (!result || this.destroyRef.destroyed) return;
+    if (!result || stale()) return;
     spent?.();
     if (result.kind === 'done') done();
     else this.fail(result.error);
@@ -168,12 +191,19 @@ export class SecretFolders {
     this.focusAfterRender('#secret-folders-title');
   }
 
-  private async run(action: () => Promise<void>) {
+  /** `true`, sobald die Komponente weg ist oder inzwischen ein anderer Benutzer angemeldet ist. */
+  private staleCheck(): () => boolean {
+    const user = this.auth.user();
+    return () => this.destroyRef.destroyed || this.auth.user() !== user;
+  }
+
+  private async run(action: (stale: () => boolean) => Promise<void>) {
     this.busy.set(true);
+    const stale = this.staleCheck();
     try {
-      await action();
+      await action(stale);
     } catch (error) {
-      if (this.destroyRef.destroyed) return;
+      if (stale()) return;
       this.fail(error);
       if (stackErrorCode(error) === 'secret_folder_not_found') this.list.reload();
     } finally {

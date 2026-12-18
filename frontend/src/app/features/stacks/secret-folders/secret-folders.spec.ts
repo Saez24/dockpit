@@ -35,6 +35,7 @@ describe('SecretFolders', () => {
   let el: HTMLElement;
   let overlay: HTMLElement;
   const elevated = signal(true);
+  const user = signal('anna');
   const requestElevation = vi.fn(async () => true);
 
   async function settle() {
@@ -91,13 +92,14 @@ describe('SecretFolders', () => {
 
   beforeEach(async () => {
     elevated.set(true);
+    user.set('anna');
     requestElevation.mockClear();
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: AuthService, useValue: { canElevate: signal(true), elevated, user: signal('anna'), requestElevation } },
+        { provide: AuthService, useValue: { canElevate: signal(true), elevated, user, requestElevation } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
     });
@@ -230,5 +232,62 @@ describe('SecretFolders', () => {
     revoke.flush(null, { status: 204, statusText: 'No Content' });
     await reloaded();
     expect(el.textContent).toContain('/home/bert/compose/secrets');
+  });
+
+  it('warnt bei loose_mode auch ohne Befund, in Vorschau und Dialog', async () => {
+    await load();
+    await check('compose/new');
+    ctrl.expectOne(`${URL}/preview`).flush(preview({ warnings: ['loose_mode'] }));
+    await settle();
+    expect(el.querySelector('.result [data-warning="loose_mode"]')?.textContent).toContain(t['secretFolders.warning.loose_mode']);
+    el.querySelector<HTMLButtonElement>('[data-action="release"]')!.click();
+    await vi.waitFor(() => expect(overlay.querySelector('[data-warning="loose_mode"]')).not.toBeNull());
+  });
+
+  it('weist auf eine womöglich unvollständige Befundliste hin', async () => {
+    await load();
+    await check('compose/new');
+    ctrl.expectOne(`${URL}/preview`).flush(preview({
+      findings: Array.from({ length: 200 }, (_, i) => ({ code: 'symlink_entry', entry: `compose/new/${i}` })),
+    }));
+    await settle();
+    expect(el.querySelector('[data-truncated]')).not.toBeNull();
+  });
+
+  it('verwirft Liste, Eingabe und Meldungen beim Ablauf der Erhöhung', async () => {
+    await load();
+    await check('compose/new');
+    ctrl.expectOne(`${URL}/preview`).flush(preview());
+    await settle();
+    elevated.set(false);
+    await settle();
+    expect(el.querySelector('.folders')).toBeNull();
+    elevated.set(true);
+    await settle();
+    const request = ctrl.expectOne(URL);
+    expect(el.querySelector('.folders')).toBeNull();
+    request.flush(LIST);
+    await settle();
+    expect(el.querySelector<HTMLInputElement>('#secret-folder-path')!.value).toBe('');
+    expect(el.querySelector('.result')).toBeNull();
+  });
+
+  it('zeigt nach einem Benutzerwechsel nichts vom Vorgänger und verwirft späte Antworten', async () => {
+    await load();
+    await check('compose/new');
+    const late = ctrl.expectOne(`${URL}/preview`);
+    user.set('bert');
+    await settle();
+    const request = ctrl.expectOne(URL);
+    expect(el.querySelector('.folders')).toBeNull();
+    request.flush({ ...LIST, home: '/home/bert', folders: [] });
+    await settle();
+    late.flush(preview());
+    await settle();
+    expect(el.textContent).not.toContain('/home/anna/compose');
+    expect(el.querySelector('.result')).toBeNull();
+    type(el.querySelector<HTMLInputElement>('#secret-folder-path')!, 'compose/new');
+    await settle();
+    expect(el.querySelector('.result')).toBeNull();
   });
 });

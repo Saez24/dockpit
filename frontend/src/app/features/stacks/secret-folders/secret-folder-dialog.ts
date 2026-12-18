@@ -16,8 +16,9 @@ export interface SecretFolderDialogData {
   path: string;
   fullPath: string;
   expiresAt: string;
-  /** Freigeben: Dateien, die bei `loose_mode` lesbar bleiben. */
+  /** Freigeben: Dateien, die bei `loose_mode` lesbar bleiben; kann trotz Warnung leer sein. */
   loose: string[];
+  looseWarning: boolean;
   /** Widerrufen. */
   owner?: { name: string; uid: number; own: boolean; createdAt: string };
   submit: (confirmName: string) => Promise<void>;
@@ -60,7 +61,7 @@ export async function openSecretFolderDialog(
           <p>{{ locale.t('secretFolders.release.effect') }}</p>
           <p class="warn">{{ locale.t('secretFolders.release.values') }}</p>
         }
-        @if (data.loose.length) {
+        @if (data.looseWarning) {
           <div class="warn" data-warning="loose_mode">
             <p>{{ locale.t('secretFolders.warning.loose_mode') }}</p>
             <ul>@for (entry of data.loose; track $index) { <li class="mono">{{ entry }}</li> }</ul>

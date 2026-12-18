@@ -1336,6 +1336,7 @@
   "secretFolders.finding.note": "Hinweis",
   "secretFolders.finding.mode": "Rechte {mode}",
   "secretFolders.finding.system": "/ oder /home",
+  "secretFolders.finding.truncated": "Es gibt sehr viele Befunde. Die Liste kann unvollständig sein.",
   "secretFolders.command.copy": "Kopieren",
   "secretFolders.command.copyFor": "Befehl für {entry} kopieren",
   "secretFolders.command.copied": "Befehl kopiert. Dockpit führt ihn nicht selbst aus.",

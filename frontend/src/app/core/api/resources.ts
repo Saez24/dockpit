@@ -43,12 +43,13 @@ export const stacksResource = (enabled: () => boolean = () => true): HttpResourc
   httpResource<StackList>(() => (enabled() ? '/api/docker/stacks' : undefined), { parse: parseStackList });
 
 /**
- * `GET /api/docker/stack-folders` (Verwaltungszugriff ohne Verlängerung, stack-folders.md §10). `enabled`
- * hält die Abfrage ohne Verwaltungszugriff zurück; kein Passwort-Dialog und kein Polling.
+ * `GET /api/docker/stack-folders` (Verwaltungszugriff ohne Verlängerung, stack-folders.md §10). `owner` ist der
+ * Benutzer mit Verwaltungszugriff (sonst `null`, keine Abfrage); ein Wechsel lädt neu und verwirft den Wert.
+ * Kein Passwort-Dialog und kein Polling.
  */
-export const secretFoldersResource = (enabled: () => boolean): HttpResourceRef<SecretFolderList | undefined> =>
+export const secretFoldersResource = (owner: () => string | null): HttpResourceRef<SecretFolderList | undefined> =>
   httpResource<SecretFolderList>(
-    () => (enabled() ? { url: SECRET_FOLDERS_URL, context: new HttpContext().set(NO_ELEVATION_PROMPT, true) } : undefined),
+    () => (owner() ? { url: SECRET_FOLDERS_URL, context: new HttpContext().set(NO_ELEVATION_PROMPT, true) } : undefined),
     { parse: parseSecretFolderList },
   );
 

@@ -1,4 +1,4 @@
-import { isSecretFolderPath, parseSecretFolderList, parseSecretFolderPreview } from './secret-folder';
+import { isSecretFolderPath, parseSecretFolderList, parseSecretFolderPreview, parseSecretFolderRevokePreview } from './secret-folder';
 import { StackResponseError } from './stack';
 
 describe('secret-folder', () => {
@@ -19,5 +19,14 @@ describe('secret-folder', () => {
     expect(parseSecretFolderPreview(preview, 'a').releasable).toBe(true);
     expect(() => parseSecretFolderPreview(preview, 'b')).toThrow(StackResponseError);
     expect(() => parseSecretFolderPreview({ ...preview, confirmNonce: undefined }, 'a')).toThrow(StackResponseError);
+  });
+
+  it('verlangt beim Widerruf confirmName gleich path', () => {
+    const preview = {
+      id: '0123456789abcdef', owner: 'anna', ownerUid: 1000, own: true, path: 'a', createdAt: '2026-12-18T10:00:00Z',
+      confirmName: 'a', confirmNonce: 'n', expiresAt: '2026-12-18T10:02:00Z',
+    };
+    expect(parseSecretFolderRevokePreview(preview, preview.id).path).toBe('a');
+    expect(() => parseSecretFolderRevokePreview({ ...preview, confirmName: 'b' }, preview.id)).toThrow(StackResponseError);
   });
 });

@@ -154,6 +154,6 @@ export function parseSecretFolderRevokePreview(value: unknown, id: string): Secr
     createdAt: str(o['createdAt']), confirmName: str(o['confirmName']), confirmNonce: str(o['confirmNonce']),
     expiresAt: str(o['expiresAt']),
   };
-  if (preview.id !== id) throw new StackResponseError();
+  if (preview.id !== id || preview.confirmName !== preview.path) throw new StackResponseError();
   return preview;
 }

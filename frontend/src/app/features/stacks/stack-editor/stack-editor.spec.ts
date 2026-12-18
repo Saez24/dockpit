@@ -390,6 +390,8 @@ describe('StackEditor', () => {
     btn('prepare').click();
     const overlay = TestBed.inject(OverlayContainer).getContainerElement();
     await vi.waitFor(() => expect(overlay.querySelector('#stack-import-file')).not.toBeNull());
+    // Erst nach dem ersten Rendern hat `FormField` seine Eingaben (sonst NG0950 beim Tippen).
+    await settle();
     const dir = overlay.querySelector<HTMLInputElement>('#stack-project-directory')!;
     dir.value = '/home/ops/Compose/media';
     dir.dispatchEvent(new Event('input', { bubbles: true }));
