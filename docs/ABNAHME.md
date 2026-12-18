@@ -263,6 +263,29 @@ Erwartet: Lintian ohne Befund (Stand 2026-12-03 laut ROADMAP D7). Handbuchseiten
 
 - [ ] Ergebnis: offen · Messwert: · Bemerkung:
 
+### 1.11 Fremdes Konto `dockpit` mit anderem Home
+
+Nur auf einer frischen VM ohne Konto und Gruppe `dockpit`; danach auf den Snapshot zurücksetzen.
+
+```bash
+sudo adduser --system --group --home /srv/fremd --no-create-home --shell /usr/sbin/nologin dockpit
+getent passwd dockpit                             # Eintrag notieren
+sudo apt install "$PAKET"; echo "Exit: $?"
+getent passwd dockpit                             # unverändert
+systemctl is-active dockpit-helper dockpitd
+sudo apt install --reinstall "$PAKET"             # Hinweis erscheint erneut
+sudo apt purge dockpit
+getent passwd dockpit; sudo passwd -S dockpit; sudo chage -l dockpit
+```
+
+Erwartet: Installation mit Exit 0, beide Dienste `active`. Installation und erneutes `configure` melden, dass `dockpit`
+das Home `/srv/fremd` statt `/var/lib/dockpit` hat. Der `passwd`-Eintrag bleibt unverändert. `purge` meldet, dass das
+Konto wegen des anderen Home nicht gesperrt wurde; `chage -l` zeigt kein Ablaufdatum in der Vergangenheit. Bei der
+Neuinstallation ohne fremdes Konto (1.1) erscheint der Hinweis nicht.
+
+- [ ] Debian 13 – Ergebnis: offen · Messwert: · Bemerkung:
+- [ ] Debian 12 – Ergebnis: offen · Messwert: · Bemerkung:
+
 ---
 
 ## 2. PAM-Login
