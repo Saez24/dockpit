@@ -414,7 +414,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Geplant (Formular): P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Geplant (später, Wunsch 2026-12-17): Schnellanpassung von IP-Adresse und DNS-Server je Container, ohne den vollen Editor zu öffnen. Hintergrund: Manche Container sollen über den Pi-hole auflösen. Der Editor kann das schon (IPv4/IPv6 je Netzwerk, Felder `dns`, `dnsSearch`, `dnsOptions`, `extraHosts`). Neu wäre ein kurzer Dialog, optional mit einer Vorgabe „Pi-hole“ (DNS-Server) für mehrere Container auf einmal. Es gilt derselbe Ablauf wie beim Bearbeiten (Vorschau, Ersatz mit Journal und Rollback, Namenseingabe). Eigene Spezifikation (Lars), Umsetzung Gregor/Kilian, Review Elena. Der Unraid-XML-Import (P3) bleibt ausdrücklich geplant.
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
-- Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
+- Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick. Eingeplant (Nutzerentscheidung 2026-12-18) direkt nach dem Secrets-Ordner unter „Stacks“ (Verzeichnis-Assistent).
 
 ## 0.6 – System (entfällt, übernimmt Cockpit)
 - ~~apt update/upgrade mit Live-Ausgabe, Reboot-Hinweis; Ordner-Rechte und ACLs~~ → Cockpit
