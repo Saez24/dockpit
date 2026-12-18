@@ -81,6 +81,12 @@ type hostEnvGuard struct {
 	// lookup resolves an owner again at every read from an owner chain (L2);
 	// nil rejects such reads.
 	lookup UserLookup
+	// isAdmin reports whether an owner is still a member of a Dockpit admin
+	// group, asked at every read like lookup; nil rejects such reads.
+	isAdmin func(name string) bool
+	// log receives the reason when a configured owner is rejected at a read;
+	// nil discards it. No path is logged.
+	log *slog.Logger
 	// uidOf returns the owner of a file or directory (nil: from its stat).
 	// Tests cannot chown; production never sets it.
 	uidOf func(os.FileInfo) (uint32, bool)
@@ -186,14 +192,16 @@ type hostEnvReader struct {
 // NewHostEnvReader returns the production [HostEnvReader]. secretRoots are the
 // approved, already trusted (see [TrustedSecretRoots]) directories outside project
 // directories, owners the users resolved at start (see [ResolveSecretOwners]), looked up
-// again with lookup at every read below an owner's directories;
+// again with lookup and isAdmin at every read below an owner's directories;
 // invalid roots are ignored. It is safe for concurrent use.
 // Each read runs in its own goroutine under a hard timeout; while a timed-out
 // read still hangs in the kernel, every further call is rejected immediately
 // instead of piling up goroutines. The hung goroutine ends with its system
 // call.
-func NewHostEnvReader(secretRoots []string, owners []SecretOwner, lookup UserLookup) HostEnvReader {
-	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners), lookup: lookup}
+func NewHostEnvReader(log *slog.Logger, secretRoots []string, owners []SecretOwner, lookup UserLookup,
+	isAdmin func(name string) bool) HostEnvReader {
+	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners),
+		lookup: lookup, isAdmin: isAdmin, log: log}
 	for _, r := range secretRoots {
 		if ValidSecretRoot(r) {
 			g.secretRoots = append(g.secretRoots, r)
@@ -372,8 +380,8 @@ type chainDir struct {
 // say one moved into the root, is refused, so the helper never reads with
 // root's rights what only the owner could have reached. owner is that user,
 // nil for a chain of root-owned directories. The owner is looked up again
-// here (L2): a deleted or re-created account (another UID or home) no longer
-// inherits the root.
+// here (L2): a deleted or re-created account (another UID or home), or one
+// that has left the admin groups (L-A), no longer inherits the root.
 //
 // The ancestors are addressed by path, the root and below through the open
 // handle; the later real-path comparison pins the chain to symlink-free
@@ -450,13 +458,33 @@ func (g *hostEnvGuard) ownerFor(uid uint32, dir string, depth int) *SecretOwner 
 }
 
 // ownerUnchanged looks the owner up again and compares UID and home with the
-// state of the start (L2).
+// state of the start (L2), and checks the admin group membership again (L-A).
+// A rejection is logged with its reason.
 func (g *hostEnvGuard) ownerUnchanged(o *SecretOwner) bool {
-	if g.lookup == nil {
-		return false
+	reason := g.ownerRejection(o)
+	if reason != "" && g.log != nil {
+		g.log.Warn("secret root owner rejected", "owner", o.Name, "reason", reason)
+	}
+	return reason == ""
+}
+
+// ownerRejection returns why o no longer counts as an owner, or "".
+func (g *hostEnvGuard) ownerRejection(o *SecretOwner) string {
+	if g.lookup == nil || g.isAdmin == nil {
+		return "no account check available"
 	}
 	uid, home, err := g.lookup(o.Name)
-	return err == nil && uid == o.UID && home == o.Home
+	switch {
+	case err != nil:
+		return "lookup failed"
+	case uid != o.UID:
+		return "uid changed"
+	case home != o.Home:
+		return "home changed"
+	case !g.isAdmin(o.Name):
+		return "not an admin group member"
+	}
+	return ""
 }
 
 func btoi(b bool) int {
@@ -494,6 +522,31 @@ func LookupUser(name string) (uint32, string, error) {
 		return 0, "", err
 	}
 	return uint32(uid), u.HomeDir, nil
+}
+
+// ProtectedHardlinksPath is the sysctl file of fs.protected_hardlinks.
+const ProtectedHardlinksPath = "/proc/sys/fs/protected_hardlinks"
+
+// RequireProtectedHardlinks returns owners if the sysctl file at path reads 1.
+// Without that protection an owner could link a file of another user into the
+// own directories, so every owner is dropped and logged when the value is
+// anything else or cannot be read. Roots that need an owner then fail their
+// trust check; root-owned roots are unaffected.
+func RequireProtectedHardlinks(log *slog.Logger, owners []SecretOwner, path string) []SecretOwner {
+	if len(owners) == 0 {
+		return owners
+	}
+	value, err := os.ReadFile(path)
+	if err == nil && strings.TrimSpace(string(value)) == "1" {
+		return owners
+	}
+	if log != nil {
+		for _, o := range owners {
+			log.Warn("secret root owner dropped", "owner", o.Name,
+				"reason", "fs.protected_hardlinks is not 1 or unreadable", "error", err)
+		}
+	}
+	return nil
 }
 
 // ResolveSecretOwners resolves the policy's secretRootOwners once, at start.

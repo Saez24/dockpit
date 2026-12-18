@@ -18,7 +18,8 @@ Reihenfolge der nächsten Blöcke: **Backend-Härtung → Frontend → Packaging
 - ✅ Einrichtungsseite mit einmaligem Code (nur root sichtbar), legt ersten Admin als Linux-Benutzer an; CLI `add-admin`/`setup-info`
 - ✅ „Verwaltungszugriff“-Button (Passwort erneut, nur Gruppe sudo/wheel, 15 min gleitend, höchstens 60 min), ändernde Aktionen erfordern ihn
 - ⏳ Erhöhungs-Token vom Helper → siehe 0.3
-- ⏳ Audit-Lücke (Gregor, eigener Backend-PR): `sudo dockpit-helper add-admin` (`backend/cmd/dockpit-helper/main.go`, etwa Z. 310–328) schreibt keinen Dockpit-Audit-Eintrag, entgegen dem Audit-Grundsatz. Bis zur Behebung erwartet `ABNAHME.md` 7.3 nur den Browserweg.
+- ✅ Audit-Lücke geschlossen: `add-admin` schreibt `helper_add_admin` über syslog (`journalctl -t dockpit-helper _UID=0`, `INSTALL.md`). Ohne erreichbares Journal nur stderr, der Admin wird trotzdem angelegt (akzeptiertes Restrisiko).
+  - ⏳ VM-Prüfung: Eintrag nach `add-admin` im Journal vorhanden.
 
 ## 0.2.2 – Echtzeit-Systemmonitor ✅ (Backend)
 - ✅ CPU gesamt + je Thread (+ Frequenz, Topologie), RAM/Swap, Netzwerk (physisch vs. virtuell), Energie (RAPL via Helper, hwmon, Batterie) als SSE-Stream
@@ -38,7 +39,8 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ✅ `static` um `hostname`/`osPrettyName`/`kernel`, Frame um `uptime`; UTF-8-Fix, Sampler-Race-Fix
 - ✅ Neue Flags `-cookie-secure` (Default `true`), `-trusted-proxies`, `-log-level`
 - Elena: **freigegeben** – ✅ L1 Rate-Limit-Verdrängung (aktive Sperren werden nie verdrängt, volle Tabelle → 429), ✅ L2 Benutzername im Setup-Audit geprüft
-- ⏳ Vor Betrieb aus dem Internet (Elena): N1 eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle (rate-limitiert, Alarmhinweis); N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
+- ✅ N1 (Elena): eigener Log-/Audit-Grund `limit_table_full` bei voller Rate-Limit-Tabelle, je Scope höchstens einmal pro Minute, Alarmhinweis in `INSTALL.md`
+- ⏳ Vor Betrieb aus dem Internet (Elena): N2 Zugangsweg für Admins bei voller Tabelle (Reserve für Loopback/LAN oder SSH-Tunnel auf 127.0.0.1 in `INSTALL.md` dokumentieren)
 - Docker-Risiko bewusst akzeptiert und dokumentiert: `dockpitd` in Gruppe `docker` = faktisch root (Gegenmaßnahme vor 0.5)
 
 ## Frontend – Dashboard & Design ⏳ Performance-Ziele offen (Schritte 1–10 fertig)
@@ -255,7 +257,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Elena H-1: Präfixliste privilegierter Labels in `edit-form.ts` mit `PrivilegedLabelPrefixes` (`backend/internal/dockeredit/spec.go`) synchron halten.
     - Elena H-2: sehr lange Label-Schlüssel im Abschnittsfehler umbrechen (`overflow-wrap: anywhere`).
     - Elena-Hinweis zu L-2 (MEDIUM-LOW, Lars/Max entscheiden): Image-Wechsel umgeht die Label-Sperre indirekt. Container-Labels gleich dem alten Image-Label fallen aus der Spec (`normalize.go`); ein neues lokales Image ohne sie entfernt sie, eines mit `traefik.*` o. ä. fügt sie ungeprüft hinzu. Vorschlag: `checkSpec` vergleicht bei Image-Wechsel die geschützten Labels von altem und neuem Image → `label_reserved`/`label_privileged`, alternativ Warnung in der Vorschau.
-    - Dependabot-Konfiguration fehlt: `.github/dependabot.yml` für `github-actions` und `npm` anlegen (Nutzer: später über `/devteam:deps-update`).
+    - ✅ Dependabot-Konfiguration vorhanden (`.github/dependabot.yml`).
     - ⏳ Browserprüfung Finn (Playwright): teilweise erledigt. 44-px-Ziele und Vollbild auf Mobilbreite sind seit `083f6bf` in Headless-Chromium gemessen, seit `1ec4ee9` beide Größenmodi (44/32 px). Offen sind der Fokusring unter `forced-colors` und die zugeklappten Checkboxen (Mounts „Nur lesen“, Erweitert). Playwright-MCP braucht Chrome im Container, das dort fehlt.
     - Isabels optionaler Feinschliff (Spec „Abnahme“); Jelena optional: `edit.form.limits.shm.*` → `edit.form.runtime.shm.*`
     - `en.json` fehlt (projektweite i18n-Frage); Coverage-Provider `@vitest/coverage-v8` nicht installiert
@@ -359,18 +361,20 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Laufende Compose-Projekte lösen `env_file` und relative Bind-Quellen beim Import aus geprüften Docker-Inspect-Daten auf; zusätzliche Env-Uploads oder ein Projektordner sind dafür nicht erforderlich. Der Entwurf enthält die wirksamen Env-Werte. Sicherheitsreview für diesen Teil ohne blockierende Befunde.
     - ✅ Erweiterung Host-Dateizugriff (umgesetzt 2026-12-04): Dienste ohne Live-Container werden über den Projektordner aus dem Label `com.docker.compose.project.working_dir` aufgelöst (nie vom Client, Image-Label → `stack_state_ambiguous`). Relative Binds werden an den Projektordner angesetzt, `env_file` (nur Langform `format: raw`, relativ) liest der Helper aus dem Projektordner oder einer freigegebenen `secretRoots`-Wurzel in `container-policy.json`. Leser gehärtet (`os.OpenRoot`, `O_NOFOLLOW`, Realpath-Gleichheit, `Nlink == 1`, Größen-, Anzahl- und Zeitgrenzen, Semaphor mit einem Platz, Denylist). `secretRoots` beim Start mit Vorfahren geprüft (root-eigen, ohne Group/Other- und ACL-Schreibrecht, keine Sticky-Ausnahme, Mindesttiefe 2), beim Lesen jedes Zwischenverzeichnis. Neuer Befundcode `env_file_outside_project`, Audit `stack_import` mit `env_files`, `env_files_secret`, `env_files_dropped`, `env_files_rejected`. Doku: [Spec §7.5.1](specs/stack-apply.md#751-host-env_file-und-relative-binds-beim-import-nachtrag-2026-12-04), [INSTALL.md](INSTALL.md#import-mit-env_file-und-secretroots), API.md. **Sicherheitsreview Elena: freigegeben (2026-12-04, nach den Korrekturen N1 und M1).** Zielserver-Abnahme offen (u. a. Sichtbarkeit `/home` und `/tmp`, verworfene `secretRoots` unter Unraid `/mnt/user`).
     - ✅ Policy-Option `secretRootOwners` (umgesetzt 2026-12-04, Elena-Auflagen L1–L3 eingearbeitet): bis zu 4 Benutzer, deren Home (`/home/<name>`, UID 1000…65533) eine `secretRoot` enthalten darf. L1: nur Mitglieder einer Verwaltungsgruppe (`--elevate-groups`, Standard `sudo,wheel`), geprüft beim Start, sonst `secret root owner dropped` (`not an admin group member`). L2: `/` und `/home` root-eigen, ab dem ersten Owner-Verzeichnis durchgehende Owner-Kette bis zu den Dateien (root-eigene Ordner oder Dateien darunter abgelehnt); Dateien `mode & 0o022 == 0`, `Nlink == 1`. L3: erneuter Benutzer-Lookup bei jedem Lesen, Änderung von UID/Home, Löschung oder Lookup-Fehler → Ablehnung (fail closed); Gruppenänderungen und neue Owner erst nach Neustart. `fs.protected_hardlinks=1` Pflicht für Owner-Wurzeln. Prüfung beim Start und bei jedem Lesen für alle Vorfahren bis `/`; Logs `secret root dropped` und `secret root owner dropped` mit Grund. Restrisiko: Prozesse des Owners können Werte in einen Import einschleusen (bewusst eingegrenztes Zugeständnis). Doku: Spec §7.5.1/§21, INSTALL.md. **Sicherheitsreview Elena: freigegeben (2026-12-04).**
-      - ⏳ Offen (a) L-A: Mitgliedschaft in der Verwaltungsgruppe bei jedem Lesen erneut prüfen; bisher nur beim Start (Elena).
-      - ⏳ Offen (b) L-B: Zeitbudget von `TestParserBudget` per Build-Tag `race`/`norace` aufteilen.
+      - ✅ (a) L-A: Mitgliedschaft in der Verwaltungsgruppe wird bei jedem Lesen geprüft (`4b47dbe`); Entzug wirkt sofort.
+        - ⏳ VM-Prüfung: Gruppenentzug wirkt ohne Neustart (`secret root owner rejected`).
+      - ✅ (b) L-B: Zeitbudget von `TestParserBudget` per Build-Tag `race`/`norace` getrennt (`313bf8a`).
       - ⏳ Offen (c) Zielserver-Abnahme (Owner-Home unter `/home`, Ubuntu-Home mit `0775`, Log-Meldungen nach Neustart).
     - ⏳ **Nächste Schritte** (Stand 2026-12-04):
-      - ⏳ 1. Voraussetzung: aktuellen, noch nicht committeten Stand abschließen. Je ein Commit für Backend, Frontend (mit `de.json` und `stack-list.spec.ts`) und Doku; Fuzz-Korpus `backend/internal/dockeredit/testdata/fuzz/FuzzHostEnvTarget` mit dem Backend-Commit einchecken.
+      - ✅ 1. Voraussetzung: Stand abgeschlossen und in `main` (`7ed36ca` Backend, `c6612e5` Frontend, `6846c1f` Doku, Merge `2a06455`).
       - ⏳ 2. Folgeaufgaben aus dem Elena-Review:
-        - (a) Mitgliedschaft in der Verwaltungsgruppe bei jedem Lesen erneut prüfen (= L-A oben).
-        - (b) Zeitbudget von `TestParserBudget` per Build-Tag `race`/`norace` (= L-B oben).
-        - (c) `fs.protected_hardlinks` beim Start prüfen: bisher nur in der Doku gefordert, im Code nirgends geprüft. Ist der Wert nicht `1`, Owner-Wurzeln verwerfen.
+        - ✅ (a) Verwaltungsgruppe bei jedem Lesen prüfen (= L-A oben).
+        - ✅ (b) Zeitbudget von `TestParserBudget` per Build-Tag `race`/`norace` (= L-B oben).
+        - ✅ (c) `fs.protected_hardlinks` wird beim Start geprüft (`18f7ab1`); ist der Wert nicht `1`, werden Owner verworfen.
+          - ⏳ VM-Prüfung: `sysctl fs.protected_hardlinks=0` und Neustart verwerfen den Owner (`secret root owner dropped`).
         - (d) Fehlercode bei Zwischenverzeichnis mit falschen Rechten in die Doku aufnehmen (Gregor).
         - (e) Befundtext `env_file_outside_project` prüfen (Jelena).
-        - (f) `govulncheck` als `tool`-Eintrag in `go.mod`.
+        - (f) `govulncheck` als `tool`-Eintrag in `go.mod`. Offen: Der Eintrag zöge weitere Module in `go.mod`, Entscheidung des Nutzers steht aus.
         - (g) Zielserver-Abnahme: `/home`, `/tmp`, Owner-Home, Ubuntu-Home mit `0775`, Unraid `/mnt/user` (umfasst Offen (c) oben).
         - Restrisiko Host-Lesepfad: VM-Schritt 4.11 (`ABNAHME.md`) und die Start-Log-Meldungen belegen den Lesepfad auf dem echten Zielserver nicht (eigenes `/home`-Dateisystem ZFS/NFS/Btrfs, Default-ACLs, sssd/LDAP, AppArmor/SELinux). Regel in `ABNAHME-ZIELSERVER.md` Schritt 1: Entspricht der Host der VM, gelten Offen (c) und (g) als erfüllt. Unraid ist ausgenommen (kein systemd, Neustart- und Logweg trägt der Tester ein). Weicht der Host ab, bleibt der Lesepfad offen bis zur Stufe „Prüfen“ des Verzeichnis-Assistenten (Schritt 3, P1).
       - ⏳ 3. Verzeichnis-Assistent für den Stack-Import (geplant, Plan Lukas/Max 2026-12-04). Ziel: Der Admin legt unter `/home/<angemeldeter Admin>/<Name>` (genau eine Ebene, nie oberhalb) die festen Ordner `compose`, `secrets` und `volumes` fest. Der Admin stammt aus der Sitzung des Helpers, nie aus dem Request. Nur `secrets` wird `secretRoot`.

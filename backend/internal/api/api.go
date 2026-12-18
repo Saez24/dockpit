@@ -314,9 +314,8 @@ func (s *Server) setupCreate(w http.ResponseWriter, r *http.Request) {
 	if !auth.ValidUsername(auditUser) {
 		auditUser = "<invalid>"
 	}
-	tk, wait := s.auth.Reserve(r, "setup", "")
+	tk, wait := s.auth.Reserve(r, "setup", "", auditUser)
 	if tk == nil {
-		s.audit.Event(r, auditUser, "setup_blocked", "rate limit")
 		httpjson.RateLimited(w, wait)
 		return
 	}
