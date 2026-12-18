@@ -1,9 +1,12 @@
 package helperapi
 
 import (
+	"bytes"
 	"errors"
+	"flag"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -66,7 +69,19 @@ func TestFolderRoutes(t *testing.T) {
 				t.Errorf("%s %s = %d %s, want %d %s", c.method, c.path, w.Code, w.Body, c.status, c.code)
 			}
 			if len(*events) != 1 || (*events)[0].Operation != c.op {
-				t.Errorf("audit = %+v, want one %s", *events, c.op)
+				t.Fatalf("audit = %+v, want one %s", *events, c.op)
+			}
+			// SF-T-18: who, which request and with what outcome.
+			user := ""
+			if c.token != "" {
+				user = "alex"
+			}
+			outcome := "denied"
+			if f, ok := folderFailures[c.code]; ok {
+				outcome = f.outcome
+			}
+			if ev := (*events)[0]; ev.User != user || ev.Outcome != outcome || ev.RequestID == "" {
+				t.Errorf("audit = %+v, want user %q, outcome %s and a request ID", ev, user, outcome)
 			}
 		})
 	}
@@ -146,5 +161,37 @@ func TestFolderDeniedAuditUser(t *testing.T) {
 			(*events)[0].User != "bob" || (*events)[0].Outcome != "denied" {
 			t.Errorf("%s %s = %d, audit %+v", method, path, w.Code, *events)
 		}
+	}
+}
+
+var update = flag.Bool("update", false, "rewrite testdata/folder_apply_failed_*.json")
+
+// The bodies of a failed apply as folderError serialises them, omitempty
+// included. internal/api runs these files through the client and the
+// projection of dockpitd; this test keeps them up to date.
+func TestFolderApplyFailedContract(t *testing.T) {
+	no, yes := false, true
+	for name, e := range map[string]*secretfolder.Error{
+		"undo": {RolledBack: &no, Create: true, Fix: secretfolder.FixStrict, UndoCommands: []string{
+			"chmod 0664 -- '/home/alex/compose/secrets/a'", "rmdir -- '/home/alex/compose/secrets'"}},
+		// Without any command the helper omits the empty list.
+		"no_commands": {RolledBack: &no, Fix: secretfolder.FixMinimal, UndoCommands: []string{}},
+		"rolled_back": {RolledBack: &yes, Fix: secretfolder.FixNone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e.Code = secretfolder.CodeApplyFailed
+			w := httptest.NewRecorder()
+			folderError(w, &secretfolder.AuditEvent{}, e)
+			file := "testdata/folder_apply_failed_" + name + ".json"
+			if *update {
+				if err := errors.Join(os.MkdirAll("testdata", 0o755), os.WriteFile(file, w.Body.Bytes(), 0o644)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(file)
+			if err != nil || w.Code != http.StatusInternalServerError || !bytes.Equal(w.Body.Bytes(), want) {
+				t.Errorf("body = %d %s, want %s (%v; go test -run Contract -update)", w.Code, w.Body, want, err)
+			}
+		})
 	}
 }

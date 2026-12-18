@@ -2,6 +2,7 @@ package secretfolder
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -84,4 +85,119 @@ func TestAuditNamesRevokedRelease(t *testing.T) {
 			t.Errorf("%s: Revoke = %v, audit %+v", name, err, ev)
 		}
 	}
+}
+
+// SF-T-18: each way through the service records exactly the values of §11.
+// Operation, outcome, user and request ID of a request are set by the handler
+// (tests of helperapi) and stay as given here.
+func TestAuditValues(t *testing.T) {
+	stopped := true
+	base := AuditEvent{User: "alice", RequestID: "r"}
+	same := func(t *testing.T, what string, got, want AuditEvent) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %+v\nwant %+v", what, got, want)
+		}
+	}
+	preview := func(e *testEnv, req PreviewRequest) (*PreviewResult, AuditEvent) {
+		e.s.previews = dockeredit.PreviewLimiter{}
+		ev := base
+		out, err := e.s.Preview(e.t.Context(), "alice", grantA, req, &ev)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		return out, ev
+	}
+	apply := func(e *testEnv, pre *PreviewResult) (start, done AuditEvent, err error) {
+		done = base
+		done.Operation = OpApply
+		_, err = e.s.Apply(e.t.Context(), "alice", grantA, ConfirmRequest{pre.ConfirmNonce, pre.Path}, &done,
+			func(ev AuditEvent) { start = ev })
+		return start, done, err
+	}
+	req := PreviewRequest{Path: newRel, Create: true, Fix: FixMinimal}
+	codes := []string{FindWritable, FindMissing}
+	applied := base
+	applied.Path, applied.Create, applied.Fix = newRel, true, FixMinimal
+	started := applied
+	started.Operation, started.Outcome = OpApplyStart, "started"
+	applied.Operation, applied.Codes, applied.UnitStopped = OpApply, codes, &stopped
+	applied.Created, applied.Changed = 2, 1
+
+	setup := func(t *testing.T) *testEnv {
+		e := newChangeEnv(t)
+		e.chmod("/home/alice/compose", 0o770)
+		return e
+	}
+	t.Run("apply and revoke", func(t *testing.T) {
+		e := setup(t)
+		pre, got := preview(e, req)
+		want := base
+		want.Path, want.Create, want.Fix, want.Codes = newRel, true, FixMinimal, codes
+		same(t, "preview", got, want)
+
+		start, done, err := apply(e, pre)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := e.s.store.all()[0]
+		same(t, "apply_start", start, started)
+		want = applied
+		want.ID, want.Owner, want.OwnerUID = f.ID, "alice", aliceUID
+		same(t, "apply", done, want)
+
+		want = base
+		want.ID, want.Path, want.Owner, want.OwnerUID = f.ID, newRel, "alice", aliceUID
+		ev := base
+		rp, err := e.s.RevokePreview("alice", grantA, f.ID, &ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(t, "revoke_preview", ev, want)
+		ev = base
+		if _, err := e.s.Revoke("alice", grantA, f.ID, ConfirmRequest{rp.ConfirmNonce, newRel}, &ev); err != nil {
+			t.Fatal(err)
+		}
+		same(t, "revoke", ev, want)
+	})
+	t.Run("failed apply", func(t *testing.T) {
+		e := setup(t)
+		e.unit.hook = func(_ context.Context, p workerPlan, work func() unitOutcome) unitOutcome {
+			o := work()
+			if !p.Rollback {
+				o.err = errUnitTimeout
+			}
+			return o
+		}
+		pre, _ := preview(e, req)
+		_, done, err := apply(e, pre)
+		checkFailed(t, err, true, true, FixMinimal)
+		want := applied
+		want.RolledBack, want.Reason = true, AbortTimeout
+		same(t, "apply", done, want)
+	})
+	t.Run("blocked preview", func(t *testing.T) {
+		e := newEnv(t)
+		e.setOwner(secretFile, 0)
+		_, got := preview(e, PreviewRequest{Path: rel, Fix: FixNone})
+		want := base
+		want.Path, want.Fix, want.Codes = rel, FixNone, []string{FindForeignOwner}
+		same(t, "preview", got, want)
+	})
+	t.Run("start", func(t *testing.T) {
+		e := newEnv(t)
+		f := e.release("alice", rel)
+		e.policy.AllowUISecretRoots = false
+		e.write(pendingFile, "{", 0o600)
+		e.events = nil
+		e.start()
+		want := []AuditEvent{
+			{Operation: OpStoreRejected, Outcome: "unavailable", Reason: ReasonPendingInvalid},
+			{Operation: OpReleaseInactive, Outcome: "inactive", ID: f.ID, Owner: "alice", OwnerUID: aliceUID,
+				Reason: ReasonSwitchOff},
+		}
+		if !reflect.DeepEqual(e.events, want) {
+			t.Errorf("events = %+v\nwant %+v", e.events, want)
+		}
+	})
 }

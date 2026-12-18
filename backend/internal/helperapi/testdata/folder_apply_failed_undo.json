@@ -1,0 +1,1 @@
+{"error":"secret_folder_apply_failed","rolledBack":false,"create":true,"fix":"strict","undoCommands":["chmod 0664 -- '/home/alex/compose/secrets/a'","rmdir -- '/home/alex/compose/secrets'"]}

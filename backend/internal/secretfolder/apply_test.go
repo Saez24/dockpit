@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -942,4 +943,84 @@ func TestApplyRollbackNewFolderInHome(t *testing.T) {
 	}
 	e.sameState(before)
 	e.noJournal()
+}
+
+// §7.5: a crash after the release was stored and before the pending file was
+// removed keeps the release; interrupted is written nevertheless.
+func TestCrashAfterStore(t *testing.T) {
+	e := newChangeEnv(t)
+	pre := e.plannedPreview(rel, false, FixMinimal)
+	// The store syncs its directory after the rename: the release is on disk.
+	e.s.store.sync = func(string) error { panic("crash") }
+	func() {
+		defer func() {
+			if r := recover(); r != "crash" {
+				t.Fatalf("recover() = %v, want the crash", r)
+			}
+		}()
+		_, _, _ = e.confirm(t.Context(), pre)
+	}()
+	stored := e.content("/state/" + StoreName)
+	if stored == "" || e.content(pendingFile) == "" || e.content(interFile) != "" {
+		t.Fatalf("after the crash: store %q, pending %q", stored, e.content(pendingFile))
+	}
+	changed := e.state()
+
+	e.events = nil
+	e.start()
+	if len(e.s.store.all()) != 1 || e.content("/state/"+StoreName) != stored {
+		t.Errorf("release = %+v, want kept", e.s.store.all())
+	}
+	rec, ok := e.s.journal.entry("alice", aliceUID, rel)
+	if !ok || len(rec.Changes) != 2 || e.content(pendingFile) != "" {
+		t.Fatalf("interrupted = %+v, %v", rec, ok)
+	}
+	want := []AuditEvent{{Operation: OpApplyInterrupted, Outcome: "interrupted", User: "alice", Path: rel,
+		Owner: "alice", OwnerUID: aliceUID, Changed: 2}}
+	if got := e.eventsOf(OpApplyInterrupted); !reflect.DeepEqual(got, want) {
+		t.Errorf("apply_interrupted = %+v", got)
+	}
+	// No automatic rollback.
+	if len(e.unit.plans) != 1 {
+		t.Errorf("%d runs, want the forward run only", len(e.unit.plans))
+	}
+	e.sameState(changed)
+}
+
+// §7.4 step 5: whether the corrected release still exists is decided under the
+// write lock of the store, after a revoke that is being written.
+func TestKeepWaitsForRevoke(t *testing.T) {
+	e := newEnv(t)
+	f := e.release("alice", rel)
+	writing, goOn := make(chan struct{}), make(chan struct{})
+	e.s.store.sync = func(string) error {
+		close(writing)
+		<-goOn
+		return nil
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, err := e.s.store.remove(f.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	<-writing
+	kept := make(chan error, 1)
+	wg.Go(func() {
+		_, err := e.s.keep("alice", rel, folderPlan{existing: &f}, &AuditEvent{})
+		kept <- err
+	})
+	select {
+	case err := <-kept:
+		t.Errorf("keep during the write = %v, want it to wait", err)
+	case <-time.After(50 * time.Millisecond):
+		close(goOn)
+		if err := <-kept; !errors.Is(err, errNotFound) {
+			t.Errorf("keep = %v, want not found", err)
+		}
+		wg.Wait()
+		return
+	}
+	close(goOn)
+	wg.Wait()
 }
