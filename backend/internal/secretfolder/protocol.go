@@ -148,7 +148,7 @@ func validChange(folder string, ch plannedChange) error {
 	case opMkdir:
 		// OldMode is the mode of the existing parent: writable for its owner
 		// and not passing setgid on.
-		if name == "." || ch.NewMode != newDirMode || ch.OldMode&0o200 == 0 || ch.OldMode&syscall.S_ISGID != 0 {
+		if name == "." || inFolder && name != folder || ch.NewMode != newDirMode || ch.OldMode&0o200 == 0 || ch.OldMode&syscall.S_ISGID != 0 {
 			return errors.New("invalid mkdir")
 		}
 	case opChmod:
