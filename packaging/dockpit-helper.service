@@ -1,5 +1,5 @@
 [Unit]
-Description=Dockpit privilegierter Helper (PAM und Docker-Proxy)
+Description=Dockpit privilegierter Helper (PAM, Docker und SMART)
 After=systemd-udevd.service
 Before=dockpitd.service
 # /home kann auf einem eigenen Dateisystem liegen.
