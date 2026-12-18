@@ -1,7 +1,6 @@
 package helperapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,11 +11,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
 
 func TestCreateRoutes(t *testing.T) {
+	synctest.Test(t, testCreateRoutes)
+}
+
+func testCreateRoutes(t *testing.T) {
 	entries, err := dockeredit.ParseMountinfo(strings.NewReader("1 0 8:1 / / rw - ext4 /dev/sda1 rw\n6 1 8:17 / /srv rw - ext4 /dev/sdb1 rw\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -31,11 +35,7 @@ func TestCreateRoutes(t *testing.T) {
 		Policy: dockeredit.DefaultPolicy(), Roots: []string{"/srv"}, Reserved: reserved,
 		StateDir: filepath.Join(t.TempDir(), "state"), Audit: record,
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	if err := edit.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cancel(); edit.Wait() })
+	cancel := startIdleEditService(t, edit)
 	s := &Server{
 		ClientUID:        uint32(os.Getuid()),
 		Auth:             func(u, p string) error { return nil },
