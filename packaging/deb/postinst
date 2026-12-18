@@ -14,6 +14,16 @@ configure)
                 echo "Hinweis: Ablaufdatum des Benutzers dockpit nicht aufgehoben." >&2
         fi
         ;;
+    *)
+        # Fremdes Konto gleichen Namens: dockpitd läuft trotzdem darunter.
+        # Nur warnen, nichts ändern und nicht abbrechen.
+        home=$(getent passwd dockpit | cut -d: -f6) || home=""
+        echo "Hinweis: Benutzer dockpit hat ein anderes Home als /var/lib/dockpit: ${home:-(leer)}" >&2
+        echo "  Dockpit verwendet das Konto trotzdem für den Webdienst. Wer das Konto nutzt, kann den TLS-Schlüssel und das Audit-Log lesen" >&2
+        echo "  und ohne Dockpit-Anmeldung Docker-Daten über den Helper abfragen. \"apt purge\" sperrt das Konto nicht." >&2
+        echo "  Herkunft prüfen: getent passwd dockpit; ps -u dockpit" >&2
+        echo "  Nur falls es Dockpits eigenes Konto ist: systemctl stop dockpitd && usermod --home /var/lib/dockpit dockpit && systemctl start dockpitd" >&2
+        ;;
     esac
     # Das Konto übersteht "purge" und kann alte Gruppenrechte (sudo, docker,
     # dockpit-admin) mitbringen. Dockpit selbst vergibt ihm keine Zusatzgruppen.

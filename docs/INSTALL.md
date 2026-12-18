@@ -94,6 +94,11 @@ Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Konfiguration, Zusta
 
 Nach `apt purge` und Neuinstallation sind die Mitgliedschaften in `dockpit-admin` verloren. Automatisch wieder aufgenommen wird nur der Benutzer, der die Installation mit `sudo` ausführt; bei einer Installation direkt als root (z. B. nach `su -`) niemand. Alle anderen nimmst du erneut auf: `sudo usermod -aG dockpit-admin BENUTZER`.
 
+Meldet die Installation oder ein Upgrade, dass der Benutzer `dockpit` ein anderes Home als `/var/lib/dockpit` hat: Ein vorhandenes Konto `dockpit` wird nicht neu angelegt und nicht verändert, der Webdienst `dockpitd` läuft aber darunter. Wer dieses Konto nutzt, kann den TLS-Schlüssel und das Audit-Log lesen und ohne Dockpit-Anmeldung Docker-Daten über den Helper abfragen. Starten, Stoppen und Ändern verlangen weiterhin den Verwaltungszugriff. Prüfe zuerst die Herkunft (`getent passwd dockpit`, `id dockpit`, `ps -u dockpit`).
+
+- **Dockpits eigenes Konto, nur das Home wurde geändert:** `sudo systemctl stop dockpitd && sudo usermod --home /var/lib/dockpit dockpit && sudo systemctl start dockpitd`.
+- **Fremdes Konto:** Es darf nicht zugleich Dockpits Dienstkonto sein. `sudo apt purge dockpit` (löscht Konfiguration und Zustand einschließlich der Stacks, also vorher sichern; das fremde Konto wird nicht gesperrt), dann das fremde Konto und seine Gruppe `dockpit` umbenennen (`sudo usermod --login NEUERNAME dockpit`, `sudo groupmod --new-name NEUERNAME dockpit`) und Dockpit neu installieren. Was den alten Namen verwendet (Cronjobs, Dienste, `sudoers`), passt du selbst an.
+
 Meldet die Installation oder ein Upgrade, dass der Benutzer `dockpit` Mitglied zusätzlicher Gruppen ist: Dockpit vergibt ihm keine und benötigt keine, der Webdienst `dockpitd` erhält aber deren Rechte. Prüfe die Herkunft (`id dockpit`), entferne sie mit `sudo gpasswd -d dockpit GRUPPE` und starte den Dienst neu (`sudo systemctl restart dockpitd`).
 
 `smartmontools` ist nur empfohlen (`Recommends`), damit apt den `smartd`-Daemon nicht erzwingt. Ohne das Paket zeigt Dockpit keine SMART-Werte. Nachinstallieren: `sudo apt install smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
