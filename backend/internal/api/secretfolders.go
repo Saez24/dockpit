@@ -212,12 +212,17 @@ func (s *Server) folderRevoke(w http.ResponseWriter, r *http.Request, ev *secret
 	if err != nil {
 		return err
 	}
+	// The helper removed the release, so confirmName matched the stored path.
+	if secretfolder.ValidPath(req.ConfirmName) {
+		ev.Path = req.ConfirmName
+	}
 	if validFolderOwner(owner) {
 		ev.Owner, ev.OwnerUID = owner, uid
-		// The helper compared confirmName with the stored path.
-		if secretfolder.ValidPath(req.ConfirmName) {
-			ev.Path = req.ConfirmName
-		}
+	} else {
+		// The revoke happened; only whose entry it was is missing. The header
+		// value is not logged.
+		ev.Reason = secretfolder.ReasonAnswerRejected
+		s.log.WarnContext(r.Context(), "helper folder revoke owner rejected")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
@@ -620,6 +625,9 @@ func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secre
 		return
 	case !errors.As(err, &f):
 		ev.Outcome, ev.Reason = "failed", secretfolder.ReasonAnswerRejected
+		if secretfolder.ValidPath(confirmed) {
+			ev.Path = confirmed
+		}
 		s.log.WarnContext(r.Context(), "helper folder answer rejected", "err", err)
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
 		return
@@ -628,10 +636,9 @@ func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secre
 	// Only a rejected answer gives 502. The log never takes over its text.
 	if status == http.StatusBadGateway {
 		ev.Outcome, ev.Reason = "failed", secretfolder.ReasonAnswerRejected
-		// A rejected apply_failed may still mean changed folders, so its
-		// audit record names the folder.
-		if f.Code == secretfolder.CodeApplyFailed && f.Status == http.StatusInternalServerError &&
-			secretfolder.ValidPath(confirmed) {
+		// A rejected answer to an apply may still mean changed folders, so
+		// its audit record names the folder.
+		if secretfolder.ValidPath(confirmed) {
 			ev.Path = confirmed
 		}
 		s.log.WarnContext(r.Context(), "helper folder failure rejected")
