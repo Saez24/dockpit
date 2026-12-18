@@ -4,11 +4,13 @@ Spec `docs/specs/stack-folders.md` §14. **Nur auf einer Wegwerf-VM mit Debian 1
 
 ## Was geprüft wird
 
-Die Unit `dockpit-folder.service` wird mit dem Produktionscode gestartet (`Config` → `New` → `unitControl.run`, argv aus `unitControl.args`). Ersetzt ist nur das Programm hinter `--`: statt `dockpit-helper folder-worker` läuft eine Probe (das Testbinary selbst). Dieselbe Probe läuft zum Vergleich ohne Sandbox als der Admin. Bei den Zugriffsprüfungen heißt `PASS`: ohne Sandbox möglich, in der Unit gesperrt.
+Die Unit `dockpit-folder.service` wird mit dem Produktionscode gestartet (`Config` → `New` → `unitControl.run`, argv aus `unitControl.args`). Ersetzt ist nur das Programm hinter `--`: statt `dockpit-helper folder-worker` läuft eine Probe (das Testbinary selbst). Dieselbe Probe läuft zum Vergleich ohne Sandbox als der Admin. Bei den Zugriffsprüfungen heißt `PASS`: ohne Sandbox möglich, in der Unit gesperrt. Ausnahme `write_etc`: In `/etc` darf der Admin auch ohne Sandbox nicht schreiben (`EACCES`); `PASS` heißt dort, dass die Unit stattdessen `EROFS` meldet, `/etc` also schreibgeschützt eingehängt ist.
 
 Zwei Durchläufe: `default_sockets` (`/run/dockpit/helper.sock`, `/run/docker.sock`) und `other_sockets` (abweichende Sockets, vom Test selbst unter `/run` angelegt).
 
 ## Voraussetzungen auf der VM
+
+Debian installiert `sudo` nicht immer mit (etwa wenn bei der Installation ein root-Passwort gesetzt wurde). Dann zuerst als root (`su -`) `apt update && apt install -y sudo && usermod -aG sudo <name>` und neu anmelden.
 
 ```sh
 sudo apt update && sudo apt install -y docker.io dbus
@@ -76,15 +78,17 @@ Darüber steht je Prüfung eine Zeile `PASS <name>: ...` oder `FAIL <name>: ...`
 sudo journalctl -u dockpit-folder.service -n 50 --no-pager
 ```
 
-Ein Fehlschlag mit `precondition:` sagt, was auf der VM fehlt. Ist ein Zugriff schon ohne Sandbox gesperrt (z. B. `kernel.io_uring_disabled` ungleich 0), ist die Zeile nicht aussagekräftig und deshalb `FAIL`.
+Ein Fehlschlag mit `precondition:` sagt, was auf der VM fehlt. Ist sonst ein Zugriff schon ohne Sandbox gesperrt (z. B. `kernel.io_uring_disabled` ungleich 0), ist die Zeile nicht aussagekräftig und deshalb `FAIL`.
 
 ## Spuren und Aufräumen
 
-Der Test ändert nichts Bestehendes. Er legt eigene Verzeichnisse `dockpit-sft31*` unter `/usr/local/lib`, `/home`, im Admin-Home, unter `/run` und `/tmp` an und entfernt sie. Nach einem Abbruch (Strg-C) Reste so suchen:
+Der Test ändert nichts Bestehendes. Er legt eigene Verzeichnisse `dockpit-sft31*` unter `/usr/local/lib`, `/home`, im Admin-Home, unter `/run` und `/tmp` an, dazu `/tmp/TestVMSandbox*`, und entfernt sie. Eine Datei `/etc/dockpit-sft31-*` entsteht nur, wenn die Sandbox versagt, und wird ebenfalls entfernt. Nach einem Abbruch (Strg-C) Reste so suchen:
 
 ```sh
-sudo find /usr/local/lib /home /run /tmp -maxdepth 2 -name 'dockpit-sft31*'
+sudo find /usr/local/lib /home /run /tmp /etc -maxdepth 2 \( -name 'dockpit-sft31*' -o -name 'TestVMSandbox*' \)
 ```
+
+`/run/dockpit` legt der Test nur an, wenn es fehlt. **Nur ohne installiertes Dockpit** einen Rest mit `sudo rmdir /run/dockpit` entfernen (nie rekursiv). Schlägt `rmdir` fehl, die VM neu starten (`/run` liegt im Arbeitsspeicher). Mit installiertem Dockpit gehört das Verzeichnis dem Helper und bleibt.
 
 ## Was dieser Test nicht belegt (Verdrahtung der Socket-Flags)
 
