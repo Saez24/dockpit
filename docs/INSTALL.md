@@ -468,6 +468,30 @@ Die [VM-Abnahme ST-T-40–49](specs/stack-apply.md#223-integration-wegwerf-vms-d
 für Compose-CLI, Rollback, Recovery, Netzwerk, Health, Kompatibilität und
 Paketlebenszyklus steht aus.
 
+### Secrets-Ordner aus der Oberfläche: `allowUiSecretRoots`
+
+Zusätzlich zu `secretRoots` kann ein Admin Ordner im eigenen Home für den Import von `env_file`-Dateien freigeben, ohne die Policy zu ändern und ohne den Helper neu zu starten. Eine solche Freigabe gilt nur für Importe dieses Admins. Der Schalter dafür steht in `/etc/dockpit/container-policy.json`, die ausgelieferte Policy enthält:
+
+```json
+"allowUiSecretRoots": true
+```
+
+**Stand:** Bisher gibt es nur das Backend. Die Oberfläche zum Prüfen, Freigeben und Widerrufen folgt in einer späteren Version, das Anlegen von Ordnern und Korrigieren von Rechten danach. Bis dahin ändert sich in der Oberfläche nichts. Ist der Schalter an, sind die API-Routen aber schon nutzbar (mit Verwaltungszugriff). Eine so erteilte Freigabe zeigt die Oberfläche noch nicht an; sie steht im Audit-Log.
+
+- **Upgrade schaltet ein:** Hast du `container-policy.json` nie geändert, ersetzt dpkg sie beim Upgrade still durch die neue Fassung, und die Funktion ist danach an.
+- **Upgrade mit geänderter Policy:** Behält dpkg deine Fassung (auch mit `--force-confold`), fehlt der Schlüssel und die Funktion bleibt aus. `postinst` weist darauf hin und ändert nichts. Zum Einschalten trägst du `"allowUiSecretRoots": true` selbst ein und startest den Helper neu.
+- **Fehlender Schlüssel oder `false` = aus:** Gespeicherte Freigaben wirken dann nicht.
+- **Abschalten:** `"allowUiSecretRoots": false` setzen und den Helper neu starten. Die Policy wird nur beim Start gelesen, ohne Neustart ändert sich nichts. Sofort wirkt nur der Widerruf einer einzelnen Freigabe.
+
+  ```bash
+  grep -n '"allowUiSecretRoots"' /etc/dockpit/container-policy.json
+  sudo systemctl restart dockpit-helper
+  ```
+
+- **Vor einem Downgrade:** Entferne die Zeile mit `allowUiSecretRoots` (auf gültiges JSON achten, etwa kein Komma vor `}`). Eine ältere Version kennt den Schlüssel nicht und verwirft die ganze Policy; Container-Bearbeitung, Stacks und „Image laden“ wären dann aus.
+- **`apt purge`** löscht mit `/var/lib/dockpit-helper` auch die gespeicherten Freigaben. Ordner und Dateien im Home bleiben.
+- **Widerruf und Abschalten holen nichts zurück:** Werte, die schon in Entwürfe oder Container übernommen wurden, bleiben dort. Nach einem Leck musst du die Geheimnisse wechseln.
+
 ## Teststatus
 Die Vorlagen zum Ausfüllen stehen in [ABNAHME.md](ABNAHME.md) (Wegwerf-VMs Debian 13 und 12, einschließlich Sicherheits-Gate) und in [ABNAHME-ZIELSERVER.md](ABNAHME-ZIELSERVER.md) (Zielserver, getrennt). Ergebnisse stehen erst nach dem Ausfüllen dort; dieser Abschnitt bleibt der Überblick.
 
