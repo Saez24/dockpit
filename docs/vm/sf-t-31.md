@@ -19,25 +19,25 @@ sudo usermod -aG docker "$USER"   # der Admin; Home muss /home/<name> sein, UID 
 
 Dockpit muss nicht installiert sein. Ohne Installation legt der Test `/run/dockpit` leer an und entfernt es wieder (Hinweiszeile `note:`).
 
-## Bauen (Entwicklerrechner, im Repo-Root, Branch `main`)
+## Bauen und übertragen (Entwicklerrechner, im Repo-Root, Branch `main`)
 
 ```sh
-(cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 ~/.local/go-1.27.4/go/bin/go test -c -tags vm -o ../bin/sft31.test ./internal/secretfolder)
+test -z "$(git status --porcelain)" &&
+(cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 ~/.local/go-1.27.4/go/bin/go test -c -tags vm -o ../bin/sft31.test ./internal/secretfolder) &&
+{ git rev-parse HEAD; sha256sum bin/sft31.test; } > bin/sft31-stand.txt &&
+scp bin/sft31.test bin/sft31-stand.txt <benutzer>@<vm>:
 ```
 
-Das Binary liegt in `bin/` (nicht versioniert). Testdateien mit Build-Tag `vm` kommen in kein Release-Binary und nicht ins `.deb`.
+Die erste Zeile bricht bei nicht sauberem Arbeitsbaum ab, ohne Meldung; dann wird auch nichts übertragen. Das Binary liegt in `bin/` (nicht versioniert). Testdateien mit Build-Tag `vm` kommen in kein Release-Binary und nicht ins `.deb`.
 
-## Übertragen und ausführen
-
-```sh
-scp bin/sft31.test <benutzer>@<vm>:
-```
+## Ausführen
 
 Auf der VM, als der Admin angemeldet:
 
 ```sh
 sudo ./sft31.test -test.run '^TestVMSandbox$' -test.v -vm.admin "$USER" 2>&1 | tee sft31.log
-{ cat /etc/debian_version; uname -r; systemctl --version | head -1; findmnt -T /home; } | tee sft31-vm.txt
+{ cat /etc/debian_version; uname -r; systemctl --version | head -1; findmnt -T /home
+  sha256sum sft31.test; cat sft31-stand.txt; } | tee sft31-vm.txt
 ```
 
 Ohne `-vm.admin` wird der Test übersprungen (`SKIP`); das ist kein Ergebnis.
@@ -72,7 +72,7 @@ Darüber steht je Prüfung eine Zeile `PASS <name>: ...` oder `FAIL <name>: ...`
 
 ## Zurückmelden
 
-`sft31.log` und `sft31-vm.txt` vollständig. Bei `FAIL` zusätzlich:
+`sft31.log` und `sft31-vm.txt` vollständig, dazu den Commit (erste Zeile von `sft31-stand.txt`) nennen. Die beiden Prüfsummen von `sft31.test` in `sft31-vm.txt` müssen gleich sein. Bei `FAIL` zusätzlich:
 
 ```sh
 sudo journalctl -u dockpit-folder.service -n 50 --no-pager
