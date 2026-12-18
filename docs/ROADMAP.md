@@ -414,7 +414,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
           - **Release-Bedingung (Elena):** P2 nicht ohne P3 veröffentlichen, sonst ist das Feature eingeschaltet, per API erteilte Freigaben sind aber in der Oberfläche weder sichtbar noch widerrufbar. Dieser Teil ist mit dem Merge von P3 erfüllt. Vor dem Release bleiben die VM-Prüfungen zu P1 und die VM-Abnahme zu P2 offen.
         - ✅ P3 Frontend (Stand 2026-12-18, gemergt mit PR #24, `4d0fd11`): Bereich „Secrets-Ordner“ unter „Stacks“ mit Liste, Prüfen, Freigeben, Widerrufen (`6ecf2c1`, `a2b01a6`, `ac90538`), `API.md` (`9bd31d1`), Details [FRONTEND.md §15](FRONTEND.md#15-stacks-meilenstein-05-phase-d6). `ng build` grün, `ng test` 1000 Tests grün. Elena: B1/B2 behoben, Delta-Review freigegeben (`ac90538`). Keine Sicht- oder Screenreader-Prüfung im Browser, kein Lauf gegen ein Backend, Isabel (Gestaltung, a11y) hat nicht geprüft.
           - ⏳ Offen:
-            - Backend-Lücke aus P1 (Niedrig): `dockpitd` auditiert ein abgewiesenes `GET` der Ordnerliste nicht.
+            - ✅ Backend-Lücke aus P1 (Niedrig): `dockpitd` auditiert ein abgewiesenes `GET` der Ordnerliste (E1, `d007e90`, Branch `feature/stack-folders-p4-pre9`).
             - P4 legt Elementform und Projektion von `interrupted[]` fest.
             - Befunde haben kein Feld „blockiert“, die Oberfläche leitet es aus dem Code ab.
             - Eine Kappung bei 192 KiB ist in der Oberfläche nicht erkennbar.
@@ -428,21 +428,14 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
           - Stand 2026-12-18: Die Schritte 0–4 und 8 sind mit den PRs #29–#34 in `main` (`337046e`), alle von Elena freigegeben: 0 Spec-Nachtrag, 1 Prüf-Slot je Admin, 2 Änderungsplaner, 3 Worker-Protokoll und Dateisystemänderungen, 4 `pending`-/`interrupted`-Dateien (2–4 unverdrahtet), 8 Unterbefehl `folder-worker`.
           - Stand 2026-12-18: Schritt 7 = `dockpitd`-Projektion und Audit-Übernahme, eigene Client-Zeitgrenze 55 s für `apply` (Branch `feature/stack-folders-p4-projection`; Elena: freigegeben; mit PR #35 in `main`).
           - Stand 2026-12-18: Schritt 5 (transiente Unit) ist mit PR #37 in `main` (`19a8fc3`), von Elena freigegeben; VM-Vorprobe mit PR #36. Damit sind die Schritte 0–5, 7 und 8 in `main` (PRs #29–#37).
-          - Stand 2026-12-18: Schritt 6 = Orchestrierung `apply`, Rollback, Audit ist auf Branch `feature/stack-folders-p4-apply` (`664e2d2`), von Elena freigegeben (nach B1–B3), noch nicht gemergt. ⏳ Offen in P4 ist danach Schritt 9; die P4-Freigabe dafür ist **nicht** erteilt.
+          - Stand 2026-12-18: Schritt 6 = Orchestrierung `apply`, Rollback, Audit ist auf Branch `feature/stack-folders-p4-apply` (`664e2d2`), von Elena freigegeben (nach B1–B3), mit PR #38 in `main` (`470b87c`). Damit sind die Schritte 0–8 in `main` (PRs #29–#38). ⏳ Offen in P4 sind die Restpunkte „Vor Schritt 9“ und Schritt 9; die P4-Freigabe dafür ist **nicht** erteilt.
           - VM-Vorprobe zu Schritt 5 (2026-12-18): Debian 13 bestanden, nach zwei Korrekturen an Spec §7.2 (`RestrictAddressFamilies=` leer statt `none`; ohne `RestrictSUIDSGID`, sperrt `openat2`). `systemd-analyze security` auf Debian 13: `dockpit-folder.service` 0,7 (Ziel höchstens 3,0), `dockpit-helper.service` 4,5. Die Vorprobe ersetzt keinen SF-T. Merkposten: Die Unit-Steuerung verwirft `stdout` bis EOF.
           - ✅ Mit Schritt 6 erledigt (`664e2d2`): die Auflagen „Schritt 6, aus Schritt 5“ (Unit-Steuerung, Pending-Ablauf, Fristen, Logging), der „Merkposten Schritt 6“ samt Punkten aus Schritt 7, der Backend-Teil des Delta-Reviews zu Schritt 7 und „Offen (a)“.
           - ⏳ Merkposten (Elena N2, eigener Commit): `manualCommand` in `findings` prüft `dockpitd` nur auf ASCII und Länge (`api/secretfolders.go`, `checkFindings`); die festen Formen aus Spec §6.1 prüfen.
           - ⏳ P6 und `API.md`: `rolledBack: false` heißt **immer** „Ordner prüfen“, auch bei `[]` oder unvollständiger `undoCommands`-Liste; die `undoCommands` vor dem Ausführen prüfen (das Objekt kann ausgetauscht sein).
           - ⏳ Vor Schritt 9:
-            - SF-T-18 vollständig.
-            - Verdrahtung der Socket-Flags (VM, SF-T-31).
-            - Test: Absturz zwischen Speichern und Löschen der Pending-Datei, Eintrag schon gespeichert.
-            - `journal.room` kann entfallen.
-            - Elena M1 (niedrig), `secretfolder/apply.go`: `verify` vergleicht bei nicht leerer Änderungsliste `dev`/`ino` des Freigabeordners nicht; bei `p.reached` auch hier vergleichen, sonst `changed`.
-            - Elena M2 (niedrig), `secretfolder/verify.go`: Jedes `ENOENT` zählt als „neuer Ordner entfernt“, auch bei fehlendem Home oder verschobenem Elternordner; zuerst deren Identität prüfen.
-            - Elena M3 (niedrig), `apply.go`: Der Fortbestand der ID bei SF-21 wird nicht unter der Schreibsperre geprüft (§7.4 Schritt 5).
-            - Elena M4 (niedrig), Audit: Bei Fehlschlag einer SF-21-Korrektur fehlen `id`, `owner`, `owner_uid` (§11).
-            - Elena M5 (niedrig), `api/secretfolders_contract_test.go`: Der Fehlerfall läuft nicht durch die echte Helper-Serialisierung (`omitempty`, `helperapi/folders.go`); Test über `folderError` ergänzen.
+            - ✅ Erledigt auf Branch `feature/stack-folders-p4-pre9` (`fd1405c`, `fb91118`, `034f6b9`, `d16614c`, `be9112d`, `d007e90`, `fe2ebce`; Elena: freigegeben; noch nicht gemergt): SF-T-18, Test Absturz zwischen Speichern und Löschen der Pending-Datei, `journal.room` entfernt, Elena M1–M5. Neuer Befund E1 (`dockpitd` auditierte eine abgelehnte Ordnerliste nicht) behoben (`d007e90`).
+            - ⏳ Verdrahtung der Socket-Flags (VM, SF-T-31).
           - ⏳ Debian 12 (systemd 252) für P4 vorerst ausgenommen (Entscheidung des Nutzers, 2026-12-18; keine VM): Die Release-Sperre (Spec §14, M7) gilt nur für Debian 13. Nachholen, sobald eine VM da ist. **Das Release mit Schritt 9** nennt Anlegen/Korrigieren auf Debian 12 in `INSTALL.md` und Changelog als aktiv, aber ungeprüft.
           - ⏳ Offen: (b) P6: bei `strict` den festen Container-Hinweis zeigen, Listen ohne `releasable` als nicht ausführbar kennzeichnen, Hinweistext für fehlendes `u+w` am Elternordner; (c) nach P4 eigener kleiner Backend-PR: Env-Leser-Slot in `dockeredit/stack_hostenv.go` je Akteur mit Gesamtgrenze (heute sperrt ein hängendes Home die Env-Importe aller; niedrig, kein Release-Blocker).
         - ⏳ P5 Paketierung (eigene Freigabe Elenas) · P6 Frontend Anlegen und Korrigieren · P7 Doku.

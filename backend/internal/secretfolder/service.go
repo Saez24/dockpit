@@ -127,8 +127,10 @@ func New(c Config) *Service {
 // not delay the helper's socket; a check that never returns ends with the
 // process.
 func (s *Service) Start() {
+	// The store comes first: closing a pending plan names its release.
+	err := s.store.load()
 	s.startJournal()
-	if err := s.store.load(); err != nil {
+	if err != nil {
 		s.storeBroken = true
 		s.log.Error("secret folder store rejected", "error", err)
 		s.record(AuditEvent{Operation: OpStoreRejected, Outcome: "unavailable"})
@@ -544,6 +546,7 @@ func (s *Service) Preview(ctx context.Context, actor string, grant [sha256.Size]
 		return nil, fail(CodeInvalid, nil)
 	}
 	ev.Path = req.Path
+	s.nameRelease(ev, actor, req.Path)
 	if err := s.usable(); err != nil {
 		return nil, err
 	}
@@ -602,6 +605,20 @@ func (s *Service) find(id string) (Folder, bool) {
 	return all[i], true
 }
 
+// nameEntry records the release f as the affected entry of ev.
+func nameEntry(ev *AuditEvent, f Folder) {
+	ev.ID, ev.Owner, ev.OwnerUID = f.ID, f.Owner, f.UID
+}
+
+// nameRelease records the stored release of actor for exactly rel, if there
+// is one, as the affected entry of ev (spec §11).
+func (s *Service) nameRelease(ev *AuditEvent, actor, rel string) {
+	all := s.store.all()
+	if i := slices.IndexFunc(all, func(f Folder) bool { return f.Owner == actor && f.Path == rel }); i >= 0 {
+		nameEntry(ev, all[i])
+	}
+}
+
 // RevokePreview serves docker.stack.folder.revoke.preview for any stored
 // release. It looks neither at the file system nor at the owner's account and
 // works with the switch off.
@@ -641,6 +658,11 @@ func (s *Service) Revoke(actor string, grant [sha256.Size]byte, id string, req C
 	ev.ID = id
 	if s.storeBroken {
 		return Folder{}, fail(CodeUnavailable, nil)
+	}
+	// A refused revoke names the entry it was aimed at.
+	if f, ok := s.find(id); ok {
+		ev.Path = f.Path
+		nameEntry(ev, f)
 	}
 	plan, err := s.nonces.Take(req.ConfirmNonce, actor, grant, kindRevoke, id, s.now())
 	if err != nil {

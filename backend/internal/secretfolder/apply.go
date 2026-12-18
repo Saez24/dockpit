@@ -125,6 +125,8 @@ func (s *Service) Apply(ctx context.Context, actor string, grant [sha256.Size]by
 	}
 	rel, create, fix := nonce.Name, nonce.FolderCreate, nonce.FolderFix
 	ev.Path, ev.Create, ev.Fix = rel, create, fix
+	// A correction names its release from here on, also when it fails.
+	s.nameRelease(ev, actor, rel)
 	if req.ConfirmName != rel {
 		return nil, fail(CodeInvalid, nil)
 	}
@@ -433,6 +435,7 @@ func (s *Service) closePending() bool {
 	if done {
 		ev := AuditEvent{Operation: OpApplyInterrupted, Outcome: "interrupted", User: rec.User, Path: rec.Path,
 			Owner: rec.User, OwnerUID: rec.UID}
+		s.nameRelease(&ev, rec.User, rec.Path)
 		countChanges(&ev, rec.Changes)
 		s.record(ev)
 	}
@@ -483,10 +486,11 @@ func (s *Service) verify(ctx context.Context, actor, rel string, p folderPlan) e
 			return fail(CodeChanged, nil)
 		case !c.releasable:
 			return &Error{Code: CodeBlocked, Findings: c.findings}
+		// The folder that was checked before is still the one to release, also
+		// if no change of the plan is on it.
+		case (p.reached || len(p.changes) == 0) && (!c.reached || c.dev != p.dev || c.ino != p.ino):
+			return fail(CodeChanged, nil)
 		case len(p.changes) == 0:
-			if !c.reached || c.dev != p.dev || c.ino != p.ino {
-				return fail(CodeChanged, nil)
-			}
 			return nil
 		case slices.ContainsFunc(c.items, func(it item) bool { return it.Code == FindTreeTooLarge }):
 			return &Error{Code: CodeBlocked, Findings: c.findings}

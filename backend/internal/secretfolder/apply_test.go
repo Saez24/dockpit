@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -852,4 +853,174 @@ func TestApplyParallel(t *testing.T) {
 	if len(e.s.store.all()) != 1 || len(e.unit.plans) != 1 {
 		t.Errorf("%d folders, %d runs", len(e.s.store.all()), len(e.unit.plans))
 	}
+}
+
+// §7.4 step 4: the release folder is compared by dev and ino also after
+// changes, not only the objects of the plan.
+func TestApplyVerifiesReleaseFolder(t *testing.T) {
+	e := newChangeEnv(t)
+	// Only the parent needs a change; the folder itself is not in the plan.
+	e.chmod(looseIn, 0o700)
+	e.chmod(secretFile, 0o600)
+	e.chmod("/home/alice/compose", 0o770)
+	pre := e.plannedPreview(rel, false, FixMinimal)
+	e.unit.hook = func(_ context.Context, p workerPlan, work func() unitOutcome) unitOutcome {
+		o := work()
+		if !p.Rollback {
+			if err := os.Rename(e.real(looseIn), e.real(looseIn+".old")); err != nil {
+				t.Fatal(err)
+			}
+			e.mkdir(looseIn, 0o700)
+			e.write(secretFile, "A=other\n", 0o600)
+		}
+		return o
+	}
+	_, ev, err := e.confirm(t.Context(), pre)
+	checkFailed(t, err, true, false, FixMinimal)
+	if ev.Reason != AbortVerifyFailed || len(e.s.store.all()) != 0 {
+		t.Errorf("audit = %+v, %d folders", ev, len(e.s.store.all()))
+	}
+	e.noJournal()
+}
+
+// §7.5: a missing new folder counts as removed only below the parent the plan
+// recorded; a missing home or a moved parent proves nothing.
+func TestApplyRollbackChecksParent(t *testing.T) {
+	move := func(e *testEnv, from string) {
+		if err := os.Rename(e.real(from), e.real(from+".moved")); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	for name, change := range map[string]func(e *testEnv){
+		"parent moved": func(e *testEnv) { move(e, "/home/alice/compose") },
+		"parent replaced": func(e *testEnv) {
+			move(e, "/home/alice/compose")
+			e.mkdir("/home/alice/compose", 0o750)
+		},
+		"home missing": func(e *testEnv) { move(e, "/home/alice") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newChangeEnv(t)
+			pre := e.plannedPreview(newRel, true, FixNone)
+			e.unit.hook = func(_ context.Context, p workerPlan, work func() unitOutcome) unitOutcome {
+				if p.Rollback {
+					change(e)
+					return unitOutcome{result: resultFailed, sent: true, inactive: true}
+				}
+				o := work()
+				o.err = errUnitTimeout
+				return o
+			}
+			_, ev, err := e.confirm(t.Context(), pre)
+			fe := checkFailed(t, err, false, true, FixNone)
+			want := []string{"rmdir -- '/home/alice/compose/new/deeper'", "rmdir -- '/home/alice/compose/new'"}
+			if !slices.Equal(fe.UndoCommands, want) || ev.Reason != AbortRollbackFailed || ev.RolledBack {
+				t.Errorf("undo = %q, audit %+v", fe.UndoCommands, ev)
+			}
+			if _, ok := e.s.journal.entry("alice", aliceUID, newRel); !ok {
+				t.Error("no interrupted entry")
+			}
+		})
+	}
+}
+
+// New folders directly below the home have the home as their parent.
+func TestApplyRollbackNewFolderInHome(t *testing.T) {
+	e := newChangeEnv(t)
+	pre := e.plannedPreview("fresh/secrets", true, FixNone)
+	e.unit.hook = func(_ context.Context, p workerPlan, work func() unitOutcome) unitOutcome {
+		o := work()
+		if !p.Rollback {
+			o.err = errUnitTimeout
+		}
+		return o
+	}
+	before := e.state()
+	_, ev, err := e.confirm(t.Context(), pre)
+	checkFailed(t, err, true, true, FixNone)
+	if !ev.RolledBack {
+		t.Errorf("audit = %+v", ev)
+	}
+	e.sameState(before)
+	e.noJournal()
+}
+
+// §7.5: a crash after the release was stored and before the pending file was
+// removed keeps the release; interrupted is written nevertheless.
+func TestCrashAfterStore(t *testing.T) {
+	e := newChangeEnv(t)
+	pre := e.plannedPreview(rel, false, FixMinimal)
+	// The store syncs its directory after the rename: the release is on disk.
+	e.s.store.sync = func(string) error { panic("crash") }
+	func() {
+		defer func() {
+			if r := recover(); r != "crash" {
+				t.Fatalf("recover() = %v, want the crash", r)
+			}
+		}()
+		_, _, _ = e.confirm(t.Context(), pre)
+	}()
+	stored := e.content("/state/" + StoreName)
+	if stored == "" || e.content(pendingFile) == "" || e.content(interFile) != "" {
+		t.Fatalf("after the crash: store %q, pending %q", stored, e.content(pendingFile))
+	}
+	changed := e.state()
+
+	e.events = nil
+	e.start()
+	if len(e.s.store.all()) != 1 || e.content("/state/"+StoreName) != stored {
+		t.Errorf("release = %+v, want kept", e.s.store.all())
+	}
+	rec, ok := e.s.journal.entry("alice", aliceUID, rel)
+	if !ok || len(rec.Changes) != 2 || e.content(pendingFile) != "" {
+		t.Fatalf("interrupted = %+v, %v", rec, ok)
+	}
+	want := []AuditEvent{{Operation: OpApplyInterrupted, Outcome: "interrupted", User: "alice", Path: rel,
+		ID: e.s.store.all()[0].ID, Owner: "alice", OwnerUID: aliceUID, Changed: 2}}
+	if got := e.eventsOf(OpApplyInterrupted); !reflect.DeepEqual(got, want) {
+		t.Errorf("apply_interrupted = %+v", got)
+	}
+	// No automatic rollback.
+	if len(e.unit.plans) != 1 {
+		t.Errorf("%d runs, want the forward run only", len(e.unit.plans))
+	}
+	e.sameState(changed)
+}
+
+// §7.4 step 5: whether the corrected release still exists is decided under the
+// write lock of the store, after a revoke that is being written.
+func TestKeepWaitsForRevoke(t *testing.T) {
+	e := newEnv(t)
+	f := e.release("alice", rel)
+	writing, goOn := make(chan struct{}), make(chan struct{})
+	e.s.store.sync = func(string) error {
+		close(writing)
+		<-goOn
+		return nil
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, err := e.s.store.remove(f.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	<-writing
+	kept := make(chan error, 1)
+	wg.Go(func() {
+		_, err := e.s.keep("alice", rel, folderPlan{existing: &f}, &AuditEvent{})
+		kept <- err
+	})
+	select {
+	case err := <-kept:
+		t.Errorf("keep during the write = %v, want it to wait", err)
+	case <-time.After(50 * time.Millisecond):
+		close(goOn)
+		if err := <-kept; !errors.Is(err, errNotFound) {
+			t.Errorf("keep = %v, want not found", err)
+		}
+		wg.Wait()
+		return
+	}
+	close(goOn)
+	wg.Wait()
 }

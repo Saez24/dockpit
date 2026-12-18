@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -371,4 +373,114 @@ func largeChanges(n int) []any {
 			"entry": fmt.Sprintf("compose/secrets/n%d\\%s", i, strings.Repeat("x", 1950))})
 	}
 	return out
+}
+
+// SF-T-18: what dockpitd records on each of its ways (spec §11).
+func TestFolderAuditValues(t *testing.T) {
+	e := newStackEnv(t)
+	preview := validFolderPreview()
+	preview["findings"] = []any{map[string]any{"code": "loose_mode", "entry": "compose/secrets/a"}}
+	e.fake.set("POST "+folderHlp+"/preview", stackJSON(200, preview))
+	e.fake.set("POST "+folderHlp+"/apply", stackJSON(200, validFolderApply()))
+	e.fake.set("POST "+folderHlp+"/"+folderID+"/revoke/preview", stackJSON(200, map[string]any{"id": folderID,
+		"owner": "bob", "ownerUid": 1001, "path": "a", "confirmName": "a", "confirmNonce": testNonce,
+		"createdAt": "2026-12-18T10:00:00Z", "expiresAt": "2026-12-18T10:02:00Z"}))
+	e.fake.set("POST "+folderHlp+"/"+folderID+"/revoke", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Dockpit-Folder-Owner", "bob:1001")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// event is the expected record; unset fields are empty.
+	event := func(op, outcome string, kv ...any) map[string]any {
+		return with(map[string]any{"audit": "docker_stack_folder_" + op, "user": "alex", "outcome": outcome,
+			"path": "", "id": "", "owner": "", "owner_uid": 0.0, "create": false, "fix": "", "created": 0.0,
+			"changed": 0.0, "codes": nil, "rolled_back": false}, kv...)
+	}
+	revokeConfirm := `{"confirmNonce":"` + testNonce + `","confirmName":"a"}`
+	for _, c := range []struct {
+		path, body string
+		want       []map[string]any
+	}{
+		{"/preview", `{"path":"compose/secrets","fix":"none"}`, []map[string]any{event("preview", "success",
+			"path", "compose/secrets", "fix", "none", "codes", []any{"loose_mode"})}},
+		{"/apply", folderConfirmBody, []map[string]any{
+			event("apply_start", "started"),
+			event("apply", "success", "path", "compose/secrets", "id", folderID, "owner", "alex", "owner_uid", 1000.0,
+				"fix", "none")}},
+		{"/" + folderID + "/revoke/preview", "", []map[string]any{event("revoke_preview", "success",
+			"id", folderID, "path", "a", "owner", "bob", "owner_uid", 1001.0)}},
+		{"/" + folderID + "/revoke", revokeConfirm, []map[string]any{event("revoke", "success",
+			"id", folderID, "path", "a", "owner", "bob", "owner_uid", 1001.0)}},
+	} {
+		e.logs.Reset()
+		e.do("POST", folderBase+c.path, c.body, nil, e.s)
+		checkFolderAudit(t, c.path, e.logs.String(), c.want)
+	}
+
+	// A failed apply carries create, fix and rolled_back, no counts and no
+	// reason: those are in the helper's audit.
+	e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, map[string]any{"error": "secret_folder_apply_failed",
+		"rolledBack": true, "create": true, "fix": "minimal"}))
+	e.logs.Reset()
+	e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+	checkFolderAudit(t, "failed apply", e.logs.String(), []map[string]any{
+		event("apply_start", "started"),
+		event("apply", "failed", "path", "compose/secrets", "create", true, "fix", "minimal", "rolled_back", true)})
+
+	// Without elevation nothing of the request is read.
+	plain := e.login(t)
+	e.logs.Reset()
+	e.do("POST", folderBase+"/preview", `{"path":"compose/secrets"}`, nil, plain)
+	checkFolderAudit(t, "denied", e.logs.String(), []map[string]any{event("denied", "denied")})
+
+	// The list records refusals only, from dockpitd or from the helper, with
+	// the client address.
+	e.fake.set("GET "+folderHlp, stackJSON(200, validFolderList()))
+	for _, c := range []struct {
+		name    string
+		session *session
+		status  int
+		want    []map[string]any
+	}{
+		{"list", e.s, 200, nil},
+		{"list without elevation", plain, 403, []map[string]any{event("denied", "denied")}},
+		{"list refused by the helper", e.s, 403, []map[string]any{event("denied", "denied")}},
+	} {
+		if c.name == "list refused by the helper" {
+			e.fake.set("GET "+folderHlp, stackJSON(403, map[string]any{"error": "elevation_required"}))
+		}
+		e.logs.Reset()
+		if w := e.do("GET", folderBase, "", nil, c.session); w.Code != c.status {
+			t.Errorf("%s = %d %s", c.name, w.Code, w.Body)
+		}
+		checkFolderAudit(t, c.name, e.logs.String(), c.want)
+		if c.want != nil && !strings.Contains(e.logs.String(), `"ip":"`) {
+			t.Errorf("%s: no address in %s", c.name, e.logs)
+		}
+	}
+}
+
+// checkFolderAudit compares the folder events in logs with want, without the
+// fields that differ from run to run.
+func checkFolderAudit(t *testing.T, name, logs string, want []map[string]any) {
+	t.Helper()
+	var got []map[string]any
+	for line := range strings.Lines(logs) {
+		var ev map[string]any
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if audit, _ := ev["audit"].(string); !strings.HasPrefix(audit, "docker_stack_folder_") {
+			continue
+		}
+		if id, _ := ev["request_id"].(string); id == "" {
+			t.Errorf("%s: no request_id in %s", name, line)
+		}
+		for _, k := range []string{"time", "ip", "request_id"} {
+			delete(ev, k)
+		}
+		got = append(got, ev)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: audit = %v\nwant %v", name, got, want)
+	}
 }

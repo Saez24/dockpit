@@ -300,16 +300,10 @@ func newPending(p workerPlan, now time.Time) pendingRecord {
 		Time: now.UTC().Truncate(time.Second), Changes: slices.Clone(p.Changes)}
 }
 
-// room reports whether a new apply of plan p may start (spec §7.4 step 1):
-// [errJournalRejected], [errPendingExists], [errLimit] if p would not fit into
-// the interrupted file after an abort, or nil.
-func (j *journal) room(p workerPlan, now time.Time) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.roomLocked(newPending(p, now))
-}
-
-func (j *journal) roomLocked(rec pendingRecord) error {
+// room reports whether an apply of rec may start (spec §7.4 step 1):
+// [errJournalRejected], [errPendingExists], [errLimit] if the plan would not
+// fit into the interrupted file after an abort, or nil. The caller holds mu.
+func (j *journal) room(rec pendingRecord) error {
 	switch {
 	case !j.changesAllowed():
 		return errJournalRejected
@@ -323,14 +317,15 @@ func (j *journal) roomLocked(rec pendingRecord) error {
 	return err
 }
 
-// writePending stores plan p before its first change, after the checks of
-// [journal.room]. After any error no plan may be sent: nothing is pending,
+// writePending stores plan p before its first change. It refuses with
+// [errJournalRejected], [errPendingExists] or [errLimit] (spec §7.4 step 1).
+// After any error no plan may be sent: nothing is pending,
 // also after [errNotDurable], unless the file could not be removed again.
 func (j *journal) writePending(p workerPlan, now time.Time) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	rec := newPending(p, now)
-	if err := j.roomLocked(rec); err != nil {
+	if err := j.room(rec); err != nil {
 		return err
 	}
 	// Never replace a file, also one this process does not know.

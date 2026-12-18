@@ -23,7 +23,7 @@ import (
 // registerFolderRoutes adds the folder routes. All need Verwaltungszugriff,
 // the list without extending it.
 func (s *Server) registerFolderRoutes(mux *http.ServeMux) {
-	mux.Handle("GET /api/docker/stack-folders", s.auth.RequireElevatedNoExtend(http.HandlerFunc(s.folderList)))
+	mux.Handle("GET /api/docker/stack-folders", s.folderListRoute())
 	mux.Handle("POST /api/docker/stack-folders/preview", s.folderRoute(secretfolder.OpPreview, s.folderPreview))
 	mux.Handle("POST /api/docker/stack-folders/apply", s.folderRoute(secretfolder.OpApply, s.folderApply))
 	mux.Handle("POST /api/docker/stack-folders/{id}/revoke/preview", s.folderRoute(secretfolder.OpRevokePreview, s.folderRevokePreview))
@@ -56,8 +56,23 @@ func (s *Server) folderRoute(op string, handle folderHandler) http.Handler {
 	})
 }
 
-func (s *Server) folderList(w http.ResponseWriter, r *http.Request) {
-	ev := secretfolder.AuditEvent{User: auth.UserFrom(r.Context())}
+// folderListRoute applies the elevation gate without extending it. Polling
+// the list is not recorded, a refusal by dockpitd or the helper is (spec §11).
+func (s *Server) folderListRoute() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ev := secretfolder.AuditEvent{User: auth.UserFrom(r.Context()), Outcome: "denied"}
+		s.auth.RequireElevatedNoExtend(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ev.Outcome = "success"
+			s.folderList(w, r, &ev)
+		})).ServeHTTP(w, r)
+		if ev.Outcome == "denied" {
+			ev.Operation = secretfolder.OpDenied
+			s.audit.Folder(r, ev)
+		}
+	})
+}
+
+func (s *Server) folderList(w http.ResponseWriter, r *http.Request, ev *secretfolder.AuditEvent) {
 	if s.edit == nil {
 		httpjson.Error(w, http.StatusServiceUnavailable, secretfolder.CodeUnavailable)
 		return
@@ -68,7 +83,7 @@ func (s *Server) folderList(w http.ResponseWriter, r *http.Request) {
 		err = checkFolderList(&out, ev.User)
 	}
 	if err != nil {
-		s.folderFailure(w, r, &ev, err, "")
+		s.folderFailure(w, r, ev, err, "")
 		return
 	}
 	httpjson.Write(w, http.StatusOK, out)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Saez24/dockpit/internal/helperapi"
@@ -50,5 +51,27 @@ func TestFolderContract(t *testing.T) {
 	}, "alice", "compose/secrets")
 	if status != http.StatusInternalServerError || dropped || len(body.UndoCommands) != 2 {
 		t.Errorf("failed = %d %+v, dropped %v", status, body, dropped)
+	}
+}
+
+// A failed apply exactly as the helper writes it, through the real client and
+// the public route. internal/helperapi keeps the files up to date.
+func TestFolderApplyFailedContract(t *testing.T) {
+	e := newStackEnv(t)
+	for name, want := range map[string]string{
+		"undo": `{"error":"secret_folder_apply_failed","rolledBack":false,"create":true,"fix":"strict",` +
+			`"undoCommands":["chmod 0664 -- '/home/alex/compose/secrets/a'","rmdir -- '/home/alex/compose/secrets'"]}`,
+		"no_commands": `{"error":"secret_folder_apply_failed","rolledBack":false,"create":false,"fix":"minimal","undoCommands":[]}`,
+		"rolled_back": `{"error":"secret_folder_apply_failed","rolledBack":true,"create":false,"fix":"none"}`,
+	} {
+		body, err := os.ReadFile("../helperapi/testdata/folder_apply_failed_" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.fake.set("POST "+folderHlp+"/apply", stackRaw(http.StatusInternalServerError, "application/json", string(body)))
+		w := e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusInternalServerError || got != want {
+			t.Errorf("%s = %d %s, want %s", name, w.Code, got, want)
+		}
 	}
 }
