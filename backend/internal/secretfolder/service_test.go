@@ -734,3 +734,34 @@ func FuzzDecodeStore(f *testing.F) {
 		}
 	})
 }
+
+// A hanging home must not delay the start of the helper; the release is
+// reported once the time limit of its owner ran out.
+func TestStartDoesNotWaitForHomes(t *testing.T) {
+	e := newEnv(t)
+	e.release("alice", rel)
+	e.release("bob", rel)
+	block := make(chan struct{})
+	defer close(block)
+	events := make(chan AuditEvent, 4)
+	s := New(Config{StateDir: e.real("/state"), Policy: e.policy, IsAdmin: func(string) bool { return true },
+		Lookup: func(n string) (uint32, string, error) {
+			if n == "alice" {
+				<-block
+			}
+			return 0, "", errors.New("unknown")
+		},
+		Audit: func(ev AuditEvent) { events <- ev }})
+	s.store.owner = e.s.store.owner
+	s.ownerTimeout = 20 * time.Millisecond
+	started := time.Now()
+	s.Start()
+	if d := time.Since(started); d > time.Second {
+		t.Fatalf("Start took %v", d)
+	}
+	s.startup.Wait()
+	first, second := <-events, <-events
+	if first.Owner != "alice" || first.Reason != ReasonTimeout || second.Owner != "bob" || second.Reason != ReasonAccount {
+		t.Errorf("events = %+v, %+v", first, second)
+	}
+}

@@ -123,50 +123,42 @@ func (h *hostFS) openFile(homeFD int, rel, home string, uid uint32) (*os.File, e
 
 // List serves docker.stack.folder.list for the admin actor: every stored
 // release, and the policy roots below the actor's home. The home of another
-// admin is not searched.
+// admin is not searched; its account check has its own time limit, and one
+// that does not answer blocks that owner's entries only (state blocked).
 func (s *Service) List(ctx context.Context, actor string) (*ListResult, error) {
 	if s.storeBroken {
 		return nil, fail(CodeUnavailable, nil)
 	}
-	out, err := bounded(ctx, s.listSlot, s.timeout, func(context.Context) (*ListResult, error) {
-		return s.list(actor), nil
-	})
-	if err != nil {
-		return nil, checkError(err)
-	}
-	return out, nil
-}
-
-func (s *Service) list(actor string) *ListResult {
 	out := &ListResult{Enabled: s.enabled(), ChangesUnavailable: true, Interrupted: []struct{}{}, Folders: []FolderView{}}
-	uid, reason := s.account(actor)
-	if reason == "" {
+	self := s.checkOwner(ctx, actor)
+	if self.reason == "" {
 		out.Home = homeOf(actor)
 	}
-	accounts := map[string]string{actor: reason}
-	uids := map[string]uint32{actor: uid}
+	owners := map[string]ownerCheck{actor: self}
 	for _, f := range s.store.all() {
-		why, seen := accounts[f.Owner]
+		o, seen := owners[f.Owner]
 		if !seen {
-			uids[f.Owner], why = s.account(f.Owner)
-			accounts[f.Owner] = why
+			o = s.checkOwner(ctx, f.Owner)
+			owners[f.Owner] = o
 		}
 		v := FolderView{ID: f.ID, Owner: f.Owner, OwnerUID: f.UID, Own: f.Owner == actor, Path: f.Path,
 			Source: SourceUI, State: StateActive, Codes: []string{}}
 		switch inactive := s.inactiveReason(f); {
 		case inactive != "":
 			v.State, v.Codes = StateBlocked, []string{inactive}
-		case why != "":
+		case o.reason == ReasonTimeout:
+			v.State, v.Codes = StateBlocked, []string{ReasonTimeout}
+		case o.reason != "":
 			v.State, v.Codes = StateBlocked, []string{ReasonAccount}
-		case uids[f.Owner] != f.UID:
+		case o.uid != f.UID:
 			v.State, v.Codes = StateBlocked, []string{ReasonUIDChanged}
 		case v.Own:
-			v.State, v.Codes = s.chainState(actor, f.UID, f.Path)
+			v.State, v.Codes = s.chainState(ctx, actor, f.UID, f.Path)
 		}
 		out.Folders = append(out.Folders, v)
 	}
 	if out.Home == "" {
-		return out
+		return out, nil
 	}
 	for _, r := range s.policyRoots() {
 		rel, ok := strings.CutPrefix(r, out.Home+"/")
@@ -180,29 +172,39 @@ func (s *Service) list(actor string) *ListResult {
 		shown, _ := display(rel)
 		out.Folders = append(out.Folders, FolderView{Path: shown, Source: SourcePolicy, State: state, Codes: []string{}})
 	}
-	return out
+	return out, nil
 }
 
 // chainState is the state of an own release: only the chain decides whether
 // the env reader uses it.
-func (s *Service) chainState(name string, uid uint32, rel string) (state string, codes []string) {
-	codes = []string{}
-	c, err := s.fs.walkChain(name, uid, strings.Split(rel, "/"))
-	defer c.close()
-	if err != nil {
-		return StateBlocked, codes
+func (s *Service) chainState(ctx context.Context, name string, uid uint32, rel string) (string, []string) {
+	type view struct {
+		state string
+		codes []string
 	}
-	state = StateActive
-	for _, it := range c.items {
-		if !slices.Contains(codes, it.Code) {
-			codes = append(codes, it.Code)
+	v, err := onOwner(ctx, s, name, func() view {
+		c, err := s.fs.walkChain(name, uid, strings.Split(rel, "/"))
+		defer c.close()
+		out := view{StateActive, []string{}}
+		if err != nil {
+			out.state = StateBlocked
+			return out
 		}
-		if it.blocking && state != StateMissing {
-			state = StateBlocked
-			if it.Code == FindMissing {
-				state = StateMissing
+		for _, it := range c.items {
+			if !slices.Contains(out.codes, it.Code) {
+				out.codes = append(out.codes, it.Code)
+			}
+			if it.blocking && out.state != StateMissing {
+				out.state = StateBlocked
+				if it.Code == FindMissing {
+					out.state = StateMissing
+				}
 			}
 		}
+		return out
+	})
+	if err != nil {
+		return StateBlocked, []string{ReasonTimeout}
 	}
-	return state, codes
+	return v.state, v.codes
 }

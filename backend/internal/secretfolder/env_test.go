@@ -82,6 +82,7 @@ func (e *testEnv) start() {
 	e.s.hardlinksPath = sysctl
 	e.s.fs = hostFS{base: e.base, uidOf: e.uidOf}
 	e.s.Start()
+	e.s.startup.Wait()
 }
 
 func (e *testEnv) uidOf(logical string, _ *syscall.Stat_t) uint32 {

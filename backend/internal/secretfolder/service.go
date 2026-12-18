@@ -17,8 +17,12 @@ import (
 )
 
 // checkTimeout bounds one check (spec §6); a hung file system must not hold a
-// request.
-const checkTimeout = 5 * time.Second
+// request. ownerTimeout bounds the account check of one owner where several
+// owners are checked in a row (start and list).
+const (
+	checkTimeout = 5 * time.Second
+	ownerTimeout = time.Second
+)
 
 // Nonce kinds: one is never valid for the other operation (spec §5).
 const (
@@ -64,7 +68,14 @@ type Service struct {
 	checkSlot, listSlot chan struct{}
 	applying            sync.Mutex
 	timeout             time.Duration
-	now                 func() time.Time
+	ownerTimeout        time.Duration
+	// ownerSlots holds one slot per owner, so a hung home pins one goroutine
+	// and delays only the checks of that owner.
+	slotMu     sync.Mutex
+	ownerSlots map[string]chan struct{}
+	// startup is the release check of [Service.Start].
+	startup sync.WaitGroup
+	now     func() time.Time
 }
 
 // New returns a Service. Call [Service.Start] before using it.
@@ -76,13 +87,19 @@ func New(c Config) *Service {
 	return &Service{
 		store: store{dir: c.StateDir}, policy: c.Policy, trustedRoots: slices.Clone(c.TrustedPolicyRoots),
 		lookup: c.Lookup, isAdmin: c.IsAdmin, hardlinksPath: dockeredit.ProtectedHardlinksPath,
-		log: log, audit: c.Audit, timeout: checkTimeout, now: time.Now,
-		checkSlot: make(chan struct{}, 1), listSlot: make(chan struct{}, 1),
+		log: log, audit: c.Audit, timeout: checkTimeout, ownerTimeout: ownerTimeout, now: time.Now,
+		ownerSlots: map[string]chan struct{}{},
+		checkSlot:  make(chan struct{}, 1), listSlot: make(chan struct{}, 1),
 	}
 }
 
 // Start loads the store and records the releases that have no effect. A
 // rejected store switches every UI release off; the file stays as it is.
+//
+// Only the store is read before Start returns. The account checks touch the
+// homes, which may hang (NFS), so they run in their own goroutine and must
+// not delay the helper's socket; a check that never returns ends with the
+// process.
 func (s *Service) Start() {
 	if err := s.store.load(); err != nil {
 		s.storeBroken = true
@@ -90,14 +107,22 @@ func (s *Service) Start() {
 		s.record(AuditEvent{Operation: OpStoreRejected, Outcome: "unavailable"})
 		return
 	}
-	for _, f := range s.store.all() {
+	folders := s.store.all()
+	s.startup.Go(func() { s.reportInactive(folders) })
+}
+
+// reportInactive records one release_inactive event per release of folders
+// that has no effect, each owner check under its time limit.
+func (s *Service) reportInactive(folders []Folder) {
+	for _, f := range folders {
 		reason := s.inactiveReason(f)
 		if reason == "" {
-			uid, why := s.account(f.Owner)
-			switch {
-			case why != "":
+			switch o := s.checkOwner(context.Background(), f.Owner); {
+			case o.reason == ReasonTimeout:
+				reason = ReasonTimeout
+			case o.reason != "":
 				reason = ReasonAccount
-			case uid != f.UID:
+			case o.uid != f.UID:
 				reason = ReasonUIDChanged
 			}
 		}
@@ -105,6 +130,58 @@ func (s *Service) Start() {
 			s.record(AuditEvent{Operation: OpReleaseInactive, Outcome: "inactive", ID: f.ID,
 				Owner: f.Owner, OwnerUID: f.UID, Reason: reason})
 		}
+	}
+}
+
+// ownerCheck is the account check of one owner: uid, or why not.
+type ownerCheck struct {
+	uid uint32
+	// reason is an account reason or [ReasonTimeout].
+	reason string
+}
+
+// checkOwner runs [Service.account] for name under the owner's time limit.
+func (s *Service) checkOwner(ctx context.Context, name string) ownerCheck {
+	o, err := onOwner(ctx, s, name, func() ownerCheck {
+		uid, reason := s.account(name)
+		return ownerCheck{uid, reason}
+	})
+	if err != nil {
+		return ownerCheck{reason: ReasonTimeout}
+	}
+	return o
+}
+
+// onOwner runs fn, which touches the home of name, in its own goroutine. It
+// waits at most ownerTimeout, for the owner's slot included; the slot stays
+// taken until fn returns.
+func onOwner[T any](ctx context.Context, s *Service, name string, fn func() T) (T, error) {
+	var zero T
+	s.slotMu.Lock()
+	slot := s.ownerSlots[name]
+	if slot == nil {
+		slot = make(chan struct{}, 1)
+		s.ownerSlots[name] = slot
+	}
+	s.slotMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, s.ownerTimeout)
+	defer cancel()
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return zero, errTimeout
+	}
+	done := make(chan T, 1)
+	go func() {
+		v := fn()
+		<-slot // free before the caller sees the result
+		done <- v
+	}()
+	select {
+	case v := <-done:
+		return v, nil
+	case <-ctx.Done():
+		return zero, errTimeout
 	}
 }
 
