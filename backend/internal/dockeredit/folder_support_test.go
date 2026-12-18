@@ -92,3 +92,39 @@ func TestACLStateDefaultOtherWrite(t *testing.T) {
 		t.Errorf("ACLState = %v, %v, %v; want present and write", present, write, err)
 	}
 }
+
+// HasDefaultACL tells a default ACL from none, also from an access ACL only.
+func TestHasDefaultACL(t *testing.T) {
+	for _, c := range []struct {
+		name, attr string
+		want       bool
+	}{
+		{"none", "", false},
+		{"access only", "system.posix_acl_access", false},
+		{"default", "system.posix_acl_default", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if c.attr != "" {
+				err := syscall.Setxattr(dir, c.attr, minimalACL(7, 5, 5), 0)
+				if errors.Is(err, syscall.EOPNOTSUPP) {
+					t.Skip("file system without POSIX ACLs")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			fd, err := syscall.Open(dir, oPath|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer syscall.Close(fd)
+			if got, err := HasDefaultACL(fd); err != nil || got != c.want {
+				t.Errorf("HasDefaultACL = %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
+	if _, err := HasDefaultACL(-1); err == nil {
+		t.Error("HasDefaultACL(-1) succeeded")
+	}
+}

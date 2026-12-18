@@ -958,7 +958,7 @@ func TestBoundFindings(t *testing.T) {
 		items[i].Finding = Finding{Code: FindForeignOwner, Entry: strings.Repeat("a", MaxEntryLen+1),
 			ManualCommand: strings.Repeat("c", MaxCommandLen+1)}
 	}
-	got := boundFindings(items)
+	got := boundFindings(items, maxFindingsBytes)
 	raw, err := json.Marshal(got)
 	if err != nil || len(raw) > maxFindingsBytes+2 || len(got) == 0 || len(got[0].Entry) != MaxEntryLen || got[0].ManualCommand != "" {
 		t.Errorf("boundFindings: %d findings, %d bytes, %v", len(got), len(raw), err)
