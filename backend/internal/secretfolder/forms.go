@@ -64,6 +64,38 @@ func ChangeCommand(name string, c Change) string {
 	return "chmod " + c.To + " -- " + quote(p)
 }
 
+// CheckManualCommand reports whether cmd may be the manual command of a
+// finding with code at entry for the account name: empty, or byte for byte one
+// of the forms of spec §6.1 for that object. It returns the warning the
+// command needs, "" for none. Whether the object is a file or a directory is
+// not part of a finding, so both forms pass, except for the home itself.
+func CheckManualCommand(name, code, entry, cmd string) (warning string, ok bool) {
+	if cmd == "" {
+		return "", true
+	}
+	p, safe := commandPath(name, entry)
+	if !safe || entry == "" { // "" stands for "/" and "/home"
+		return "", false
+	}
+	home := entry == "."
+	switch code {
+	case FindForeignOwner:
+		switch {
+		case cmd == chownCommand(name, p):
+			return WarnSudoChown, true
+		case !home && cmd == renameCommand(p):
+			return WarnRename, true
+		case !home && cmd == reinstallCommand(p):
+			return "", true
+		}
+	case FindACL:
+		if cmd == aclCommand(p, true) || !home && cmd == aclCommand(p, false) {
+			return "", true
+		}
+	}
+	return "", false
+}
+
 // UndoCommand is the command that takes the valid change c back. It is empty
 // for a name without a command.
 func UndoCommand(name string, c Change) string {

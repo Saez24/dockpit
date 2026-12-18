@@ -137,5 +137,48 @@
       }
     ],
     "folders": []
+  },
+  "manual": {
+    "path": "compose/secrets",
+    "changesUnavailable": true,
+    "findings": [
+      {
+        "code": "foreign_owner",
+        "entry": "compose/secrets/readable",
+        "mode": "0644",
+        "manualCommand": "install -m 0600 -T -- '/home/alice/compose/secrets/readable' '/home/alice/compose/secrets/readable.neu' \u0026\u0026 mv -T -- '/home/alice/compose/secrets/readable.neu' '/home/alice/compose/secrets/readable'"
+      },
+      {
+        "code": "foreign_owner",
+        "entry": "compose/secrets/sub",
+        "mode": "0700",
+        "manualCommand": "mv -n -T -- '/home/alice/compose/secrets/sub' '/home/alice/compose/secrets/sub.alt' \u0026\u0026 mkdir -m 0700 -- '/home/alice/compose/secrets/sub'"
+      },
+      {
+        "code": "foreign_owner",
+        "entry": "compose/secrets/unreadable",
+        "mode": "0600",
+        "manualCommand": "sudo chown -h alice:alice -- '/home/alice/compose/secrets/unreadable'"
+      },
+      {
+        "code": "acl_present",
+        "entry": "compose/secrets",
+        "mode": "0700",
+        "manualCommand": "setfacl -P -b -k -- '/home/alice/compose/secrets'"
+      },
+      {
+        "code": "acl_present",
+        "entry": "compose/secrets/app.env",
+        "mode": "0600",
+        "manualCommand": "setfacl -P -b -- '/home/alice/compose/secrets/app.env'"
+      }
+    ],
+    "changes": [],
+    "commands": [],
+    "warnings": [
+      "renamed_folder",
+      "sudo_chown"
+    ],
+    "releasable": false
   }
 }

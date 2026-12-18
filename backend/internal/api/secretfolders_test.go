@@ -268,7 +268,8 @@ func TestFolderApplyFailedProjection(t *testing.T) {
 	e.logs.Reset()
 	e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, failed("create", false)))
 	e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
-	for _, want := range []string{"helper undo commands rejected", `"outcome":"failed","path":"compose/secrets"`} {
+	for _, want := range []string{"helper undo commands rejected", `"outcome":"failed","path":"compose/secrets"`,
+		`"reason":"answer_rejected"`} {
 		if !strings.Contains(e.logs.String(), want) {
 			t.Errorf("logs lack %s: %s", want, e.logs)
 		}
@@ -375,6 +376,117 @@ func largeChanges(n int) []any {
 	return out
 }
 
+// A helper cannot hand a command of its own to the admin alex, neither with a
+// preview nor with secret_folder_blocked.
+func TestFolderManualCommandProjection(t *testing.T) {
+	e := newStackEnv(t)
+	const (
+		p     = "'/home/alex/compose/secrets'"
+		chown = "sudo chown -h alex:alex -- " + p
+		mv    = "mv -n -T -- " + p + " '/home/alex/compose/secrets.alt' && mkdir -m 0700 -- " + p
+	)
+	finding := func(code, cmd string) []any {
+		return []any{map[string]any{"code": code, "entry": "compose/secrets", "mode": "0755", "manualCommand": cmd}}
+	}
+	preview := func(findings []any, warnings ...any) map[string]any {
+		return with(validFolderPreview(), "findings", findings, "warnings", append([]any{}, warnings...),
+			"commands", []any{}, "releasable", false, "confirmNonce", "", "expiresAt", nil)
+	}
+	for _, c := range []struct {
+		name, code, cmd, warning string
+		ok                       bool
+	}{
+		{"chown", "foreign_owner", chown, "sudo_chown", true},
+		{"rename", "foreign_owner", mv, "renamed_folder", true},
+		{"acl", "acl_present", "setfacl -P -b -k -- " + p, "", true},
+		{"foreign user", "foreign_owner", "sudo chown -h bob:bob -- " + p, "sudo_chown", false},
+		{"other path", "foreign_owner", "sudo chown -h alex:alex -- '/home/alex/compose'", "sudo_chown", false},
+		{"appended", "foreign_owner", chown + "; rm -r /home/alex", "sudo_chown", false},
+		{"recursive", "foreign_owner", "sudo chown -R alex:alex -- " + p, "sudo_chown", false},
+		{"sudo elsewhere", "acl_present", "sudo setfacl -P -b -k -- " + p, "", false},
+		{"wrong code", "loose_mode", chown, "sudo_chown", false},
+		{"chown without warning", "foreign_owner", chown, "", false},
+		{"rename without warning", "foreign_owner", mv, "sudo_chown", false},
+	} {
+		warnings := []any{}
+		if c.warning != "" {
+			warnings = append(warnings, c.warning)
+		}
+		e.fake.set("POST "+folderHlp+"/preview", stackJSON(200, preview(finding(c.code, c.cmd), warnings...)))
+		w := e.do("POST", folderBase+"/preview", `{"path":"compose/secrets","fix":"none"}`, nil, e.s)
+		want := http.StatusBadGateway
+		if c.ok {
+			want = http.StatusOK
+		}
+		if w.Code != want || !c.ok && (errCode(t, w) != "docker_error" || strings.Contains(w.Body.String(), "/home")) {
+			t.Errorf("preview %s = %d %s, want %d", c.name, w.Code, w.Body, want)
+		}
+		// secret_folder_blocked carries no warnings.
+		if strings.HasSuffix(c.name, "without warning") {
+			continue
+		}
+		e.fake.set("POST "+folderHlp+"/apply", stackJSON(422,
+			map[string]any{"error": "secret_folder_blocked", "findings": finding(c.code, c.cmd)}))
+		w = e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		if c.ok {
+			want = http.StatusUnprocessableEntity
+		}
+		if w.Code != want || !c.ok && (errCode(t, w) != "docker_error" || strings.Contains(w.Body.String(), "/home")) {
+			t.Errorf("apply %s = %d %s, want %d", c.name, w.Code, w.Body, want)
+		}
+	}
+}
+
+// Findings are bound to the requested folder: a helper cannot report, or offer
+// a command for, another object of the admin's home.
+func TestFolderFindingScope(t *testing.T) {
+	e := newStackEnv(t)
+	for _, c := range []struct {
+		entry string
+		ok    bool
+	}{
+		{"", true}, {".", true}, {"compose", true}, {"compose/secrets", true}, {"compose/secrets/sub/a", true},
+		{`compose/secrets/\u00e9`, true},
+		{"compose/other", false}, {"compose/secrets2", false}, {"comp", false}, {"other", false},
+	} {
+		cmd := ""
+		if c.entry != "" && !strings.Contains(c.entry, `\`) {
+			p := "/home/alex"
+			if c.entry != "." {
+				p += "/" + c.entry
+			}
+			cmd = "sudo chown -h alex:alex -- '" + p + "'"
+		}
+		findings := []any{map[string]any{"code": "foreign_owner", "entry": c.entry, "manualCommand": cmd}}
+		e.fake.set("POST "+folderHlp+"/preview", stackJSON(200, with(validFolderPreview(), "findings", findings,
+			"warnings", []any{"sudo_chown"}, "commands", []any{}, "releasable", false, "confirmNonce", "", "expiresAt", nil)))
+		e.fake.set("POST "+folderHlp+"/apply", stackJSON(422,
+			map[string]any{"error": "secret_folder_blocked", "findings": findings}))
+		for _, r := range []struct {
+			path, body string
+			ok         int
+		}{
+			{"/preview", `{"path":"compose/secrets","fix":"none"}`, http.StatusOK},
+			{"/apply", folderConfirmBody, http.StatusUnprocessableEntity},
+		} {
+			want := r.ok
+			if !c.ok {
+				want = http.StatusBadGateway
+			}
+			if w := e.do("POST", folderBase+r.path, r.body, nil, e.s); w.Code != want {
+				t.Errorf("%s with entry %q = %d %s, want %d", r.path, c.entry, w.Code, w.Body, want)
+			}
+		}
+	}
+	// Only apply names the folder of a blocked answer.
+	e.fake.set("POST "+folderHlp+"/preview", stackJSON(422, map[string]any{"error": "secret_folder_blocked",
+		"findings": []any{map[string]any{"code": "symlink", "entry": "compose"}}}))
+	w := e.do("POST", folderBase+"/preview", `{"path":"compose/secrets","fix":"none"}`, nil, e.s)
+	if w.Code != http.StatusBadGateway {
+		t.Errorf("blocked with findings on preview = %d %s", w.Code, w.Body)
+	}
+}
+
 // SF-T-18: what dockpitd records on each of its ways (spec §11).
 func TestFolderAuditValues(t *testing.T) {
 	e := newStackEnv(t)
@@ -425,6 +537,48 @@ func TestFolderAuditValues(t *testing.T) {
 	checkFolderAudit(t, "failed apply", e.logs.String(), []map[string]any{
 		event("apply_start", "started"),
 		event("apply", "failed", "path", "compose/secrets", "create", true, "fix", "minimal", "rolled_back", true)})
+
+	// Every rejected answer is failed with answer_rejected, without its text.
+	finding := []any{map[string]any{"code": "symlink", "entry": "compose", "manualCommand": "RAW"}}
+	rejected := func(op string, kv ...any) map[string]any {
+		return with(event(op, "failed", kv...), "reason", "answer_rejected")
+	}
+	asked := []any{"path", "compose/secrets", "fix", "none"}
+	for _, c := range []struct {
+		name, method, path, hlp, body string
+		answer                        func(http.ResponseWriter, *http.Request)
+		want                          []map[string]any
+	}{
+		{"preview check", "POST", "/preview", "/preview", `{"path":"compose/secrets","fix":"none"}`,
+			stackJSON(200, with(validFolderPreview(), "findings", finding)),
+			[]map[string]any{rejected("preview", asked...)}},
+		{"preview no JSON", "POST", "/preview", "/preview", `{"path":"compose/secrets","fix":"none"}`,
+			stackRaw(200, "application/json", "{RAW"), []map[string]any{rejected("preview", asked...)}},
+		{"preview failure", "POST", "/preview", "/preview", `{"path":"compose/secrets","fix":"none"}`,
+			stackJSON(409, map[string]any{"error": "RAW"}), []map[string]any{rejected("preview", asked...)}},
+		{"blocked apply", "POST", "/apply", "/apply", folderConfirmBody,
+			stackJSON(422, map[string]any{"error": "secret_folder_blocked", "findings": finding}),
+			[]map[string]any{event("apply_start", "started"), rejected("apply")}},
+		{"revoke preview", "POST", "/" + folderID + "/revoke/preview", "/" + folderID + "/revoke/preview", "",
+			stackJSON(200, map[string]any{"id": "RAW"}),
+			[]map[string]any{rejected("revoke_preview", "id", folderID)}},
+		{"revoke", "POST", "/" + folderID + "/revoke", "/" + folderID + "/revoke", revokeConfirm,
+			stackJSON(409, map[string]any{"error": "RAW"}), []map[string]any{rejected("revoke", "id", folderID)}},
+		{"list", "GET", "", "", "", stackJSON(200, with(validFolderList(), "home", "RAW")),
+			[]map[string]any{rejected("denied")}},
+		{"list failure", "GET", "", "", "", stackJSON(409, map[string]any{"error": "RAW"}),
+			[]map[string]any{rejected("denied")}},
+	} {
+		e.fake.set(c.method+" "+folderHlp+c.hlp, c.answer)
+		e.logs.Reset()
+		if w := e.do(c.method, folderBase+c.path, c.body, nil, e.s); w.Code != http.StatusBadGateway {
+			t.Errorf("%s = %d %s", c.name, w.Code, w.Body)
+		}
+		checkFolderAudit(t, c.name, e.logs.String(), c.want)
+		if strings.Contains(e.logs.String(), "RAW") {
+			t.Errorf("%s: answer text in the log: %s", c.name, e.logs)
+		}
+	}
 
 	// Without elevation nothing of the request is read.
 	plain := e.login(t)

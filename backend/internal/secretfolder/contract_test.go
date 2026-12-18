@@ -6,6 +6,8 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,6 +32,9 @@ type contract struct {
 		UndoCommands []string `json:"undoCommands"`
 	} `json:"failed"`
 	List *ListResult `json:"list"`
+	// Manual is a preview with every form of command of a finding below the
+	// home.
+	Manual *PreviewResult `json:"manual"`
 }
 
 // The answers of a correction with a name that has no command, of a failed
@@ -81,6 +86,8 @@ func TestContractAnswers(t *testing.T) {
 		t.Fatalf("List = %+v, %v", got.List, err)
 	}
 
+	got.Manual = manualPreview(t)
+
 	data, err := json.MarshalIndent(got, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +102,46 @@ func TestContractAnswers(t *testing.T) {
 	if err != nil || string(want) != string(data) {
 		t.Errorf("answers differ from %s (go test -run Contract -update): %v\n%s", contractFile, err, data)
 	}
+}
+
+// manualPreview is a folder with a foreign subfolder, a readable and an
+// unreadable foreign file and ACLs on the folder and on a file.
+func manualPreview(t *testing.T) *PreviewResult {
+	t.Helper()
+	const dir = "/home/alice/compose/secrets"
+	e := newEnv(t)
+	e.mkdir(dir+"/sub", 0o700)
+	e.setOwner(dir+"/sub", 0)
+	e.write(dir+"/readable", "", 0o644)
+	e.setOwner(dir+"/readable", 0)
+	e.write(dir+"/unreadable", "", 0o600)
+	e.setOwner(dir+"/unreadable", 0)
+	var acl []uint64
+	for _, p := range []string{dir, secretFile} {
+		var st syscall.Stat_t
+		if err := syscall.Stat(e.real(p), &st); err != nil {
+			t.Fatal(err)
+		}
+		acl = append(acl, st.Ino)
+	}
+	e.s.fs.aclState = func(fd int) (bool, bool, error) {
+		var st syscall.Stat_t
+		if err := syscall.Fstat(fd, &st); err != nil {
+			return false, false, err
+		}
+		return slices.Contains(acl, st.Ino), false, nil
+	}
+	out := e.mustPreview("alice", rel)
+	commands := 0
+	for _, f := range out.Findings {
+		if f.ManualCommand != "" {
+			commands++
+		}
+	}
+	if commands != 5 || out.Releasable {
+		t.Fatalf("%d commands, releasable %v: %+v", commands, out.Releasable, out.Findings)
+	}
+	return out
 }
 
 // A store failure without any change is an apply_failed with all fields.
