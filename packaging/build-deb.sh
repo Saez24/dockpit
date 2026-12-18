@@ -70,8 +70,11 @@ Priority: optional
 Depends: libc6 (>= 2.34), libpam0g, docker.io | docker-ce, docker-compose | docker-compose-v2 | docker-compose-plugin, passwd, adduser
 Recommends: smartmontools
 Homepage: https://github.com/Saez24/dockpit
-Description: Schlankes Web-Cockpit für Docker und Linux-Server
- Dashboard (CPU, RAM, Laufwerke, Netzwerk), Docker-Container-Verwaltung,
- Anmeldung über PAM. Benutzer- und SMB-Verwaltung folgen.
+Description: Web-Oberfläche für Docker und Systemauslastung
+ Ergänzung zu Cockpit für Debian-Server: verwaltet Docker-Container und
+ Compose-Stacks samt ihrer Netzwerkanbindung und zeigt Systemauslastung
+ und SMART-Zustand der Laufwerke an. Die Anmeldung erfolgt über PAM.
+ .
+ Platten, Benutzer, SMB-Freigaben, Updates und System bleiben bei Cockpit.
 CTL
 mkdir -p dist && dpkg-deb --root-owner-group -b "$ROOT" "dist/dockpit_${VERSION}_${ARCH}.deb"

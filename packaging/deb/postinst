@@ -78,8 +78,9 @@ configure)
   Administrator an (Erscheint nur, solange noch kein Administrator existiert).
   Code anzeigen:  sudo dockpit-helper setup-info
   Administrator ohne Browser anlegen:  sudo dockpit-helper add-admin --sudo BENUTZER
-  Anmelden können Mitglieder der Gruppen dockpit-admin oder sudo; root bewusst nicht.
-  "Verwaltungszugriff" (Updates, Systemänderungen) bekommen Mitglieder der Gruppe sudo.
+  Anmelden können Mitglieder der Gruppen dockpit-admin, sudo oder wheel; root bewusst nicht.
+  "Verwaltungszugriff" (Änderungen an Containern, Images laden, Stacks)
+  bekommen Mitglieder der Gruppen sudo oder wheel.
 
 MSG
     ;;
