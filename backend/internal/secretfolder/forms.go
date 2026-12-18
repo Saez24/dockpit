@@ -73,7 +73,9 @@ func UndoCommand(name string, c Change) string {
 
 // ParseUndoCommand reads a command of the form of [UndoCommand] for the folder
 // at folder below the home of name. It returns the change the command takes
-// back, with the restored mode as From and the planned mode unknown.
+// back, with the restored mode as From and the planned mode unknown. The
+// restored mode must have bits a change can take there: write bits of group or
+// others above the folder, any of their bits in it.
 func ParseUndoCommand(name, folder, cmd string) (Change, bool) {
 	head, quoted, ok := strings.Cut(cmd, " -- '")
 	abs, closed := strings.CutSuffix(quoted, "'")
@@ -81,8 +83,11 @@ func ParseUndoCommand(name, folder, cmd string) (Change, bool) {
 		return Change{}, false
 	}
 	rel, below := strings.CutPrefix(abs, homeOf(name)+"/")
-	if abs == homeOf(name) {
+	switch {
+	case abs == homeOf(name):
 		rel, below = ".", true
+	case rel == ".": // the home has one form only
+		return Change{}, false
 	}
 	if _, safe := commandPath(name, rel); !below || !safe || path.Clean(rel) != rel {
 		return Change{}, false
@@ -95,9 +100,13 @@ func ParseUndoCommand(name, folder, cmd string) (Change, bool) {
 			return Change{}, false
 		}
 		c.Op, c.From = opChmod, mode
-		// The planned mode is unknown: check the place with any removal that
-		// is allowed everywhere.
-		ch = plannedChange{Op: opChmod, Name: []byte(rel), OldMode: 0o020, NewMode: 0}
+		// The planned mode is unknown: check with the largest removal of the
+		// place, which fails if the old mode has none of those bits.
+		removable := uint32(0o022)
+		if rel == folder || strings.HasPrefix(rel, folder+"/") {
+			removable = 0o077
+		}
+		ch = plannedChange{Op: opChmod, Name: []byte(rel), OldMode: old, NewMode: old &^ removable}
 	} else if head != "rmdir" {
 		return Change{}, false
 	}

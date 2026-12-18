@@ -92,6 +92,10 @@ const (
 // effect although the state directory could not be synced.
 const ReasonNotDurable = "not_durable"
 
+// ReasonAnswerRejected is the audit reason of dockpitd for a success answer of
+// apply that failed its check: the release may be in effect.
+const ReasonAnswerRejected = "answer_rejected"
+
 // Sources and states of a listed folder.
 const (
 	SourceUI     = "ui"

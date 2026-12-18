@@ -246,19 +246,29 @@ func TestFolderApplyFailedProjection(t *testing.T) {
 		{"not rolled back", failed(), 500, `"undoCommands":["chmod 0664`},
 		{"no command", failed("undoCommands", []any{}), 500, `"undoCommands":[]`},
 		{"rolled back", failed("rolledBack", true, "undoCommands", nil), 500, `"rolledBack":true,"create":true,"fix":"minimal"}`},
-		{"rolled back with undo", failed("rolledBack", true), 502, ""},
+		{"rolled back with undo", failed("rolledBack", true), 500, `"rolledBack":true,"create":true,"fix":"minimal"}`},
 		{"no rolledBack", failed("rolledBack", nil), 502, ""},
 		{"no create", failed("create", nil), 502, ""},
 		{"unknown fix", failed("fix", "RAW"), 502, ""},
-		{"rmdir without create", failed("create", false), 502, ""},
-		{"shell text", failed("undoCommands", []any{"rmdir -- '/home/alex/compose'; RAW; '"}), 502, ""},
-		{"foreign home", failed("undoCommands", []any{"rmdir -- '/home/bob/compose'"}), 502, ""},
-		{"201 commands", failed("undoCommands", tooMany), 502, ""},
+		{"rmdir without create", failed("create", false), 500, `"rolledBack":false,"create":false,"fix":"minimal"}`},
+		{"shell text", failed("undoCommands", []any{"rmdir -- '/home/alex/compose'; RAW; '"}), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
+		{"foreign home", failed("undoCommands", []any{"rmdir -- '/home/bob/compose'"}), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
+		{"minimal without write bit", failed("undoCommands", []any{"chmod 0640 -- '/home/alex/compose/secrets/a'"}), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
+		{"201 commands", failed("undoCommands", tooMany), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
 	} {
 		e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, c.answer))
 		w := e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
 		if w.Code != c.status || !strings.Contains(w.Body.String(), c.want) || strings.Contains(w.Body.String(), "RAW") {
 			t.Errorf("%s = %d %s, want %d %s", c.name, w.Code, w.Body, c.status, c.want)
+		}
+	}
+	// Dropped commands are logged; the audit still says failed, with the path.
+	e.logs.Reset()
+	e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, failed("create", false)))
+	e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+	for _, want := range []string{"helper undo commands rejected", `"outcome":"failed","path":"compose/secrets"`} {
+		if !strings.Contains(e.logs.String(), want) {
+			t.Errorf("logs lack %s: %s", want, e.logs)
 		}
 	}
 	// Only apply may answer apply_failed.
@@ -310,6 +320,30 @@ func TestFolderInterruptedProjection(t *testing.T) {
 		for _, leak := range []string{`"dev"`, `"ino"`, `"uid"`} {
 			if strings.Contains(w.Body.String(), leak) {
 				t.Errorf("%s: answer holds %s", c.name, leak)
+			}
+		}
+	}
+}
+
+// A rejected success answer is audited: the release may be in effect.
+func TestFolderApplyRejectedAnswerAudit(t *testing.T) {
+	e := newStackEnv(t)
+	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"failed check": stackJSON(200, with(validFolderApply(), "fix", "RAW")),
+		"no JSON":      stackRaw(200, "application/json", "{RAW"),
+		"other type":   stackRaw(200, "text/html", "RAW"),
+		"too large":    stackRaw(200, "application/json", `{"RAW":"`+strings.Repeat("a", 300<<10)+`"}`),
+	} {
+		e.logs.Reset()
+		e.fake.set("POST "+folderHlp+"/apply", answer)
+		w := e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		if w.Code != http.StatusBadGateway || errCode(t, w) != "docker_error" {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body)
+		}
+		_, end, _ := strings.Cut(e.logs.String(), `"docker_stack_folder_apply"`)
+		for _, want := range []string{`"outcome":"failed","path":"compose/secrets"`, `"reason":"answer_rejected"`} {
+			if !strings.Contains(end, want) {
+				t.Errorf("%s: apply audit lacks %s: %s", name, want, e.logs)
 			}
 		}
 	}

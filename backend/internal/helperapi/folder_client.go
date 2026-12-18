@@ -41,6 +41,10 @@ func (e *FolderFailure) Error() string {
 
 const folderPath = "/v1/docker/stack-folders"
 
+// ErrFolderAnswer reports an answer with the success status that could not be
+// read or decoded: the operation may have taken effect.
+var ErrFolderAnswer = errors.New("helper folder success answer rejected")
+
 // FolderApplyTimeout bounds an apply, every other folder request has
 // [StackClientTimeout]. It is above the apply budget of the helper (45 s) and
 // below the 60 s WriteTimeout of dockpitd (stack folders spec §7.6).
@@ -136,11 +140,14 @@ func (c *Client) folderRequest(ctx context.Context, method, path, token string, 
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxFolderResponse+1))
 	if err != nil || len(data) > maxFolderResponse || !utf8.Valid(data) {
+		if resp.StatusCode == expected {
+			return nil, fmt.Errorf("%w: read", ErrFolderAnswer)
+		}
 		return nil, errors.New("read bounded helper folder response")
 	}
 	if resp.StatusCode == expected {
 		if len(data) == 0 || data[0] != '{' || json.Unmarshal(data, out) != nil {
-			return nil, errors.New("decode helper folder result")
+			return nil, fmt.Errorf("%w: decode", ErrFolderAnswer)
 		}
 		return resp.Header, nil
 	}

@@ -125,12 +125,27 @@ func (s *Server) folderApply(w http.ResponseWriter, r *http.Request, ev *secretf
 	start.Operation, start.Outcome = secretfolder.OpApplyStart, "started"
 	s.audit.Folder(r, start)
 	var out secretfolder.ApplyResult
-	if err := s.edit.FolderApply(r.Context(), auth.ElevationTokenFrom(r.Context()), &req, &out); err != nil {
-		s.folderFailure(w, r, ev, err, req.ConfirmName)
-		return nil
+	err := s.edit.FolderApply(r.Context(), auth.ElevationTokenFrom(r.Context()), &req, &out)
+	var failure *helperapi.FolderFailure
+	answered := errors.Is(err, helperapi.ErrFolderAnswer) ||
+		errors.As(err, &failure) && failure.Status == http.StatusOK
+	if err == nil {
+		err = checkFolderApply(&out, ev.User, req.ConfirmName)
+		answered = true
 	}
-	if err := checkFolderApply(&out, ev.User, req.ConfirmName); err != nil {
-		return err
+	if err != nil {
+		if !answered {
+			s.folderFailure(w, r, ev, err, req.ConfirmName)
+			return nil
+		}
+		// The helper reported success, so the release may be in effect.
+		ev.Outcome, ev.Reason = "failed", secretfolder.ReasonAnswerRejected
+		if secretfolder.ValidPath(req.ConfirmName) {
+			ev.Path = req.ConfirmName
+		}
+		s.log.WarnContext(r.Context(), "helper folder apply answer rejected", "err", err)
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
+		return nil
 	}
 	ev.ID, ev.Path, ev.Owner, ev.OwnerUID = out.Folder.ID, out.Folder.Path, out.Folder.Owner, out.Folder.OwnerUID
 	// dockpitd learns create, fix and the counts from the helper only.
@@ -466,6 +481,11 @@ func checkUndoCommands(commands []string, user, path string, create bool, fix st
 			c.Op == opMkdir && !create || c.Op == opChmod && fix == secretfolder.FixNone {
 			return errFolderProjection
 		}
+		// minimal takes write bits of group and others only, so the old mode
+		// had one.
+		if old, _ := strconv.ParseUint(c.From, 8, 32); c.Op == opChmod && fix == secretfolder.FixMinimal && old&0o022 == 0 {
+			return errFolderProjection
+		}
 		changes[i] = c
 	}
 	if !secretfolder.InUndoOrder(changes) {
@@ -512,38 +532,43 @@ type folderErrorBody struct {
 // publicFolderError maps a helper failure; a missing route is 503, a pair
 // outside folderAllowed or a detail that fails its check is 502. user is the
 // admin and confirmed the confirmName of an apply, "" on every other route.
-func publicFolderError(f *helperapi.FolderFailure, user, confirmed string) (int, folderErrorBody) {
+// undoCommands that fail their check are dropped alone, reported by dropped:
+// the client must still learn that the apply failed and whether it was rolled
+// back.
+func publicFolderError(f *helperapi.FolderFailure, user, confirmed string) (status int, out folderErrorBody, dropped bool) {
 	bad := folderErrorBody{Error: httpjson.CodeDockerError}
 	if f.RouteMissing {
-		return http.StatusServiceUnavailable, folderErrorBody{Error: secretfolder.CodeUnavailable}
+		return http.StatusServiceUnavailable, folderErrorBody{Error: secretfolder.CodeUnavailable}, false
 	}
 	if !slices.Contains(folderAllowed[f.Status], f.Code) || checkFindings(f.Findings) != nil {
-		return http.StatusBadGateway, bad
+		return http.StatusBadGateway, bad, false
 	}
 	body := folderErrorBody{Error: httpjson.Code(f.Code)}
 	switch f.Code {
 	case secretfolder.CodeAccount:
 		if !folderAccountReasons[f.Reason] {
-			return http.StatusBadGateway, bad
+			return http.StatusBadGateway, bad, false
 		}
 		body.Reason = f.Reason
 	case secretfolder.CodeBlocked:
 		body.Findings = f.Findings
 	case secretfolder.CodeApplyFailed:
-		if !secretfolder.ValidPath(confirmed) || f.RolledBack == nil || f.Create == nil || !validFix(f.Fix) ||
-			*f.RolledBack && len(f.UndoCommands) > 0 ||
-			checkUndoCommands(f.UndoCommands, user, confirmed, *f.Create, f.Fix) != nil {
-			return http.StatusBadGateway, bad
+		if !secretfolder.ValidPath(confirmed) || f.RolledBack == nil || f.Create == nil || !validFix(f.Fix) {
+			return http.StatusBadGateway, bad, false
 		}
 		body.RolledBack, body.Create, body.Fix = f.RolledBack, f.Create, f.Fix
-		if !*f.RolledBack {
+		switch {
+		case *f.RolledBack && len(f.UndoCommands) > 0,
+			checkUndoCommands(f.UndoCommands, user, confirmed, *f.Create, f.Fix) != nil:
+			dropped = true
+		case !*f.RolledBack:
 			body.UndoCommands = f.UndoCommands
 			nonNilSlice(&body.UndoCommands)
 		}
 	case secretfolder.CodeUnavailable:
 		body.ChangesUnavailable = f.ChangesUnavailable
 	}
-	return f.Status, body
+	return f.Status, body, dropped
 }
 
 func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secretfolder.AuditEvent, err error, confirmed string) {
@@ -560,7 +585,10 @@ func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secre
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
 		return
 	}
-	status, body := publicFolderError(f, ev.User, confirmed)
+	status, body, dropped := publicFolderError(f, ev.User, confirmed)
+	if dropped {
+		s.log.WarnContext(r.Context(), "helper undo commands rejected", "count", len(f.UndoCommands))
+	}
 	code := string(body.Error)
 	ev.Outcome = folderOutcomes[code]
 	if ev.Outcome == "" {
