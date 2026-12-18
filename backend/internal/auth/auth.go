@@ -167,6 +167,9 @@ func (m *Manager) prune() {
 	}
 	m.mu.Unlock()
 	m.limit.prune(now)
+	for scope, n := range m.limit.flushFull(now) {
+		m.recordTableFull(nil, scope, "", n)
+	}
 }
 
 func sessionFrom(ctx context.Context) (*session, bool) {
@@ -235,8 +238,8 @@ func validPassword(p string) bool {
 // "setup") from the client of r, optionally also for user. If the attempt is
 // blocked, it returns nil and the time to wait and records <scope>_blocked for
 // auditUser. A rejection because the table is full has the reason
-// limit_table_full and is recorded at most once per minute, with an alarm in
-// the server log; the client sees no difference.
+// limit_table_full and is recorded at most once per minute and scope, with an
+// alarm in the server log; the client sees no difference.
 func (m *Manager) Reserve(r *http.Request, scope, user, auditUser string) (*Ticket, time.Duration) {
 	ukey := ""
 	if user != "" {
@@ -248,13 +251,23 @@ func (m *Manager) Reserve(r *http.Request, scope, user, auditUser string) (*Tick
 	case !full:
 		m.audit.Event(r, auditUser, scope+"_blocked", "rate limit")
 	default:
-		if n, report := m.limit.reportFull(m.cfg.Now()); report {
-			m.audit.Event(r, auditUser, scope+"_blocked", fmt.Sprintf("limit_table_full suppressed=%d", n))
-			m.log.ErrorContext(r.Context(), "ALARM: rate limit table full, new clients are rejected; possible attack",
-				"reason", "limit_table_full", "scope", scope, "suppressed", n)
+		if n, report := m.limit.reportFull(scope, m.cfg.Now()); report {
+			m.recordTableFull(r, scope, auditUser, n)
 		}
 	}
 	return tk, wait
+}
+
+// recordTableFull writes the audit record and the alarm for a full rate limit
+// table. r is nil for the summary written by the janitor.
+func (m *Manager) recordTableFull(r *http.Request, scope, user string, suppressed int) {
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	m.audit.Event(r, user, scope+"_blocked", fmt.Sprintf("limit_table_full suppressed=%d", suppressed))
+	m.log.ErrorContext(ctx, "ALARM: rate limit table full, new clients are rejected; possible attack",
+		"reason", "limit_table_full", "scope", scope, "suppressed", suppressed)
 }
 
 // Login handles POST /api/auth/login.

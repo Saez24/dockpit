@@ -30,7 +30,14 @@ type limiter struct {
 	nIPs   int
 	nUsers int
 
-	fullAt     time.Time // last record of a full table
+	// full throttles the records of a full table per scope; the scopes are a
+	// small fixed set, so the map stays bounded.
+	full map[string]*fullReport
+}
+
+// fullReport is the throttle state of one scope.
+type fullReport struct {
+	at         time.Time // last record of a full table
 	suppressed int       // rejections since then without a record
 }
 
@@ -83,18 +90,44 @@ func (l *limiter) backoff(count int) time.Duration {
 // fullWait is the Retry-After for attempts rejected because the table is full.
 func (l *limiter) fullWait() time.Duration { return max(l.backoffMax, time.Second) }
 
-// reportFull counts one rejection because of a full table. report is true at
-// most once per [fullReportInterval]; suppressed is then the number of
-// rejections since the previous report that were not recorded.
-func (l *limiter) reportFull(now time.Time) (suppressed int, report bool) {
+// reportFull counts one rejection of scope because of a full table. report is
+// true at most once per [fullReportInterval] and scope; suppressed is then the
+// number of rejections since the previous report that were not recorded.
+func (l *limiter) reportFull(scope string, now time.Time) (suppressed int, report bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.fullAt.IsZero() && now.Sub(l.fullAt) < fullReportInterval {
-		l.suppressed++
+	f := l.full[scope]
+	if f == nil {
+		if l.full == nil {
+			l.full = map[string]*fullReport{}
+		}
+		l.full[scope] = &fullReport{at: now}
+		return 0, true
+	}
+	if now.Sub(f.at) < fullReportInterval {
+		f.suppressed++
 		return 0, false
 	}
-	suppressed, l.suppressed, l.fullAt = l.suppressed, 0, now
+	suppressed, f.suppressed, f.at = f.suppressed, 0, now
 	return suppressed, true
+}
+
+// flushFull returns, per scope, the rejections that are still unrecorded once
+// the interval has passed, so that the end of a flood does not lose them.
+func (l *limiter) flushFull(now time.Time) map[string]int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out map[string]int
+	for scope, f := range l.full {
+		if f.suppressed == 0 || now.Sub(f.at) < fullReportInterval {
+			continue
+		}
+		if out == nil {
+			out = map[string]int{}
+		}
+		out[scope], f.suppressed, f.at = f.suppressed, 0, now
+	}
+	return out
 }
 
 // reserve checks both keys and, if neither is blocked, counts the attempt.

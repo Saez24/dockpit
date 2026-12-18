@@ -56,3 +56,35 @@ func TestFullTableIsRecordedOncePerInterval(t *testing.T) {
 		t.Errorf("next record = %s, want limit_table_full suppressed=20", events.String())
 	}
 }
+
+func TestFullTableSummaryPerScope(t *testing.T) {
+	var events bytes.Buffer
+	e := setupCfg(t, Config{})
+	e.m.audit = audit.New(&events)
+	report := func(scope string) {
+		if n, ok := e.m.limit.reportFull(scope, e.now); ok {
+			e.m.recordTableFull(nil, scope, "", n)
+		}
+	}
+	report("login")
+	report("login")
+	report("login")
+	report("setup") // its own throttle, not swallowed by login
+	if n := strings.Count(events.String(), "limit_table_full"); n != 2 || !strings.Contains(events.String(), "setup_blocked") {
+		t.Fatalf("records = %d, want one per scope: %s", n, events.String())
+	}
+
+	events.Reset()
+	e.m.prune() // interval not over yet
+	if events.Len() != 0 {
+		t.Fatalf("early summary: %s", events.String())
+	}
+	e.now = e.now.Add(time.Minute)
+	e.m.prune()
+	e.m.prune() // reported once only
+	got := events.String()
+	if strings.Count(got, "limit_table_full") != 1 || !strings.Contains(got, `"audit":"login_blocked"`) ||
+		!strings.Contains(got, "limit_table_full suppressed=2") {
+		t.Errorf("summary = %s, want one login_blocked with suppressed=2", got)
+	}
+}
