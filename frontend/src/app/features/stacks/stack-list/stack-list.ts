@@ -1,4 +1,4 @@
-import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, linkedSignal, signal } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, linkedSignal, signal, viewChild } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
@@ -8,6 +8,7 @@ import { isStackName, StackList as StackListData, StackServiceStatus, StackSumma
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { ContainerStatus } from '../../../shared/container-status/container-status';
+import { SecretFolders } from '../secret-folders/secret-folders';
 
 /** Stack-Liste alle 5 s, nur bei sichtbarem Tab (wie die Container-Liste). */
 export const STACKS_REFRESH_MS = 5000;
@@ -20,7 +21,7 @@ const EMPTY: StackListData = { stacks: [], unmanagedProjects: [] };
  * sichtbar; enthält nur E7-Daten (keine Geheimnisse).
  */
 @Component({
-  imports: [ContainerStatus, MatButton, RouterLink],
+  imports: [ContainerStatus, MatButton, RouterLink, SecretFolders],
   templateUrl: './stack-list.html',
   styleUrl: './stack-list.scss',
 })
@@ -35,6 +36,7 @@ export class StackList {
   protected readonly imported = signal('');
   protected readonly importError = signal('');
   protected readonly discarded = signal('');
+  private readonly secretFolders = viewChild.required(SecretFolders);
 
   /** Letzte erfolgreich geladene Liste – bleibt bei Lade- und Refresh-Fehlern stehen (kein Flackern). */
   protected readonly data = linkedSignal<StackListData | undefined, StackListData>({
@@ -65,7 +67,9 @@ export class StackList {
 
   constructor() {
     reloadEvery(STACKS_REFRESH_MS, this.list);
-    const discarded: unknown = inject(Router).currentNavigation()?.extras.state?.['discarded'];
+    const state = inject(Router).currentNavigation()?.extras.state;
+    if (state?.['secretFolders'] === true) afterNextRender(() => this.secretFolders().focusTitle());
+    const discarded: unknown = state?.['discarded'];
     if (isStackName(discarded)) {
       afterNextRender(() => {
         this.discarded.set(discarded);
@@ -95,7 +99,10 @@ export class StackList {
     try {
       const { openStackImport } = await import('../stack-import-dialog/stack-import-dialog');
       if (this.destroyRef.destroyed) return;
-      if (await openStackImport(this.injector, project) && !this.destroyRef.destroyed) {
+      const result = await openStackImport(this.injector, project);
+      if (result === 'folders' && !this.destroyRef.destroyed) {
+        afterNextRender(() => this.secretFolders().focusTitle(), { injector: this.injector });
+      } else if (result && !this.destroyRef.destroyed) {
         this.imported.set(project);
         this.list.reload();
         this.focusTitle();

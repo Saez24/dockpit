@@ -56,6 +56,7 @@
           }
         </ul>
       }
+      @if (outsideProject()) { <app-env-file-hint (show)="showSecretFolders()" /> }
       @if (missingImages().length) {
         <ul>
           @for (image of missingImages(); track image.service) {

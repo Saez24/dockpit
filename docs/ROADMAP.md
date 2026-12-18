@@ -404,13 +404,20 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
           - ⏳ VM-Prüfungen: Kontoprüfung mit `protected_hardlinks=1`; Ablage `root:root` nach Neustart; `openat2`/`getxattr` in der gehärteten Unit; zwei Admins; ACL, Hardlinks, Mount; `/home` als eigenes Dateisystem.
           - ⏳ `ownerTimeout` von 1 s ist knapp (schlafende Platte).
         - ⏳ P1b Backend: absolute `env_file`-Pfade beim Import (SF-20); eigene Freigabe Elenas.
-        - ⏳ P2 Paketierung (Stand 2026-12-18, Lars; Branch `feature/stack-folders-p2`, Commit `5e35884`; **noch nicht gemergt**; Elena: freigegeben): `"allowUiSecretRoots": true` in ausgelieferter Policy und Beispiel, `postinst`-Hinweis bei geänderter Policy ohne Schlüssel, Paket-Changelog in `packaging/build-deb.sh`; `INSTALL.md` beschreibt Einschalten, Abschalten und Downgrade. `sh -n`, `shellcheck`, strikte Dekodierung und `make deb` grün.
+        - ✅ P2 Paketierung (Stand 2026-12-18, Lars; gemergt mit PR #23, `d583a63`; Elena: freigegeben): `"allowUiSecretRoots": true` in ausgelieferter Policy und Beispiel, `postinst`-Hinweis bei geänderter Policy ohne Schlüssel, Paket-Changelog in `packaging/build-deb.sh`; `INSTALL.md` beschreibt Einschalten, Abschalten und Downgrade. `sh -n`, `shellcheck`, strikte Dekodierung und `make deb` grün.
           - ⏳ VM-Abnahme: `lintian`; Installation, Upgrade (Policy unverändert und geändert), Downgrade und Purge auf Debian 12 und 13; Changelog im gebauten Paket ansehen.
           - ⏳ Backend-Kleinigkeit: Der Konstante `shippedPolicy` in `backend/internal/dockeredit/policy_test.go` fehlt `allowUiSecretRoots`, und kein Test lädt die ausgelieferten Policy-Dateien.
-          - **Release-Bedingung (Elena):** P2 nicht ohne P3 veröffentlichen, sonst ist das Feature eingeschaltet, per API erteilte Freigaben sind aber in der Oberfläche weder sichtbar noch widerrufbar. Vor dem Release außerdem die offenen VM-Prüfungen zu P1 abnehmen.
-        - ⏳ P3 Frontend: Prüfen, Freigeben, Widerrufen; `API.md` und `de.json`.
-          - P3 sendet `fix:"none"` ausdrücklich.
-          - `API.md` nennt zusätzlich: `ownerUid`, `warnings` bei `apply`, `changesUnavailable`, `reason` bei `secret_folder_account`.
+          - **Release-Bedingung (Elena):** P2 nicht ohne P3 veröffentlichen, sonst ist das Feature eingeschaltet, per API erteilte Freigaben sind aber in der Oberfläche weder sichtbar noch widerrufbar. Dieser Teil ist mit dem Merge von P3 erfüllt. Vor dem Release bleiben die VM-Prüfungen zu P1 und die VM-Abnahme zu P2 offen.
+        - ⏳ P3 Frontend (Stand 2026-12-18, Branch `feature/stack-folders-p3`; **noch nicht gemergt**): Bereich „Secrets-Ordner“ unter „Stacks“ mit Liste, Prüfen, Freigeben, Widerrufen (`6ecf2c1`, `a2b01a6`, `ac90538`), `API.md` (`9bd31d1`), Details [FRONTEND.md §15](FRONTEND.md#15-stacks-meilenstein-05-phase-d6). `ng build` grün, `ng test` 1000 Tests grün. Elena: B1/B2 behoben, Delta-Review freigegeben (`ac90538`). Keine Sicht- oder Screenreader-Prüfung im Browser, kein Lauf gegen ein Backend, Isabel (Gestaltung, a11y) hat nicht geprüft.
+          - ⏳ Offen:
+            - Backend-Lücke aus P1 (Niedrig): `dockpitd` auditiert ein abgewiesenes `GET` der Ordnerliste nicht.
+            - P4 legt Elementform und Projektion von `interrupted[]` fest.
+            - Befunde haben kein Feld „blockiert“, die Oberfläche leitet es aus dem Code ab.
+            - Eine Kappung bei 192 KiB ist in der Oberfläche nicht erkennbar.
+            - Bei P1b die Texte zu `env_file_outside_project` anpassen.
+            - Bei P4 den Text `secretFolders.commands` überarbeiten (in P3 steht darunter nur die Kommentarzeile zum Ablageeintrag).
+            - Sicht- und a11y-Prüfung im Browser.
+            - `API.md`, Endpunkt-Übersicht: Die Zeilen zu `stacks/{name}/prepare` und `/import` haben fünf statt drei Spalten.
         - ⏳ P4 Backend Anlegen und Korrigieren (eigene Freigabe Elenas; Release-Sperre Spec §14). **Vor P4:** den Prüf-Slot von `preview`/`apply` je Admin führen.
         - ⏳ P5 Paketierung (eigene Freigabe Elenas) · P6 Frontend Anlegen und Korrigieren · P7 Doku.
     - YAML-Anker, Aliase und Merge-Schlüssel sowie Top-Level-Erweiterungen `x-*` unterstützt. Zyklenerkennung und feste Expansionsgrenzen, Schema- und Policy-Prüfung nach der Auflösung.
