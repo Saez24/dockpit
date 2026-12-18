@@ -572,14 +572,14 @@ func (s *Service) Apply(ctx context.Context, actor string, grant [sha256.Size]by
 		ev.Reason = "store_failed"
 		rolledBack := true // nothing below /home was changed
 		ev.RolledBack = true
-		return nil, &Error{Code: CodeApplyFailed, RolledBack: &rolledBack, Err: err}
+		return nil, &Error{Code: CodeApplyFailed, RolledBack: &rolledBack, Fix: FixNone, Err: err}
 	}
 	ev.ID, ev.Owner, ev.OwnerUID = f.ID, f.Owner, f.UID
 	warnings := c.warnings
 	if warnings == nil {
 		warnings = []string{}
 	}
-	return &ApplyResult{Applied: []Change{}, UndoCommands: []string{}, Warnings: warnings,
+	return &ApplyResult{Applied: []Change{}, UndoCommands: []string{}, Warnings: warnings, Fix: FixNone,
 		Folder: FolderView{ID: f.ID, Owner: f.Owner, OwnerUID: f.UID, Own: true, Path: f.Path,
 			Source: SourceUI, State: StateActive, Codes: []string{}}}, nil
 }

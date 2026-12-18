@@ -3,7 +3,6 @@ package secretfolder
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -110,13 +109,8 @@ func planChanges(name string, c checked, create bool, fix string) changePlan {
 			v.From = modeString(ch.OldMode)
 		}
 		views = append(views, v)
-		abs, ok := commandPath(name, rel)
-		switch {
-		case !ok:
-		case ch.Op == opMkdir:
-			commands = append(commands, fmt.Sprintf("mkdir -m %s -- %s", v.To, quote(abs)))
-		default:
-			commands = append(commands, fmt.Sprintf("chmod %s -- %s", v.To, quote(abs)))
+		if cmd := ChangeCommand(name, v); cmd != "" {
+			commands = append(commands, cmd)
 		}
 	}
 	size := encodedLen(views) + encodedLen(commands)

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,8 +31,7 @@ func TestFolderRoutes(t *testing.T) {
 	e := newStackEnv(t)
 	e.fake.set("GET "+folderHlp, stackJSON(200, validFolderList()))
 	e.fake.set("POST "+folderHlp+"/preview", stackJSON(200, validFolderPreview()))
-	e.fake.set("POST "+folderHlp+"/apply", stackJSON(200, map[string]any{"applied": []any{}, "undoCommands": []any{},
-		"warnings": []any{}, "folder": validFolderList()["folders"].([]any)[0]}))
+	e.fake.set("POST "+folderHlp+"/apply", stackJSON(200, validFolderApply()))
 	e.fake.set("POST "+folderHlp+"/"+folderID+"/revoke/preview", stackJSON(200, map[string]any{"id": folderID,
 		"owner": "bob", "ownerUid": 1001, "path": "a", "confirmName": "a", "confirmNonce": testNonce,
 		"createdAt": "2026-12-18T10:00:00Z", "expiresAt": "2026-12-18T10:02:00Z"}))
@@ -106,4 +106,255 @@ func TestFolderHelperAnswers(t *testing.T) {
 			t.Errorf("%s = %d %s, want %d %s", c.name, w.Code, w.Body, c.status, c.code)
 		}
 	}
+}
+
+func validFolderApply() map[string]any {
+	return map[string]any{"applied": []any{}, "undoCommands": []any{}, "warnings": []any{},
+		"create": false, "fix": "none", "folder": validFolderList()["folders"].([]any)[0]}
+}
+
+const folderConfirmBody = `{"confirmNonce":"` + testNonce + `","confirmName":"compose/secrets"}`
+
+func with(m map[string]any, kv ...any) map[string]any {
+	for i := 0; i < len(kv); i += 2 {
+		m[kv[i].(string)] = kv[i+1]
+	}
+	return m
+}
+
+func mkdirChange(entry string) map[string]any {
+	return map[string]any{"op": "mkdir", "entry": entry, "from": "", "to": "0700"}
+}
+
+func chmodChange(entry, from, to string) map[string]any {
+	return map[string]any{"op": "chmod", "entry": entry, "from": from, "to": to}
+}
+
+const (
+	mkFolder   = "mkdir -m 0700 -- '/home/alex/compose/secrets'"
+	chFile     = "chmod 0600 -- '/home/alex/compose/secrets/a'"
+	rmFolder   = "rmdir -- '/home/alex/compose/secrets'"
+	unFile     = "chmod 0664 -- '/home/alex/compose/secrets/a'"
+	storeEntry = "# secret-roots.json: /home/alex/compose/secrets"
+)
+
+func TestFolderPreviewProjection(t *testing.T) {
+	e := newStackEnv(t)
+	changes := []any{mkdirChange("compose/secrets"), chmodChange("compose/secrets/a", "0664", "0600")}
+	answer := func(kv ...any) map[string]any {
+		return with(validFolderPreview(), append([]any{"changes", changes,
+			"commands", []any{mkFolder, chFile, storeEntry}}, kv...)...)
+	}
+	many := func(n int) []any {
+		var out []any
+		for i := range n {
+			out = append(out, chmodChange(fmt.Sprintf("compose/secrets/n%d/\\x", i), "0664", "0644"))
+		}
+		return out
+	}
+	strict := `{"path":"compose/secrets","create":true,"fix":"strict"}`
+	for _, c := range []struct {
+		name, body string
+		answer     map[string]any
+		status     int
+	}{
+		{"valid", strict, answer(), 200},
+		{"informative", strict, with(answer("commands", []any{mkFolder, chFile}, "releasable", false), "confirmNonce", "", "expiresAt", nil), 200},
+		{"200 changes", strict, answer("changes", many(200), "commands", []any{storeEntry}), 200},
+		{"201 changes", strict, answer("changes", many(201), "commands", []any{storeEntry}), 502},
+		{"mkdir without create", `{"path":"compose/secrets","fix":"strict"}`, answer(), 502},
+		{"chmod without fix", `{"path":"compose/secrets","create":true,"fix":"none"}`, answer(), 502},
+		{"minimal takes read", `{"path":"compose/secrets","create":true,"fix":"minimal"}`, answer(), 502},
+		{"change outside", strict, answer("changes", []any{chmodChange("other", "0777", "0755")}, "commands", []any{}), 502},
+		{"change twice", strict, answer("changes", []any{changes[0], changes[0]}, "commands", []any{mkFolder, mkFolder}), 502},
+		{"foreign command", strict, answer("commands", []any{mkFolder, "chmod 0600 -- '/etc/shadow'", storeEntry}), 502},
+		{"missing command", strict, answer("commands", []any{mkFolder, storeEntry}), 502},
+		{"foreign store entry", strict, answer("commands", []any{mkFolder, chFile, "# secret-roots.json: /home/bob/a"}), 502},
+		{"unknown warning", strict, answer("warnings", []any{"RAW"}), 502},
+		{"warning twice", strict, answer("warnings", []any{"interrupted_cleared", "interrupted_cleared"}), 502},
+		{"interrupted warning", strict, answer("warnings", []any{"interrupted_cleared"}), 200},
+	} {
+		e.fake.set("POST "+folderHlp+"/preview", stackJSON(200, c.answer))
+		if w := e.do("POST", folderBase+"/preview", c.body, nil, e.s); w.Code != c.status {
+			t.Errorf("%s = %d %s, want %d", c.name, w.Code, w.Body, c.status)
+		}
+	}
+}
+
+func TestFolderApplyProjection(t *testing.T) {
+	e := newStackEnv(t)
+	changed := func(kv ...any) map[string]any {
+		return with(validFolderApply(), append([]any{"create", true, "fix", "minimal",
+			"applied", []any{mkdirChange("compose/secrets"), chmodChange("compose/secrets/a", "0664", "0644")},
+			"undoCommands", []any{unFile, rmFolder}}, kv...)...)
+	}
+	folder := func(key string, value any) map[string]any {
+		return with(validFolderList()["folders"].([]any)[0].(map[string]any), key, value)
+	}
+	for _, c := range []struct {
+		name   string
+		answer map[string]any
+		status int
+	}{
+		{"changes", changed(), 200},
+		{"no fix field", changed("fix", ""), 502},
+		{"applied without create", changed("create", false), 502},
+		{"undo missing", changed("undoCommands", []any{rmFolder}), 502},
+		{"undo other mode", changed("undoCommands", []any{"chmod 0777 -- '/home/alex/compose/secrets/a'", rmFolder}), 502},
+		{"undo order", changed("undoCommands", []any{rmFolder, unFile}), 502},
+		{"other folder", changed("folder", folder("path", "b")), 502},
+		{"other owner", changed("folder", folder("owner", "bob")), 502},
+	} {
+		e.fake.set("POST "+folderHlp+"/apply", stackJSON(200, c.answer))
+		w := e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		if w.Code != c.status {
+			t.Errorf("%s = %d %s, want %d", c.name, w.Code, w.Body, c.status)
+		}
+	}
+	// The audit takes create, fix and the counts from the answer (spec §11).
+	e.logs.Reset()
+	e.fake.set("POST "+folderHlp+"/apply", stackJSON(200, changed()))
+	e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+	log := e.logs.String()
+	start, end, _ := strings.Cut(log, `"docker_stack_folder_apply"`)
+	for _, want := range []string{`"create":true`, `"fix":"minimal"`, `"created":1`, `"changed":1`} {
+		if !strings.Contains(end, want) {
+			t.Errorf("apply audit lacks %s: %s", want, log)
+		}
+		if strings.Contains(start, want) {
+			t.Errorf("apply_start audit has %s", want)
+		}
+	}
+}
+
+func TestFolderApplyFailedProjection(t *testing.T) {
+	e := newStackEnv(t)
+	failed := func(kv ...any) map[string]any {
+		return with(map[string]any{"error": "secret_folder_apply_failed", "rolledBack": false, "create": true,
+			"fix": "minimal", "undoCommands": []any{unFile, rmFolder}}, kv...)
+	}
+	tooMany := make([]any, 201)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("chmod 0664 -- '/home/alex/compose/secrets/n%d'", i)
+	}
+	for _, c := range []struct {
+		name   string
+		answer map[string]any
+		status int
+		want   string
+	}{
+		{"not rolled back", failed(), 500, `"undoCommands":["chmod 0664`},
+		{"no command", failed("undoCommands", []any{}), 500, `"undoCommands":[]`},
+		{"rolled back", failed("rolledBack", true, "undoCommands", nil), 500, `"rolledBack":true,"create":true,"fix":"minimal"}`},
+		{"rolled back with undo", failed("rolledBack", true), 500, `"rolledBack":true,"create":true,"fix":"minimal"}`},
+		{"no rolledBack", failed("rolledBack", nil), 502, ""},
+		{"no create", failed("create", nil), 502, ""},
+		{"unknown fix", failed("fix", "RAW"), 502, ""},
+		{"rmdir without create", failed("create", false), 500, `"rolledBack":false,"create":false,"fix":"minimal"}`},
+		{"shell text", failed("undoCommands", []any{"rmdir -- '/home/alex/compose'; RAW; '"}), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
+		{"foreign home", failed("undoCommands", []any{"rmdir -- '/home/bob/compose'"}), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
+		{"minimal without write bit", failed("undoCommands", []any{"chmod 0640 -- '/home/alex/compose/secrets/a'"}), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
+		{"201 commands", failed("undoCommands", tooMany), 500, `"rolledBack":false,"create":true,"fix":"minimal"}`},
+	} {
+		e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, c.answer))
+		w := e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		if w.Code != c.status || !strings.Contains(w.Body.String(), c.want) || strings.Contains(w.Body.String(), "RAW") {
+			t.Errorf("%s = %d %s, want %d %s", c.name, w.Code, w.Body, c.status, c.want)
+		}
+	}
+	// Dropped commands are logged; the audit still says failed, with the path.
+	e.logs.Reset()
+	e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, failed("create", false)))
+	e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+	for _, want := range []string{"helper undo commands rejected", `"outcome":"failed","path":"compose/secrets"`} {
+		if !strings.Contains(e.logs.String(), want) {
+			t.Errorf("logs lack %s: %s", want, e.logs)
+		}
+	}
+	// Only apply may answer apply_failed.
+	e.fake.set("POST "+folderHlp+"/preview", stackJSON(500, failed()))
+	if w := e.do("POST", folderBase+"/preview", `{"path":"a","fix":"none"}`, nil, e.s); w.Code != http.StatusBadGateway {
+		t.Errorf("apply_failed on preview = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestFolderInterruptedProjection(t *testing.T) {
+	e := newStackEnv(t)
+	change := func(kv ...any) map[string]any {
+		return with(map[string]any{"op": "chmod", "entry": "compose/secrets/a", "from": "0664", "to": "0644",
+			"command": unFile, "dev": 77, "ino": 78}, kv...)
+	}
+	mkdir := change("op", "mkdir", "entry", "compose/secrets", "from", "", "to", "0700", "command", rmFolder)
+	entry := func(kv ...any) map[string]any {
+		return with(map[string]any{"path": "compose/secrets", "since": "2026-12-18T10:00:00Z", "truncated": false,
+			"uid": 1000, "changes": []any{change(), mkdir}}, kv...)
+	}
+	other := func(path string) map[string]any {
+		return entry("path", path, "changes", []any{}, "truncated", true)
+	}
+	for _, c := range []struct {
+		name        string
+		interrupted []any
+		status      int
+	}{
+		{"valid", []any{entry()}, 200},
+		{"four", []any{other("a"), other("b"), other("c"), other("d")}, 200},
+		{"five", []any{other("a"), other("b"), other("c"), other("d"), other("e")}, 502},
+		{"path twice", []any{entry(), entry()}, 502},
+		{"bad path", []any{other("../x")}, 502},
+		{"no time", []any{entry("since", "0001-01-01T00:00:00Z")}, 502},
+		{"empty", []any{entry("changes", []any{})}, 502},
+		{"wrong command", []any{entry("changes", []any{change("command", "rm -rf /")})}, 502},
+		{"command of another home", []any{entry("changes", []any{change("command", "chmod 0664 -- '/home/bob/a'")})}, 502},
+		{"command for an escaped name", []any{entry("changes", []any{change("entry", `compose/secrets/a\tb`)})}, 502},
+		{"escaped name", []any{entry("changes", []any{change("entry", `compose/secrets/a\tb`, "command", "")})}, 200},
+		{"raw control", []any{entry("changes", []any{change("entry", "compose/secrets/a\tb", "command", "")})}, 502},
+		{"order", []any{entry("changes", []any{mkdir, change()})}, 502},
+		{"too large", []any{entry("changes", largeChanges(70))}, 502},
+	} {
+		e.fake.set("GET "+folderHlp, stackJSON(200, with(validFolderList(), "interrupted", c.interrupted)))
+		w := e.do("GET", folderBase, "", nil, e.s)
+		if w.Code != c.status {
+			t.Errorf("%s = %d %.300s, want %d", c.name, w.Code, w.Body, c.status)
+		}
+		for _, leak := range []string{`"dev"`, `"ino"`, `"uid"`} {
+			if strings.Contains(w.Body.String(), leak) {
+				t.Errorf("%s: answer holds %s", c.name, leak)
+			}
+		}
+	}
+}
+
+// A rejected success answer is audited: the release may be in effect.
+func TestFolderApplyRejectedAnswerAudit(t *testing.T) {
+	e := newStackEnv(t)
+	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"failed check": stackJSON(200, with(validFolderApply(), "fix", "RAW")),
+		"no JSON":      stackRaw(200, "application/json", "{RAW"),
+		"other type":   stackRaw(200, "text/html", "RAW"),
+		"too large":    stackRaw(200, "application/json", `{"RAW":"`+strings.Repeat("a", 300<<10)+`"}`),
+	} {
+		e.logs.Reset()
+		e.fake.set("POST "+folderHlp+"/apply", answer)
+		w := e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		if w.Code != http.StatusBadGateway || errCode(t, w) != "docker_error" {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body)
+		}
+		_, end, _ := strings.Cut(e.logs.String(), `"docker_stack_folder_apply"`)
+		for _, want := range []string{`"outcome":"failed","path":"compose/secrets"`, `"reason":"answer_rejected"`} {
+			if !strings.Contains(end, want) {
+				t.Errorf("%s: apply audit lacks %s: %s", name, want, e.logs)
+			}
+		}
+	}
+}
+
+// largeChanges returns n valid changes of about 2 KiB each.
+func largeChanges(n int) []any {
+	var out []any
+	for i := range n {
+		out = append(out, map[string]any{"op": "chmod", "from": "0664", "to": "0644", "command": "",
+			"entry": fmt.Sprintf("compose/secrets/n%d\\%s", i, strings.Repeat("x", 1950))})
+	}
+	return out
 }

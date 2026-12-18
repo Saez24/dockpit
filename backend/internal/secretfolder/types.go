@@ -58,6 +58,9 @@ const (
 	// WarnRename marks the mv command: containers that bind the path see the
 	// new empty folder after a restart.
 	WarnRename = "renamed_folder"
+	// WarnInterruptedCleared tells that a successful apply removes the
+	// interrupted entry of the path (spec §7.5).
+	WarnInterruptedCleared = "interrupted_cleared"
 )
 
 // Reasons why an account may not release folders (spec §3).
@@ -89,6 +92,10 @@ const (
 // effect although the state directory could not be synced.
 const ReasonNotDurable = "not_durable"
 
+// ReasonAnswerRejected is the audit reason of dockpitd for a success answer of
+// apply that failed its check: the release may be in effect.
+const ReasonAnswerRejected = "answer_rejected"
+
 // Sources and states of a listed folder.
 const (
 	SourceUI     = "ui"
@@ -117,6 +124,13 @@ type Error struct {
 	Findings []Finding
 	// RolledBack is set for [CodeApplyFailed].
 	RolledBack *bool
+	// Create and Fix are the request of a failed apply, set for
+	// [CodeApplyFailed]; dockpitd does not know them otherwise (spec §10.1).
+	Create bool
+	Fix    string
+	// UndoCommands restore the old state, for [CodeApplyFailed] without a
+	// rollback.
+	UndoCommands []string
 	// ChangesUnavailable marks a refused create or fix.
 	ChangesUnavailable bool
 	// Err is the cause, for the helper log only.
@@ -150,8 +164,8 @@ const (
 	maxFindingsBytes = 192 << 10
 )
 
-// Change is one file system change of a preview. Changes are not wired yet, so
-// every answer has none.
+// Change is one file system change of a preview or an apply. Changes are not
+// wired yet, so every answer has none.
 type Change struct {
 	Op    string `json:"op"`
 	Entry string `json:"entry"`
@@ -213,6 +227,8 @@ type ApplyResult struct {
 	Applied      []Change   `json:"applied"`
 	UndoCommands []string   `json:"undoCommands"`
 	Warnings     []string   `json:"warnings"`
+	Create       bool       `json:"create"`
+	Fix          string     `json:"fix"`
 }
 
 // RevokePreviewResult answers revoke.preview.

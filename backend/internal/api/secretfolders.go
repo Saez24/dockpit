@@ -1,11 +1,13 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Saez24/dockpit/internal/auth"
@@ -44,7 +46,7 @@ func (s *Server) folderRoute(op string, handle folderHandler) http.Handler {
 				return
 			}
 			if err := handle(w, r, &ev); err != nil {
-				s.folderFailure(w, r, &ev, err)
+				s.folderFailure(w, r, &ev, err, "")
 			}
 		})).ServeHTTP(w, r)
 		if !ran {
@@ -63,10 +65,10 @@ func (s *Server) folderList(w http.ResponseWriter, r *http.Request) {
 	var out secretfolder.ListResult
 	err := s.edit.FolderList(r.Context(), auth.ElevationTokenFrom(r.Context()), &out)
 	if err == nil {
-		err = checkFolderList(&out)
+		err = checkFolderList(&out, ev.User)
 	}
 	if err != nil {
-		s.folderFailure(w, r, &ev, err)
+		s.folderFailure(w, r, &ev, err, "")
 		return
 	}
 	httpjson.Write(w, http.StatusOK, out)
@@ -91,7 +93,7 @@ func (s *Server) folderPreview(w http.ResponseWriter, r *http.Request, ev *secre
 	if err := s.edit.FolderPreview(r.Context(), auth.ElevationTokenFrom(r.Context()), &req, &out); err != nil {
 		return err
 	}
-	if err := checkFolderPreview(&out, req.Path); err != nil {
+	if err := checkFolderPreview(&out, ev.User, &req); err != nil {
 		return err
 	}
 	ev.Codes = findingCodes(out.Findings)
@@ -115,7 +117,6 @@ func (s *Server) folderConfirm(w http.ResponseWriter, r *http.Request, ev *secre
 }
 
 func (s *Server) folderApply(w http.ResponseWriter, r *http.Request, ev *secretfolder.AuditEvent) error {
-	ev.Fix = secretfolder.FixNone
 	req, ok := s.folderConfirm(w, r, ev)
 	if !ok {
 		return nil
@@ -124,13 +125,38 @@ func (s *Server) folderApply(w http.ResponseWriter, r *http.Request, ev *secretf
 	start.Operation, start.Outcome = secretfolder.OpApplyStart, "started"
 	s.audit.Folder(r, start)
 	var out secretfolder.ApplyResult
-	if err := s.edit.FolderApply(r.Context(), auth.ElevationTokenFrom(r.Context()), &req, &out); err != nil {
-		return err
+	err := s.edit.FolderApply(r.Context(), auth.ElevationTokenFrom(r.Context()), &req, &out)
+	var failure *helperapi.FolderFailure
+	answered := errors.Is(err, helperapi.ErrFolderAnswer) ||
+		errors.As(err, &failure) && failure.Status == http.StatusOK
+	if err == nil {
+		err = checkFolderApply(&out, ev.User, req.ConfirmName)
+		answered = true
 	}
-	if err := checkFolderApply(&out); err != nil {
-		return err
+	if err != nil {
+		if !answered {
+			s.folderFailure(w, r, ev, err, req.ConfirmName)
+			return nil
+		}
+		// The helper reported success, so the release may be in effect.
+		ev.Outcome, ev.Reason = "failed", secretfolder.ReasonAnswerRejected
+		if secretfolder.ValidPath(req.ConfirmName) {
+			ev.Path = req.ConfirmName
+		}
+		s.log.WarnContext(r.Context(), "helper folder apply answer rejected", "err", err)
+		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
+		return nil
 	}
 	ev.ID, ev.Path, ev.Owner, ev.OwnerUID = out.Folder.ID, out.Folder.Path, out.Folder.Owner, out.Folder.OwnerUID
+	// dockpitd learns create, fix and the counts from the helper only.
+	ev.Create, ev.Fix = out.Create, out.Fix
+	for _, c := range out.Applied {
+		if c.Op == opMkdir {
+			ev.Created++
+		} else {
+			ev.Changed++
+		}
+	}
 	httpjson.Write(w, http.StatusOK, out)
 	return nil
 }
@@ -222,7 +248,13 @@ var folderListCodes = setOf(
 )
 
 var folderWarnings = setOf(secretfolder.WarnLooseMode, secretfolder.WarnComposeFiles,
-	secretfolder.WarnSudoChown, secretfolder.WarnRename)
+	secretfolder.WarnSudoChown, secretfolder.WarnRename, secretfolder.WarnInterruptedCleared)
+
+// Operations of a change (spec §10.1).
+const (
+	opMkdir = "mkdir"
+	opChmod = "chmod"
+)
 
 var folderAccountReasons = setOf(secretfolder.AccountName, secretfolder.AccountLookup, secretfolder.AccountUID,
 	secretfolder.AccountHome, secretfolder.AccountNotAdmin, secretfolder.AccountHardlinks, secretfolder.AccountHomeOwner)
@@ -253,10 +285,75 @@ func findingCodes(findings []secretfolder.Finding) []string {
 }
 
 func checkWarnings(warnings []string) error {
-	for _, w := range warnings {
-		if !folderWarnings[w] {
+	if len(warnings) > len(folderWarnings) {
+		return errFolderProjection
+	}
+	for i, w := range warnings {
+		if !folderWarnings[w] || slices.Contains(warnings[:i], w) {
 			return errFolderProjection
 		}
+	}
+	return nil
+}
+
+func validFix(fix string) bool {
+	return fix == secretfolder.FixNone || fix == secretfolder.FixMinimal || fix == secretfolder.FixStrict
+}
+
+// checkChanges checks changes[] or applied[] of the folder at path against the
+// request: mkdir only with create, chmod only with a fix, and minimal takes
+// write bits of group and others only.
+func checkChanges(path string, changes []secretfolder.Change, create bool, fix string) error {
+	if len(changes) > secretfolder.MaxChanges {
+		return errFolderProjection
+	}
+	seen := make(map[string]bool, len(changes))
+	for _, c := range changes {
+		if !secretfolder.ValidChange(path, c) || !printable(c.Entry, secretfolder.MaxEntryLen) || seen[c.Entry] ||
+			c.Op == opMkdir && !create || c.Op == opChmod && fix == secretfolder.FixNone {
+			return errFolderProjection
+		}
+		seen[c.Entry] = true
+		if c.Op == opChmod && fix == secretfolder.FixMinimal {
+			from, _ := strconv.ParseUint(c.From, 8, 32)
+			to, _ := strconv.ParseUint(c.To, 8, 32)
+			if (from&^to)&^0o022 != 0 {
+				return errFolderProjection
+			}
+		}
+	}
+	return nil
+}
+
+// checkInterrupted checks interrupted[] of list: the own entries of user, each
+// change with exactly the command that takes it back.
+func checkInterrupted(views []secretfolder.InterruptedView, user string) error {
+	if len(views) > secretfolder.MaxInterrupted {
+		return errFolderProjection
+	}
+	paths := make(map[string]bool, len(views))
+	for i := range views {
+		v := &views[i]
+		if !secretfolder.ValidPath(v.Path) || paths[v.Path] || v.Since.IsZero() ||
+			len(v.Changes) > secretfolder.MaxChanges || len(v.Changes) == 0 && !v.Truncated {
+			return errFolderProjection
+		}
+		paths[v.Path] = true
+		changes := make([]secretfolder.Change, len(v.Changes))
+		for j, c := range v.Changes {
+			changes[j] = secretfolder.Change{Op: c.Op, Entry: c.Entry, From: c.From, To: c.To}
+			if !secretfolder.ValidChange(v.Path, changes[j]) || !printable(c.Entry, secretfolder.MaxEntryLen) ||
+				c.Command != secretfolder.UndoCommand(user, changes[j]) {
+				return errFolderProjection
+			}
+		}
+		if !secretfolder.InUndoOrder(changes) {
+			return errFolderProjection
+		}
+		nonNilSlice(&v.Changes)
+	}
+	if b, err := json.Marshal(views); err != nil || len(b) > secretfolder.MaxInterruptedBytes {
+		return errFolderProjection
 	}
 	return nil
 }
@@ -282,11 +379,14 @@ func checkFolderView(v *secretfolder.FolderView) error {
 	return nil
 }
 
-func checkFolderList(l *secretfolder.ListResult) error {
+func checkFolderList(l *secretfolder.ListResult, user string) error {
 	// 16 stored releases and at most 8 policy roots.
-	if len(l.Folders) > 24 || len(l.Interrupted) > 0 ||
+	if len(l.Folders) > 24 ||
 		l.Home != "" && !(strings.HasPrefix(l.Home, "/home/") && validFolderOwner(l.Home[len("/home/"):])) {
 		return errFolderProjection
+	}
+	if err := checkInterrupted(l.Interrupted, user); err != nil {
+		return err
 	}
 	for i := range l.Folders {
 		if err := checkFolderView(&l.Folders[i]); err != nil {
@@ -298,16 +398,31 @@ func checkFolderList(l *secretfolder.ListResult) error {
 	return nil
 }
 
-func checkFolderPreview(p *secretfolder.PreviewResult, path string) error {
-	if p.Path != path || len(p.Changes) > 0 || len(p.Commands) > 1 ||
+// checkFolderPreview checks the answer to req of the admin user. commands[]
+// must be exactly the commands of changes[], followed on a releasable folder
+// by at most the line naming the store entry.
+func checkFolderPreview(p *secretfolder.PreviewResult, user string, req *secretfolder.PreviewRequest) error {
+	if p.Path != req.Path ||
 		p.Releasable != (p.ConfirmNonce != "") || p.Releasable != (p.ExpiresAt != nil) ||
 		p.Releasable && !secretfolder.ValidNonce(p.ConfirmNonce) {
 		return errFolderProjection
 	}
-	for _, c := range p.Commands {
-		if !printable(c, secretfolder.MaxCommandLen) {
-			return errFolderProjection
+	if err := checkChanges(req.Path, p.Changes, req.Create, req.Fix); err != nil {
+		return err
+	}
+	var want []string
+	for _, c := range p.Changes {
+		if cmd := secretfolder.ChangeCommand(user, c); cmd != "" {
+			want = append(want, cmd)
 		}
+	}
+	got := p.Commands
+	entry := "# " + secretfolder.StoreName + ": /home/" + user + "/" + req.Path
+	if p.Releasable && len(got) > 0 && got[len(got)-1] == entry {
+		got = got[:len(got)-1]
+	}
+	if !slices.Equal(got, want) {
+		return errFolderProjection
 	}
 	if err := checkFindings(p.Findings); err != nil {
 		return err
@@ -319,17 +434,64 @@ func checkFolderPreview(p *secretfolder.PreviewResult, path string) error {
 	return checkWarnings(p.Warnings)
 }
 
-func checkFolderApply(a *secretfolder.ApplyResult) error {
-	if a.Folder.Source != secretfolder.SourceUI || len(a.Applied) > 0 || len(a.UndoCommands) > 0 {
+// checkFolderApply checks the answer to an apply of the admin user on path,
+// the confirmed name. undoCommands[] must take back exactly applied[].
+func checkFolderApply(a *secretfolder.ApplyResult, user, path string) error {
+	f := &a.Folder
+	if f.Source != secretfolder.SourceUI || f.State != secretfolder.StateActive || !f.Own || f.Owner != user ||
+		f.Path != path || !validFix(a.Fix) {
+		return errFolderProjection
+	}
+	if err := checkFolderView(f); err != nil {
+		return err
+	}
+	if err := checkChanges(path, a.Applied, a.Create, a.Fix); err != nil {
+		return err
+	}
+	var want []string
+	for _, c := range a.Applied {
+		if cmd := secretfolder.UndoCommand(user, c); cmd != "" {
+			want = append(want, cmd)
+		}
+	}
+	if err := checkUndoCommands(a.UndoCommands, user, path, a.Create, a.Fix); err != nil {
+		return err
+	}
+	got := slices.Clone(a.UndoCommands)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
 		return errFolderProjection
 	}
 	nonNilSlice(&a.Applied)
 	nonNilSlice(&a.UndoCommands)
 	nonNilSlice(&a.Warnings)
-	if err := checkWarnings(a.Warnings); err != nil {
-		return err
+	return checkWarnings(a.Warnings)
+}
+
+// checkUndoCommands checks the form, place and order of undoCommands[].
+func checkUndoCommands(commands []string, user, path string, create bool, fix string) error {
+	if len(commands) > secretfolder.MaxChanges {
+		return errFolderProjection
 	}
-	return checkFolderView(&a.Folder)
+	changes := make([]secretfolder.Change, len(commands))
+	for i, cmd := range commands {
+		c, ok := secretfolder.ParseUndoCommand(user, path, cmd)
+		if !ok || !printable(cmd, secretfolder.MaxCommandLen) ||
+			c.Op == opMkdir && !create || c.Op == opChmod && fix == secretfolder.FixNone {
+			return errFolderProjection
+		}
+		// minimal takes write bits of group and others only, so the old mode
+		// had one.
+		if old, _ := strconv.ParseUint(c.From, 8, 32); c.Op == opChmod && fix == secretfolder.FixMinimal && old&0o022 == 0 {
+			return errFolderProjection
+		}
+		changes[i] = c
+	}
+	if !secretfolder.InUndoOrder(changes) {
+		return errFolderProjection
+	}
+	return nil
 }
 
 // folderAllowed is the whitelist of status and code of the folder routes.
@@ -360,36 +522,56 @@ type folderErrorBody struct {
 	Findings           []secretfolder.Finding `json:"findings,omitempty"`
 	RolledBack         *bool                  `json:"rolledBack,omitempty"`
 	ChangesUnavailable bool                   `json:"changesUnavailable,omitempty"`
+	// Create, Fix and UndoCommands belong to secret_folder_apply_failed;
+	// undoCommands is present, possibly empty, without a rollback.
+	Create       *bool    `json:"create,omitempty"`
+	Fix          string   `json:"fix,omitempty"`
+	UndoCommands []string `json:"undoCommands,omitzero"`
 }
 
 // publicFolderError maps a helper failure; a missing route is 503, a pair
-// outside folderAllowed or a detail that fails its check is 502.
-func publicFolderError(f *helperapi.FolderFailure) (int, folderErrorBody) {
+// outside folderAllowed or a detail that fails its check is 502. user is the
+// admin and confirmed the confirmName of an apply, "" on every other route.
+// undoCommands that fail their check are dropped alone, reported by dropped:
+// the client must still learn that the apply failed and whether it was rolled
+// back.
+func publicFolderError(f *helperapi.FolderFailure, user, confirmed string) (status int, out folderErrorBody, dropped bool) {
 	bad := folderErrorBody{Error: httpjson.CodeDockerError}
 	if f.RouteMissing {
-		return http.StatusServiceUnavailable, folderErrorBody{Error: secretfolder.CodeUnavailable}
+		return http.StatusServiceUnavailable, folderErrorBody{Error: secretfolder.CodeUnavailable}, false
 	}
 	if !slices.Contains(folderAllowed[f.Status], f.Code) || checkFindings(f.Findings) != nil {
-		return http.StatusBadGateway, bad
+		return http.StatusBadGateway, bad, false
 	}
 	body := folderErrorBody{Error: httpjson.Code(f.Code)}
 	switch f.Code {
 	case secretfolder.CodeAccount:
 		if !folderAccountReasons[f.Reason] {
-			return http.StatusBadGateway, bad
+			return http.StatusBadGateway, bad, false
 		}
 		body.Reason = f.Reason
 	case secretfolder.CodeBlocked:
 		body.Findings = f.Findings
 	case secretfolder.CodeApplyFailed:
-		body.RolledBack = f.RolledBack
+		if !secretfolder.ValidPath(confirmed) || f.RolledBack == nil || f.Create == nil || !validFix(f.Fix) {
+			return http.StatusBadGateway, bad, false
+		}
+		body.RolledBack, body.Create, body.Fix = f.RolledBack, f.Create, f.Fix
+		switch {
+		case *f.RolledBack && len(f.UndoCommands) > 0,
+			checkUndoCommands(f.UndoCommands, user, confirmed, *f.Create, f.Fix) != nil:
+			dropped = true
+		case !*f.RolledBack:
+			body.UndoCommands = f.UndoCommands
+			nonNilSlice(&body.UndoCommands)
+		}
 	case secretfolder.CodeUnavailable:
 		body.ChangesUnavailable = f.ChangesUnavailable
 	}
-	return f.Status, body
+	return f.Status, body, dropped
 }
 
-func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secretfolder.AuditEvent, err error) {
+func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secretfolder.AuditEvent, err error, confirmed string) {
 	var f *helperapi.FolderFailure
 	switch {
 	case errors.Is(err, helperapi.ErrEditUnavailable):
@@ -403,15 +585,19 @@ func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secre
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
 		return
 	}
-	status, body := publicFolderError(f)
+	status, body, dropped := publicFolderError(f, ev.User, confirmed)
+	if dropped {
+		s.log.WarnContext(r.Context(), "helper undo commands rejected", "count", len(f.UndoCommands))
+	}
 	code := string(body.Error)
 	ev.Outcome = folderOutcomes[code]
 	if ev.Outcome == "" {
 		ev.Outcome = "unavailable"
 	}
 	ev.Codes = findingCodes(body.Findings)
-	if body.RolledBack != nil {
-		ev.RolledBack = *body.RolledBack
+	if code == secretfolder.CodeApplyFailed {
+		// The helper compared confirmName with the path of its nonce.
+		ev.Path, ev.Create, ev.Fix, ev.RolledBack = confirmed, *body.Create, body.Fix, *body.RolledBack
 	}
 	switch code {
 	case secretfolder.CodeElevation:

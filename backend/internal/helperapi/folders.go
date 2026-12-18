@@ -177,6 +177,10 @@ type folderErrorBody struct {
 	Findings           []secretfolder.Finding `json:"findings,omitempty"`
 	RolledBack         *bool                  `json:"rolledBack,omitempty"`
 	ChangesUnavailable bool                   `json:"changesUnavailable,omitempty"`
+	// Create, Fix and UndoCommands belong to secret_folder_apply_failed.
+	Create       *bool    `json:"create,omitempty"`
+	Fix          string   `json:"fix,omitempty"`
+	UndoCommands []string `json:"undoCommands,omitempty"`
 }
 
 var folderFailures = map[string]struct {
@@ -213,8 +217,12 @@ func folderError(w http.ResponseWriter, ev *secretfolder.AuditEvent, err error) 
 			if e.Code == secretfolder.CodeBusy || f.status == http.StatusTooManyRequests {
 				w.Header().Set("Retry-After", "2")
 			}
-			writeEdit(w, f.status, folderErrorBody{Error: e.Code, Reason: e.Reason, Findings: e.Findings,
-				RolledBack: e.RolledBack, ChangesUnavailable: e.ChangesUnavailable})
+			body := folderErrorBody{Error: e.Code, Reason: e.Reason, Findings: e.Findings,
+				RolledBack: e.RolledBack, ChangesUnavailable: e.ChangesUnavailable}
+			if e.Code == secretfolder.CodeApplyFailed {
+				body.Create, body.Fix, body.UndoCommands = &e.Create, e.Fix, e.UndoCommands
+			}
+			writeEdit(w, f.status, body)
 			return
 		}
 	}
