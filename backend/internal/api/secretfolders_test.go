@@ -366,6 +366,87 @@ func TestFolderApplyRejectedAnswerAudit(t *testing.T) {
 	}
 }
 
+// An apply answer dockpitd cannot read names the folder like a rejected
+// success; without an answer of the helper there is no answer_rejected.
+func TestFolderApplyUnreadableFailureAudit(t *testing.T) {
+	e := newStackEnv(t)
+	apply := func(t *testing.T, answer func(http.ResponseWriter, *http.Request)) (int, string) {
+		t.Helper()
+		e.logs.Reset()
+		e.fake.set("POST "+folderHlp+"/apply", answer)
+		w := e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		_, end, _ := strings.Cut(e.logs.String(), `"docker_stack_folder_apply"`)
+		if strings.Contains(e.logs.String(), "zztext") {
+			t.Errorf("answer text in the log: %s", e.logs)
+		}
+		return w.Code, end
+	}
+	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"no JSON":      stackRaw(500, "application/json", "{zztext"),
+		"other type":   stackRaw(500, "text/html", "zztext"),
+		"too large":    stackRaw(500, "application/json", `{"zztext":"`+strings.Repeat("a", 300<<10)+`"}`),
+		"invalid utf8": stackRaw(409, "application/json", "{\"zztext\":\"\xff\"}"),
+		"unknown code": stackJSON(409, map[string]any{"error": "zztext"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, end := apply(t, answer)
+			if status != http.StatusBadGateway {
+				t.Errorf("status = %d, want 502", status)
+			}
+			for _, want := range []string{`"outcome":"failed","path":"compose/secrets"`, `"reason":"answer_rejected"`} {
+				if !strings.Contains(end, want) {
+					t.Errorf("apply audit lacks %s: %s", want, e.logs)
+				}
+			}
+		})
+	}
+	t.Run("no answer", func(t *testing.T) {
+		status, end := apply(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+		if status != http.StatusBadGateway || !strings.Contains(end, `"outcome":"unavailable","path":""`) ||
+			strings.Contains(end, "answer_rejected") {
+			t.Errorf("status = %d, logs = %s", status, e.logs)
+		}
+	})
+}
+
+// A revoke whose owner header dockpitd cannot use stays a success, is warned
+// about without the value and audited with answer_rejected.
+func TestFolderRevokeRejectedOwner(t *testing.T) {
+	e := newStackEnv(t)
+	for _, c := range []struct{ name, header string }{
+		{"missing", ""},
+		{"invalid name", "zz name:1001"},
+		{"empty name", ":1001"},
+		{"unparsable uid", "zzowner:zz"},
+		{"uid out of range", "zzowner:4294967296"},
+		{"no uid", "zzowner"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e.logs.Reset()
+			e.fake.set("POST "+folderHlp+"/"+folderID+"/revoke", func(w http.ResponseWriter, _ *http.Request) {
+				if c.header != "" {
+					w.Header().Set("X-Dockpit-Folder-Owner", c.header)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			w := e.do("POST", folderBase+"/"+folderID+"/revoke", folderConfirmBody, nil, e.s)
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("revoke = %d %s", w.Code, w.Body)
+			}
+			logs := e.logs.String()
+			for _, want := range []string{`level=WARN msg="helper folder revoke owner rejected"`,
+				`"outcome":"success"`, `"reason":"answer_rejected"`, `"owner":"","owner_uid":0`} {
+				if !strings.Contains(logs, want) {
+					t.Errorf("logs lack %s: %s", want, logs)
+				}
+			}
+			if strings.Contains(logs, "zz") {
+				t.Errorf("header value in the log: %s", logs)
+			}
+		})
+	}
+}
+
 // largeChanges returns n valid changes of about 2 KiB each.
 func largeChanges(n int) []any {
 	var out []any
@@ -558,7 +639,7 @@ func TestFolderAuditValues(t *testing.T) {
 			stackJSON(409, map[string]any{"error": "RAW"}), []map[string]any{rejected("preview", asked...)}},
 		{"blocked apply", "POST", "/apply", "/apply", folderConfirmBody,
 			stackJSON(422, map[string]any{"error": "secret_folder_blocked", "findings": finding}),
-			[]map[string]any{event("apply_start", "started"), rejected("apply")}},
+			[]map[string]any{event("apply_start", "started"), rejected("apply", "path", "compose/secrets")}},
 		{"revoke preview", "POST", "/" + folderID + "/revoke/preview", "/" + folderID + "/revoke/preview", "",
 			stackJSON(200, map[string]any{"id": "RAW"}),
 			[]map[string]any{rejected("revoke_preview", "id", folderID)}},
