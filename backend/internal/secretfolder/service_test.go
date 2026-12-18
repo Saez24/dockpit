@@ -829,7 +829,7 @@ func TestFindingsBudget(t *testing.T) {
 	for _, writable := range []bool{false, true} {
 		e := newEnv(t)
 		dir := "/home/alice/compose/secrets"
-		long := strings.Repeat("", 250)
+		long := strings.Repeat("\x01", 250)
 		for range 3 {
 			dir += "/" + long
 			e.mkdir(dir, 0o700)
