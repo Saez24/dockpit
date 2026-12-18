@@ -24,8 +24,10 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 
 ### Anmeldung und „Verwaltungszugriff“
 - Anmelden dürfen Mitglieder der Gruppen `dockpit-admin` oder `sudo` (mit Linux-Passwort). **root kann sich bewusst nicht anmelden.**
-- Ohne Zusatzrechte ist der Zugriff **eingeschränkt** (ansehen). Für ändernde Aktionen (aktuell Container starten/stoppen, später
-  Updates, Benutzer, Freigaben) schaltet man oben rechts **„Verwaltungszugriff“** per erneuter Passworteingabe frei.
+- Ohne Zusatzrechte ist der Zugriff **eingeschränkt** (ansehen). Für ändernde Aktionen schaltet man oben rechts
+  **„Verwaltungszugriff“** per erneuter Passworteingabe frei: Container starten, stoppen, neu starten, bearbeiten, anlegen und
+  entfernen, Images laden sowie Stack-Entwürfe öffnen, speichern, importieren, bereitstellen und verwerfen.
+  Benutzer, Freigaben und Updates verwaltest du mit Cockpit.
   Das dürfen nur Mitglieder der Gruppe `sudo` (oder `wheel`). Der Zugriff endet nach 15 Minuten Inaktivität, spätestens nach
   60 Minuten oder per Klick.
 - Weiteren Benutzer freischalten: `sudo usermod -aG dockpit-admin BENUTZER` (nur ansehen) bzw. zusätzlich `-aG sudo` (Verwaltungszugriff).
@@ -207,7 +209,7 @@ Keine Paketänderung: Unit, Policy-Schlüssel und Rechte des Helpers bleiben unv
 
 ## Container-Bearbeitung: Störungen beheben
 
-Diese Anleitung gilt für die Container-Bearbeitung, die mit Meilenstein 0.5 kommt. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`, das von Anlege-Jobs in `…/edit-journal/create-<jobId>.json`. Alle Schritte brauchen root auf dem Server.
+Diese Anleitung gilt für die Container-Bearbeitung und das Anlegen von Containern. Der Helper legt seinen Zustand unter `/var/lib/dockpit-helper` ab (Flag `-state-dir`). Das Journal laufender Bearbeitungen liegt in `/var/lib/dockpit-helper/edit-journal/<container-id>.json`, das von Anlege-Jobs in `…/edit-journal/create-<jobId>.json`. Alle Schritte brauchen root auf dem Server.
 
 ### (a) Ersetzen und Rückgängigmachen sind fehlgeschlagen (`rollback_failed`)
 
