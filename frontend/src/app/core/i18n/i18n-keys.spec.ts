@@ -64,7 +64,7 @@ describe('i18n-Schlüssel', () => {
     const keys = usedKeys();
     expect(keys.size).toBeGreaterThan(50);
     // Stichproben für jedes Muster (direkt, Ternär, Routendaten)
-    for (const k of ['containers.title', 'login.submitBusy', 'shell.elevation.tooltipEnd', 'nav.shares', 'setup.passwordsMismatch', 'units.bytes.pb', 'units.rate.kb', 'units.duration.minutes', 'common.historyAria', 'tiles.net.rates']) {
+    for (const k of ['containers.title', 'login.submitBusy', 'shell.elevation.tooltipEnd', 'nav.stacks', 'setup.passwordsMismatch', 'units.bytes.pb', 'units.rate.kb', 'units.duration.minutes', 'common.historyAria', 'tiles.net.rates']) {
       expect(keys.has(k), k).toBe(true);
     }
   });

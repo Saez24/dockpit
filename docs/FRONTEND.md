@@ -19,7 +19,7 @@ MonitorService (root, Singleton)         Dashboard-Seite (Signals)
 
 - **Ordnerstruktur** (seit `7202c68`, unter `frontend/src/app/`):
   - `core/api/` (`api.service.ts`, `api-error.ts`, `retry-after.ts`, `types.ts`, `resources.ts`), `core/monitor/` (`monitor.service.ts`, `ring-buffer.ts`), `core/i18n/` (`LocaleService`, siehe §7), `core/auth/` (Auth-Service inkl. `probe()`, `auth.interceptor.ts` + Spec, `setup.service.ts`, `elevate-dialog-loader.ts`) – app-weite Services, nur hier `HttpClient`; Komponenten nutzen `HttpClient` nie direkt (seit `03cb3b3` auch `login`/`setup` nicht mehr)
-  - `shared/` – wiederverwendbare Bausteine (`placeholder`, `field-errors/`, `confirm-dialog/`, `row-list/`, seit `cc055df` `leave-dialog/`, seit `a29c04b` `format/` (Einheiten-Pipes), `sparkline/`, `bar/`, siehe §4)
+  - `shared/` – wiederverwendbare Bausteine (`field-errors/`, `confirm-dialog/`, `row-list/`, seit `cc055df` `leave-dialog/`, seit `a29c04b` `format/` (Einheiten-Pipes), `sparkline/`, `bar/`, siehe §4)
   - `shell/` – `shell.ts/.html/.scss` (Rahmen, Navigation) und `elevate-dialog/`; `app.ts` rendert seit `b39e07e` nur `<app-shell/>` (später ggf. als Layout-Route)
   - `features/{dashboard,containers,login,setup}/` – je eine Seite. Unter `features/dashboard/tiles/` liegen die sechs eigenständigen Dashboard-Kacheln mit Signal-Inputs.
 - **TypeScript/Templates:** `strict`, `strictTemplates`, `typeCheckHostBindings` sind an; Build muss mit 0 Fehlern laufen.
@@ -157,7 +157,7 @@ Der Server sendet `script-src 'self'` (ohne Nonce) und `style-src 'self' 'nonce-
 
 Nur Deutsch, aber vorbereitet: Runtime-`LocaleService` mit semantischen Punkt-Schlüsseln (DataForge-Muster, `devteam:angular-standards` §6), **kein** `@angular/localize`, kein `i18n="@@id"`. Stand `21b3b38`:
 
-- **Wörterbuch.** `frontend/src/i18n/de.json` enthält 204 flache Schlüssel (Stand `ad65790`). Gruppen sind `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `units.*`, `placeholder` und `errors.<code>`. `errors.*` deckt alle 17 API-Fehlercodes aus `API.md` ab und enthält zusätzlich `errors.rate_limited_wait` mit `{seconds}`, `errors.network` und `errors.unknown`. Jelena hat die Kacheltexte geprüft.
+- **Wörterbuch.** `frontend/src/i18n/de.json` enthält 204 flache Schlüssel (Stand `ad65790`). Gruppen sind `common`, `nav`, `shell`, `login`, `setup`, `elevate`, `form`, `containers`, `dashboard`, `tiles.*`, `stream.*`, `confirm.*`, `units.*` und `errors.<code>`. `errors.*` deckt alle 17 API-Fehlercodes aus `API.md` ab und enthält zusätzlich `errors.rate_limited_wait` mit `{seconds}`, `errors.network` und `errors.unknown`. Jelena hat die Kacheltexte geprüft.
 - **`LocaleService`** (`core/i18n/locale.service.ts`): `currentLang`-Signal, `t(key)`, `format(key, {name: …})` für Platzhalter `{name}`. Geladen per `provideAppInitializer` (`init()`), bevor die App rendert.
 - **Lazy Chunk über Whitelist:** Jede Sprache ist ein eigener, mitgebündelter Chunk (kein Abruf zur Laufzeit von außen). Die erlaubten Sprachen stehen explizit in `DICTIONARIES` (`core/i18n/locale-messages.ts`) – **kein** Template-Literal im Importpfad, nur Codes aus dieser Liste werden geladen; ein unbekannter oder manipulierter Code (z. B. aus `localStorage`) fällt auf `de` zurück.
 - `localStorage` speichert nur den Sprachcode (`dockpit-lang`); `<html lang>` wird gesetzt. `registerLocaleData(de)` + `LOCALE_ID` `'de'` für Zahlen/Datum.
