@@ -90,7 +90,11 @@ Beispiel für Port 8080: `DOCKPIT_HELPER_ARGS="-reserved-ports 22/tcp,8080/tcp"`
 Prüfe beim Upgrade einer angepassten Konfigurationsdatei, ob der neue Eintrag übernommen wurde.
 
 Firewall: Port 8443/tcp freigeben, falls eine Firewall aktiv ist (z. B. `sudo ufw allow 8443/tcp`).
-Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Konfiguration, Zustand, Logs und die Gruppe `dockpit-admin` entfernen). Der Systembenutzer `dockpit` und seine Gruppe bleiben auch nach `purge` bestehen; der Benutzer wird gesperrt, damit seine UID nicht neu vergeben wird. Eine Neuinstallation verwendet ihn weiter.
+Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Konfiguration, Zustand, Logs und die Gruppe `dockpit-admin` entfernen). Der Systembenutzer `dockpit` und seine Gruppe bleiben auch nach `purge` bestehen; der Benutzer wird gesperrt, damit seine UID nicht neu vergeben wird. Eine Neuinstallation verwendet ihn weiter. Kann `purge` das Konto nicht sperren (oder hat ein Konto `dockpit` ein anderes Home als `/var/lib/dockpit` und bleibt deshalb unangetastet), erscheint ein Hinweis.
+
+Nach `apt purge` und Neuinstallation sind die Mitgliedschaften in `dockpit-admin` verloren. Automatisch wieder aufgenommen wird nur der Benutzer, der die Installation mit `sudo` ausführt; bei einer Installation direkt als root (z. B. nach `su -`) niemand. Alle anderen nimmst du erneut auf: `sudo usermod -aG dockpit-admin BENUTZER`.
+
+Meldet die Installation oder ein Upgrade, dass der Benutzer `dockpit` Mitglied zusätzlicher Gruppen ist: Dockpit vergibt ihm keine und benötigt keine, der Webdienst `dockpitd` erhält aber deren Rechte. Prüfe die Herkunft (`id dockpit`), entferne sie mit `sudo gpasswd -d dockpit GRUPPE` und starte den Dienst neu (`sudo systemctl restart dockpitd`).
 
 `smartmontools` ist nur empfohlen (`Recommends`), damit apt den `smartd`-Daemon nicht erzwingt. Ohne das Paket zeigt Dockpit keine SMART-Werte. Nachinstallieren: `sudo apt install smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
 
