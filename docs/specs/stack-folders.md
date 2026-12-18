@@ -220,13 +220,13 @@ Ein `setuid`-Kindprozess des Helpers scheidet aus: Er erbt dessen Sandbox mit nu
   -p ProtectHome=tmpfs \
   -p BindPaths=/home/<admin> \
   -p PrivateTmp=yes -p PrivateDevices=yes -p PrivateNetwork=yes \
-  -p RestrictAddressFamilies=none \
+  -p RestrictAddressFamilies= \
   -p InaccessiblePaths=-/run/docker.sock \
   -p InaccessiblePaths=-/run/dockpit \
   -p ProtectProc=invisible \
   -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes \
   -p ProtectControlGroups=yes -p ProtectClock=yes -p ProtectHostname=yes \
-  -p RestrictNamespaces=yes -p RestrictRealtime=yes -p RestrictSUIDSGID=yes \
+  -p RestrictNamespaces=yes -p RestrictRealtime=yes \
   -p LockPersonality=yes -p MemoryDenyWriteExecute=yes \
   -p SystemCallArchitectures=native \
   -p SystemCallFilter=@system-service \
@@ -242,8 +242,11 @@ Ein `setuid`-Kindprozess des Helpers scheidet aus: Er erbt dessen Sandbox mit nu
 - **Die Sandbox ist nur Tiefenverteidigung.** Die Unit läuft als der Admin, der ohnehin mehr darf. Sicherheitsgrenze sind Katalog, Parameterprüfung und die eigene Nachprüfung des Helpers.
 - Der Aufruf erfolgt mit **leerer Umgebung** (`cmd.Env = []string{}`), auch für `systemctl`. Für beide ist `cmd.WaitDelay` (1 s) gesetzt, damit ein offen gehaltener Ausgabekanal `Wait` nicht festhält. Ausgabe begrenzt: stdout höchstens die `ready`-Zeile plus eine Ergebniszeile (Worker-Protokoll unten), stderr höchstens 4 KiB; Überschreitung bricht den Lauf ab (§7.6). Auch dann wird stdout bis EOF gelesen und verworfen, bevor die Unit als inaktiv gilt. Die Leser begrenzen die Zeit nicht selbst, sie brauchen eine Zeitgrenze von außen.
 - Der feste Unit-Name verhindert parallele Läufe.
-- Alle Direktiven gibt es in systemd 252 (Debian 12) und 257 (Debian 13); `RestrictAddressFamilies=none` seit 249. Fedora/Arch: gleiche Aufrufe, VM nicht geprüft.
-- `--wait`/`--pipe` nutzen nach heutigem Kenntnisstand den System-D-Bus. Auf Debian 12 und 13 prüfen (Vorprobe des Nutzers vor Schritt 5, §15), auch ob der Aufruf aus der gehärteten Helper-Unit ohne Änderung gelingt, und ob das Paket eine Abhängigkeit auf `dbus` braucht.
+- **`RestrictAddressFamilies=` (leerer Wert) sperrt alle Socket-Familien.** `none` gilt nur in Unit-Dateien; `systemd-run -p` lehnt den Wert mit `Invalid argument` ab (Vorprobe Debian 13, systemd 257).
+- **`RestrictSUIDSGID=` wird bewusst nicht gesetzt.** Sein Filter sperrt `openat2` vollständig mit `ENOSYS`, und der Worker hat dafür keinen Ersatz (SF-14). Gemessen auf Debian 13; im Quelltext von systemd 252 steht dieselbe Sperre. Verzicht: siehe §13.
+- Vorprobe des Nutzers am 2026-12-18: Debian 13 bestanden. **Debian 12 (systemd 252) ist ungeprüft** (keine VM vorhanden), das gilt auch für den leeren Wert oben. Fedora/Arch: gleiche Aufrufe, VM nicht geprüft.
+- Debian 13 (Vorprobe): `systemd-run --wait --pipe` gelingt aus der gehärteten Helper-Unit ohne Änderung; `dbus` war installiert. Ob das Paket davon abhängen muss, klärt P5.
+- Verhalten von `systemd-run` und `systemctl` (Debian 13): Ein fehlendes Programm endet mit Exit 1, nicht 203. Ein zweiter Start desselben Unit-Namens wird abgelehnt. Bei einer nicht geladenen Unit meldet `show` `ActiveState=inactive` (Exit 0), `stop` endet mit Exit 5; dieser Exit 5 ist kein Fehler, solange `show` die Inaktivität bestätigt.
 
 **Worker-Protokoll (SF-16).** Der Worker meldet zuerst eine Zeile `ready` auf stdout. **Erst danach** schickt der Helper den Plan als JSON über stdin (höchstens 64 KiB; Felder `user`, `uid`, `path`, `rollback`, `changes`) und schließt stdin; das Ergebnis kommt über stdout und ist genau eine von drei festen Zeilen: `{"result":"ok"}`, `{"result":"changed"}` oder `{"result":"failed"}`, ohne Namen. Nie über Argumente oder Umgebung. Kommt `ready` nicht oder bricht der Lauf vorher ab, wird kein Plan gesendet; ein Worker ohne vollständigen Plan ändert nichts. Das schließt den Start-Wettlauf, bei dem ein `stop` eine noch nicht angelegte Unit trifft. Namen im Plan sind Base64 der rohen Bytes (Dateinamen müssen kein UTF-8 sein). `folder-worker` wird in `main` **vor** der bestehenden `euid == 0`-Prüfung der Unterbefehle (`cli`) verzweigt, sonst ließe er sich nicht als Admin starten. Er bricht seinerseits ab, wenn `euid == 0` oder die UID nicht zum Plan passt, und läuft mit `GOMAXPROCS=1`. **Seine Ausgabe gilt als nicht vertrauenswürdig** (andere Prozesse des Admins können ihn beeinflussen): begrenzt und nur bytegenau mit den festen Zeilen verglichen, nie in Logs durchgereicht, und der Helper prüft den Endzustand selbst (§7.4).
 
@@ -438,6 +441,7 @@ Keine Dateinamen aus dem Ordner, keine Inhalte, keine Befehlsausgaben. Größen 
 - **Rückbau von `mkdir`:** Er kann einen von einem anderen Prozess desselben Admins angelegten, leeren `0700`-Ordner am Zielpfad entfernen (§7.5).
 - Die kopierbaren `sudo chown`-Befehle behalten das Restrisiko aus §6.1.
 - Die transiente Unit läuft mit den Gruppen des Admins; ohne die Socket-Sperren wäre `docker` erreichbar.
+- **Ohne `RestrictSUIDSGID`** (§7.2) könnte Code in der Unit setuid-/setgid-Dateien im Home dieses Admins anlegen. Der Admin darf das außerhalb der Unit ohnehin; `NoNewPrivileges` verhindert die Wirkung innerhalb der Unit, der Planer lässt solche Bits nicht zu (§7.5).
 - Nicht belegt sind eigene `/home`-Dateisysteme (ZFS, NFS, Btrfs), Default-ACLs, sssd/LDAP, AppArmor/SELinux (ROADMAP, offener Punkt). NFS mit `root_squash`: Die Root-Prüfung scheitert, also keine Freigabe.
 
 ## 14. Testplan
@@ -461,7 +465,7 @@ Unit-Tests unprivilegiert; alles mit root, systemd oder fremden UIDs nur auf Weg
 | SF-T-13 | Ablage kaputt, Symlink, falscher Modus; Schalter fehlt/`false` | fail closed, Datei nicht überschrieben |
 | SF-T-14 | Worker als root; übergroße oder gefälschte Ausgabe | Abbruch; Helper-Prüfung verhindert die Freigabe |
 | SF-T-15 | VM: Testprogramm mit denselben Unit-Eigenschaften (gleiche argv-Erzeugung, anderes Programm): `/run/docker.sock`, `/run/dockpit`, fremdes Home, `/etc` schreiben, Netzwerk (Admin in Gruppe `docker`) | alles verweigert |
-| SF-T-16 | VM: Aufruf aus der gehärteten Helper-Unit, `/home` als eigenes Dateisystem, `RuntimeMaxSec`, Unit-Reste | läuft, keine Reste |
+| SF-T-16 | VM: Aufruf aus der gehärteten Helper-Unit, `openat2` in der transienten Unit, `/home` als eigenes Dateisystem, `RuntimeMaxSec`, Unit-Reste | läuft, `openat2` geht, keine Reste |
 | SF-T-17 | VM: Upgrade mit unveränderter und geänderter Policy, Downgrade, Purge | wie §4.3 |
 | SF-T-18 | Audit aller Wege | genau die Felder aus §11 |
 | SF-T-19 | Befehle für jeden Befund; Namen mit `'`, Leerzeichen, Zeilenumbruch, ESC (`\x1b[2J`), führendem `-` oder Punkt, Bidi-Zeichen | nie `-R`, `sudo` nur `chown -h` mit einem Objekt und Warnung; fremder Ordner nur `mv`-Weg; kein Befehl für unpassende Namen, Anzeige escaped ohne Steuerzeichen |
