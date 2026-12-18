@@ -17,20 +17,24 @@ func DecodeStrict(r io.Reader, limit int64, v any) error { return decodeStrict(r
 
 // ACLState reports whether the file behind fd (an O_PATH descriptor is
 // enough, a symlink is not) carries an access or default POSIX ACL and
-// whether one of them grants write. The attributes are read through the
+// whether one of them grants write; in a default ACL the owning group and
+// others count as well. The attributes are read through the
 // /proc/self/fd magic link, which resolves to exactly that open file. Any
 // other failure is an error (fail closed).
 func ACLState(fd int) (present, write bool, err error) {
 	buf := make([]byte, 4096)
-	for _, attr := range []string{"system.posix_acl_access", "system.posix_acl_default"} {
-		n, err := syscall.Getxattr("/proc/self/fd/"+strconv.Itoa(fd), attr, buf)
+	for _, a := range []struct {
+		name   string
+		grants func([]byte) (bool, error)
+	}{{"system.posix_acl_access", aclGrantsWrite}, {"system.posix_acl_default", defaultACLGrantsWrite}} {
+		n, err := syscall.Getxattr("/proc/self/fd/"+strconv.Itoa(fd), a.name, buf)
 		switch {
 		case errors.Is(err, syscall.ENODATA), errors.Is(err, syscall.EOPNOTSUPP):
 			continue
 		case err != nil:
 			return false, false, fmt.Errorf("getxattr: %w", err)
 		}
-		w, err := aclGrantsWrite(buf[:n])
+		w, err := a.grants(buf[:n])
 		if err != nil {
 			return false, false, err
 		}
