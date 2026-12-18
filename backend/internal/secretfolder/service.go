@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"path"
@@ -50,6 +49,9 @@ type Config struct {
 	Log     *slog.Logger
 	// Audit receives the events the service records itself (start).
 	Audit func(AuditEvent)
+	// HelperSocket and DockerSocket are the configured sockets the folder
+	// unit must not reach.
+	HelperSocket, DockerSocket string
 }
 
 // Service implements the folder operations of the helper. It is safe for
@@ -66,6 +68,17 @@ type Service struct {
 	audit         func(AuditEvent)
 	storeBroken   bool
 
+	// changesEnabled is the lock on create and fix: it stays false until they
+	// are released (spec §15 step 9). Only tests set it.
+	changesEnabled bool
+	unit           folderUnit
+	// journal is replaced by [Service.Start].
+	journal *journal
+	// pendingDone says that the pending file needs no interrupted entry: its
+	// plan was never sent, or its outcome is verified. applying guards it.
+	pendingDone                 bool
+	forwardLimit, rollbackLimit time.Duration
+
 	nonces       dockeredit.NonceStore
 	previews     dockeredit.PreviewLimiter
 	applying     sync.Mutex
@@ -77,9 +90,9 @@ type Service struct {
 	ownerSlots map[string]chan struct{}
 	// checks names the admins whose preview or apply check is running: one
 	// per admin (spec §5), so a hung home blocks only its owner. An entry
-	// exists only while its check runs.
-	checks map[string]bool
-	// startup is the release check of [Service.Start].
+	// exists only while its check runs; its channel is closed at the end.
+	checks map[string]chan struct{}
+	// startup holds the goroutines of [Service.Start].
 	startup sync.WaitGroup
 	now     func() time.Time
 }
@@ -95,18 +108,26 @@ func New(c Config) *Service {
 		lookup: c.Lookup, isAdmin: c.IsAdmin, hardlinksPath: dockeredit.ProtectedHardlinksPath,
 		log: log, audit: c.Audit, timeout: checkTimeout, ownerTimeout: ownerTimeout, now: time.Now,
 		ownerSlots: map[string]chan struct{}{},
-		checks:     map[string]bool{},
+		checks:     map[string]chan struct{}{},
+
+		unit:         newUnitControl(c.HelperSocket, c.DockerSocket),
+		journal:      &journal{dir: c.StateDir},
+		forwardLimit: forwardLimit, rollbackLimit: rollbackLimit,
 	}
 }
 
-// Start loads the store and records the releases that have no effect. A
-// rejected store switches every UI release off; the file stays as it is.
+// Start loads the store and the journal and records the releases that have no
+// effect. A rejected store switches every UI release off, a rejected journal
+// file only the changes; the files stay as they are. A pending plan of an
+// earlier process is moved to interrupted once the unit is proven inactive;
+// until then apply answers busy.
 //
-// Only the store is read before Start returns. The account checks touch the
+// Only the state files are read before Start returns. The account checks touch the
 // homes, which may hang (NFS), so they run in their own goroutine and must
 // not delay the helper's socket; a check that never returns ends with the
 // process.
 func (s *Service) Start() {
+	s.startJournal()
 	if err := s.store.load(); err != nil {
 		s.storeBroken = true
 		s.log.Error("secret folder store rejected", "error", err)
@@ -115,6 +136,31 @@ func (s *Service) Start() {
 	}
 	folders := s.store.all()
 	s.startup.Go(func() { s.reportInactive(folders) })
+}
+
+// startJournal reads the journal and closes a pending plan in the background,
+// without an automatic rollback (spec §7.5).
+func (s *Service) startJournal() {
+	s.journal = openJournal(s.store.dir, s.store.owner)
+	for _, f := range []struct {
+		err    error
+		reason string
+	}{{s.journal.pendingErr, ReasonPendingInvalid}, {s.journal.interruptedErr, ReasonInterruptedInvalid}} {
+		if f.err != nil {
+			s.log.Error("secret folder journal rejected", "error", f.err)
+			s.record(AuditEvent{Operation: OpStoreRejected, Outcome: "unavailable", Reason: f.reason})
+		}
+	}
+	if _, pending := s.journal.pendingPlan(); !pending || !s.journal.changesAllowed() {
+		return
+	}
+	s.applying.Lock()
+	s.startup.Go(func() {
+		defer s.applying.Unlock()
+		if !s.closeEarlierRun() {
+			s.log.Warn("secret folder pending plan is not closed yet")
+		}
+	})
 }
 
 // reportInactive records one release_inactive event per release of folders
@@ -241,15 +287,42 @@ var (
 func (s *Service) acquireCheck(actor string) (release func(), ok bool) {
 	s.slotMu.Lock()
 	defer s.slotMu.Unlock()
-	if s.checks[actor] || len(s.checks) >= maxChecks {
+	if _, running := s.checks[actor]; running || len(s.checks) >= maxChecks {
 		return nil, false
 	}
-	s.checks[actor] = true
+	return s.takeCheck(actor), true
+}
+
+// awaitCheck takes the check slot of actor, waiting until ctx ends. The global
+// limit does not apply.
+func (s *Service) awaitCheck(ctx context.Context, actor string) (release func(), err error) {
+	for {
+		s.slotMu.Lock()
+		done, running := s.checks[actor]
+		if !running {
+			release = s.takeCheck(actor)
+			s.slotMu.Unlock()
+			return release, nil
+		}
+		s.slotMu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, errTimeout
+		}
+	}
+}
+
+// takeCheck marks the check of actor as running. The caller holds slotMu.
+func (s *Service) takeCheck(actor string) (release func()) {
+	done := make(chan struct{})
+	s.checks[actor] = done
 	return func() {
 		s.slotMu.Lock()
 		defer s.slotMu.Unlock()
 		delete(s.checks, actor)
-	}, true
+		close(done)
+	}
 }
 
 // bounded runs fn in its own goroutine under a time limit. It calls release
@@ -406,11 +479,6 @@ func (s *Service) runCheck(ctx context.Context, actor, rel string) (checked, err
 	return out, nil
 }
 
-// planHash binds a nonce to the checked object.
-func planHash(actor, rel string, c checked) [sha256.Size]byte {
-	return sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%s\x00%d\x00%d", actor, c.uid, rel, c.dev, c.ino))
-}
-
 func nonceError(err error) error {
 	if errors.Is(err, dockeredit.ErrNonceLimit) {
 		return fail(CodeTooMany, nil)
@@ -468,8 +536,8 @@ func DecodeConfirm(r io.Reader) (ConfirmRequest, error) {
 }
 
 // Preview serves docker.stack.folder.preview for the admin actor of the
-// grant. It changes nothing. Until changes exist, create or a fix other than
-// "none" is refused.
+// grant. It changes nothing. While changes are unavailable, create or a fix
+// other than "none" is refused.
 func (s *Service) Preview(ctx context.Context, actor string, grant [sha256.Size]byte, req PreviewRequest, ev *AuditEvent) (*PreviewResult, error) {
 	ev.Create, ev.Fix = req.Create, req.Fix
 	if !ValidPath(req.Path) {
@@ -479,8 +547,9 @@ func (s *Service) Preview(ctx context.Context, actor string, grant [sha256.Size]
 	if err := s.usable(); err != nil {
 		return nil, err
 	}
-	if req.Create || req.Fix != FixNone {
-		return nil, &Error{Code: CodeUnavailable, ChangesUnavailable: true}
+	unavailable := s.unavailable(ctx, actor)
+	if (req.Create || req.Fix != FixNone) && unavailable != nil {
+		return nil, &Error{Code: CodeUnavailable, ChangesUnavailable: true, Err: unavailable}
 	}
 	// SF-10: the result must be a valid secret root.
 	if !dockeredit.ValidSecretOwnerName(actor) {
@@ -494,94 +563,34 @@ func (s *Service) Preview(ctx context.Context, actor string, grant [sha256.Size]
 		return nil, err
 	}
 	defer release()
-	c, err := s.runCheck(ctx, actor, req.Path)
+	p, err := s.planFolder(ctx, actor, req.Path, req.Create, req.Fix)
 	if err != nil {
 		return nil, err
 	}
-	abs := path.Join(homeOf(actor), req.Path)
-	if err := fits(s.store.all(), actor, abs); err != nil {
-		return nil, conflictError(err)
+	if err := s.place(actor, req.Path, p); err != nil {
+		return nil, err
 	}
-	ev.addCodes(c.findings)
-	out := &PreviewResult{Path: req.Path, ChangesUnavailable: true, Findings: c.findings, Changes: []Change{},
-		Commands: []string{}, Warnings: c.warnings, Releasable: c.releasable}
+	ev.addCodes(p.findings)
+	out := &PreviewResult{Path: req.Path, ChangesUnavailable: unavailable != nil, Findings: p.findings,
+		Changes: p.views, Commands: p.commands, Warnings: p.warnings, Releasable: p.releasable}
 	if out.Warnings == nil {
 		out.Warnings = []string{}
 	}
-	if !c.releasable {
+	if !p.releasable {
 		return out, nil
 	}
-	out.Commands = []string{"# " + StoreName + ": " + abs}
+	if p.entry != nil {
+		out.Warnings = append(out.Warnings, WarnInterruptedCleared)
+	}
+	// The store entry comes last.
+	out.Commands = append(out.Commands, "# "+StoreName+": "+path.Join(homeOf(actor), req.Path))
 	nonce, exp, err := s.nonces.Issue(&dockeredit.Plan{Kind: kindApply, User: actor, GrantHash: grant,
-		Name: req.Path, PlanHash: planHash(actor, req.Path, c)}, s.now())
+		Name: req.Path, FolderCreate: req.Create, FolderFix: req.Fix, PlanHash: p.hash}, s.now())
 	if err != nil {
 		return nil, nonceError(err)
 	}
 	out.ConfirmNonce, out.ExpiresAt = nonce, &exp
 	return out, nil
-}
-
-// Apply serves docker.stack.folder.apply: it checks the folder again and
-// stores the release. It changes nothing below /home. started is called once
-// the nonce, name and switch passed (audit apply_start).
-func (s *Service) Apply(ctx context.Context, actor string, grant [sha256.Size]byte, req ConfirmRequest, ev *AuditEvent, started func(AuditEvent)) (*ApplyResult, error) {
-	ev.Fix = FixNone
-	if !s.applying.TryLock() {
-		return nil, fail(CodeBusy, nil)
-	}
-	defer s.applying.Unlock()
-	plan, err := s.nonces.Take(req.ConfirmNonce, actor, grant, kindApply, "", s.now())
-	if err != nil {
-		return nil, nonceError(err)
-	}
-	rel := plan.Name
-	ev.Path = rel
-	if req.ConfirmName != rel {
-		return nil, fail(CodeInvalid, nil)
-	}
-	if err := s.usable(); err != nil {
-		return nil, err
-	}
-	if started != nil {
-		e := *ev
-		e.Operation, e.Outcome = OpApplyStart, "started"
-		started(e)
-	}
-	c, err := s.runCheck(ctx, actor, rel)
-	if err != nil {
-		return nil, err
-	}
-	ev.addCodes(c.findings)
-	if !c.reached || planHash(actor, rel, c) != plan.PlanHash {
-		ev.Reason = "changed"
-		return nil, fail(CodeChanged, nil)
-	}
-	if !c.releasable {
-		ev.Reason = "verify_failed"
-		return nil, &Error{Code: CodeBlocked, Findings: c.findings}
-	}
-	f, err := s.store.add(actor, c.uid, rel, s.policyRoots(), s.now())
-	if errors.Is(err, errNotDurable) {
-		s.log.Warn("secret folder store", "error", err)
-		ev.Reason, err = ReasonNotDurable, nil
-	}
-	if err != nil {
-		if errors.Is(err, errConflict) || errors.Is(err, errLimit) {
-			return nil, conflictError(err)
-		}
-		ev.Reason = "store_failed"
-		rolledBack := true // nothing below /home was changed
-		ev.RolledBack = true
-		return nil, &Error{Code: CodeApplyFailed, RolledBack: &rolledBack, Fix: FixNone, Err: err}
-	}
-	ev.ID, ev.Owner, ev.OwnerUID = f.ID, f.Owner, f.UID
-	warnings := c.warnings
-	if warnings == nil {
-		warnings = []string{}
-	}
-	return &ApplyResult{Applied: []Change{}, UndoCommands: []string{}, Warnings: warnings, Fix: FixNone,
-		Folder: FolderView{ID: f.ID, Owner: f.Owner, OwnerUID: f.UID, Own: true, Path: f.Path,
-			Source: SourceUI, State: StateActive, Codes: []string{}}}, nil
 }
 
 func (s *Service) find(id string) (Folder, bool) {

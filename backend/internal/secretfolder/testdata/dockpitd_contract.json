@@ -1,0 +1,141 @@
+{
+  "preview": {
+    "path": "compose/secrets",
+    "changesUnavailable": false,
+    "findings": [
+      {
+        "code": "group_or_other_writable",
+        "entry": "compose/secrets",
+        "mode": "0770"
+      },
+      {
+        "code": "group_or_other_writable",
+        "entry": "compose/secrets/app.env",
+        "mode": "0660"
+      },
+      {
+        "code": "group_or_other_writable",
+        "entry": "compose/secrets/with space",
+        "mode": "0660"
+      },
+      {
+        "code": "name_unsupported",
+        "entry": "compose/secrets/with space",
+        "mode": "0660"
+      }
+    ],
+    "changes": [
+      {
+        "op": "chmod",
+        "entry": "compose/secrets/app.env",
+        "from": "0660",
+        "to": "0600"
+      },
+      {
+        "op": "chmod",
+        "entry": "compose/secrets/with space",
+        "from": "0660",
+        "to": "0600"
+      },
+      {
+        "op": "chmod",
+        "entry": "compose/secrets",
+        "from": "0770",
+        "to": "0700"
+      }
+    ],
+    "commands": [
+      "chmod 0600 -- '/home/alice/compose/secrets/app.env'",
+      "chmod 0700 -- '/home/alice/compose/secrets'",
+      "# secret-roots.json: /home/alice/compose/secrets"
+    ],
+    "warnings": [],
+    "releasable": true,
+    "confirmNonce": "AAAAAAAAAAAAAAAAAAAAAA",
+    "expiresAt": "2026-12-18T10:02:00Z"
+  },
+  "apply": {
+    "folder": {
+      "id": "0123456789abcdef",
+      "owner": "alice",
+      "ownerUid": 1000,
+      "own": true,
+      "path": "compose/secrets",
+      "source": "ui",
+      "state": "active",
+      "codes": []
+    },
+    "applied": [
+      {
+        "op": "chmod",
+        "entry": "compose/secrets/app.env",
+        "from": "0660",
+        "to": "0600"
+      },
+      {
+        "op": "chmod",
+        "entry": "compose/secrets/with space",
+        "from": "0660",
+        "to": "0600"
+      },
+      {
+        "op": "chmod",
+        "entry": "compose/secrets",
+        "from": "0770",
+        "to": "0700"
+      }
+    ],
+    "undoCommands": [
+      "chmod 0660 -- '/home/alice/compose/secrets/app.env'",
+      "chmod 0770 -- '/home/alice/compose/secrets'"
+    ],
+    "warnings": [],
+    "create": false,
+    "fix": "strict"
+  },
+  "failed": {
+    "rolledBack": false,
+    "create": false,
+    "fix": "strict",
+    "undoCommands": [
+      "chmod 0660 -- '/home/alice/compose/secrets/app.env'",
+      "chmod 0770 -- '/home/alice/compose/secrets'"
+    ]
+  },
+  "list": {
+    "enabled": true,
+    "changesUnavailable": false,
+    "home": "/home/alice",
+    "interrupted": [
+      {
+        "path": "compose/secrets",
+        "since": "2026-12-18T10:00:00Z",
+        "changes": [
+          {
+            "op": "chmod",
+            "entry": "compose/secrets/app.env",
+            "from": "0660",
+            "to": "0600",
+            "command": "chmod 0660 -- '/home/alice/compose/secrets/app.env'"
+          },
+          {
+            "op": "chmod",
+            "entry": "compose/secrets/with space",
+            "from": "0660",
+            "to": "0600",
+            "command": ""
+          },
+          {
+            "op": "chmod",
+            "entry": "compose/secrets",
+            "from": "0770",
+            "to": "0700",
+            "command": "chmod 0770 -- '/home/alice/compose/secrets'"
+          }
+        ],
+        "truncated": false
+      }
+    ],
+    "folders": []
+  }
+}

@@ -13,6 +13,27 @@ const (
 	OpDenied          = "denied"
 	OpStoreRejected   = "store_rejected"
 	OpReleaseInactive = "release_inactive"
+	// OpApplyInterrupted records a pending plan moved to interrupted.
+	OpApplyInterrupted = "apply_interrupted"
+)
+
+// Abort reasons of apply (spec §11).
+const (
+	AbortTimeout        = "timeout"
+	AbortCanceled       = "canceled"
+	AbortOutputLimit    = "output_limit"
+	AbortUnitError      = "unit_error"
+	AbortChanged        = "changed"
+	AbortVerifyFailed   = "verify_failed"
+	AbortStoreFailed    = "store_failed"
+	AbortPendingFailed  = "pending_failed"
+	AbortRollbackFailed = "rollback_failed"
+)
+
+// Reasons of store_rejected for the journal files.
+const (
+	ReasonPendingInvalid     = "pending_invalid"
+	ReasonInterruptedInvalid = "interrupted_invalid"
 )
 
 // AuditEvent is one audit record of the folder operations. It holds the
@@ -29,11 +50,14 @@ type AuditEvent struct {
 	OwnerUID  uint32
 	Create    bool
 	Fix       string
-	// Created and Changed count objects made and re-moded (always 0 until
-	// changes exist).
+	// Created and Changed count the objects an apply was to make and re-mode;
+	// 0 if no plan was sent.
 	Created, Changed int
 	Codes            []string
 	RolledBack       bool
+	// UnitStopped says whether the folder unit is proven inactive; nil if it
+	// did not run.
+	UnitStopped *bool
 	// Reason is the abort reason of apply, the reason of release_inactive,
 	// [ReasonNotDurable] or [ReasonAnswerRejected].
 	Reason string

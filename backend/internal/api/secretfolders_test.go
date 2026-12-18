@@ -271,6 +271,20 @@ func TestFolderApplyFailedProjection(t *testing.T) {
 			t.Errorf("logs lack %s: %s", want, e.logs)
 		}
 	}
+	// A failure without its fields still says in the audit that apply failed.
+	for name, answer := range map[string]map[string]any{
+		"no rolledBack": failed("rolledBack", nil), "no create": failed("create", nil), "unknown fix": failed("fix", "RAW"),
+	} {
+		e.logs.Reset()
+		e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, answer))
+		e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		_, end, _ := strings.Cut(e.logs.String(), `"docker_stack_folder_apply"`)
+		for _, want := range []string{`"outcome":"failed","path":"compose/secrets"`, `"reason":"answer_rejected"`} {
+			if !strings.Contains(end, want) {
+				t.Errorf("%s: apply audit lacks %s: %s", name, want, e.logs)
+			}
+		}
+	}
 	// Only apply may answer apply_failed.
 	e.fake.set("POST "+folderHlp+"/preview", stackJSON(500, failed()))
 	if w := e.do("POST", folderBase+"/preview", `{"path":"a","fix":"none"}`, nil, e.s); w.Code != http.StatusBadGateway {
