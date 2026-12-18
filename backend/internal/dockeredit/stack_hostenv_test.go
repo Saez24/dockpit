@@ -647,6 +647,38 @@ func TestResolveSecretOwners(t *testing.T) {
 	}
 }
 
+func TestRequireProtectedHardlinks(t *testing.T) {
+	owners := []SecretOwner{{Name: "saez", UID: 1000, Home: "/home/saez"}}
+	dir := t.TempDir()
+	tests := []struct {
+		name  string
+		value *string // nil: the file does not exist
+		keep  bool
+	}{
+		{"enabled", new("1\n"), true},
+		{"disabled", new("0\n"), false},
+		{"unexpected value", new("2\n"), false},
+		{"empty", new(""), false},
+		{"unreadable", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(dir, tt.name)
+			if tt.value != nil {
+				mustWrite(t, file, *tt.value)
+			}
+			var buf bytes.Buffer
+			got := RequireProtectedHardlinks(slog.New(slog.NewTextHandler(&buf, nil)), owners, file)
+			if kept := slices.Equal(got, owners); kept != tt.keep || (!tt.keep && len(got) != 0) {
+				t.Errorf("RequireProtectedHardlinks = %v, want kept %t", got, tt.keep)
+			}
+			if logged := strings.Contains(buf.String(), "secret root owner dropped"); logged == tt.keep {
+				t.Errorf("log = %q", buf.String())
+			}
+		})
+	}
+}
+
 func TestLookupUserWithoutShell(t *testing.T) {
 	// os/user reads the passwd database in-process; root exists everywhere
 	// and is never accepted as an owner.

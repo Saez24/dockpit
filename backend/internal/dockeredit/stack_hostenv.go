@@ -501,6 +501,31 @@ func LookupUser(name string) (uint32, string, error) {
 	return uint32(uid), u.HomeDir, nil
 }
 
+// ProtectedHardlinksPath is the sysctl file of fs.protected_hardlinks.
+const ProtectedHardlinksPath = "/proc/sys/fs/protected_hardlinks"
+
+// RequireProtectedHardlinks returns owners if the sysctl file at path reads 1.
+// Without that protection an owner could link a file of another user into the
+// own directories, so every owner is dropped and logged when the value is
+// anything else or cannot be read. Roots that need an owner then fail their
+// trust check; root-owned roots are unaffected.
+func RequireProtectedHardlinks(log *slog.Logger, owners []SecretOwner, path string) []SecretOwner {
+	if len(owners) == 0 {
+		return owners
+	}
+	value, err := os.ReadFile(path)
+	if err == nil && strings.TrimSpace(string(value)) == "1" {
+		return owners
+	}
+	if log != nil {
+		for _, o := range owners {
+			log.Warn("secret root owner dropped", "owner", o.Name,
+				"reason", "fs.protected_hardlinks is not 1 or unreadable", "error", err)
+		}
+	}
+	return nil
+}
+
 // ResolveSecretOwners resolves the policy's secretRootOwners once, at start.
 // A name that does not resolve, whose UID is below 1000 or above the user
 // range (root and system accounts are never owners), whose home is not

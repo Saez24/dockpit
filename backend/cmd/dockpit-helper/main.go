@@ -136,6 +136,7 @@ func main() {
 		// Owners are resolved here; every read from an owner's directory looks
 		// the account and its admin group membership up again.
 		owners := dockeredit.ResolveSecretOwners(editLog, pol.SecretRootOwners, dockeredit.LookupUser, elevateAuthorize)
+		owners = dockeredit.RequireProtectedHardlinks(editLog, owners, dockeredit.ProtectedHardlinksPath)
 		secretRoots, _ := dockeredit.TrustedSecretRoots(editLog, pol.SecretRoots, owners, &dockeredit.FDWalker{})
 		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(secretRoots, owners, dockeredit.LookupUser, elevateAuthorize)
 		// SIGTERM: a stack apply job finishes its current Docker call and
