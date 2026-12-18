@@ -40,6 +40,12 @@ jobs:
             exit 1
           fi
           make test
+      # Fails on reachable vulnerabilities; package and release depend on this job.
+      # Keep the text format: json, sarif and openvex exit 0 despite findings.
+      # Dependabot does not update this pin.
+      - name: Check for known vulnerabilities
+        working-directory: backend
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   frontend:
     name: Angular

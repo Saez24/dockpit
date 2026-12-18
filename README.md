@@ -150,7 +150,7 @@ gofmt -l backend                   # Ausgabe muss leer sein
 (cd frontend && npx ng build && npx ng test)
 ```
 
-`govulncheck` wird separat installiert (`go install golang.org/x/vuln/cmd/govulncheck@latest`).
+`govulncheck` wird separat installiert (`go install golang.org/x/vuln/cmd/govulncheck@v1.11.0`). Dieselbe Version läuft in der CI (Job `Go`, `.github/workflows/ci.yml`) bei Pull Requests, auf `main` und bei Release-Tags; bei erreichbaren Befunden schlägt der Lauf fehl und es wird nichts veröffentlicht. Die Version wird in beiden Dateien von Hand angehoben.
 
 **Konventionen**
 - Ein Hauptzweig `main`; gearbeitet wird auf kurzlebigen `feature/…`-Zweigen, Merge per Pull Request.
