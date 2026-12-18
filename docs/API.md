@@ -775,7 +775,7 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 | `503 secret_folders_disabled` | `preview`/`apply`: Schalter `allowUiSecretRoots` aus |
 | `503 secret_folders_unavailable` | Ablage oder Policy unbrauchbar, Prüfung nicht abschließbar (Zeitgrenze), Helper-Modul fehlt oder Änderung angefordert (dann `changesUnavailable: true`) |
 
-**Audit:** `dockpitd` und Helper protokollieren `docker_stack_folder_{preview,apply_start,apply,revoke_preview,revoke,denied}` (Spec §11). Die Liste wird nur bei Ablehnung protokolliert.
+**Audit:** `dockpitd` und Helper protokollieren `docker_stack_folder_{preview,apply_start,apply,revoke_preview,revoke,denied}` (Spec §11). Die Liste protokolliert nur der Helper, und nur bei Ablehnung. Ein `GET` ohne Verwaltungszugriff weist `dockpitd` ohne Folder-Audit ab, der Helper wird dabei nicht erreicht.
 
 ---
 

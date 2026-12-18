@@ -476,7 +476,7 @@ Zusätzlich zu `secretRoots` kann ein Admin Ordner im eigenen Home für den Impo
 "allowUiSecretRoots": true
 ```
 
-**Stand:** Bisher gibt es nur das Backend. Die Oberfläche zum Prüfen, Freigeben und Widerrufen folgt in einer späteren Version, das Anlegen von Ordnern und Korrigieren von Rechten danach. Bis dahin ändert sich in der Oberfläche nichts. Ist der Schalter an, sind die API-Routen aber schon nutzbar (mit Verwaltungszugriff). Eine so erteilte Freigabe zeigt die Oberfläche noch nicht an; sie steht im Audit-Log.
+**Stand:** Unter **Stacks** gibt es den Bereich „Secrets-Ordner“: Dort prüfst du Ordner, gibst sie frei und widerrufst Freigaben (mit Verwaltungszugriff). Das Anlegen von Ordnern und das Korrigieren von Rechten folgen in einer späteren Version.
 
 - **Upgrade schaltet ein:** Hast du `container-policy.json` nie geändert, ersetzt dpkg sie beim Upgrade still durch die neue Fassung, und die Funktion ist danach an.
 - **Upgrade mit geänderter Policy:** Behält dpkg deine Fassung (auch mit `--force-confold`), fehlt der Schlüssel und die Funktion bleibt aus. `postinst` weist darauf hin und ändert nichts. Zum Einschalten trägst du `"allowUiSecretRoots": true` selbst ein und startest den Helper neu.
