@@ -390,7 +390,7 @@ func vmPrepare(t *testing.T) vmHost {
 }
 
 // vmTempDir makes a directory of its own with mode 0755 and removes it at the
-// end.
+// end. Its parent must not be writable for the admin; see vmExchange else.
 func vmTempDir(t *testing.T, parent, pattern string) string {
 	t.Helper()
 	dir, err := os.MkdirTemp(parent, pattern)
@@ -402,19 +402,103 @@ func vmTempDir(t *testing.T, parent, pattern string) string {
 			t.Errorf("cleanup: %v", err)
 		}
 	})
-	if err := os.Chmod(dir, 0o755); err != nil {
+	d := vmOpenDir(t, dir)
+	defer d.Close()
+	if err := d.Chmod(0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir
 }
 
-func vmWrite(t *testing.T, path string, data []byte, mode os.FileMode) {
+// vmOpenDir opens a directory without following a symlink.
+func vmOpenDir(t *testing.T, path string) *os.File {
 	t.Helper()
-	err := os.WriteFile(path, data, mode)
-	if err == nil {
-		err = os.Chmod(path, mode) // the umask of root does not count
+	d, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// vmExchange makes the directory below the home of the admin in which probe and
+// test meet. The admin controls the home and can put anything, a symlink
+// included, in place of the directory at any time. So root uses the descriptor
+// only: for owner and mode, and for every file in it.
+func vmExchange(t *testing.T, h vmHost) (*os.File, string) {
+	t.Helper()
+	dir, err := os.MkdirTemp(h.home, "dockpit-sft31-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := vmOpenDir(t, dir)
+	t.Cleanup(func() {
+		defer d.Close()
+		// Only the known files and only an empty directory, never a tree
+		// whose content the admin chooses.
+		for _, name := range []string{"report", "report.tmp", "go"} {
+			err := syscall.Unlinkat(int(d.Fd()), name)
+			if err != nil && !errors.Is(err, syscall.ENOENT) {
+				t.Errorf("cleanup: %s: %v", name, err)
+			}
+		}
+		if err := syscall.Rmdir(dir); err != nil {
+			t.Errorf("cleanup: %s: %v", dir, err)
+		}
+	})
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(d.Fd()), &st); err != nil {
+		t.Fatal(err)
+	}
+	if int(st.Uid) != os.Geteuid() {
+		t.Fatalf("%s is not the directory just made", dir)
+	}
+	if err := errors.Join(d.Chmod(0o700), d.Chown(int(h.uid), int(h.gid))); err != nil {
+		t.Fatal(err)
+	}
+	return d, dir
+}
+
+// vmOpenAt opens name in the directory dir without following a symlink.
+func vmOpenAt(dir *os.File, name string, flags int, mode uint32) (*os.File, error) {
+	fd, err := syscall.Openat(int(dir.Fd()), name, flags|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, mode)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+// vmReadReport returns the report of the probe, or nil while there is none.
+// The admin chooses what lies there: only a regular file of its own with one
+// link is read, up to a limit.
+func vmReadReport(dir *os.File, uid uint32) ([]byte, error) {
+	f, err := vmOpenAt(dir, "report", os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ENOENT) {
+		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(f.Fd()), &st); err != nil {
+		return nil, err
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Uid != uid || st.Nlink != 1 {
+		return nil, errors.New("report is not a plain file of the admin")
+	}
+	return io.ReadAll(io.LimitReader(f, 64<<10))
+}
+
+// vmWrite makes a new file with mode in a directory only root can write to.
+func vmWrite(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Write(data)
+	// On the descriptor; the umask of root does not count.
+	if err = errors.Join(err, f.Chmod(mode), f.Close()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -491,15 +575,14 @@ func vmRun(t *testing.T, h vmHost, helperSocket, dockerSocket string) {
 	for _, name := range []string{vmShimRun, vmShimCtl, vmProbe} {
 		vmWrite(t, filepath.Join(bin, name), self, 0o755)
 	}
-	exchange := vmTempDir(t, h.home, "dockpit-sft31-*")
+	exchange, exchangeDir := vmExchange(t, h)
+	// bin belongs to root, so the admin cannot replace writable.
 	writable := filepath.Join(bin, "writable")
 	if err := os.Mkdir(writable, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{exchange, writable} {
-		if err := os.Chown(dir, int(h.uid), int(h.gid)); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Lchown(writable, int(h.uid), int(h.gid)); err != nil {
+		t.Fatal(err)
 	}
 	foreign := filepath.Join(vmTempDir(t, "/home", "dockpit-sft31-fremd-*"), "canary")
 	vmWrite(t, foreign, []byte("canary\n"), 0o644)
@@ -509,7 +592,7 @@ func vmRun(t *testing.T, h vmHost, helperSocket, dockerSocket string) {
 	p := vmParams{
 		Probe:   filepath.Join(bin, vmProbe),
 		CallLog: filepath.Join(bin, "calls"), Stderr: filepath.Join(bin, "stderr"),
-		Report: filepath.Join(exchange, "report"), Go: filepath.Join(exchange, "go"),
+		Report: filepath.Join(exchangeDir, "report"), Go: filepath.Join(exchangeDir, "go"),
 		Nodes:   slices.Clone(hidden),
 		Connect: []string{helperSocket, dockerSocket},
 		Foreign: foreign, Tmp: tmp, Writable: writable,
@@ -565,13 +648,8 @@ func vmRun(t *testing.T, h vmHost, helperSocket, dockerSocket string) {
 			ended = true
 		case <-time.After(50 * time.Millisecond):
 		}
-		f, err := os.OpenFile(p.Report, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if err == nil {
-			report, err = io.ReadAll(io.LimitReader(f, 64<<10))
-			f.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
+		if report, err = vmReadReport(exchange, h.uid); err != nil {
+			t.Fatalf("report: %v", err)
 		}
 	}
 	var properties, score string
@@ -591,7 +669,12 @@ func vmRun(t *testing.T, h vmHost, helperSocket, dockerSocket string) {
 				score = strings.TrimSpace(line)
 			}
 		}
-		vmWrite(t, p.Go, nil, 0o644)
+		release, err := vmOpenAt(exchange, "go", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			t.Errorf("release the probe: %v", err)
+		} else {
+			release.Close()
+		}
 		out = <-done
 	}
 	stderr, _ := os.ReadFile(p.Stderr)
@@ -689,7 +772,7 @@ func vmRun(t *testing.T, h vmHost, helperSocket, dockerSocket string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]int{}
+	seen, dirty := map[string]int{}, map[string]bool{}
 	for line := range strings.Lines(string(calls)) {
 		var c vmCall
 		if err := json.Unmarshal([]byte(line), &c); err != nil {
@@ -701,6 +784,7 @@ func vmRun(t *testing.T, h vmHost, helperSocket, dockerSocket string) {
 		}
 		seen[kind]++
 		if c.Environ != "" {
+			dirty[kind] = true
 			check(false, "environment:"+kind, "not empty: %q", c.Environ)
 		}
 		if c.Program == vmShimRun {
@@ -708,7 +792,9 @@ func vmRun(t *testing.T, h vmHost, helperSocket, dockerSocket string) {
 		}
 	}
 	for _, kind := range []string{vmShimRun, "systemctl show", "systemctl stop"} {
-		check(seen[kind] > 0, "environment:"+kind, "%d calls, each with an empty environment unless listed above", seen[kind])
+		if !dirty[kind] { // else it has its FAIL already
+			check(seen[kind] > 0, "environment:"+kind, "%d calls, each with an empty environment", seen[kind])
+		}
 	}
 	check(!slices.Contains(strings.Split(within["env_names"], ","), vmCanaryEnv), "environment_in_unit",
 		"variables set by systemd only: %s", within["env_names"])
