@@ -435,6 +435,7 @@ func (s *Service) closePending() bool {
 	if done {
 		ev := AuditEvent{Operation: OpApplyInterrupted, Outcome: "interrupted", User: rec.User, Path: rec.Path,
 			Owner: rec.User, OwnerUID: rec.UID}
+		s.nameRelease(&ev, rec.User, rec.Path)
 		countChanges(&ev, rec.Changes)
 		s.record(ev)
 	}

@@ -976,7 +976,7 @@ func TestCrashAfterStore(t *testing.T) {
 		t.Fatalf("interrupted = %+v, %v", rec, ok)
 	}
 	want := []AuditEvent{{Operation: OpApplyInterrupted, Outcome: "interrupted", User: "alice", Path: rel,
-		Owner: "alice", OwnerUID: aliceUID, Changed: 2}}
+		ID: e.s.store.all()[0].ID, Owner: "alice", OwnerUID: aliceUID, Changed: 2}}
 	if got := e.eventsOf(OpApplyInterrupted); !reflect.DeepEqual(got, want) {
 		t.Errorf("apply_interrupted = %+v", got)
 	}

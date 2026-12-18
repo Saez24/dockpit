@@ -127,8 +127,10 @@ func New(c Config) *Service {
 // not delay the helper's socket; a check that never returns ends with the
 // process.
 func (s *Service) Start() {
+	// The store comes first: closing a pending plan names its release.
+	err := s.store.load()
 	s.startJournal()
-	if err := s.store.load(); err != nil {
+	if err != nil {
 		s.storeBroken = true
 		s.log.Error("secret folder store rejected", "error", err)
 		s.record(AuditEvent{Operation: OpStoreRejected, Outcome: "unavailable"})
