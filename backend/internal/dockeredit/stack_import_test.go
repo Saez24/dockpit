@@ -237,12 +237,15 @@ func TestImportStackAuditsHostEnvFiles(t *testing.T) {
 				return HostEnvFile{}, ErrHostEnvMissing
 			case "../outside.env":
 				return HostEnvFile{}, ErrHostEnvOutside
+			case "../ui/folder-only.env":
+				// A file from a release made in the web UI.
+				return HostEnvFile{Contents: "TOKEN=secret-sentinel\n", Name: path.Base(rel), Secret: true, FolderID: "folder-a"}, nil
 			}
 			// Name is relative to the directory the reader found the file in.
 			return HostEnvFile{Contents: "TOKEN=secret-sentinel\n", Name: path.Base(rel), Secret: strings.HasPrefix(rel, "../secrets/")}, nil
 		}
 		f.s.StackPrepareImported = func(ctx context.Context, _ []byte, _ string, _ map[string]*Inspect, read ProjectEnvReader) ([]byte, []StackEnvFile, []StackFinding) {
-			for _, rel := range []string{"a.env", "missing.env", "sub/b.env", "../outside.env", "../secrets/c.env"} {
+			for _, rel := range []string{"a.env", "missing.env", "sub/b.env", "../outside.env", "../secrets/c.env", "../ui/folder-only.env"} {
 				_, _ = read(ctx, "/p", rel)
 			}
 			return nil, nil, []StackFinding{{Code: "invalid_value", Path: "services.app.env_file[0]"}}
@@ -255,14 +258,26 @@ func TestImportStackAuditsHostEnvFiles(t *testing.T) {
 		if want := []string{"a.env", "b.env", "c.env"}; !slices.Equal(ev.EnvFiles, want) {
 			t.Errorf("EnvFiles = %v, want %v (successful reads, names relative to their directory)", ev.EnvFiles, want)
 		}
-		if ev.EnvFilesSecret != 1 {
-			t.Errorf("EnvFilesSecret = %d, want 1 (a count, no path)", ev.EnvFilesSecret)
+		if ev.EnvFilesSecret != 2 {
+			t.Errorf("EnvFilesSecret = %d, want 2 (a count, no path)", ev.EnvFilesSecret)
+		}
+		if ev.EnvFilesUI != 1 || !slices.Equal(ev.EnvFolderIDs, []string{"folder-a"}) || ev.EnvFilesDropped != 0 {
+			t.Errorf("EnvFilesUI = %d, EnvFolderIDs = %v, EnvFilesDropped = %d, want 1, [folder-a] and 0",
+				ev.EnvFilesUI, ev.EnvFolderIDs, ev.EnvFilesDropped)
 		}
 		if ev.EnvFilesRejected != 2 {
 			t.Errorf("EnvFilesRejected = %d, want 2 (missing and outside)", ev.EnvFilesRejected)
 		}
-		if b, _ := json.Marshal(ev); strings.Contains(string(b), "secret-sentinel") || strings.Contains(string(b), `"/p`) {
+		b, err := json.Marshal(ev)
+		if err != nil {
+			t.Fatalf("Marshal(ev) = %v", err)
+		}
+		if strings.Contains(string(b), "secret-sentinel") || strings.Contains(string(b), `"/p`) {
 			t.Errorf("audit event leaks contents or the project directory: %s", b)
+		}
+		// Spec stack-folders §11: of a UI release only count and folder id.
+		if strings.Contains(string(b), "folder-only") {
+			t.Errorf("audit event names a file of a UI release: %s", b)
 		}
 	})
 }
