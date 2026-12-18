@@ -9,6 +9,7 @@ import { MissingImage, parseFindings, parseMissingImages, STACK_YAML_MAX_BYTES, 
 import { StackService } from '../../../core/api/stack.service';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
+import { EnvFileHint } from '../shared/env-file-hint';
 import { stackErrorBody, stackErrorCode } from '../shared/stack-errors';
 
 const ENV_FILE_MAX_BYTES = 64 * 1024;
@@ -20,7 +21,8 @@ interface ComposeDialogData {
   initialYaml?: string;
 }
 
-type ComposeDialogResult = true | StackPreparedCompose;
+/** `folders`: der Benutzer will zum Bereich „Secrets-Ordner“. */
+type ComposeDialogResult = true | 'folders' | StackPreparedCompose;
 
 async function openComposeDialog(
   injector: Injector, data: ComposeDialogData, owner?: AbortSignal,
@@ -41,8 +43,9 @@ async function openComposeDialog(
   }
 }
 
-export async function openStackImport(injector: Injector, project: string): Promise<boolean> {
-  return await openComposeDialog(injector, { project }) === true;
+export async function openStackImport(injector: Injector, project: string): Promise<boolean | 'folders'> {
+  const result = await openComposeDialog(injector, { project });
+  return result === 'folders' ? result : result === true;
 }
 
 export async function openStackPreparation(injector: Injector, project: string, initialYaml: string, owner: AbortSignal) {
@@ -51,7 +54,7 @@ export async function openStackPreparation(injector: Injector, project: string, 
 }
 
 @Component({
-  imports: [FormField, MatButton, MatDialogActions, MatDialogContent, MatDialogTitle],
+  imports: [EnvFileHint, FormField, MatButton, MatDialogActions, MatDialogContent, MatDialogTitle],
   templateUrl: './stack-import-dialog.html',
   styleUrl: './stack-import-dialog.scss',
 })
@@ -94,6 +97,12 @@ export class StackImportDialog {
       return;
     }
     this.file.set(file);
+  }
+
+  protected readonly outsideProject = computed(() => this.findings().some(f => f.code === 'env_file_outside_project'));
+
+  protected showSecretFolders() {
+    this.ref.close('folders');
   }
 
   protected addEnvFile() {

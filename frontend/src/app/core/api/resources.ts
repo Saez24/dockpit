@@ -1,8 +1,11 @@
-import { HttpResourceRef, httpResource } from '@angular/common/http';
+import { HttpContext, HttpResourceRef, httpResource } from '@angular/common/http';
 import { DestroyRef, inject } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
+import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import { ContainerInfo } from './api.service';
 import { DiskInfo, DockerNetwork, DockerSummary, DriveInfo } from './types';
+import { parseSecretFolderList, SecretFolderList } from './secret-folder';
+import { SECRET_FOLDERS_URL } from './secret-folder.service';
 import { parseStackList, StackList } from './stack';
 
 /*
@@ -38,6 +41,16 @@ export const containersResource = (enabled: () => boolean = () => true): HttpRes
  */
 export const stacksResource = (enabled: () => boolean = () => true): HttpResourceRef<StackList | undefined> =>
   httpResource<StackList>(() => (enabled() ? '/api/docker/stacks' : undefined), { parse: parseStackList });
+
+/**
+ * `GET /api/docker/stack-folders` (Verwaltungszugriff ohne Verlängerung, stack-folders.md §10). `enabled`
+ * hält die Abfrage ohne Verwaltungszugriff zurück; kein Passwort-Dialog und kein Polling.
+ */
+export const secretFoldersResource = (enabled: () => boolean): HttpResourceRef<SecretFolderList | undefined> =>
+  httpResource<SecretFolderList>(
+    () => (enabled() ? { url: SECRET_FOLDERS_URL, context: new HttpContext().set(NO_ELEVATION_PROMPT, true) } : undefined),
+    { parse: parseSecretFolderList },
+  );
 
 /**
  * Lädt Ressourcen alle `ms` Millisekunden neu – aber nur, solange der Tab sichtbar ist.

@@ -221,6 +221,7 @@
               </li>
             }
           </ul>
+          @if (outsideProject()) { <app-env-file-hint (show)="showSecretFolders()" /> }
           @if (!showAllFindings() && findings().length > visibleFindings().length) {
             <button matButton="outlined" type="button" data-action="show-all" (click)="showAllFindings.set(true)">
               {{ locale.format('stacks.editor.findings.showAll', { n: findings().length - visibleFindings().length }) }}

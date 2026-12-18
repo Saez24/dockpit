@@ -18,6 +18,7 @@ import { LocaleService } from '../../../core/i18n/locale.service';
 import { showFieldErrors } from '../../../shared/field-errors/field-errors';
 import type { LeaveGuarded } from '../../../shared/leave-dialog/leave.guard';
 import { PullHost } from '../../containers/pull/pull-host';
+import { EnvFileHint } from '../shared/env-file-hint';
 import { stackErrorBody, stackErrorCode, stackRetrySeconds } from '../shared/stack-errors';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackJob } from '../stack-job/stack-job';
@@ -92,7 +93,7 @@ type ViolationMessage = (v: { code: string; path: string }) => { key: string; pa
  * Vorschau und Fortschritt einer Bereitstellung sind Teil derselben Seite (§7–§8).
  */
 @Component({
-  imports: [DatePipe, FormField, MatButton, MatCheckbox, RouterLink, StackJob, StackPullChain],
+  imports: [EnvFileHint, DatePipe, FormField, MatButton, MatCheckbox, RouterLink, StackJob, StackPullChain],
   providers: [PullHost],
   host: { class: 'stack-page', '(window:beforeunload)': 'onBeforeUnload($event)' },
   templateUrl: './stack-editor.html',
@@ -160,6 +161,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   // ── Befunde ──
   protected readonly findings = signal<StackFinding[]>([]);
   protected readonly findingsBlocking = signal(false);
+  protected readonly outsideProject = computed(() => this.findings().some((f) => f.code === 'env_file_outside_project'));
   protected readonly findingsSource = signal<FindingSource | null>(null);
   /** Text zum Zeitpunkt der Befunde: weicht er ab, können Zeilen verschoben sein. */
   private readonly findingsBase = signal<string | null>(null);
@@ -470,6 +472,10 @@ export class StackEditor implements OnInit, LeaveGuarded {
       this.dialogLifetime = lifetime;
       try {
         const prepared = await openStackPreparation(this.injector, name, initialYaml, lifetime.signal);
+        if (prepared === 'folders') {
+          if (this.current()) void this.showSecretFolders();
+          return;
+        }
         if (!prepared || !this.current() || this.stackName() !== name) return;
         this.editVersion++;
         this.setText(prepared.yaml);
@@ -481,6 +487,11 @@ export class StackEditor implements OnInit, LeaveGuarded {
         this.dialogLifetime = null;
       }
     });
+  }
+
+  /** Die Verlassen-Rückfrage schützt ungespeicherte Änderungen. */
+  protected showSecretFolders() {
+    return this.router.navigate(['/stacks'], { state: { secretFolders: true } });
   }
 
   protected selectProfile(profile: string, checked: boolean) {

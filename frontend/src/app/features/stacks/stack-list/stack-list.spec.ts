@@ -43,7 +43,7 @@ describe('StackList', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
-        { provide: AuthService, useValue: { canElevate, requestElevation: async () => canElevate() } },
+        { provide: AuthService, useValue: { canElevate, elevated: signal(false), user: signal('anna'), requestElevation: async () => canElevate() } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
     });
