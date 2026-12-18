@@ -35,7 +35,8 @@ func (s *Service) parseImportedStack(ctx context.Context, actor, name string, ra
 
 // hostEnvAudit collects what an import read from the host for the audit
 // (E4, L3): the names of the files read and how many reads failed. It never
-// holds contents or the directories the files were found in.
+// holds contents, the directories the files were found in, or names of files
+// read from UI releases (stack folders spec §11).
 type hostEnvAudit struct {
 	files    []string
 	rejected int
@@ -63,7 +64,10 @@ func loggedHostEnvReader(read HostEnvReader, actor string, log *hostEnvAudit) Pr
 		}
 		switch {
 		case err == nil:
-			log.files = append(log.files, file.Name)
+			// Of a UI release only the count and the folder id are audited.
+			if file.FolderID == "" {
+				log.files = append(log.files, file.Name)
+			}
 			if file.Secret {
 				log.secret++
 			}

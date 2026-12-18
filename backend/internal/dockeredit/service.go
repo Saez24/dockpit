@@ -473,7 +473,8 @@ type AuditEvent struct {
 	ValuesDropped int `json:",omitempty"`
 	// EnvFiles are the paths, relative to the project directory or secret
 	// root they were found in, of the env files an import read from the host
-	// (never their contents or those directories), bounded by
+	// (never their contents or those directories, and no names of files read
+	// from UI releases, see EnvFilesUI), bounded by
 	// [AuditEvent.Bound]; EnvFilesDropped counts those left out and
 	// EnvFilesRejected the read attempts that were refused or found nothing
 	// (count only, no paths). Omitted when zero.
