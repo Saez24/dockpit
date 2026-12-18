@@ -14,20 +14,21 @@
     }
     @if (read.envFiles.length) {
       <div class="read-scroll" role="region" tabindex="0" [attr.aria-label]="locale.t('stacks.import.read.aria')">
-        <table aria-labelledby="stack-import-title">
-          <thead>
-            <tr>
-              <th scope="col">{{ locale.t('stacks.import.read.service') }}</th>
-              <th scope="col">{{ locale.t('stacks.import.read.file') }}</th>
-              <th scope="col">{{ locale.t('stacks.import.read.source') }}</th>
+        <!-- Rollen ausdrücklich: unter 600 px ändert das CSS `display`, die Tabellensemantik bleibt. -->
+        <table role="table" aria-labelledby="stack-import-title">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">{{ locale.t('stacks.import.read.service') }}</th>
+              <th role="columnheader" scope="col">{{ locale.t('stacks.import.read.file') }}</th>
+              <th role="columnheader" scope="col">{{ locale.t('stacks.import.read.source') }}</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             @for (file of read.envFiles; track $index) {
-              <tr>
-                <td>{{ file.service }}</td>
-                <td class="read-name">{{ file.name }}</td>
-                <td>{{ sourceText(file.source) }}</td>
+              <tr role="row">
+                <td role="cell" [attr.data-label]="locale.t('stacks.import.read.service')">{{ file.service }}</td>
+                <td role="cell" class="read-name" [attr.data-label]="locale.t('stacks.import.read.file')">{{ file.name }}</td>
+                <td role="cell" [attr.data-label]="locale.t('stacks.import.read.source')">{{ sourceText(file.source) }}</td>
               </tr>
             }
           </tbody>
@@ -45,13 +46,15 @@
       <p>{{ locale.t(isImport ? 'stacks.import.body' : 'stacks.import.editorBody') }}</p>
       <label for="stack-import-file">{{ locale.t('stacks.import.file') }}</label>
       <input id="stack-import-file" #fileInput type="file" accept=".yaml,.yml" [disabled]="busy()"
-        [attr.aria-describedby]="isImport ? null : 'stack-import-current'"
+        [attr.aria-invalid]="invalid() === 'stack-import-file' || null"
+        [attr.aria-describedby]="describedBy('stack-import-file', isImport ? '' : 'stack-import-current')"
         (change)="choose(fileInput.files?.item(0) ?? null)">
+      @if (invalid() === 'stack-import-file') { <p class="err" data-field-error aria-hidden="true">{{ error() }}</p> }
       @if (!isImport) { <p id="stack-import-current" class="hint">{{ locale.t('stacks.import.currentText') }}</p> }
       @if (isImport) {
-        <button matButton type="button" data-action="import-context" [disabled]="busy()"
+        <button matButton type="button" data-action="import-context" disabledInteractive [disabled]="busy()"
           [attr.aria-expanded]="showContext()" aria-controls="stack-import-context"
-          (click)="showContext.set(!showContext())">
+          (click)="toggleContext()">
           {{ locale.t('stacks.import.manualContext') }}
         </button>
       }
@@ -59,29 +62,45 @@
         <label for="stack-project-directory">{{ locale.t('stacks.import.projectDirectory') }}</label>
         <input id="stack-project-directory" type="text" [formField]="fields.projectDirectory" [readOnly]="busy()"
           autocomplete="off" spellcheck="false" placeholder="/home/benutzer/Compose/webapps"
-          aria-describedby="stack-project-directory-help">
+          [attr.aria-invalid]="invalid() === 'stack-project-directory' || null"
+          [attr.aria-describedby]="describedBy('stack-project-directory', 'stack-project-directory-help')"
+          (input)="correct('stack-project-directory')">
+        @if (invalid() === 'stack-project-directory') { <p class="err" data-field-error aria-hidden="true">{{ error() }}</p> }
         <p id="stack-project-directory-help" class="hint">{{ locale.t('stacks.import.projectDirectoryHelp') }}</p>
-        <fieldset [disabled]="busy()">
+        <!-- Kein `disabled` am Fieldset: das fokussierte Element verlöre sonst den Fokus aus dem Dialog. -->
+        <fieldset>
           <legend>{{ locale.t('stacks.import.envFiles') }}</legend>
           <p class="hint">{{ locale.t('stacks.import.envFilesHelp') }}</p>
           @for (row of model().refs; track row.id) {
-            <div class="env-row">
-              <label [for]="'stack-import-ref-' + row.id">{{ locale.t('stacks.import.envPath') }}</label>
-              <input [id]="'stack-import-ref-' + row.id" type="text" [formField]="fields.refs[$index].path"
-                autocomplete="off" spellcheck="false">
-              <label [for]="'stack-import-env-' + row.id">{{ locale.t('stacks.import.envFile') }}</label>
-              <input [id]="'stack-import-env-' + row.id" #envInput type="file"
+            @let pathId = 'stack-import-ref-' + row.id;
+            @let fileId = 'stack-import-env-' + row.id;
+            <div class="env-row" role="group" [attr.aria-label]="locale.format('stacks.import.envRow', { n: $index + 1 })">
+              <label [for]="pathId">{{ locale.t('stacks.import.envPath') }}</label>
+              <input [id]="pathId" type="text" [formField]="fields.refs[$index].path" [readOnly]="busy()"
+                autocomplete="off" spellcheck="false" [attr.aria-invalid]="invalid() === pathId || null"
+                [attr.aria-describedby]="describedBy(pathId)" (input)="correct(pathId)">
+              @if (invalid() === pathId) { <p class="err" data-field-error aria-hidden="true">{{ error() }}</p> }
+              <label [for]="fileId">{{ locale.t('stacks.import.envFile') }}</label>
+              <input [id]="fileId" #envInput type="file" [attr.aria-disabled]="busy() || null"
+                [attr.aria-invalid]="invalid() === fileId || null" [attr.aria-describedby]="describedBy(fileId)"
+                (click)="busy() && $event.preventDefault()"
                 (change)="chooseEnv(row.id, envInput.files?.item(0) ?? null)">
-              <button matButton type="button" (click)="removeEnvFile(row.id)">{{ locale.t('stacks.import.removeEnvFile') }}</button>
+              @if (invalid() === fileId) { <p class="err" data-field-error aria-hidden="true">{{ error() }}</p> }
+              <button matButton type="button" data-action="remove-env" disabledInteractive [disabled]="busy()"
+                [attr.aria-label]="locale.format('stacks.import.removeEnvFileFor', { n: $index + 1 })"
+                (click)="removeEnvFile(row.id)">{{ locale.t('stacks.import.removeEnvFile') }}</button>
             </div>
           }
-          <button matButton="outlined" type="button" [disabled]="model().refs.length >= envFilesMax" (click)="addEnvFile()">
+          <button matButton="outlined" type="button" data-action="add-env" disabledInteractive
+            [disabled]="busy() || model().refs.length >= envFilesMax" (click)="addEnvFile()">
             {{ locale.t('stacks.import.addEnvFile') }}
           </button>
         </fieldset>
       </div>
       <div role="alert">
-        @if (error()) { <p class="err">{{ error() }}</p> }
+        @if (error()) { <p class="err" id="stack-import-error" [class.visually-hidden]="invalid()">{{ error() }}</p> }
+      </div>
+      <div>
         @if (findings().length) {
           <ul>
             @for (finding of findings(); track $index) {
@@ -106,8 +125,8 @@
       </div>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button matButton type="button" [disabled]="busy()" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
-      <button matButton="filled" type="submit" [disabled]="!hasSource() || busy()">
+      <button matButton type="button" disabledInteractive [disabled]="busy()" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
+      <button matButton="filled" type="submit" disabledInteractive [disabled]="!hasSource() || busy()">
         @if (isImport) {
           {{ locale.t(busy() ? 'stacks.import.busy' : 'stacks.import.action') }}
         } @else {
@@ -117,3 +136,6 @@
     </mat-dialog-actions>
   </form>
 }
+<!-- Außerhalb beider Schritte (Region bleibt beim Wechsel) und am Ende: zwischen Titel und Inhalt bräche
+     sie den Material-Nachbarselektor für den Abstand. -->
+<p class="visually-hidden" role="status" data-live>{{ announcement() }}</p>

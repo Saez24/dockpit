@@ -93,17 +93,24 @@ export class SecretFolders {
   }
 
   focusTitle() {
-    this.host.nativeElement.querySelector<HTMLElement>('#secret-folders-title')?.focus();
+    const title = this.host.nativeElement.querySelector<HTMLElement>('#secret-folders-title');
+    title?.focus();
+    title?.scrollIntoView?.({ block: 'start' });
   }
 
   protected async unlock() {
     // Lehnt der Server ab, gilt die lokale Restlaufzeit nicht mehr.
     const denied = this.denied();
-    if (await this.auth.requestElevation({ forcePrompt: denied }) && denied) this.list.reload();
+    if (!(await this.auth.requestElevation({ forcePrompt: denied })) || this.destroyRef.destroyed) return;
+    if (denied) this.list.reload();
+    // Der Button verschwindet mit dem Freischalten.
+    this.focusAfterRender('#secret-folders-title');
   }
 
   protected reload() {
     this.list.reload();
+    // Der Button verschwindet sofort mit dem Fehler.
+    this.focusAfterRender('#secret-folders-title');
   }
 
   protected fullPath(folder: SecretFolder): string {
@@ -205,7 +212,11 @@ export class SecretFolders {
     } catch (error) {
       if (stale()) return;
       this.fail(error);
-      if (stackErrorCode(error) === 'secret_folder_not_found') this.list.reload();
+      if (stackErrorCode(error) === 'secret_folder_not_found') {
+        // Die Zeile samt fokussiertem Button verschwindet beim Neuladen.
+        this.list.reload();
+        this.focusAfterRender('#secret-folders-title');
+      }
     } finally {
       if (!this.destroyRef.destroyed) this.busy.set(false);
     }

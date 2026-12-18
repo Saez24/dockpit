@@ -43,6 +43,17 @@ input[type='text'] {
   padding-inline: var(--ed-field-px);
 }
 
+input[aria-invalid='true'] {
+  border: 1px solid var(--bad);
+  border-radius: var(--r-sm);
+}
+
+// `aria-disabled` statt `disabled` (Fokus bleibt): optisch wie das gesperrte Compose-Dateifeld.
+input[type='file'][aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 fieldset {
   border: 1px solid var(--border);
   border-radius: var(--r-md);
@@ -80,10 +91,24 @@ mat-dialog-actions {
   border-radius: var(--r-md);
 }
 
+table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+th,
+td {
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+}
+
+// Deckend in der Dialogfläche; die Linie als Schatten wandert mit dem klebenden Kopf.
 th {
   position: sticky;
   inset-block-start: 0;
-  background: var(--bg-surface);
+  background: var(--mat-dialog-container-color, var(--mat-sys-surface));
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 
 td {
@@ -93,4 +118,59 @@ td {
 .read-name {
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
+}
+
+// Schmal: je Eintrag untereinander. Der Kopf bleibt für Screenreader erhalten.
+@media (max-width: 599.98px) {
+  table,
+  tbody,
+  tr,
+  td {
+    display: block;
+  }
+
+  thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  th {
+    position: static;
+  }
+
+  // Die globale Zeilenlinie je Zelle ergäbe gestapelt Doppellinien.
+  td {
+    border: 0;
+  }
+
+  tr {
+    padding-block: var(--space-2);
+  }
+
+  tr + tr {
+    border-block-start: 1px solid var(--border);
+  }
+
+  // Leerer Alternativtext: die Spalte sagt schon der Tabellenkopf an.
+  td::before {
+    content: attr(data-label) ': ';
+    content: attr(data-label) ': ' / '';
+    color: var(--muted);
+    font-family: system-ui, sans-serif;
+  }
+}
+
+@media (forced-colors: active) {
+  th {
+    border-block-end: 1px solid CanvasText;
+  }
+}
+
+// Bezugsrahmen für die visuell versteckte Fehlerzeile, sonst verlängert sie den Scrollbereich des Dialogs.
+mat-dialog-content div[role='alert'] {
+  position: relative;
 }

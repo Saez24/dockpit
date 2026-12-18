@@ -162,7 +162,7 @@
 
       <div class="yaml-head">
         <label for="stack-yaml">{{ locale.t('stacks.editor.label') }}</label>
-        <button matButton="outlined" type="button" data-action="prepare" [disabled]="readOnly() || actionsBlocked() || (create && !nameValid())"
+        <button matButton="outlined" type="button" data-action="prepare" disabledInteractive [disabled]="readOnly() || actionsBlocked() || (create && !nameValid())"
           [attr.aria-describedby]="create && !nameValid() ? 'stack-name-help' : null" (click)="prepareCompose()">
           {{ locale.t('stacks.import.prepareTitle') }}
         </button>

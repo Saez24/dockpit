@@ -23,12 +23,12 @@
 
 <!-- Regionen bleiben immer im DOM, damit Screenreader neue Meldungen zuverlässig ansagen. -->
 <div role="alert" class="alerts">
-  @if (loadError()) {
-    <p class="alert"><span class="err" data-load-error>{{ loadError() }}</span>
-      <button type="button" (click)="retry()">{{ locale.t('common.retry') }}</button></p>
-  }
+  @if (loadError()) { <p><span class="err" data-load-error>{{ loadError() }}</span></p> }
   @if (importError(); as error) { <p class="err">{{ error }}</p> }
 </div>
+@if (loadError()) {
+  <p><button matButton="outlined" class="compact" type="button" data-action="retry-list" (click)="retry()">{{ locale.t('common.retry') }}</button></p>
+}
 <div role="status">
   @if (imported(); as name) { <p>{{ locale.format('stacks.import.done', { name }) }}</p> }
   @if (discarded(); as name) { <p>{{ locale.format('stacks.list.discardedNotice', { name }) }}</p> }
