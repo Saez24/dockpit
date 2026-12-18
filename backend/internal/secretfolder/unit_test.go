@@ -329,6 +329,11 @@ func TestUnitState(t *testing.T) {
 		if got := f.settle(); got != want {
 			t.Errorf("settle with %.40q = %t, want %t", state, got, want)
 		}
+		if !want {
+			if out := f.run(t.Context(), testPlan()); !errors.Is(out.err, errUnitBusy) {
+				t.Errorf("run after failed settle with %.40q = %v, want busy", state, out.err)
+			}
+		}
 	}
 	f := newFakeHost(t, "exit 1")
 	f.systemctl = filepath.Join(f.dir, "none")
@@ -404,5 +409,24 @@ func TestUnitLimits(t *testing.T) {
 	}
 	if rollbackLimit != 17*time.Second || forwardLimit != 28*time.Second || applyLimit != 45*time.Second || applyLimit >= grace {
 		t.Errorf("limits: rollback %v, forward %v, apply %v, grace %v", rollbackLimit, forwardLimit, applyLimit, grace)
+	}
+}
+
+// A stop without effect leaves the unit active although stdout reached EOF: the
+// run is not inactive and blocks the next one (SF-T-24).
+func TestUnitStopFails(t *testing.T) {
+	f := newFakeHost(t, `echo ready
+cat >/dev/null
+echo '{"result":"failed"}'
+exit 1`)
+	if err := os.WriteFile(filepath.Join(f.dir, "state"), []byte("ActiveState=active\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.inactiveLimit = 300 * time.Millisecond
+	if out := f.run(t.Context(), testPlan()); out.inactive || !out.sent {
+		t.Fatalf("run = inactive %t, sent %t; want false, true", out.inactive, out.sent)
+	}
+	if out := f.run(t.Context(), testPlan()); !errors.Is(out.err, errUnitBusy) {
+		t.Errorf("second run = %v, want busy", out.err)
 	}
 }

@@ -383,6 +383,11 @@ func (u *unitControl) settle() bool {
 	defer cancel()
 	u.stop(ctx)
 	if !u.awaitInactive(ctx, u.last) {
+		if u.last == nil {
+			eof := make(chan struct{})
+			close(eof) // no stdout left, the state of the unit decides
+			u.last = &unitRun{eof: eof}
+		}
 		return false
 	}
 	u.last = nil
