@@ -76,13 +76,17 @@ func TestAuditNamesRevokedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, req := range map[string]ConfirmRequest{
-		"wrong name": {pre.ConfirmNonce, "compose"},
-		"used nonce": {pre.ConfirmNonce, rel},
+	// In this order: the first attempt uses up the nonce.
+	for _, c := range []struct {
+		name string
+		req  ConfirmRequest
+	}{
+		{"wrong name", ConfirmRequest{pre.ConfirmNonce, "compose"}},
+		{"used nonce", ConfirmRequest{pre.ConfirmNonce, rel}},
 	} {
 		ev := &AuditEvent{}
-		if _, err := e.s.Revoke("bob", grantB, f.ID, req, ev); err == nil || !entryOf(ev, f) || ev.Path != rel {
-			t.Errorf("%s: Revoke = %v, audit %+v", name, err, ev)
+		if _, err := e.s.Revoke("bob", grantB, f.ID, c.req, ev); err == nil || !entryOf(ev, f) || ev.Path != rel {
+			t.Errorf("%s: Revoke = %v, audit %+v", c.name, err, ev)
 		}
 	}
 }
