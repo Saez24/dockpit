@@ -853,3 +853,93 @@ func TestApplyParallel(t *testing.T) {
 		t.Errorf("%d folders, %d runs", len(e.s.store.all()), len(e.unit.plans))
 	}
 }
+
+// §7.4 step 4: the release folder is compared by dev and ino also after
+// changes, not only the objects of the plan.
+func TestApplyVerifiesReleaseFolder(t *testing.T) {
+	e := newChangeEnv(t)
+	// Only the parent needs a change; the folder itself is not in the plan.
+	e.chmod(looseIn, 0o700)
+	e.chmod(secretFile, 0o600)
+	e.chmod("/home/alice/compose", 0o770)
+	pre := e.plannedPreview(rel, false, FixMinimal)
+	e.unit.hook = func(_ context.Context, p workerPlan, work func() unitOutcome) unitOutcome {
+		o := work()
+		if !p.Rollback {
+			if err := os.Rename(e.real(looseIn), e.real(looseIn+".old")); err != nil {
+				t.Fatal(err)
+			}
+			e.mkdir(looseIn, 0o700)
+			e.write(secretFile, "A=other\n", 0o600)
+		}
+		return o
+	}
+	_, ev, err := e.confirm(t.Context(), pre)
+	checkFailed(t, err, true, false, FixMinimal)
+	if ev.Reason != AbortVerifyFailed || len(e.s.store.all()) != 0 {
+		t.Errorf("audit = %+v, %d folders", ev, len(e.s.store.all()))
+	}
+	e.noJournal()
+}
+
+// §7.5: a missing new folder counts as removed only below the parent the plan
+// recorded; a missing home or a moved parent proves nothing.
+func TestApplyRollbackChecksParent(t *testing.T) {
+	move := func(e *testEnv, from string) {
+		if err := os.Rename(e.real(from), e.real(from+".moved")); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	for name, change := range map[string]func(e *testEnv){
+		"parent moved": func(e *testEnv) { move(e, "/home/alice/compose") },
+		"parent replaced": func(e *testEnv) {
+			move(e, "/home/alice/compose")
+			e.mkdir("/home/alice/compose", 0o750)
+		},
+		"home missing": func(e *testEnv) { move(e, "/home/alice") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newChangeEnv(t)
+			pre := e.plannedPreview(newRel, true, FixNone)
+			e.unit.hook = func(_ context.Context, p workerPlan, work func() unitOutcome) unitOutcome {
+				if p.Rollback {
+					change(e)
+					return unitOutcome{result: resultFailed, sent: true, inactive: true}
+				}
+				o := work()
+				o.err = errUnitTimeout
+				return o
+			}
+			_, ev, err := e.confirm(t.Context(), pre)
+			fe := checkFailed(t, err, false, true, FixNone)
+			want := []string{"rmdir -- '/home/alice/compose/new/deeper'", "rmdir -- '/home/alice/compose/new'"}
+			if !slices.Equal(fe.UndoCommands, want) || ev.Reason != AbortRollbackFailed || ev.RolledBack {
+				t.Errorf("undo = %q, audit %+v", fe.UndoCommands, ev)
+			}
+			if _, ok := e.s.journal.entry("alice", aliceUID, newRel); !ok {
+				t.Error("no interrupted entry")
+			}
+		})
+	}
+}
+
+// New folders directly below the home have the home as their parent.
+func TestApplyRollbackNewFolderInHome(t *testing.T) {
+	e := newChangeEnv(t)
+	pre := e.plannedPreview("fresh/secrets", true, FixNone)
+	e.unit.hook = func(_ context.Context, p workerPlan, work func() unitOutcome) unitOutcome {
+		o := work()
+		if !p.Rollback {
+			o.err = errUnitTimeout
+		}
+		return o
+	}
+	before := e.state()
+	_, ev, err := e.confirm(t.Context(), pre)
+	checkFailed(t, err, true, true, FixNone)
+	if !ev.RolledBack {
+		t.Errorf("audit = %+v", ev)
+	}
+	e.sameState(before)
+	e.noJournal()
+}

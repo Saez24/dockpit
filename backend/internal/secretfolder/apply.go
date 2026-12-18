@@ -483,10 +483,11 @@ func (s *Service) verify(ctx context.Context, actor, rel string, p folderPlan) e
 			return fail(CodeChanged, nil)
 		case !c.releasable:
 			return &Error{Code: CodeBlocked, Findings: c.findings}
+		// The folder that was checked before is still the one to release, also
+		// if no change of the plan is on it.
+		case (p.reached || len(p.changes) == 0) && (!c.reached || c.dev != p.dev || c.ino != p.ino):
+			return fail(CodeChanged, nil)
 		case len(p.changes) == 0:
-			if !c.reached || c.dev != p.dev || c.ino != p.ino {
-				return fail(CodeChanged, nil)
-			}
 			return nil
 		case slices.ContainsFunc(c.items, func(it item) bool { return it.Code == FindTreeTooLarge }):
 			return &Error{Code: CodeBlocked, Findings: c.findings}

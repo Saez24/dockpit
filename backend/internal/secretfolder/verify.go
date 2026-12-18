@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strings"
 	"syscall"
 )
 
@@ -92,21 +93,43 @@ func (h *hostFS) atNewState(user string, uid uint32, changes []plannedChange) er
 	return nil
 }
 
+// gone reports whether nothing exists at rel, looked up below the parent of
+// the new folders of a plan, which must still be the recorded one: a missing
+// home or a moved parent proves nothing.
+func (h *hostFS) gone(user string, uid uint32, parent string, dev, ino uint64, rel string) bool {
+	fd, st, err := h.openPlanned(user, parent)
+	if err != nil {
+		return false
+	}
+	defer syscall.Close(fd) // O_PATH descriptor
+	if uint64(st.Dev) != dev || st.Ino != ino || h.owner(path.Join(homeOf(user), parent), &st) != uid {
+		return false
+	}
+	if parent != "." {
+		rel = strings.TrimPrefix(rel, parent+"/")
+	}
+	child, _, err := h.open2(fd, rel, oPath|syscall.O_NOFOLLOW)
+	if err == nil {
+		syscall.Close(child) // O_PATH descriptor
+	}
+	return errors.Is(err, syscall.ENOENT)
+}
+
 // notOldState returns the changes whose object is not in its old state: an
 // object with its old identity and mode, a new folder that does not exist.
 func (h *hostFS) notOldState(user string, uid uint32, changes []plannedChange) []plannedChange {
 	var out []plannedChange
+	var parent string // of the topmost new folder, shared by all of them
 	for _, c := range changes {
 		name := string(c.Name)
 		old := false
 		if c.Op == opChmod {
 			old = h.planned(user, uid, name, c.Dev, c.Ino, c.OldMode) == nil
 		} else {
-			fd, _, err := h.openPlanned(user, name)
-			if err == nil {
-				syscall.Close(fd) // O_PATH descriptor
+			if parent == "" {
+				parent = path.Dir(name)
 			}
-			old = errors.Is(err, syscall.ENOENT)
+			old = h.gone(user, uid, parent, c.Dev, c.Ino, name)
 		}
 		if !old {
 			out = append(out, c)
