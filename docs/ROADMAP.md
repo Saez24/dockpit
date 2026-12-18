@@ -44,7 +44,7 @@ Reihenfolge der nächsten Blöcke: **Backend-Härtung → Frontend → Packaging
 
 ## 0.2.3 – Härtung (Review-Runde) ✅
 Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `feature/backend-hardening`.
-- ✅ Go 1.26 / Toolchain go1.27.4, `log/slog`, Graceful Shutdown
+- ✅ Go 1.26 / Toolchain go1.27.5, `log/slog`, Graceful Shutdown
 - ✅ Security-Header, CSP mit Nonce pro Antwort (`__CSP_NONCE__` in `index.html`), `http.CrossOriginProtection`
 - ✅ SPA-Auslieferung über `os.Root`, kein Verzeichnislisting, Dotfiles → 404
 - ✅ Einheitliche Fehlercodes `{"error":"code"}` (+ `message` nur bei `invalid_input`), `X-Request-ID`
