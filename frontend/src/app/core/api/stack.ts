@@ -113,6 +113,23 @@ export interface StackPreparedCompose {
   availableProfiles: string[];
 }
 
+export type StackEnvSource = 'project' | 'ui' | 'policy';
+const ENV_SOURCES: readonly string[] = ['project', 'ui', 'policy'];
+/** Grenze der Liste gelesener Env-Dateien (docs/API.md „Stacks“, SF-20). */
+const MAX_ENV_FILES = 512;
+
+/** Beim Import vom Host gelesene Env-Datei; `name` ist relativ, nie ein Inhalt. */
+export interface StackEnvFile {
+  service: string;
+  name: string;
+  source: StackEnvSource;
+}
+
+export interface StackImportResult extends StackSaveResult {
+  envFiles: StackEnvFile[];
+  envFilesTruncated: boolean;
+}
+
 export interface MissingImage {
   service: string;
   ref: string;
@@ -347,6 +364,26 @@ export function parseSaveResult(v: unknown): StackSaveResult {
     revision: v['revision'] as string, findings,
     ...(isProfileList(v['availableProfiles']) ? { availableProfiles: v['availableProfiles'] } : {}),
   };
+}
+
+function isEnvFile(v: unknown): v is StackEnvFile {
+  return isObj(v) && typeof v['service'] === 'string' && SERVICE_NAME.test(v['service'])
+    && isText(v['name'], 4096) && v['name'] !== '' && ENV_SOURCES.includes(v['source'] as string);
+}
+
+/**
+ * Antwort des Imports. Der Stack ist dann schon gespeichert: Eine fehlende oder unerwartete Dateiliste
+ * ist deshalb kein Fehler, gilt aber wie ein verworfener Eintrag als unvollständig und nie als
+ * „nichts gelesen“.
+ */
+export function parseImportResult(v: unknown): StackImportResult {
+  const result = parseSaveResult(v);
+  const body = v as Obj;
+  const isList = Array.isArray(body['envFiles']);
+  const list: unknown[] = isList ? body['envFiles'] as unknown[] : [];
+  const envFiles = list.filter(isEnvFile).slice(0, MAX_ENV_FILES)
+    .map(({ service, name, source }) => ({ service, name, source }));
+  return { ...result, envFiles, envFilesTruncated: !isList || body['envFilesTruncated'] === true || envFiles.length < list.length };
 }
 
 export function parsePreparedCompose(v: unknown): StackPreparedCompose {

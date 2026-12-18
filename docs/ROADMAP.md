@@ -404,8 +404,8 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
           - ⏳ VM-Prüfungen: Kontoprüfung mit `protected_hardlinks=1`; Ablage `root:root` nach Neustart; `openat2`/`getxattr` in der gehärteten Unit; zwei Admins; ACL, Hardlinks, Mount; `/home` als eigenes Dateisystem.
           - ⏳ `ownerTimeout` von 1 s ist knapp (schlafende Platte).
         - ✅ P1b Backend (Stand 2026-12-18, Commit `c7507c7`; gemergt mit PR #25, `2c59601`; Elena: freigegeben): absolute `env_file`-Pfade beim Import (SF-20) und Liste der gelesenen Dateien (`envFiles`, `envFilesTruncated`, [API.md](API.md#stacks)).
-          - ⏳ P1b Frontend (eigener PR): Dateiliste einschließlich sichtbarem Hinweis bei `envFilesTruncated`, Dateinamen nur per Interpolation; Texte zu `env_file_outside_project` anpassen, auch `secretFolders.envFile.other` in `de.json`.
-          - ✅ **A-1 (Release-Sperre)** (Commit `812650d`; PR folgt, **noch nicht gemergt**; Elena: freigegeben): Das Helper-Audit `stack_import` führt in `env_files` keine Namen aus Oberflächen-Freigaben mehr, nur Anzahl und Ordner-`id` (Spec [stack-folders.md](specs/stack-folders.md) §11).
+          - ✅ P1b Frontend (Stand 2026-12-18, Commit `6f1dbde`; PR folgt, **noch nicht gemergt**): Der Import-Dialog zeigt die gelesenen Dateien mit Dienst, Name und Quelle samt Hinweis bei `envFilesTruncated`; Texte zu `env_file_outside_project` und `secretFolders.envFile.*` angepasst ([FRONTEND.md §15](FRONTEND.md#15-stacks-meilenstein-05-phase-d6)). `ng build` grün, `ng test` 1017 Tests grün. Elena: freigegeben, ihre Punkte vor dem PR behoben. Keine Sicht- oder Screenreader-Prüfung im Browser, kein Lauf gegen ein Backend.
+          - ✅ **A-1 (Release-Sperre)** (Commit `812650d`; gemergt mit PR #26, `65bceb6`; Elena: freigegeben): Das Helper-Audit `stack_import` führt in `env_files` keine Namen aus Oberflächen-Freigaben mehr, nur Anzahl und Ordner-`id` (Spec [stack-folders.md](specs/stack-folders.md) §11).
           - ⏳ H-1 (niedrig): dauerhafter Test in `dockeredit` für ein absolutes Ziel mit echtem Leser und Policy-Wurzel, inklusive Präfixnachbar und Wurzel selbst.
           - ⏳ H-2 (Bestand): Scheitert die Antwort nach `writeImportedStack`, ist der Stack gespeichert, der Client sieht aber einen Fehler; ein neuer Versuch endet am Namenskonflikt.
         - ✅ P2 Paketierung (Stand 2026-12-18, Lars; gemergt mit PR #23, `d583a63`; Elena: freigegeben): `"allowUiSecretRoots": true` in ausgelieferter Policy und Beispiel, `postinst`-Hinweis bei geänderter Policy ohne Schlüssel, Paket-Changelog in `packaging/build-deb.sh`; `INSTALL.md` beschreibt Einschalten, Abschalten und Downgrade. `sh -n`, `shellcheck`, strikte Dekodierung und `make deb` grün.
@@ -418,7 +418,6 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
             - P4 legt Elementform und Projektion von `interrupted[]` fest.
             - Befunde haben kein Feld „blockiert“, die Oberfläche leitet es aus dem Code ab.
             - Eine Kappung bei 192 KiB ist in der Oberfläche nicht erkennbar.
-            - Texte zu `env_file_outside_project` anpassen (mit P1b Frontend).
             - Bei P4 den Text `secretFolders.commands` überarbeiten (in P3 steht darunter nur die Kommentarzeile zum Ablageeintrag).
             - Sicht- und a11y-Prüfung im Browser (Isabel); noch kein Lauf gegen ein Backend.
         - ⏳ P4 Backend Anlegen und Korrigieren (eigene Freigabe Elenas; Release-Sperre Spec §14). **Vor P4:** den Prüf-Slot von `preview`/`apply` je Admin führen.

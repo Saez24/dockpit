@@ -3,9 +3,9 @@ import { Service, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import {
-  isStackName, parseApplyStarted, parseDiscardPreview, parsePreparedCompose, parseSaveResult, parseStackDetail, parseStackJobStatus,
+  isStackName, parseApplyStarted, parseDiscardPreview, parseImportResult, parsePreparedCompose, parseSaveResult, parseStackDetail, parseStackJobStatus,
   parseStackList, parseStackPreview, parseStackSummary, parseValidateResult, STACK_JOB_ID, StackConfirm,
-  StackDetail, StackDiscardPreview, StackInputError, StackJobStatus, StackList, StackPreview, StackPreviewRequest, StackPreparedCompose, StackPrepareRequest,
+  StackDetail, StackDiscardPreview, StackImportResult, StackInputError, StackJobStatus, StackList, StackPreview, StackPreviewRequest, StackPreparedCompose, StackPrepareRequest,
   StackSaveResult, StackSummary, StackValidateResult,
 } from './stack';
 
@@ -50,8 +50,8 @@ export class StackService {
   }
 
   /** Übernimmt ein bestehendes Compose-Projekt mit seiner Datei. */
-  async importCompose(name: string, yaml: string): Promise<StackSaveResult> {
-    return parseSaveResult(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/import`, { yaml })));
+  async importCompose(name: string, yaml: string): Promise<StackImportResult> {
+    return parseImportResult(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/import`, { yaml })));
   }
 
   /** `POST …/{name}/validate`: prüft den ungespeicherten Text. */

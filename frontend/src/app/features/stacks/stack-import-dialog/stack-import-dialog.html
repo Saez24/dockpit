@@ -1,79 +1,119 @@
-<h2 mat-dialog-title id="stack-import-title">
-  {{ isImport ? locale.format('stacks.import.title', { name: data.project }) : locale.t('stacks.import.prepareTitle') }}
+<h2 #heading mat-dialog-title id="stack-import-title" tabindex="-1">
+  @if (report()) {
+    {{ locale.t('stacks.import.read.title') }}
+  } @else {
+    {{ isImport ? locale.format('stacks.import.title', { name: data.project }) : locale.t('stacks.import.prepareTitle') }}
+  }
 </h2>
-<form novalidate (submit)="submit($event)">
-  <mat-dialog-content [attr.aria-busy]="busy()">
-    <p>{{ locale.t(isImport ? 'stacks.import.body' : 'stacks.import.editorBody') }}</p>
-    <label for="stack-import-file">{{ locale.t('stacks.import.file') }}</label>
-    <input id="stack-import-file" #fileInput type="file" accept=".yaml,.yml" [disabled]="busy()"
-      [attr.aria-describedby]="isImport ? null : 'stack-import-current'"
-      (change)="choose(fileInput.files?.item(0) ?? null)">
-    @if (!isImport) { <p id="stack-import-current" class="hint">{{ locale.t('stacks.import.currentText') }}</p> }
-    @if (isImport) {
-      <button matButton type="button" data-action="import-context" [disabled]="busy()"
-        [attr.aria-expanded]="showContext()" aria-controls="stack-import-context"
-        (click)="showContext.set(!showContext())">
-        {{ locale.t('stacks.import.manualContext') }}
-      </button>
+@if (report(); as read) {
+  <mat-dialog-content>
+    <p>{{ locale.format('stacks.import.done', { name: data.project }) }}</p>
+    @if (read.envFiles.length) { <p>{{ locale.t('stacks.import.read.intro') }}</p> }
+    @if (read.envFilesTruncated) {
+      <p class="truncated" data-truncated>{{ locale.t('stacks.import.read.truncated') }}</p>
     }
-    <div id="stack-import-context" [hidden]="!showContext()">
-      <label for="stack-project-directory">{{ locale.t('stacks.import.projectDirectory') }}</label>
-      <input id="stack-project-directory" type="text" [formField]="fields.projectDirectory" [readOnly]="busy()"
-        autocomplete="off" spellcheck="false" placeholder="/home/benutzer/Compose/webapps"
-        aria-describedby="stack-project-directory-help">
-      <p id="stack-project-directory-help" class="hint">{{ locale.t('stacks.import.projectDirectoryHelp') }}</p>
-      <fieldset [disabled]="busy()">
-        <legend>{{ locale.t('stacks.import.envFiles') }}</legend>
-        <p class="hint">{{ locale.t('stacks.import.envFilesHelp') }}</p>
-        @for (row of model().refs; track row.id) {
-          <div class="env-row">
-            <label [for]="'stack-import-ref-' + row.id">{{ locale.t('stacks.import.envPath') }}</label>
-            <input [id]="'stack-import-ref-' + row.id" type="text" [formField]="fields.refs[$index].path"
-              autocomplete="off" spellcheck="false">
-            <label [for]="'stack-import-env-' + row.id">{{ locale.t('stacks.import.envFile') }}</label>
-            <input [id]="'stack-import-env-' + row.id" #envInput type="file"
-              (change)="chooseEnv(row.id, envInput.files?.item(0) ?? null)">
-            <button matButton type="button" (click)="removeEnvFile(row.id)">{{ locale.t('stacks.import.removeEnvFile') }}</button>
-          </div>
-        }
-        <button matButton="outlined" type="button" [disabled]="model().refs.length >= envFilesMax" (click)="addEnvFile()">
-          {{ locale.t('stacks.import.addEnvFile') }}
-        </button>
-      </fieldset>
-    </div>
-    <div role="alert">
-      @if (error()) { <p class="err">{{ error() }}</p> }
-      @if (findings().length) {
-        <ul>
-          @for (finding of findings(); track $index) {
-            <li>
-              @if (finding.line > 0) {
-                {{ locale.format('stackFindings.position', { line: finding.line, column: finding.column }) }} ·
-              }
-              {{ findingText(finding) }}
-              @if (finding.path) { <small>{{ finding.path }}</small> }
-            </li>
-          }
-        </ul>
-      }
-      @if (outsideProject()) { <app-env-file-hint (show)="showSecretFolders()" /> }
-      @if (missingImages().length) {
-        <ul>
-          @for (image of missingImages(); track image.service) {
-            <li>{{ image.service }} · <code>{{ image.ref }}</code></li>
-          }
-        </ul>
-      }
-    </div>
+    @if (read.envFiles.length) {
+      <div class="read-scroll" role="region" tabindex="0" [attr.aria-label]="locale.t('stacks.import.read.aria')">
+        <table aria-labelledby="stack-import-title">
+          <thead>
+            <tr>
+              <th scope="col">{{ locale.t('stacks.import.read.service') }}</th>
+              <th scope="col">{{ locale.t('stacks.import.read.file') }}</th>
+              <th scope="col">{{ locale.t('stacks.import.read.source') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (file of read.envFiles; track $index) {
+              <tr>
+                <td>{{ file.service }}</td>
+                <td class="read-name">{{ file.name }}</td>
+                <td>{{ sourceText(file.source) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    <p class="hint">{{ locale.t('stacks.import.read.note') }}</p>
   </mat-dialog-content>
   <mat-dialog-actions align="end">
-    <button matButton type="button" [disabled]="busy()" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
-    <button matButton="filled" type="submit" [disabled]="!hasSource() || busy()">
-      @if (isImport) {
-        {{ locale.t(busy() ? 'stacks.import.busy' : 'stacks.import.action') }}
-      } @else {
-        {{ locale.t(busy() ? 'stacks.import.preparing' : 'stacks.import.useInEditor') }}
-      }
-    </button>
+    <button matButton="filled" type="button" data-action="done" (click)="done()">{{ locale.t('common.close') }}</button>
   </mat-dialog-actions>
-</form>
+} @else if (!discarded()) {
+  <form novalidate (submit)="submit($event)">
+    <mat-dialog-content [attr.aria-busy]="busy()">
+      <p>{{ locale.t(isImport ? 'stacks.import.body' : 'stacks.import.editorBody') }}</p>
+      <label for="stack-import-file">{{ locale.t('stacks.import.file') }}</label>
+      <input id="stack-import-file" #fileInput type="file" accept=".yaml,.yml" [disabled]="busy()"
+        [attr.aria-describedby]="isImport ? null : 'stack-import-current'"
+        (change)="choose(fileInput.files?.item(0) ?? null)">
+      @if (!isImport) { <p id="stack-import-current" class="hint">{{ locale.t('stacks.import.currentText') }}</p> }
+      @if (isImport) {
+        <button matButton type="button" data-action="import-context" [disabled]="busy()"
+          [attr.aria-expanded]="showContext()" aria-controls="stack-import-context"
+          (click)="showContext.set(!showContext())">
+          {{ locale.t('stacks.import.manualContext') }}
+        </button>
+      }
+      <div id="stack-import-context" [hidden]="!showContext()">
+        <label for="stack-project-directory">{{ locale.t('stacks.import.projectDirectory') }}</label>
+        <input id="stack-project-directory" type="text" [formField]="fields.projectDirectory" [readOnly]="busy()"
+          autocomplete="off" spellcheck="false" placeholder="/home/benutzer/Compose/webapps"
+          aria-describedby="stack-project-directory-help">
+        <p id="stack-project-directory-help" class="hint">{{ locale.t('stacks.import.projectDirectoryHelp') }}</p>
+        <fieldset [disabled]="busy()">
+          <legend>{{ locale.t('stacks.import.envFiles') }}</legend>
+          <p class="hint">{{ locale.t('stacks.import.envFilesHelp') }}</p>
+          @for (row of model().refs; track row.id) {
+            <div class="env-row">
+              <label [for]="'stack-import-ref-' + row.id">{{ locale.t('stacks.import.envPath') }}</label>
+              <input [id]="'stack-import-ref-' + row.id" type="text" [formField]="fields.refs[$index].path"
+                autocomplete="off" spellcheck="false">
+              <label [for]="'stack-import-env-' + row.id">{{ locale.t('stacks.import.envFile') }}</label>
+              <input [id]="'stack-import-env-' + row.id" #envInput type="file"
+                (change)="chooseEnv(row.id, envInput.files?.item(0) ?? null)">
+              <button matButton type="button" (click)="removeEnvFile(row.id)">{{ locale.t('stacks.import.removeEnvFile') }}</button>
+            </div>
+          }
+          <button matButton="outlined" type="button" [disabled]="model().refs.length >= envFilesMax" (click)="addEnvFile()">
+            {{ locale.t('stacks.import.addEnvFile') }}
+          </button>
+        </fieldset>
+      </div>
+      <div role="alert">
+        @if (error()) { <p class="err">{{ error() }}</p> }
+        @if (findings().length) {
+          <ul>
+            @for (finding of findings(); track $index) {
+              <li>
+                @if (finding.line > 0) {
+                  {{ locale.format('stackFindings.position', { line: finding.line, column: finding.column }) }} ·
+                }
+                {{ findingText(finding) }}
+                @if (finding.path) { <small>{{ finding.path }}</small> }
+              </li>
+            }
+          </ul>
+        }
+        @if (outsideProject()) { <app-env-file-hint (show)="showSecretFolders()" /> }
+        @if (missingImages().length) {
+          <ul>
+            @for (image of missingImages(); track image.service) {
+              <li>{{ image.service }} · <code>{{ image.ref }}</code></li>
+            }
+          </ul>
+        }
+      </div>
+    </mat-dialog-content>
+    <mat-dialog-actions align="end">
+      <button matButton type="button" [disabled]="busy()" (click)="cancel()">{{ locale.t('common.cancel') }}</button>
+      <button matButton="filled" type="submit" [disabled]="!hasSource() || busy()">
+        @if (isImport) {
+          {{ locale.t(busy() ? 'stacks.import.busy' : 'stacks.import.action') }}
+        } @else {
+          {{ locale.t(busy() ? 'stacks.import.preparing' : 'stacks.import.useInEditor') }}
+        }
+      </button>
+    </mat-dialog-actions>
+  </form>
+}

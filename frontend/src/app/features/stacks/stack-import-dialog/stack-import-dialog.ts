@@ -1,11 +1,13 @@
-import { Component, computed, DestroyRef, inject, Injector, signal } from '@angular/core';
+import {
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, signal, untracked, viewChild,
+} from '@angular/core';
 import { FormField, form } from '@angular/forms/signals';
 import { MatButton } from '@angular/material/button';
 import {
   MAT_DIALOG_DATA, MatDialog, MatDialogActions, MatDialogContent, MatDialogRef, MatDialogTitle,
 } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
-import { MissingImage, parseFindings, parseMissingImages, STACK_YAML_MAX_BYTES, StackFinding, StackPreparedCompose, utf8Length } from '../../../core/api/stack';
+import { MissingImage, parseFindings, parseMissingImages, STACK_YAML_MAX_BYTES, StackEnvSource, StackFinding, StackImportResult, StackPreparedCompose, utf8Length } from '../../../core/api/stack';
 import { StackService } from '../../../core/api/stack.service';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
@@ -32,11 +34,15 @@ async function openComposeDialog(
     data, ariaLabelledBy: 'stack-import-title', autoFocus: 'first-heading',
     restoreFocus: true, width: 'min(640px, 94vw)', maxHeight: '92vh', panelClass: 'app-dialog',
   });
+  // Vor dem Schließen merken: CDK leert `componentInstance` beim Schließen.
+  const dialog = ref.componentInstance;
   const close = () => ref.close();
   const unregister = injector.get(DestroyRef).onDestroy(close);
   owner?.addEventListener('abort', close, { once: true });
   try {
-    return await firstValueFrom(ref.afterClosed());
+    const result = await firstValueFrom(ref.afterClosed());
+    // Ist der Import gespeichert, führt jeder Schließweg (auch Escape und Backdrop) zum Erfolgsweg.
+    return dialog.imported() ? true : result;
   } finally {
     unregister();
     owner?.removeEventListener('abort', close);
@@ -80,6 +86,36 @@ export class StackImportDialog {
   protected readonly error = signal('');
   protected readonly findings = signal<StackFinding[]>([]);
   protected readonly missingImages = signal<MissingImage[]>([]);
+  /** Gesetzt, sobald der Import gespeichert ist. */
+  readonly imported = signal(false);
+  /** Ergebnisschritt: nur, wenn der Import Env-Dateien vom Host gelesen hat. */
+  protected readonly report = signal<Pick<StackImportResult, 'envFiles' | 'envFilesTruncated'> | null>(null);
+  private readonly title = viewChild.required<ElementRef<HTMLElement>>('heading');
+  private readonly injector = inject(Injector);
+  /** Die Dateinamen wurden verworfen; der Dialog schließt und zeigt auch kein Formular mehr. */
+  protected readonly discarded = signal(false);
+  /** Benutzer, dem der gespeicherte Import gehört. */
+  private owner: string | null = null;
+  private wasElevated = false;
+
+  constructor() {
+    // Ergebnisschritt: Endet der Verwaltungszugriff oder wechselt der Benutzer, verschwinden die Namen.
+    // Nur der Übergang zählt, `elevated` kann nach langem Import bis zum `refresh()` veraltet sein.
+    effect(() => {
+      const elevated = this.auth.elevated();
+      const user = this.auth.user();
+      if (!this.report()) return;
+      const lost = this.wasElevated && !elevated;
+      this.wasElevated = elevated;
+      if (lost || user !== this.owner) untracked(() => this.discardReport());
+    });
+  }
+
+  private discardReport() {
+    this.discarded.set(true);
+    this.report.set(null);
+    this.ref.close(true);
+  }
 
   protected choose(file: File | null) {
     this.file.set(null);
@@ -100,6 +136,10 @@ export class StackImportDialog {
   }
 
   protected readonly outsideProject = computed(() => this.findings().some(f => f.code === 'env_file_outside_project'));
+
+  protected done() {
+    this.ref.close(true);
+  }
 
   protected showSecretFolders() {
     this.ref.close('folders');
@@ -127,7 +167,7 @@ export class StackImportDialog {
 
   protected async submit(event: Event) {
     event.preventDefault();
-    if (!this.hasSource() || this.busy()) return;
+    if (!this.hasSource() || this.busy() || this.imported()) return;
     this.clearFeedback();
     this.busy.set(true);
     this.ref.disableClose = true;
@@ -158,8 +198,12 @@ export class StackImportDialog {
         if (this.destroyRef.destroyed) return;
       }
       if (this.isImport) {
-        await this.stack.importCompose(this.data.project, prepared?.yaml ?? yaml);
-        if (!this.destroyRef.destroyed) this.ref.close(true);
+        this.owner = this.auth.user();
+        const { envFiles, envFilesTruncated } = await this.stack.importCompose(this.data.project, prepared?.yaml ?? yaml);
+        this.imported.set(true);
+        if (this.destroyRef.destroyed) return;
+        if (envFiles.length || envFilesTruncated) this.showReport({ envFiles, envFilesTruncated });
+        else this.ref.close(true);
       } else {
         this.ref.close(prepared);
       }
@@ -175,6 +219,12 @@ export class StackImportDialog {
         this.ref.disableClose = false;
       }
     }
+  }
+
+  private showReport(report: Pick<StackImportResult, 'envFiles' | 'envFilesTruncated'>) {
+    this.report.set(report);
+    // Das Formular samt fokussiertem Knopf verschwindet; der Fokus geht auf die neue Überschrift.
+    afterNextRender(() => this.title().nativeElement.focus(), { injector: this.injector });
   }
 
   private clearFeedback() {
@@ -204,6 +254,15 @@ export class StackImportDialog {
       files.push([path, content]);
     }
     return Object.fromEntries(files);
+  }
+
+  // Schlüssel ausgeschrieben, damit der Schlüsselabgleich (i18n-keys.spec) sie findet.
+  protected sourceText(source: StackEnvSource): string {
+    switch (source) {
+      case 'project': return this.locale.t('stacks.import.read.source.project');
+      case 'ui': return this.locale.t('stacks.import.read.source.ui');
+      case 'policy': return this.locale.t('stacks.import.read.source.policy');
+    }
   }
 
   protected findingText(finding: StackFinding): string {
