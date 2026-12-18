@@ -463,6 +463,56 @@ func TestFolderRevokeRejectedOwner(t *testing.T) {
 	}
 }
 
+// A confirmName without the form of a path never reaches the audit record,
+// neither on a successful revoke nor on a rejected success of apply. The real
+// helper refuses such a name; dockpitd must not rely on that.
+func TestFolderConfirmNameNotTakenOver(t *testing.T) {
+	e := newStackEnv(t)
+	e.fake.set("POST "+folderHlp+"/"+folderID+"/revoke", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Dockpit-Folder-Owner", "bob:1001")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	for _, name := range []string{"../zz", "/zz", "zz/", `zz\nzz`} {
+		body := `{"confirmNonce":"` + testNonce + `","confirmName":"` + name + `"}`
+		for _, c := range []struct {
+			what, path string
+			answer     func(http.ResponseWriter, *http.Request)
+			status     int
+			want       []string
+		}{
+			{"revoke", "/" + folderID + "/revoke", nil, http.StatusNoContent,
+				[]string{`"outcome":"success","path":""`, `"owner":"bob","owner_uid":1001`}},
+			{"apply, failed check", "/apply", stackJSON(200, validFolderApply()), http.StatusBadGateway,
+				[]string{`"outcome":"failed","path":""`, `"reason":"answer_rejected"`}},
+			{"apply, unreadable", "/apply", stackRaw(200, "application/json", "{zz"), http.StatusBadGateway,
+				[]string{`"outcome":"failed","path":""`, `"reason":"answer_rejected"`}},
+		} {
+			t.Run(c.what+" "+name, func(t *testing.T) {
+				op := "docker_stack_folder_revoke"
+				if c.answer != nil {
+					op = "docker_stack_folder_apply"
+					e.fake.set("POST "+folderHlp+"/apply", c.answer)
+				}
+				e.logs.Reset()
+				w := e.do("POST", folderBase+c.path, body, nil, e.s)
+				if w.Code != c.status {
+					t.Fatalf("status = %d %s, want %d", w.Code, w.Body, c.status)
+				}
+				// The last record of the route, after apply_start.
+				_, end, _ := strings.Cut(e.logs.String(), `"`+op+`"`)
+				for _, want := range c.want {
+					if !strings.Contains(end, want) {
+						t.Errorf("audit lacks %s: %s", want, e.logs)
+					}
+				}
+				if strings.Contains(e.logs.String(), "zz") {
+					t.Errorf("confirmName in the log: %s", e.logs)
+				}
+			})
+		}
+	}
+}
+
 // largeChanges returns n valid changes of about 2 KiB each.
 func largeChanges(n int) []any {
 	var out []any
