@@ -8,28 +8,29 @@ import (
 )
 
 // parseImportedStack takes the normal parser path first. A draft that needs
-// Compose context may be resolved against the existing Docker project.
-func (s *Service) parseImportedStack(ctx context.Context, actor, name string, raw []byte, readLog *hostEnvAudit) ([]byte, *StackDefinition, []StackFinding, map[string]*Inspect, error) {
+// Compose context may be resolved against the existing Docker project; the
+// env files read for that are returned for the import preview.
+func (s *Service) parseImportedStack(ctx context.Context, actor, name string, raw []byte, readLog *hostEnvAudit) ([]byte, *StackDefinition, []StackFinding, map[string]*Inspect, []StackEnvFile, error) {
 	def, findings, err := s.parseStackDraft(ctx, raw, name)
 	if err != nil || def != nil || s.StackPrepareImported == nil || !slices.ContainsFunc(findings, requiresComposeContext) {
-		return raw, def, findings, nil, err
+		return raw, def, findings, nil, nil, err
 	}
 	snapshots, err := s.snapshotStackImport(ctx, name)
 	if err != nil {
-		return nil, nil, nil, nil, stackContextErr(ctx, err)
+		return nil, nil, nil, nil, nil, stackContextErr(ctx, err)
 	}
-	prepared, findings := s.StackPrepareImported(ctx, raw, name, snapshots, loggedHostEnvReader(s.StackReadHostEnv, actor, readLog))
+	prepared, envFiles, findings := s.StackPrepareImported(ctx, raw, name, snapshots, loggedHostEnvReader(s.StackReadHostEnv, actor, readLog))
 	if prepared == nil {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, nil, nil, stackContextErr(ctx, err)
+			return nil, nil, nil, nil, nil, stackContextErr(ctx, err)
 		}
 		if len(findings) == 1 && findings[0].Code == ErrCodeRateLimited {
-			return nil, nil, nil, nil, editErr(ErrCodeRateLimited, nil)
+			return nil, nil, nil, nil, nil, editErr(ErrCodeRateLimited, nil)
 		}
-		return nil, nil, findings, nil, nil
+		return nil, nil, findings, nil, nil, nil
 	}
 	def, findings, err = s.parseStackDraft(ctx, prepared, name)
-	return prepared, def, findings, snapshots, err
+	return prepared, def, findings, snapshots, envFiles, err
 }
 
 // hostEnvAudit collects what an import read from the host for the audit

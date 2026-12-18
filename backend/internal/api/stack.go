@@ -289,13 +289,13 @@ func (s *Server) stackImport(w http.ResponseWriter, r *http.Request, ev *dockere
 		return nil
 	}
 	defer release()
-	var out helperapi.StackSaveResult
+	var out dockeredit.StackImportResult
 	err := s.edit.StackImport(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()),
 		&helperapi.StackValidateBody{YAML: yaml}, &out)
 	if err != nil {
 		return err
 	}
-	if err := checkStackSave(&out); err != nil {
+	if err := checkStackImport(&out); err != nil {
 		return err
 	}
 	ev.Revision = out.Revision

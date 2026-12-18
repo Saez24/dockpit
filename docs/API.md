@@ -102,8 +102,8 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/stacks/{name}/status` | Session | Stacks: Dienststatus eines Stacks |
 | `GET /api/docker/stacks/{name}` | Verwaltungszugriff | Stacks: Entwurf (YAML) und Metadaten laden |
 | `PUT /api/docker/stacks/{name}` | Verwaltungszugriff | Stacks: Entwurf anlegen oder speichern |
-| `POST /api/docker/stacks/{name}/prepare` | Verwaltungszugriff | ≤ 3328 KiB, `{"yaml", "projectDirectory", "envFiles": {"<Compose-Pfad>": "<Inhalt>"}}` | `200 {"yaml", "availableProfiles", "findings"}` |
-| `POST /api/docker/stacks/{name}/import` | Verwaltungszugriff | ≤ 1600 KiB, `{"yaml": "<≤ 256 KiB>"}` | `200 {"revision", "findings"}` |
+| `POST /api/docker/stacks/{name}/prepare` | Verwaltungszugriff | Stacks: Compose-Datei mit hochgeladenen Env-Dateien vorbereiten ([Abschnitt](#stacks)) |
+| `POST /api/docker/stacks/{name}/import` | Verwaltungszugriff | Stacks: bestehendes Compose-Projekt übernehmen ([Abschnitt](#stacks)) |
 | `POST /api/docker/stacks/{name}/validate` | Verwaltungszugriff | Stacks: YAML prüfen, ohne zu speichern |
 | `POST /api/docker/stacks/{name}/preview` | Verwaltungszugriff | Stacks: Vorschau des gespeicherten Entwurfs mit Nonce |
 | `POST /api/docker/stacks/{name}/apply` | Verwaltungszugriff | Stacks: Bereitstellung als Job starten |
@@ -594,6 +594,8 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 | `GET /api/docker/stacks/{name}` | Verwaltungszugriff | – | `200` Entwurf und Metadaten |
 | `PUT /api/docker/stacks/{name}` | Verwaltungszugriff | ≤ 1600 KiB, `{"yaml": "<≤ 256 KiB>", "baseRevision": "<43 Zeichen oder leer>"}` | `200 {"revision", "findings"}` |
 | `POST /api/docker/stacks/{name}/validate` | Verwaltungszugriff | ≤ 1600 KiB, `{"yaml": "<≤ 256 KiB>"}` | `200 {"valid", "findings", "missingImages"}` |
+| `POST /api/docker/stacks/{name}/prepare` | Verwaltungszugriff | ≤ 3328 KiB, `{"yaml", "projectDirectory", "envFiles": {"<Compose-Pfad>": "<Inhalt>"}}` | `200 {"yaml", "availableProfiles", "findings"}` |
+| `POST /api/docker/stacks/{name}/import` | Verwaltungszugriff | ≤ 1600 KiB, `{"yaml": "<≤ 256 KiB>"}` | `200 {"revision", "findings", "envFiles", "envFilesTruncated"}` (unten) |
 | `POST /api/docker/stacks/{name}/preview` | Verwaltungszugriff | ≤ 1 KiB, `{"revision": "<43>", "waitSeconds": 10…120, "keepBackup": false, "profiles": ["migration"]}` | `200` Vorschau mit Nonce |
 | `POST /api/docker/stacks/{name}/apply` | Verwaltungszugriff | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<name>"}` | `202 {"jobId"}` |
 | `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | **kein Body** | `200 {"name", "revision", "size", "savedAt", "savedBy", "confirmNonce", "expiresAt"}` |
@@ -608,7 +610,25 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 
 **Profile:** Die Vorschau plant Dienste ohne Profil und Dienste aus den ausdrücklich ausgewählten `profiles`. Die Auswahl wird an die Bestätigungsnonce gebunden. Die Profilauswahl aktiviert keine abhängigen Dienste außerhalb dieser Auswahl. Abhängigkeiten auf inaktive Dienste werden als Befund zurückgegeben. Nicht ausgewählte Dienste werden durch die Bereitstellung erhalten.
 
-**Import:** Übernimmt ein bestehendes Compose-Projekt anhand des hochgeladenen YAML und seines aktuellen Docker-Inventars. Bei laufenden Diensten können `env_file`-Werte und relative Bind-Quellen aus den zugehörigen Docker-Inspect-Daten aufgelöst werden. Für Dienste ohne laufenden Container löst der Helper relative Bind-Quellen gegen den Projektordner auf und liest `env_file` vom Host. Der Projektordner stammt ausschließlich aus dem Label `com.docker.compose.project.working_dir` der Projekt-Container, der Request enthält dafür kein Feld. Uneinheitliche oder ungültige Werte ergeben den bestehenden Code `stack_state_ambiguous`. Gelesen werden nur Dateien im Projektordner oder unter einer in der Policy freigegebenen `secretRoots`-Wurzel (Langform mit `format: raw`, relativer Pfad, reguläre Datei ohne Symlink und Hardlink, ≤ 64 KiB, höchstens 32 Dateien und 256 KiB je Import). Verstöße erscheinen als Befunde (`findings`), darunter der neue Befundcode `env_file_outside_project` (`stackFindings.env_file_outside_project` in `de.json`). Die wirksamen Env-Werte werden Teil des gespeicherten Entwurfs und sind danach eingefroren. Das Audit `stack_import` enthält `env_files` (relative Namen), `env_files_secret` (Anzahl der aus einer `secretRoots`-Wurzel gelesenen Dateien), `env_files_dropped` und `env_files_rejected` (Anzahlen), nie Pfade oder Inhalte (Spec §7.5.1). Die Übernahme prüft die Ressourcenidentitäten erneut vor dem Speichern. Der Import schreibt den Entwurf und bindet die Identität der vorhandenen Ressourcen an den Stack. Er verändert keine Docker-Ressourcen. Änderungen werden über die reguläre Vorschau und Bereitstellung ausgeführt.
+**Import:** Übernimmt ein bestehendes Compose-Projekt anhand des hochgeladenen YAML und seines aktuellen Docker-Inventars. Bei laufenden Diensten können `env_file`-Werte und relative Bind-Quellen aus den zugehörigen Docker-Inspect-Daten aufgelöst werden. Für Dienste ohne laufenden Container löst der Helper relative Bind-Quellen gegen den Projektordner auf und liest `env_file` vom Host. Der Projektordner stammt ausschließlich aus dem Label `com.docker.compose.project.working_dir` der Projekt-Container, der Request enthält dafür kein Feld. Uneinheitliche oder ungültige Werte ergeben den bestehenden Code `stack_state_ambiguous`. Gelesen werden nur Dateien im Projektordner, unter einer für den angemeldeten Admin wirksamen Oberflächen-Freigabe ([Secrets-Ordner](#secrets-ordner)) oder unter einer in der Policy freigegebenen `secretRoots`-Wurzel (Langform mit `format: raw`, relativer oder absoluter Pfad, reguläre Datei ohne Symlink und Hardlink, ≤ 64 KiB, höchstens 32 Dateien und 256 KiB je Import). Verstöße erscheinen als Befunde (`findings`), darunter der neue Befundcode `env_file_outside_project` (`stackFindings.env_file_outside_project` in `de.json`). Die wirksamen Env-Werte werden Teil des gespeicherten Entwurfs und sind danach eingefroren. Das Audit `stack_import` enthält `env_files` (relative Namen), `env_files_secret` (Anzahl der aus einer `secretRoots`-Wurzel gelesenen Dateien), `env_files_dropped` und `env_files_rejected` (Anzahlen), nie Pfade oder Inhalte (Spec §7.5.1). Die Übernahme prüft die Ressourcenidentitäten erneut vor dem Speichern. Der Import schreibt den Entwurf und bindet die Identität der vorhandenen Ressourcen an den Stack. Er verändert keine Docker-Ressourcen. Änderungen werden über die reguläre Vorschau und Bereitstellung ausgeführt.
+
+**Absolute `env_file`-Pfade (nur beim Import):** Der Pfad muss sauber geschrieben sein (`path.Clean(p) == p`), sonst Befund `invalid_value`; er wird nicht bereinigt. Er muss im Projektordner oder in einer wirksamen Oberflächen- oder Policy-Wurzel liegen (segmentweise verglichen, die Wurzel selbst zählt nicht), sonst `env_file_outside_project`. Im Übrigen gelten dieselben Prüfungen wie für relative Pfade. `prepare` und die übrigen Wege sind unverändert.
+
+**Antwort des Imports:**
+
+```json
+{
+  "revision": "…",
+  "findings": [],
+  "envFiles": [{ "service": "app", "name": "quittly.env", "source": "ui" }],
+  "envFilesTruncated": false
+}
+```
+
+- `envFiles` ist immer ein Array, `envFilesTruncated` ist immer vorhanden.
+- `source` ∈ `project`, `ui`, `policy`. `name` ist relativ zum Projektordner (`project`) bzw. zur Wurzel (`ui`, `policy`), nie ein absoluter Pfad. Dateiinhalte erscheinen nie.
+- Die Liste enthält nur tatsächlich vom Host gelesene Dateien, jede je Dienst einmal. Dienste mit laufendem Container und fehlende optionale Dateien (`required: false`) erscheinen nicht.
+- Grenzen: 512 Einträge und zusammen 64 KiB Namen. Wird gekürzt, ist `envFilesTruncated: true`.
 
 **Liste (`GET /api/docker/stacks`):**
 
@@ -677,7 +697,7 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 | 409 | `stack_storage_invalid` | Ablage des Stacks unbrauchbar |
 | 409 | `stack_deployed` | Verwerfen eines bereitgestellten Stacks oder eines Stacks mit Docker-Ressourcen |
 | 409 | `busy`, `conflict`, `port_in_use`, `edit_in_progress` | anderer Vorgang läuft (`busy` mit `Retry-After: 2`), Plan hat sich geändert, Port belegt, Container gesperrt |
-| 422 | `yaml_invalid`, `stack_invalid` | Struktur- bzw. Inhaltsfehler, mit `findings` (Befundcode `env_file_outside_project`: `env_file` eines Dienstes ohne Container ist absolut oder liegt weder im Projektordner noch unter einer in `secretRoots` freigegebenen Wurzel) |
+| 422 | `yaml_invalid`, `stack_invalid` | Struktur- bzw. Inhaltsfehler, mit `findings` (Befundcode `env_file_outside_project`: `env_file` eines Dienstes ohne Container liegt weder im Projektordner noch unter einer wirksamen Oberflächen-Freigabe oder `secretRoots`-Wurzel) |
 | 422 | `stack_limit`, `stack_unsupported` | mehr als 64 Stacks bzw. Docker-API < 1.44, Rootless oder Netlink nicht lesbar |
 | 422 | `stack_budget_exceeded` | geschätzte Dauer über dem Budget; zusätzlich `estimatedSeconds`, `budgetSeconds` |
 | 422 | `policy_violation`, `invalid_input`, `image_missing`, `no_changes` | Container-Richtlinie (mit `findings`), Eingabe, fehlende Images (mit `missingImages[{service, ref}]`), nichts zu tun |
@@ -689,7 +709,7 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 
 Fehler haben die Form `{"error":"<code>"}` plus die genannten Zusatzfelder; es gibt keine `message`. Das Frontend verzweigt nur über `error` (Texte `errors.<code>` in `de.json`).
 
-**Audit:** `dockpitd` schreibt `docker_stack_get`, `docker_stack_save`, `docker_stack_validate`, `docker_stack_preview`, `docker_stack_apply_start`, `docker_stack_apply_end`, `docker_stack_discard_preview` und `docker_stack_discard` mit Benutzer, Request-ID, Stack-Name (nur nach der Namensprüfung), `outcome` (`success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `rate_limited`, `unavailable`, `budget_exceeded`, `discarded`, bei `apply_end` `applied`, `rolled_back`, `rollback_failed`, `interrupted`), `revision`/`deployed_revision` und Befunden als `codes` und `paths`. `preview` protokolliert je Dienst Aktion, Container und Image sowie die geänderten Pfade (Werte nur, wo sie nicht sensibel sind), angelegte Netzwerke mit Subnetzen und Volumes. `apply_start` trägt die Job-ID. `apply_end` schreibt `dockpitd` einmal je Job, sobald eine Statusabfrage einen Endzustand sieht, mit `job`, `outcome`, `step` (`<dienst>:<schritt>`), `codes` und `note`; Container-IDs, zugeteilte Subnetze und Dauer stehen im `helper_docker_stack_apply_end` des Helpers, der unabhängig vom Polling immer geschrieben wird. Statusabfragen selbst werden nicht protokolliert. Der Import schreibt `stack_import` zusätzlich mit `env_files` (relative Namen der vom Host gelesenen Env-Dateien, wie im YAML), `env_files_secret` (Anzahl der aus einer `secretRoots`-Wurzel gelesenen Dateien), `env_files_dropped` und `env_files_rejected` (jeweils Anzahl); Host-Pfade und Dateiinhalte erscheinen nie. **Nie** im Audit oder Log: YAML, Env- und Labelwerte, `command`, `entrypoint`, `healthcheck.test`, Token, Nonces.
+**Audit:** `dockpitd` schreibt `docker_stack_get`, `docker_stack_save`, `docker_stack_validate`, `docker_stack_preview`, `docker_stack_apply_start`, `docker_stack_apply_end`, `docker_stack_discard_preview` und `docker_stack_discard` mit Benutzer, Request-ID, Stack-Name (nur nach der Namensprüfung), `outcome` (`success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `rate_limited`, `unavailable`, `budget_exceeded`, `discarded`, bei `apply_end` `applied`, `rolled_back`, `rollback_failed`, `interrupted`), `revision`/`deployed_revision` und Befunden als `codes` und `paths`. `preview` protokolliert je Dienst Aktion, Container und Image sowie die geänderten Pfade (Werte nur, wo sie nicht sensibel sind), angelegte Netzwerke mit Subnetzen und Volumes. `apply_start` trägt die Job-ID. `apply_end` schreibt `dockpitd` einmal je Job, sobald eine Statusabfrage einen Endzustand sieht, mit `job`, `outcome`, `step` (`<dienst>:<schritt>`), `codes` und `note`; Container-IDs, zugeteilte Subnetze und Dauer stehen im `helper_docker_stack_apply_end` des Helpers, der unabhängig vom Polling immer geschrieben wird. Statusabfragen selbst werden nicht protokolliert. Der Import schreibt `stack_import` zusätzlich mit `env_files` (Namen der vom Host gelesenen Env-Dateien, relativ zum Projektordner bzw. zur Wurzel), `env_files_secret` (Anzahl der aus einer `secretRoots`-Wurzel gelesenen Dateien), `env_files_dropped` und `env_files_rejected` (jeweils Anzahl); Host-Pfade und Dateiinhalte erscheinen nie. **Nie** im Audit oder Log: YAML, Env- und Labelwerte, `command`, `entrypoint`, `healthcheck.test`, Token, Nonces.
 
 ### Secrets-Ordner
 

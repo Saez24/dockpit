@@ -403,21 +403,24 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
         - ✅ P1 Backend (Stand 2026-12-18, Gregor; gemergt mit PR #22, `e5578c0`): Ablage, Policy-Schlüssel, Live-Reload, Eigentümerbindung, `list`, `preview`/`apply` nur mit `create=false` und `fix=none`, `revoke`. Elena: einzeln freigegeben, Bedingungen B1–B3 und R1 erfüllt. Ohne `allowUiSecretRoots` in der Policy (P2) bleibt das Feature aus.
           - ⏳ VM-Prüfungen: Kontoprüfung mit `protected_hardlinks=1`; Ablage `root:root` nach Neustart; `openat2`/`getxattr` in der gehärteten Unit; zwei Admins; ACL, Hardlinks, Mount; `/home` als eigenes Dateisystem.
           - ⏳ `ownerTimeout` von 1 s ist knapp (schlafende Platte).
-        - ⏳ P1b Backend: absolute `env_file`-Pfade beim Import (SF-20); eigene Freigabe Elenas.
+        - ✅ P1b Backend (Stand 2026-12-18, Commit `c7507c7`; **noch nicht gemergt**, PR folgt; Elena: freigegeben): absolute `env_file`-Pfade beim Import (SF-20) und Liste der gelesenen Dateien (`envFiles`, `envFilesTruncated`, [API.md](API.md#stacks)).
+          - ⏳ P1b Frontend (eigener PR): Dateiliste einschließlich sichtbarem Hinweis bei `envFilesTruncated`, Dateinamen nur per Interpolation; Texte zu `env_file_outside_project` anpassen, auch `secretFolders.envFile.other` in `de.json`.
+          - ⏳ **A-1 (Release-Sperre):** Das Helper-Audit `stack_import` schreibt in `env_files` auch Namen aus Oberflächen-Freigaben (`backend/internal/dockeredit/stack_import_runtime.go`, `loggedHostEnvReader`, ca. Zeile 66). Verstoß gegen Spec [stack-folders.md](specs/stack-folders.md) §11, Bestand vor P1b. Fix als eigener Backend-Commit samt Testfall und Anpassung von `API.md`.
+          - ⏳ H-1 (niedrig): dauerhafter Test in `dockeredit` für ein absolutes Ziel mit echtem Leser und Policy-Wurzel, inklusive Präfixnachbar und Wurzel selbst.
+          - ⏳ H-2 (Bestand): Scheitert die Antwort nach `writeImportedStack`, ist der Stack gespeichert, der Client sieht aber einen Fehler; ein neuer Versuch endet am Namenskonflikt.
         - ✅ P2 Paketierung (Stand 2026-12-18, Lars; gemergt mit PR #23, `d583a63`; Elena: freigegeben): `"allowUiSecretRoots": true` in ausgelieferter Policy und Beispiel, `postinst`-Hinweis bei geänderter Policy ohne Schlüssel, Paket-Changelog in `packaging/build-deb.sh`; `INSTALL.md` beschreibt Einschalten, Abschalten und Downgrade. `sh -n`, `shellcheck`, strikte Dekodierung und `make deb` grün.
           - ⏳ VM-Abnahme: `lintian`; Installation, Upgrade (Policy unverändert und geändert), Downgrade und Purge auf Debian 12 und 13; Changelog im gebauten Paket ansehen.
           - ⏳ Backend-Kleinigkeit: Der Konstante `shippedPolicy` in `backend/internal/dockeredit/policy_test.go` fehlt `allowUiSecretRoots`, und kein Test lädt die ausgelieferten Policy-Dateien.
           - **Release-Bedingung (Elena):** P2 nicht ohne P3 veröffentlichen, sonst ist das Feature eingeschaltet, per API erteilte Freigaben sind aber in der Oberfläche weder sichtbar noch widerrufbar. Dieser Teil ist mit dem Merge von P3 erfüllt. Vor dem Release bleiben die VM-Prüfungen zu P1 und die VM-Abnahme zu P2 offen.
-        - ⏳ P3 Frontend (Stand 2026-12-18, Branch `feature/stack-folders-p3`; **noch nicht gemergt**): Bereich „Secrets-Ordner“ unter „Stacks“ mit Liste, Prüfen, Freigeben, Widerrufen (`6ecf2c1`, `a2b01a6`, `ac90538`), `API.md` (`9bd31d1`), Details [FRONTEND.md §15](FRONTEND.md#15-stacks-meilenstein-05-phase-d6). `ng build` grün, `ng test` 1000 Tests grün. Elena: B1/B2 behoben, Delta-Review freigegeben (`ac90538`). Keine Sicht- oder Screenreader-Prüfung im Browser, kein Lauf gegen ein Backend, Isabel (Gestaltung, a11y) hat nicht geprüft.
+        - ✅ P3 Frontend (Stand 2026-12-18, gemergt mit PR #24, `4d0fd11`): Bereich „Secrets-Ordner“ unter „Stacks“ mit Liste, Prüfen, Freigeben, Widerrufen (`6ecf2c1`, `a2b01a6`, `ac90538`), `API.md` (`9bd31d1`), Details [FRONTEND.md §15](FRONTEND.md#15-stacks-meilenstein-05-phase-d6). `ng build` grün, `ng test` 1000 Tests grün. Elena: B1/B2 behoben, Delta-Review freigegeben (`ac90538`). Keine Sicht- oder Screenreader-Prüfung im Browser, kein Lauf gegen ein Backend, Isabel (Gestaltung, a11y) hat nicht geprüft.
           - ⏳ Offen:
             - Backend-Lücke aus P1 (Niedrig): `dockpitd` auditiert ein abgewiesenes `GET` der Ordnerliste nicht.
             - P4 legt Elementform und Projektion von `interrupted[]` fest.
             - Befunde haben kein Feld „blockiert“, die Oberfläche leitet es aus dem Code ab.
             - Eine Kappung bei 192 KiB ist in der Oberfläche nicht erkennbar.
-            - Bei P1b die Texte zu `env_file_outside_project` anpassen.
+            - Texte zu `env_file_outside_project` anpassen (mit P1b Frontend).
             - Bei P4 den Text `secretFolders.commands` überarbeiten (in P3 steht darunter nur die Kommentarzeile zum Ablageeintrag).
-            - Sicht- und a11y-Prüfung im Browser.
-            - `API.md`, Endpunkt-Übersicht: Die Zeilen zu `stacks/{name}/prepare` und `/import` haben fünf statt drei Spalten.
+            - Sicht- und a11y-Prüfung im Browser (Isabel); noch kein Lauf gegen ein Backend.
         - ⏳ P4 Backend Anlegen und Korrigieren (eigene Freigabe Elenas; Release-Sperre Spec §14). **Vor P4:** den Prüf-Slot von `preview`/`apply` je Admin führen.
         - ⏳ P5 Paketierung (eigene Freigabe Elenas) · P6 Frontend Anlegen und Korrigieren · P7 Doku.
     - YAML-Anker, Aliase und Merge-Schlüssel sowie Top-Level-Erweiterungen `x-*` unterstützt. Zyklenerkennung und feste Expansionsgrenzen, Schema- und Policy-Prüfung nach der Auflösung.

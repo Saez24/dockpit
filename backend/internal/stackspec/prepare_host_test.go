@@ -80,7 +80,7 @@ func TestPrepareImportedWithoutLiveContainer(t *testing.T) {
 	r := &fakeReader{secretRoot: "/mnt/user/appdata/compose/secrets", files: map[string]string{
 		"/mnt/user/appdata/compose/secrets/quittly.env": "# c\nTOKEN=a b\nMODE=file\r\n",
 	}}
-	out, findings := PrepareImported(t.Context(), []byte(webapps), "webapps", liveWith(webappsDir), r.read)
+	out, _, findings := PrepareImported(t.Context(), []byte(webapps), "webapps", liveWith(webappsDir), r.read)
 	if out == nil || len(findings) != 0 {
 		t.Fatalf("PrepareImported findings: %+v", findings)
 	}
@@ -135,7 +135,7 @@ func TestPrepareImportedDirectoryLabel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &fakeReader{}
-			out, findings := PrepareImported(t.Context(), []byte(webapps), "webapps", tt.live, r.read)
+			out, _, findings := PrepareImported(t.Context(), []byte(webapps), "webapps", tt.live, r.read)
 			if out != nil || !slices.ContainsFunc(findings, func(f Finding) bool { return f.Code == tt.code }) {
 				t.Fatalf("expected %s, got findings %+v", tt.code, findings)
 			}
@@ -163,7 +163,10 @@ func TestPrepareImportedHostEnvFiles(t *testing.T) {
 		{"long form relative", svc("[{path: s/a.env, format: raw}]"), map[string]string{"/p/s/a.env": "A=1\n"}, nil, "", []dockeredit.EnvVar{{Name: "A", Value: "1"}}},
 		{"dot segments staying inside", svc("[{path: ./s/../a.env, format: raw}]"), map[string]string{"/p/a.env": "A=1\n"}, nil, "", []dockeredit.EnvVar{{Name: "A", Value: "1"}}},
 		{"absolute outside", svc("[{path: /abs/a.env, format: raw}]"), map[string]string{"/abs/a.env": "A=1\n"}, nil, "env_file_outside_project", nil},
-		{"absolute inside is still absolute", svc("[{path: /p/a.env, format: raw}]"), map[string]string{"/p/a.env": "A=1\n"}, nil, "env_file_outside_project", nil},
+		{"absolute inside", svc("[{path: /p/a.env, format: raw}]"), map[string]string{"/p/a.env": "A=1\n"}, nil, "", []dockeredit.EnvVar{{Name: "A", Value: "1"}}},
+		{"absolute into the secret root", svc("[{path: /s/a.env, format: raw}]"), map[string]string{"/s/a.env": "A=1\n"}, nil, "", []dockeredit.EnvVar{{Name: "A", Value: "1"}}},
+		{"absolute unclean is not cleaned", svc("[{path: /p/x/../a.env, format: raw}]"), map[string]string{"/p/a.env": "A=1\n"}, nil, "invalid_value", nil},
+		{"absolute needs raw", svc("[{path: /p/a.env}]"), map[string]string{"/p/a.env": "A=1\n"}, nil, "invalid_value", nil},
 		{"parent escape outside every root", svc("[{path: ../t/a.env, format: raw}]"), map[string]string{"/t/a.env": "A=1\n"}, nil, "env_file_outside_project", nil},
 		{"parent escape into the secret root", svc("[{path: ../s/a.env, format: raw}]"), map[string]string{"/s/a.env": "A=1\n"}, nil, "", []dockeredit.EnvVar{{Name: "A", Value: "1"}}},
 		{"parent escape after descent", svc("[{path: a/../../a.env, format: raw}]"), map[string]string{"/a.env": "A=1\n"}, nil, "env_file_outside_project", nil},
@@ -185,7 +188,7 @@ func TestPrepareImportedHostEnvFiles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &fakeReader{files: tt.files, err: tt.err, secretRoot: "/s"}
-			out, findings := PrepareImported(t.Context(), []byte(tt.yaml), "demo", live, r.read)
+			out, _, findings := PrepareImported(t.Context(), []byte(tt.yaml), "demo", live, r.read)
 			if tt.want != "" {
 				if out != nil || len(findings) != 1 || findings[0].Code != tt.want {
 					t.Fatalf("findings %+v, want one %s", findings, tt.want)
@@ -214,7 +217,7 @@ func TestPrepareImportedHostEnvFiles(t *testing.T) {
 
 func TestPrepareImportedNoReaderLeavesEnvUnresolved(t *testing.T) {
 	const y = "services:\n  app:\n    image: alpine\n    env_file: [{path: a.env, format: raw}]\n"
-	_, findings := PrepareImported(t.Context(), []byte(y), "demo", liveWith(webappsDir), nil)
+	_, _, findings := PrepareImported(t.Context(), []byte(y), "demo", liveWith(webappsDir), nil)
 	if len(findings) != 1 || findings[0].Code != "required_missing" {
 		t.Fatalf("findings %+v, want required_missing", findings)
 	}
@@ -231,7 +234,7 @@ func TestPrepareImportedHostEnvBudgets(t *testing.T) {
 	}
 	live := liveWith("/p")
 	r := &fakeReader{files: files}
-	out, findings := PrepareImported(t.Context(), []byte(b.String()), "demo", live, r.read)
+	out, _, findings := PrepareImported(t.Context(), []byte(b.String()), "demo", live, r.read)
 	if out != nil || len(findings) == 0 || findings[0].Code != "too_many" {
 		t.Fatalf("findings %+v, want too_many", findings)
 	}
@@ -242,7 +245,7 @@ func TestPrepareImportedHostEnvBudgets(t *testing.T) {
 	big := strings.Repeat("A=1\n", 40<<10) // 160 KiB each
 	r = &fakeReader{files: map[string]string{"/p/a.env": big, "/p/b.env": big}}
 	const two = "services:\n  app:\n    image: alpine\n    env_file: [{path: a.env, format: raw}, {path: b.env, format: raw}]\n"
-	out, findings = PrepareImported(t.Context(), []byte(two), "demo", live, r.read)
+	out, _, findings = PrepareImported(t.Context(), []byte(two), "demo", live, r.read)
 	if out != nil || len(findings) != 1 || findings[0].Code != "yaml_too_large" {
 		t.Fatalf("findings %+v, want yaml_too_large", findings)
 	}
@@ -258,7 +261,7 @@ func TestPrepareImportedHostEnvReadsEachFileOnce(t *testing.T) {
     env_file: [{path: shared.env, format: raw}]
 `
 	r := &fakeReader{files: map[string]string{"/p/shared.env": "K=v\n"}}
-	if out, findings := PrepareImported(t.Context(), []byte(y), "demo", liveWith("/p"), r.read); out == nil {
+	if out, _, findings := PrepareImported(t.Context(), []byte(y), "demo", liveWith("/p"), r.read); out == nil {
 		t.Fatalf("findings %+v", findings)
 	}
 	if len(r.calls) != 1 {
@@ -271,7 +274,7 @@ func TestPrepareImportedCancelled(t *testing.T) {
 	r := &fakeReader{files: map[string]string{"/p/a.env": "A=1\n"}}
 	cancel()
 	const y = "services:\n  app:\n    image: alpine\n    env_file: [{path: a.env, format: raw}]\n"
-	_, findings := PrepareImported(ctx, []byte(y), "demo", liveWith("/p"), r.read)
+	_, _, findings := PrepareImported(ctx, []byte(y), "demo", liveWith("/p"), r.read)
 	if len(findings) != 1 || findings[0].Code != "rate_limited" || len(r.calls) != 0 {
 		t.Fatalf("findings %+v calls %v", findings, r.calls)
 	}
@@ -288,7 +291,7 @@ func TestPrepareImportedSecretsNeverInFindings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := &fakeReader{files: map[string]string{"/p/a.env": content}}
 			const y = "services:\n  app:\n    image: alpine\n    env_file: [{path: a.env, format: raw}]\n"
-			out, findings := PrepareImported(t.Context(), []byte(y), "demo", liveWith("/p"), r.read)
+			out, _, findings := PrepareImported(t.Context(), []byte(y), "demo", liveWith("/p"), r.read)
 			if out != nil || len(findings) == 0 {
 				t.Fatal("hostile env file accepted")
 			}
@@ -304,7 +307,7 @@ func TestPrepareImportedSecretsNeverInFindings(t *testing.T) {
 // FuzzPrepareImportedEnvPath checks that whatever env_file path the YAML
 // names, the reader only ever sees a clean relative path.
 func FuzzPrepareImportedEnvPath(f *testing.F) {
-	for _, s := range []string{"a.env", "../a.env", "/etc/passwd", "a/../../b", "./a", "a//b", "..", ".", "a\x00", "~/a", "a:b", "\\a"} {
+	for _, s := range []string{"a.env", "../a.env", "/etc/passwd", "/p/a.env", "/p//a.env", "/p/../a.env", "/p/a.env/", "/p", "/", "a/../../b", "./a", "a//b", "..", ".", "a\x00", "~/a", "a:b", "\\a"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, file string) {
@@ -324,4 +327,74 @@ func FuzzPrepareImportedEnvPath(f *testing.F) {
 		PrepareImported(t.Context(), []byte(y), "demo", liveWith("/p"), read)
 		_ = seen
 	})
+}
+
+// SF-20: absolute references pass through the reader like relative ones, and
+// every file read is listed per service with its source.
+func TestPrepareImportedEnvFileList(t *testing.T) {
+	const y = `services:
+  a:
+    image: alpine
+    env_file:
+      - {path: /p/sub/shared.env, format: raw}
+      - {path: sub/shared.env, format: raw}
+      - {path: /roots/policy/p.env, format: raw}
+      - {path: ../roots/ui/u.env, format: raw}
+      - {path: /p/none.env, format: raw, required: false}
+  b:
+    image: alpine
+    env_file: [{path: sub/shared.env, format: raw}]
+`
+	files := map[string]hostFile{
+		"sub/shared.env":        {name: "sub/shared.env"},
+		"../roots/policy/p.env": {name: "p.env", secret: true},
+		"../roots/ui/u.env":     {name: "u.env", secret: true, folder: "9f2c1a7b4e0d5c36"},
+	}
+	var calls []string
+	read := func(_ context.Context, _, rel string) (dockeredit.HostEnvFile, error) {
+		calls = append(calls, rel)
+		f, ok := files[rel]
+		if !ok {
+			return dockeredit.HostEnvFile{}, dockeredit.ErrHostEnvMissing
+		}
+		return dockeredit.HostEnvFile{Contents: "K=secret-sentinel\n", Name: f.name, Secret: f.secret, FolderID: f.folder}, nil
+	}
+	out, list, findings := PrepareImported(t.Context(), []byte(y), "demo", liveWith("/p"), read)
+	if out == nil || len(findings) != 0 {
+		t.Fatalf("findings %+v", findings)
+	}
+	want := []dockeredit.StackEnvFile{
+		{Service: "a", Name: "sub/shared.env", Source: dockeredit.StackEnvProject},
+		{Service: "a", Name: "p.env", Source: dockeredit.StackEnvPolicy},
+		{Service: "a", Name: "u.env", Source: dockeredit.StackEnvUI},
+		{Service: "b", Name: "sub/shared.env", Source: dockeredit.StackEnvProject},
+	}
+	if !slices.Equal(list, want) {
+		t.Errorf("env files = %+v, want %+v", list, want)
+	}
+	if wantCalls := []string{"sub/shared.env", "../roots/policy/p.env", "../roots/ui/u.env", "none.env"}; !slices.Equal(calls, wantCalls) {
+		t.Errorf("reader calls = %v, want %v", calls, wantCalls)
+	}
+}
+
+// hostFile is one answer of the reader in TestPrepareImportedEnvFileList.
+type hostFile struct {
+	name   string
+	secret bool
+	folder string
+}
+
+// SF-T-34: outside the import an absolute reference stays what it was, a key
+// into the uploaded contents or a reference Docker has already resolved.
+func TestAbsoluteEnvFileOutsideImportUnchanged(t *testing.T) {
+	const y = "services:\n  app:\n    image: alpine\n    env_file: [{path: /p//a.env, format: raw}]\n"
+	if out, findings := Prepare([]byte(y), "demo", "/p", map[string]string{"/p//a.env": "A=1\n"}); out == nil {
+		t.Errorf("Prepare findings %+v", findings)
+	}
+	live := map[string]*dockeredit.Inspect{"app": {Config: dockeredit.ContainerConfig{Env: []string{"A=1"}}}}
+	r := &fakeReader{}
+	out, list, findings := PrepareImported(t.Context(), []byte(y), "demo", live, r.read)
+	if out == nil || len(list) != 0 || len(r.calls) != 0 {
+		t.Errorf("live service: findings %+v, list %v, calls %v", findings, list, r.calls)
+	}
 }

@@ -31,7 +31,7 @@ func TestPrepareImportedCompose(t *testing.T) {
 			{Type: "bind", Source: "/home/project/app/config", Destination: "/app/config", RW: true},
 		},
 	}}
-	out, findings := PrepareImported(t.Context(), []byte(input), "demo", live, nil)
+	out, _, findings := PrepareImported(t.Context(), []byte(input), "demo", live, nil)
 	if out == nil || len(findings) != 0 {
 		t.Fatalf("PrepareImported findings: %+v", findings)
 	}
@@ -68,7 +68,7 @@ func TestPrepareImportedRequiresMatchingRuntime(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, findings := PrepareImported(t.Context(), []byte(strings.Replace(basic, "web:", "app:", 1)+tt.yaml), "demo", tt.live, nil)
+			out, _, findings := PrepareImported(t.Context(), []byte(strings.Replace(basic, "web:", "app:", 1)+tt.yaml), "demo", tt.live, nil)
 			if out != nil || !slices.ContainsFunc(findings, func(f Finding) bool { return f.Code == tt.code }) {
 				t.Fatalf("expected %s, findings: %+v", tt.code, findings)
 			}
@@ -78,7 +78,7 @@ func TestPrepareImportedRequiresMatchingRuntime(t *testing.T) {
 
 func TestLiveEnvironmentFindingsHideValues(t *testing.T) {
 	live := map[string]*dockeredit.Inspect{"app": {Config: dockeredit.ContainerConfig{Env: []string{"bad key=secret-sentinel"}}}}
-	_, findings := PrepareImported(t.Context(), []byte(strings.Replace(basic, "web:", "app:", 1)+"    env_file: [a.env]\n"), "demo", live, nil)
+	_, _, findings := PrepareImported(t.Context(), []byte(strings.Replace(basic, "web:", "app:", 1)+"    env_file: [a.env]\n"), "demo", live, nil)
 	if len(findings) != 1 || findings[0].Code != "invalid_value" || strings.Contains(findings[0].Path, "secret-sentinel") {
 		t.Fatal("invalid environment was not safely rejected")
 	}

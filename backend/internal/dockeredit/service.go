@@ -103,7 +103,7 @@ type Service struct {
 	// StackPrepareImported resolves draft references against verified Docker snapshots.
 	// The reader serves env files of services without a live container; nil
 	// leaves such services unresolved. Only the helper wires it.
-	StackPrepareImported func(context.Context, []byte, string, map[string]*Inspect, ProjectEnvReader) ([]byte, []StackFinding)
+	StackPrepareImported func(context.Context, []byte, string, map[string]*Inspect, ProjectEnvReader) ([]byte, []StackEnvFile, []StackFinding)
 	// StackReadHostEnv reads one env file from the host (see ReadHostEnvFile).
 	StackReadHostEnv HostEnvReader
 	// StackAcquire takes a parse slot for the apply check (SA-8.1); nil
