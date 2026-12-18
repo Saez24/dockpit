@@ -19,21 +19,18 @@ sudo usermod -aG docker "$USER"   # der Admin; Home muss /home/<name> sein, UID 
 
 Dockpit muss nicht installiert sein. Ohne Installation legt der Test `/run/dockpit` leer an und entfernt es wieder (Hinweiszeile `note:`).
 
-## Bauen (Entwicklerrechner, im Repo-Root, Branch `main`)
+## Bauen und übertragen (Entwicklerrechner, im Repo-Root, Branch `main`)
 
 ```sh
-test -z "$(git status --porcelain)" &&   # sauberer Arbeitsbaum, sonst Abbruch
+test -z "$(git status --porcelain)" &&
 (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 ~/.local/go-1.27.4/go/bin/go test -c -tags vm -o ../bin/sft31.test ./internal/secretfolder) &&
-{ git rev-parse HEAD; sha256sum bin/sft31.test; } > bin/sft31-stand.txt
-```
-
-Das Binary liegt in `bin/` (nicht versioniert). Testdateien mit Build-Tag `vm` kommen in kein Release-Binary und nicht ins `.deb`.
-
-## Übertragen und ausführen
-
-```sh
+{ git rev-parse HEAD; sha256sum bin/sft31.test; } > bin/sft31-stand.txt &&
 scp bin/sft31.test bin/sft31-stand.txt <benutzer>@<vm>:
 ```
+
+Die erste Zeile bricht bei nicht sauberem Arbeitsbaum ab, ohne Meldung; dann wird auch nichts übertragen. Das Binary liegt in `bin/` (nicht versioniert). Testdateien mit Build-Tag `vm` kommen in kein Release-Binary und nicht ins `.deb`.
+
+## Ausführen
 
 Auf der VM, als der Admin angemeldet:
 
