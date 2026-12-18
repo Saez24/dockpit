@@ -110,6 +110,11 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | Stacks: Verwerfen eines nie bereitgestellten Entwurfs prüfen, Nonce |
 | `POST /api/docker/stacks/{name}/discard` | Verwaltungszugriff | Stacks: nie bereitgestellten Entwurf verwerfen |
 | `GET /api/docker/stack-jobs/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Stacks: Jobstatus |
+| `GET /api/docker/stack-folders` | Verwaltungszugriff (ohne Verlängerung) | Secrets-Ordner: Liste der Freigaben ([Abschnitt](#secrets-ordner)) |
+| `POST /api/docker/stack-folders/preview` | Verwaltungszugriff | Secrets-Ordner: Ordner prüfen, Nonce |
+| `POST /api/docker/stack-folders/apply` | Verwaltungszugriff | Secrets-Ordner: freigeben |
+| `POST /api/docker/stack-folders/{id}/revoke/preview` | Verwaltungszugriff | Secrets-Ordner: Widerruf prüfen, Nonce |
+| `POST /api/docker/stack-folders/{id}/revoke` | Verwaltungszugriff | Secrets-Ordner: Freigabe entfernen |
 
 `{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
@@ -686,6 +691,92 @@ Fehler haben die Form `{"error":"<code>"}` plus die genannten Zusatzfelder; es g
 
 **Audit:** `dockpitd` schreibt `docker_stack_get`, `docker_stack_save`, `docker_stack_validate`, `docker_stack_preview`, `docker_stack_apply_start`, `docker_stack_apply_end`, `docker_stack_discard_preview` und `docker_stack_discard` mit Benutzer, Request-ID, Stack-Name (nur nach der Namensprüfung), `outcome` (`success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `rate_limited`, `unavailable`, `budget_exceeded`, `discarded`, bei `apply_end` `applied`, `rolled_back`, `rollback_failed`, `interrupted`), `revision`/`deployed_revision` und Befunden als `codes` und `paths`. `preview` protokolliert je Dienst Aktion, Container und Image sowie die geänderten Pfade (Werte nur, wo sie nicht sensibel sind), angelegte Netzwerke mit Subnetzen und Volumes. `apply_start` trägt die Job-ID. `apply_end` schreibt `dockpitd` einmal je Job, sobald eine Statusabfrage einen Endzustand sieht, mit `job`, `outcome`, `step` (`<dienst>:<schritt>`), `codes` und `note`; Container-IDs, zugeteilte Subnetze und Dauer stehen im `helper_docker_stack_apply_end` des Helpers, der unabhängig vom Polling immer geschrieben wird. Statusabfragen selbst werden nicht protokolliert. Der Import schreibt `stack_import` zusätzlich mit `env_files` (relative Namen der vom Host gelesenen Env-Dateien, wie im YAML), `env_files_secret` (Anzahl der aus einer `secretRoots`-Wurzel gelesenen Dateien), `env_files_dropped` und `env_files_rejected` (jeweils Anzahl); Host-Pfade und Dateiinhalte erscheinen nie. **Nie** im Audit oder Log: YAML, Env- und Labelwerte, `command`, `entrypoint`, `healthcheck.test`, Token, Nonces.
 
+### Secrets-Ordner
+
+Ordner im eigenen Home, aus denen der Import `env_file`-Dateien lesen darf. Spec: [stack-folders.md](specs/stack-folders.md) §10. **In diesem Stand werden nur vorhandene Ordner geprüft, freigegeben und widerrufen; Dockpit ändert nichts unter `/home`.** `dockpitd` greift nie selbst auf `/home` zu, leitet strikt dekodierte Bodies neu serialisiert an den Helper weiter und prüft jede Antwort (Projektion).
+
+Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die POSTs verlängern ihn und brauchen `X-CSRF-Token` und eine zulässige Origin. `{id}`: 16 Hex-Zeichen (sonst `400 invalid_input`). Alle Antworten `Cache-Control: no-store`.
+
+| Route | Request | Erfolg |
+|---|---|---|
+| `GET /api/docker/stack-folders` | – | `200` Liste (unten) |
+| `POST /api/docker/stack-folders/preview` | ≤ 1 KiB, `{"path": "compose/secrets", "create": false, "fix": "none"}` | `200` Prüfergebnis, bei `releasable` mit Nonce |
+| `POST /api/docker/stack-folders/apply` | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<path>"}` | `200` Freigabe gespeichert |
+| `POST /api/docker/stack-folders/{id}/revoke/preview` | **kein Body** | `200` Eintrag mit Nonce |
+| `POST /api/docker/stack-folders/{id}/revoke` | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<path>"}` | `204` ohne Body |
+
+- **Bodies:** `Content-Type: application/json` (sonst Status `415` mit `invalid_input`), strikt dekodiert, unbekannte Felder sind ein Fehler.
+- **`path`:** relativ zum Home des angemeldeten Admins, 1 bis 8 Segmente nach `^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`, höchstens 255 Byte, ohne führenden oder abschließenden Schrägstrich. Ein Benutzername oder absoluter Pfad ist nicht Teil der Anfrage.
+- **`create` und `fix`:** In diesem Stand werden nur `create: false` und `fix: "none"` angenommen. **`fix` immer ausdrücklich senden:** Fehlt es, gilt die Vorgabe `minimal`, und die Anfrage wird abgelehnt. `create: true`, `fix: "minimal"` oder `"strict"` → `503 secret_folders_unavailable` mit `"changesUnavailable": true`.
+- **`confirmName`:** exakt der relative Pfad aus der Vorschau. Die Nonce gilt 2 Minuten, einmalig, gebunden an Benutzer, Verwaltungszugriff und entweder Freigabe oder Widerruf. Sie wird auch bei abweichendem Namen verbraucht.
+- **Wirkung:** Eine Freigabe gilt nur für Importe des Admins, der sie erteilt hat. Sehen und widerrufen darf sie jeder Admin mit Verwaltungszugriff. Freigabe und Widerruf wirken ohne Helper-Neustart. Bereits in Entwürfe oder Container übernommene Werte bleiben.
+- **Grenzen:** höchstens 4 Freigaben je Admin und 16 insgesamt, keine Dubletten oder Verschachtelungen je Admin. Es läuft eine Prüfung zur Zeit (Zeitgrenze 5 s). Für `preview` und `revoke/preview` gilt ein Vorschau-Limit (1 je Benutzer, 2 gesamt, 6/min).
+
+**Liste (`GET`):**
+
+```json
+{
+  "enabled": true, "changesUnavailable": true, "home": "/home/alex", "interrupted": [],
+  "folders": [
+    { "id": "9f2c1a7b4e0d5c36", "owner": "alex", "ownerUid": 1000, "own": true,
+      "path": "compose/secrets", "source": "ui", "state": "active", "codes": [] }
+  ]
+}
+```
+
+- `enabled`: `false`, wenn `allowUiSecretRoots` in der Policy fehlt oder `false` ist (auch bei verworfener Policy). `changesUnavailable` ist in diesem Stand immer `true`. `interrupted` ist in diesem Stand immer leer.
+- `home` ist leer, wenn das eigene Konto nicht zulässig ist oder nicht rechtzeitig geprüft werden kann; dann fehlen auch die Policy-Einträge.
+- `ownerUid`: UID des Kontos, das die Freigabe erteilt hat (auch in `apply` und `revoke/preview`). Wurde das Konto mit anderer UID neu angelegt, ist der Eintrag unwirksam (`uid_changed`).
+- `path` ist relativ zum Home des `owner`, bei `source: "policy"` relativ zum eigenen Home.
+- `source` ∈ `ui`, `policy`. Policy-Einträge (nur Wurzeln unter dem eigenen Home) haben leere `id` und `owner`, `own: false` und sind nicht widerrufbar.
+- `state` ∈ `active`, `blocked`, `missing`. `codes`: Befundcodes (unten) oder `switch_off`, `account`, `uid_changed`, `timeout`. Bei fremden Einträgen wird deren Home nicht durchsucht.
+
+**Prüfergebnis (`preview`, `200`):**
+
+```json
+{
+  "path": "compose/secrets", "changesUnavailable": true,
+  "findings": [ { "code": "loose_mode", "entry": "compose/secrets/app.env", "mode": "0644" } ],
+  "changes": [], "commands": [ "# <Ablageeintrag>: /home/alex/compose/secrets" ], "warnings": [ "loose_mode" ],
+  "releasable": true, "confirmNonce": "<22>", "expiresAt": "2026-12-18T10:02:00Z"
+}
+```
+
+- Ohne `releasable` fehlen `confirmNonce` und `expiresAt`, `commands` ist leer. Die Antwort ist auch dann `200`.
+- `changes` ist in diesem Stand immer leer. `commands` dient nur der Anzeige (höchstens ein Eintrag), ausgeführt wird nichts.
+- `findings[]`: `code`, `entry`, optional `mode` (vier Oktalziffern) und `manualCommand` (Befehl zum Kopieren, Dockpit führt ihn nie aus). `entry` ist relativ zum Home (`.` = Home, `""` = `/` bzw. `/home`); unpassende Namen kommen escaped (nur ASCII). Höchstens 200 Befunde, blockierende zuerst.
+- Befundcodes: `missing`, `group_or_other_writable`, `loose_mode`, `foreign_owner`, `acl_present`, `symlink`, `symlink_entry`, `hardlinked`, `mount_boundary`, `special_file`, `unreadable`, `name_unsupported`, `policy_overlap`, `special_bits`, `system_untrusted`, `contains_compose_files`, `tree_too_large`. Wann sie blockieren, steht in der Spec §6.
+- `warnings` (in `preview` und `apply`): `loose_mode` (Dateien bleiben für andere lesbar), `contains_compose_files` (Nachbarordner sind über `../` lesbar), `sudo_chown` (ein Befehl läuft als root), `renamed_folder` (ein `mv`-Befehl; Container sehen nach Neustart den neuen leeren Ordner).
+
+**`apply` (`200`):** `{"folder": {…Listeneintrag…}, "applied": [], "undoCommands": [], "warnings": []}`. `folder` hat `source: "ui"` und enthält `ownerUid`. `applied` und `undoCommands` sind in diesem Stand immer leer. `warnings` wie bei `preview`; die Oberfläche zeigt sie auch nach der Freigabe.
+
+**`revoke/preview` (`200`):** `{"id", "owner", "ownerUid", "own", "path", "createdAt", "confirmName", "confirmNonce", "expiresAt"}`. Weder Dateisystem noch Konto des Owners werden geprüft; Widerruf geht auch bei fehlendem Ordner und abgeschaltetem Feature.
+
+**Fehler** (feste Whitelist aus Status und Code, jede andere Helper-Antwort → `502 docker_error`). Form `{"error":"<code>"}` plus die genannten Zusatzfelder, keine `message`:
+
+| Antwort | Bedeutung |
+|---|---|
+| `400 invalid_input` | Body, `path`, `{id}` oder `confirmName` ungültig; Body bei `revoke/preview` |
+| `403 elevation_required` | Verwaltungszugriff fehlt oder abgelaufen (auch vom Helper; dann verwirft `dockpitd` die Freigabe des Zugriffs) |
+| `403 secret_folder_account` | Konto darf keine Ordner freigeben; zusätzlich `reason`: `name`, `lookup`, `uid`, `home`, `not_admin`, `protected_hardlinks`, `home_owner` |
+| `404 secret_folder_not_found` | `id` unbekannt |
+| `409 secret_folder_conflict` | Doppelt oder verschachtelt |
+| `409 secret_folder_changed` | `apply`: Ordner weicht vom geprüften Stand ab |
+| `409 conflict` | Nonce ungültig, abgelaufen oder verbraucht |
+| `409 busy` | Eine Prüfung oder ein `apply` läuft, `Retry-After: 2` |
+| `422 secret_folder_blocked` | `apply`: Vertrauensregel nicht erfüllt, mit `findings` |
+| `422 secret_folder_limit` | Höchstzahl erreicht |
+| `429 rate_limited` | Vorschau-Limit, `Retry-After: 2` |
+| `429 too_many_confirmations` | Zu viele offene Bestätigungen, `Retry-After: 2` |
+| `500 secret_folder_apply_failed` | Speichern gescheitert, Feld `rolledBack` (in diesem Stand `true`) |
+| `500 internal` | Programmfehler im Helper |
+| `502 docker_error` | Ungültige oder unbekannte Helper-Antwort |
+| `502 helper_unavailable` | Helper nicht erreichbar |
+| `503 secret_folders_disabled` | `preview`/`apply`: Schalter `allowUiSecretRoots` aus |
+| `503 secret_folders_unavailable` | Ablage oder Policy unbrauchbar, Prüfung nicht abschließbar (Zeitgrenze), Helper-Modul fehlt oder Änderung angefordert (dann `changesUnavailable: true`) |
+
+**Audit:** `dockpitd` und Helper protokollieren `docker_stack_folder_{preview,apply_start,apply,revoke_preview,revoke,denied}` (Spec §11). Die Liste wird nur bei Ablehnung protokolliert.
+
 ---
 
 ## Helper-Operationen (Unix-Socket)
@@ -713,6 +804,9 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `POST /v1/docker/images/pull` | `{"ref"}` ≤ 1 KiB, Bearer-Token | Image laden: normalisiert, prüft Policy, `insecure-registries`, Existenz, Platz; startet den Job (`202 {jobId, ref, pinnedByDigest}`). Docker-URLs nur über `url.Values`/`PathEscape`, Transport ohne Proxy | PAM-Verwaltungsfreigabe / `helper_docker_image_pull` (Start, Ende) |
 | `GET /v1/docker/image-pulls/{jobId}` | `jobId`, Bearer-Token | Image laden: Jobstatus, nur für denselben Benutzer | PAM-Verwaltungsfreigabe ohne Verlängerung / nur `denied` |
 | `POST /v1/docker/image-pulls/{jobId}/cancel` | `jobId`, leerer Body, Bearer-Token | Image laden: bricht den Job ab (`202`) | PAM-Verwaltungsfreigabe / `helper_docker_image_pull_cancel` |
+| `GET /v1/docker/stack-folders` | Bearer-Token | Secrets-Ordner: Liste ([Abschnitt](#secrets-ordner)) | PAM-Verwaltungsfreigabe ohne Verlängerung (`peek`) / nur `denied` |
+| `POST /v1/docker/stack-folders/preview`, `…/apply` | wie öffentlich, Bearer-Token | Secrets-Ordner: prüfen bzw. Freigabe in der Ablage des Helpers speichern | PAM-Verwaltungsfreigabe / `helper_docker_stack_folder_*` |
+| `POST /v1/docker/stack-folders/{id}/revoke/preview`, `…/revoke` | wie öffentlich, Bearer-Token | Secrets-Ordner: Widerruf prüfen bzw. Eintrag entfernen | PAM-Verwaltungsfreigabe / `helper_docker_stack_folder_*` |
 | `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |
