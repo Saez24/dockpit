@@ -116,7 +116,7 @@ VERSION=0.2.3 make deb     # Ergebnis: dist/dockpit_0.2.3_amd64.deb
 ## Entwicklung
 
 **Voraussetzungen**
-- Go ≥ 1.26 (`go.mod`: `go 1.26`, Toolchain `go1.27.4` – wird bei Bedarf automatisch geladen, sofern `GOTOOLCHAIN` es erlaubt)
+- Go ≥ 1.26 (`go.mod`: `go 1.26`, Toolchain `go1.27.5` – wird bei Bedarf automatisch geladen, sofern `GOTOOLCHAIN` es erlaubt)
 - `gcc` und `libpam0g-dev` für den Helper (cgo/PAM); der Web-Dienst baut ohne cgo
 - Node.js in der aktuellen LTS-Version mit npm (Frontend: Angular 22.3, TypeScript 6.0, Vitest). Node wird nur zum
   Entwickeln und Bauen gebraucht – auf dem Server liefert `dockpitd` die fertig gebaute Oberfläche aus.
