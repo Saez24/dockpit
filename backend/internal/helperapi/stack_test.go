@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -63,6 +64,17 @@ func newStackRouteService(t *testing.T, stateDir string) *dockeredit.Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cancel(); service.Wait() })
+	return service
+}
+
+// newIdleStackRouteService returns [newStackRouteService] after its first
+// maintenance run. That run holds the job lock, so an import or discard
+// that meets it is answered with 409 busy. It must be called inside a
+// synctest bubble.
+func newIdleStackRouteService(t *testing.T, stateDir string) *dockeredit.Service {
+	t.Helper()
+	service := newStackRouteService(t, stateDir)
+	synctest.Wait()
 	return service
 }
 
@@ -131,10 +143,14 @@ func TestStackRoutesRejectUntrustedRoot(t *testing.T) {
 }
 
 func TestStackHelperImportRequiresElevationAndRedactsYAML(t *testing.T) {
+	synctest.Test(t, testStackHelperImport)
+}
+
+func testStackHelperImport(t *testing.T) {
 	const uid = 123
 	const secret = "PRIVATE_IMPORT_TEST"
 	var events []dockeredit.AuditEvent
-	edit := newStackRouteService(t, t.TempDir())
+	edit := newIdleStackRouteService(t, t.TempDir())
 	edit.StackParse = stackspec.NewGate(nil).Definition
 	s := &Server{
 		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: edit,
@@ -192,11 +208,15 @@ func TestStackHelperRejectsReservedNameOnCreate(t *testing.T) {
 // TestStackHelperDraftLifecycle covers elevation, stage handling, response
 // projections, revision-bound discard and audit data on the socket routes.
 func TestStackHelperDraftLifecycle(t *testing.T) {
+	synctest.Test(t, testStackHelperDraftLifecycle)
+}
+
+func testStackHelperDraftLifecycle(t *testing.T) {
 	const uid = 123
 	const privateValue = "SECRET_VALUE_MUST_NOT_ENTER_AUDIT"
 	var events []dockeredit.AuditEvent
 	s := &Server{
-		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: newStackRouteService(t, t.TempDir()),
+		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: newIdleStackRouteService(t, t.TempDir()),
 		ElevateAuthorize: func(u string) bool { return u == "admin" },
 		StackParse:       stackspec.NewGate(nil).Findings,
 		EditAudit:        func(ev dockeredit.AuditEvent) { events = append(events, ev) },
