@@ -84,6 +84,9 @@ type hostEnvGuard struct {
 	// isAdmin reports whether an owner is still a member of a Dockpit admin
 	// group, asked at every read like lookup; nil rejects such reads.
 	isAdmin func(name string) bool
+	// log receives the reason when a configured owner is rejected at a read;
+	// nil discards it. No path is logged.
+	log *slog.Logger
 	// uidOf returns the owner of a file or directory (nil: from its stat).
 	// Tests cannot chown; production never sets it.
 	uidOf func(os.FileInfo) (uint32, bool)
@@ -195,10 +198,10 @@ type hostEnvReader struct {
 // read still hangs in the kernel, every further call is rejected immediately
 // instead of piling up goroutines. The hung goroutine ends with its system
 // call.
-func NewHostEnvReader(secretRoots []string, owners []SecretOwner, lookup UserLookup,
+func NewHostEnvReader(log *slog.Logger, secretRoots []string, owners []SecretOwner, lookup UserLookup,
 	isAdmin func(name string) bool) HostEnvReader {
 	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners),
-		lookup: lookup, isAdmin: isAdmin}
+		lookup: lookup, isAdmin: isAdmin, log: log}
 	for _, r := range secretRoots {
 		if ValidSecretRoot(r) {
 			g.secretRoots = append(g.secretRoots, r)
@@ -456,12 +459,32 @@ func (g *hostEnvGuard) ownerFor(uid uint32, dir string, depth int) *SecretOwner 
 
 // ownerUnchanged looks the owner up again and compares UID and home with the
 // state of the start (L2), and checks the admin group membership again (L-A).
+// A rejection is logged with its reason.
 func (g *hostEnvGuard) ownerUnchanged(o *SecretOwner) bool {
+	reason := g.ownerRejection(o)
+	if reason != "" && g.log != nil {
+		g.log.Warn("secret root owner rejected", "owner", o.Name, "reason", reason)
+	}
+	return reason == ""
+}
+
+// ownerRejection returns why o no longer counts as an owner, or "".
+func (g *hostEnvGuard) ownerRejection(o *SecretOwner) string {
 	if g.lookup == nil || g.isAdmin == nil {
-		return false
+		return "no account check available"
 	}
 	uid, home, err := g.lookup(o.Name)
-	return err == nil && uid == o.UID && home == o.Home && g.isAdmin(o.Name)
+	switch {
+	case err != nil:
+		return "lookup failed"
+	case uid != o.UID:
+		return "uid changed"
+	case home != o.Home:
+		return "home changed"
+	case !g.isAdmin(o.Name):
+		return "not an admin group member"
+	}
+	return ""
 }
 
 func btoi(b bool) int {

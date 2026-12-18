@@ -423,7 +423,7 @@ func TestHostEnvReaderValidatesAndHonoursContext(t *testing.T) {
 
 func TestNewHostEnvReaderDeniesTemp(t *testing.T) {
 	// The production list closes /tmp: a project below it is refused.
-	read := NewHostEnvReader([]string{filepath.Join(os.TempDir(), "secrets")}, nil, nil, nil)
+	read := NewHostEnvReader(nil, []string{filepath.Join(os.TempDir(), "secrets")}, nil, nil, nil)
 	if _, err := read(t.Context(), filepath.Join(os.TempDir(), "p"), "a.env"); !errors.Is(err, ErrHostEnvRejected) {
 		t.Errorf("project below the temp directory: error = %v, want %v", err, ErrHostEnvRejected)
 	}
@@ -860,6 +860,8 @@ func TestReadHostEnvFileOwnerLookedUpAgain(t *testing.T) {
 	}
 	admin := true
 	g.isAdmin = func(name string) bool { return admin && name == "saez" }
+	var logs bytes.Buffer
+	g.log = slog.New(slog.NewTextHandler(&logs, nil))
 	const rel = "../secrets/own.env"
 	runReadCases(t, g, []readCase{{"unchanged account", project, rel, nil, "OWN=1\n", "own.env"}})
 	runReadCases(t, g, []readCase{{"unchanged account, again", project, rel, nil, "OWN=1\n", "own.env"}})
@@ -882,4 +884,12 @@ func TestReadHostEnvFileOwnerLookedUpAgain(t *testing.T) {
 	g.isAdmin = func(string) bool { return true }
 	g.lookup = nil
 	runReadCases(t, g, []readCase{{"no lookup available", project, rel, ErrHostEnvRejected, "", ""}})
+	for _, reason := range []string{"uid changed", "home changed", "lookup failed", "not an admin group member", "no account check available"} {
+		if want := `msg="secret root owner rejected" owner=saez reason="` + reason + `"`; !strings.Contains(logs.String(), want) {
+			t.Errorf("log lacks %s: %s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), anchor) || strings.Contains(logs.String(), "own.env") {
+		t.Errorf("log contains a path: %s", logs.String())
+	}
 }
