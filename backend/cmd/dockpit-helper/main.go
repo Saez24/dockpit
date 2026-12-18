@@ -37,6 +37,7 @@ import (
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/pam"
 	"github.com/Saez24/dockpit/internal/rapl"
+	"github.com/Saez24/dockpit/internal/secretfolder"
 	"github.com/Saez24/dockpit/internal/setup"
 	"github.com/Saez24/dockpit/internal/stackspec"
 	"github.com/Saez24/dockpit/internal/sysmon"
@@ -100,7 +101,8 @@ func main() {
 		DockerAudit: func(action, outcome, user, container string) {
 			journalAudit.Event(nil, user, "helper_docker_"+action, outcome+" "+container)
 		},
-		EditAudit: journalAudit.HelperEdit,
+		EditAudit:   journalAudit.HelperEdit,
+		FolderAudit: journalAudit.HelperFolder,
 	}
 	editLog := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	pol, polErr := dockeredit.LoadPolicy(*policyPath, nil)
@@ -118,6 +120,22 @@ func main() {
 		<-ctx.Done()
 		sigterm <- time.Now()
 	}()
+	// The secret folder operations exist even with a rejected policy: the
+	// routes answer why they are off, and a release can still be revoked.
+	var trustedSecretRoots []string
+	var owners []dockeredit.SecretOwner
+	if polErr == nil {
+		// Owners are resolved here; every read from an owner's directory looks
+		// the account and its admin group membership up again.
+		owners = dockeredit.ResolveSecretOwners(editLog, pol.SecretRootOwners, dockeredit.LookupUser, elevateAuthorize)
+		owners = dockeredit.RequireProtectedHardlinks(editLog, owners, dockeredit.ProtectedHardlinksPath)
+		trustedSecretRoots, _ = dockeredit.TrustedSecretRoots(editLog, pol.SecretRoots, owners, &dockeredit.FDWalker{})
+	}
+	srv.Folders = secretfolder.New(secretfolder.Config{
+		StateDir: *stateDir, Policy: pol, TrustedPolicyRoots: trustedSecretRoots,
+		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Log: editLog, Audit: journalAudit.HelperFolder,
+	})
+	srv.Folders.Start()
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
 	pull.Start(ctx)
 	srv.Pull, srv.PullAudit = pull, journalAudit.HelperPull
@@ -134,12 +152,8 @@ func main() {
 		srv.StackPrepare = stackspec.Prepare
 		edit.StackPrepareImported = stackspec.PrepareImported
 		// Sole host file access of the import path; see dockeredit.NewHostEnvReader.
-		// Owners are resolved here; every read from an owner's directory looks
-		// the account and its admin group membership up again.
-		owners := dockeredit.ResolveSecretOwners(editLog, pol.SecretRootOwners, dockeredit.LookupUser, elevateAuthorize)
-		owners = dockeredit.RequireProtectedHardlinks(editLog, owners, dockeredit.ProtectedHardlinksPath)
-		secretRoots, _ := dockeredit.TrustedSecretRoots(editLog, pol.SecretRoots, owners, &dockeredit.FDWalker{})
-		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(editLog, secretRoots, owners, dockeredit.LookupUser, elevateAuthorize, nil)
+		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(editLog, trustedSecretRoots, owners,
+			dockeredit.LookupUser, elevateAuthorize, srv.Folders.Release)
 		// SIGTERM: a stack apply job finishes its current Docker call and
 		// starts no new step; its journal stays (stack spec §11.8).
 		go func() {

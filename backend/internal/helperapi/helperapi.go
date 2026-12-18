@@ -24,6 +24,7 @@ import (
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/rapl"
 	"github.com/Saez24/dockpit/internal/reqinfo"
+	"github.com/Saez24/dockpit/internal/secretfolder"
 )
 
 var ErrInvalidCredentials = errors.New("ungültige Anmeldedaten")
@@ -272,6 +273,10 @@ type Server struct {
 	Edit *dockeredit.Service
 	// EditAudit receives structured edit audit events (M3).
 	EditAudit func(dockeredit.AuditEvent)
+	// Folders implements the secret folder operations (optional).
+	Folders *secretfolder.Service
+	// FolderAudit receives their audit events.
+	FolderAudit func(secretfolder.AuditEvent)
 	// StartProbe reads container labels for the checked start (IP-6). Nil
 	// refuses start and restart of every container (fail closed).
 	StartProbe LabelProbe
@@ -346,6 +351,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Pull != nil {
 		s.registerPullRoutes(mux)
+	}
+	if s.Folders != nil {
+		s.registerFolderRoutes(mux)
 	}
 	if s.Edit != nil {
 		mux.HandleFunc("GET /v1/docker/containers/{id}/edit", s.handleEditInspect)

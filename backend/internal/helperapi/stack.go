@@ -265,6 +265,7 @@ func (s *Server) handleStackImport(w http.ResponseWriter, r *http.Request, audit
 		return
 	}
 	revision, findings, err := s.Edit.ImportStackAudited(r.Context(), audit.User, audit.Name, yaml, audit)
+	s.auditReleasesInactive(audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return

@@ -116,6 +116,9 @@ func (s *Server) handleDropElevation(w http.ResponseWriter, r *http.Request) {
 	if s.Edit != nil {
 		s.Edit.Nonces.DropGrant(key) // confirmations die with their grant
 	}
+	if s.Folders != nil {
+		s.Folders.DropGrant(key)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
