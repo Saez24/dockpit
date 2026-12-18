@@ -438,9 +438,11 @@ deshalb nur deinen eigenen Admin-Benutzer frei.
 Hardlink, höchstens 64 KiB je Datei, gültiges UTF-8 ohne NUL, höchstens 32
 Dateien und 256 KiB je Import. Pfade und Inhalte erscheinen nicht im Log
 oder Audit. Das Audit `stack_import` nennt nur die relativen Dateinamen
-(`env_files`), die Anzahl der aus einer `secretRoot` gelesenen Dateien
+(`env_files`, ohne Dateien aus Oberflächen-Freigaben), die Anzahl der aus
+einer `secretRoot` oder Oberflächen-Freigabe gelesenen Dateien
 (`env_files_secret`, ohne Pfad) und die Anzahl verworfener und abgelehnter
-Dateien (`env_files_dropped`, `env_files_rejected`).
+Dateien (`env_files_dropped`, `env_files_rejected`). Bei Oberflächen-Freigaben
+kommen `env_files_ui` (Anzahl) und `env_folder_ids` (Ordner-`id`) hinzu.
 
 **Grenzen:**
 
