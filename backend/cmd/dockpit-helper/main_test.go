@@ -59,3 +59,21 @@ func TestCLIActor(t *testing.T) {
 		}
 	}
 }
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("socket gone") }
+
+func TestAuditFallsBackWhenJournalWriteFails(t *testing.T) {
+	var out bytes.Buffer
+	audit.New(fallbackWriter{primary: brokenWriter{}, fallback: &out}).Event(nil, "root", "helper_add_admin", "ok")
+	if !strings.Contains(out.String(), `"audit":"helper_add_admin"`) {
+		t.Errorf("fallback = %q, want the audit record", out.String())
+	}
+	var journal bytes.Buffer
+	out.Reset()
+	audit.New(fallbackWriter{primary: &journal, fallback: &out}).Event(nil, "root", "helper_add_admin", "ok")
+	if journal.Len() == 0 || out.Len() != 0 {
+		t.Errorf("journal = %q, fallback = %q; want the record only in the journal", journal.String(), out.String())
+	}
+}

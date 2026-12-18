@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"log/syslog"
@@ -365,15 +366,29 @@ func runPasswd(name string) error {
 // cliAudit returns the audit log of a console command. The service writes
 // audit lines to stderr, which systemd puts into the journal; on a terminal
 // they would be lost, so they go to the local syslog socket (journald,
-// identifier dockpit-helper). Without it they are printed, so that a broken
-// log service does not block the recovery of an admin account.
+// identifier dockpit-helper). If the socket cannot be opened or written, they
+// are printed, so that a broken log service neither loses the record nor
+// blocks the recovery of an admin account.
 func cliAudit() *audit.Logger {
 	w, err := syslog.New(syslog.LOG_AUTHPRIV|syslog.LOG_INFO, "dockpit-helper")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Warnung: Journal nicht erreichbar, Audit-Eintrag folgt auf stderr:", err)
 		return audit.New(os.Stderr)
 	}
-	return audit.New(w) // the connection ends with the process
+	// The connection ends with the process.
+	return audit.New(fallbackWriter{primary: w, fallback: os.Stderr})
+}
+
+// fallbackWriter writes to fallback what primary fails to take.
+type fallbackWriter struct{ primary, fallback io.Writer }
+
+// Write implements [io.Writer].
+func (f fallbackWriter) Write(p []byte) (int, error) {
+	if _, err := f.primary.Write(p); err != nil {
+		fmt.Fprintln(f.fallback, "Warnung: Journal nicht beschreibbar, Audit-Eintrag folgt:", err)
+		return f.fallback.Write(p)
+	}
+	return len(p), nil
 }
 
 // cliActor names who ran a console command: the sudo user if it is a
