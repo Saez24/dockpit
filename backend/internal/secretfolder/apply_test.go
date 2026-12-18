@@ -628,6 +628,46 @@ func TestApplyPlanChanged(t *testing.T) {
 	}
 }
 
+// Spec §7.4 step 1: confirmName is checked before apply_start; a refusal
+// stores nothing and uses up the nonce.
+func TestApplyWrongConfirmName(t *testing.T) {
+	for name, c := range map[string]struct {
+		env func(*testing.T) *testEnv
+		fix string
+	}{
+		"changes":    {newChangeEnv, FixMinimal},
+		"no changes": {newEnv, FixNone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := c.env(t)
+			pre := e.plannedPreview(rel, false, c.fix)
+			if (len(pre.Changes) > 0) != (c.fix != FixNone) {
+				t.Fatalf("changes = %+v", pre.Changes)
+			}
+			before := e.state()
+			started := 0
+			apply := func(confirmName string) error {
+				_, err := e.s.Apply(t.Context(), "alice", grantA, ConfirmRequest{pre.ConfirmNonce, confirmName},
+					&AuditEvent{}, func(AuditEvent) { started++ })
+				return err
+			}
+			if err := apply("compose"); codeOf(err) != CodeInvalid {
+				t.Errorf("Apply(wrong name) = %v, want %s", err, CodeInvalid)
+			}
+			if err := apply(rel); codeOf(err) != CodeNonce {
+				t.Errorf("Apply(reused nonce) = %v, want %s", err, CodeNonce)
+			}
+			if started != 0 || len(e.unit.plans) != 0 || len(e.s.store.all()) != 0 {
+				t.Errorf("started %d, runs %d, stored %d; want none", started, len(e.unit.plans), len(e.s.store.all()))
+			}
+			if p, i := e.content(pendingFile), e.content(interFile); p != "" || i != "" {
+				t.Errorf("journal: pending %q, interrupted %q", p, i)
+			}
+			e.sameState(before)
+		})
+	}
+}
+
 func TestApplyChangesUnavailable(t *testing.T) {
 	e := newChangeEnv(t)
 	pre := e.plannedPreview(rel, false, FixMinimal)
