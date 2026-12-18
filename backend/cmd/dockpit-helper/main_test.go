@@ -21,6 +21,7 @@ func TestAddAdminAudit(t *testing.T) {
 		{"success", "anna", nil, nil, 0, []string{"created target=anna sudo=true", "ok target=anna sudo=true"}, true},
 		{"create fails", "anna", boom, nil, 1, []string{"failed stage=create target=anna sudo=true"}, false},
 		{"password fails", "anna", nil, boom, 1, []string{"created target=anna", "failed stage=password target=anna"}, true},
+		{"login-style name is not an account name", "Anna.B@example", boom, nil, 1, []string{"target=<invalid>"}, false},
 		{"invalid name is not recorded", "Hunter2 Secret!", boom, nil, 1, []string{"target=<invalid>"}, false},
 	}
 	for _, tt := range tests {

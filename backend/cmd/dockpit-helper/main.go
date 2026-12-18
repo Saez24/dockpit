@@ -333,7 +333,7 @@ func cli(cmd string, args []string) int {
 func addAdmin(a *audit.Logger, actor, name string, sudo bool,
 	add func(name string, sudo bool) error, setPassword func(name string) error) int {
 	target := name
-	if !auth.ValidUsername(target) {
+	if !setup.ValidName(target) {
 		target = "<invalid>" // e.g. a password typed in place of the name
 	}
 	record := func(outcome string) {
