@@ -2,10 +2,12 @@
 
 // Package fsbeneath opens files below a directory descriptor with openat2(2),
 // so that the kernel itself refuses symlinks, mount crossings and escapes.
-// There is no fallback: without openat2 every call fails (fail closed).
+// There is no fallback: without openat2 every call fails (fail closed). It
+// also removes an empty directory below a descriptor.
 package fsbeneath
 
 import (
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -45,4 +47,23 @@ func Open(dirfd int, name string, flags int) (int, error) {
 		return -1, errno
 	}
 	return int(fd), nil
+}
+
+// atRemoveDir is AT_REMOVEDIR; the syscall package does not export it.
+const atRemoveDir = 0x200
+
+// Rmdir removes the empty directory name below dirfd with unlinkat(2). name
+// must be a single component; a symlink is not followed.
+func Rmdir(dirfd int, name string) error {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
+		return syscall.EINVAL
+	}
+	p, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return err
+	}
+	if _, _, errno := syscall.Syscall(syscall.SYS_UNLINKAT, uintptr(dirfd), uintptr(unsafe.Pointer(p)), atRemoveDir); errno != 0 {
+		return errno
+	}
+	return nil
 }

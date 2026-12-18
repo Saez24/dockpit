@@ -77,3 +77,25 @@ func TestOpenRefuses(t *testing.T) {
 		t.Errorf("trailing link: mode %o, %v; want a symlink", st.Mode, err)
 	}
 }
+
+// Rmdir removes an empty directory only, and takes one component.
+func TestRmdir(t *testing.T) {
+	dir := t.TempDir()
+	if err := errors.Join(os.MkdirAll(filepath.Join(dir, "full", "x"), 0o700),
+		os.Mkdir(filepath.Join(dir, "empty"), 0o700), os.Symlink("empty", filepath.Join(dir, "link")),
+		os.WriteFile(filepath.Join(dir, "file"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	fd := openDir(t, dir)
+	for name, want := range map[string]error{
+		"full": syscall.ENOTEMPTY, "link": syscall.ENOTDIR, "file": syscall.ENOTDIR,
+		"full/x": syscall.EINVAL, "..": syscall.EINVAL, "": syscall.EINVAL,
+	} {
+		if err := Rmdir(fd, name); !errors.Is(err, want) {
+			t.Errorf("Rmdir(%q) = %v, want %v", name, err, want)
+		}
+	}
+	if err := Rmdir(fd, "empty"); err != nil {
+		t.Errorf("Rmdir(empty) = %v", err)
+	}
+}

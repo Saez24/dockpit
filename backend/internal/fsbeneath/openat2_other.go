@@ -7,3 +7,6 @@ import "syscall"
 
 // Open fails on ports without the generic openat2 number (fail closed).
 func Open(int, string, int) (int, error) { return -1, syscall.ENOSYS }
+
+// Rmdir fails like [Open].
+func Rmdir(int, string) error { return syscall.ENOSYS }

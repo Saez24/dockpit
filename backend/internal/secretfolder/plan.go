@@ -48,9 +48,14 @@ type plannedChange struct {
 
 // workerPlan is what the worker gets on stdin.
 type workerPlan struct {
-	UID     uint32          `json:"uid"`
-	Path    string          `json:"path"`
-	Changes []plannedChange `json:"changes"`
+	// User and UID name the admin whose home the paths are relative to.
+	User string `json:"user"`
+	UID  uint32 `json:"uid"`
+	Path string `json:"path"`
+	// Rollback asks to take the changes back (spec §7.5). It is always
+	// encoded, "false" being the longer form the size limit counts.
+	Rollback bool            `json:"rollback"`
+	Changes  []plannedChange `json:"changes"`
 }
 
 // changePlan is the outcome of [planChanges].
@@ -115,7 +120,7 @@ func planChanges(name string, c checked, create bool, fix string) changePlan {
 		}
 	}
 	size := encodedLen(views) + encodedLen(commands)
-	if !fits || encodedLen(workerPlan{UID: c.uid, Path: c.rel, Changes: changes}) > maxPlanBytes ||
+	if !fits || encodedLen(workerPlan{User: name, UID: c.uid, Path: c.rel, Changes: changes}) > maxPlanBytes ||
 		size > maxAnswerBytes-answerReserve {
 		p.add(FindTreeTooLarge, c.rel, nil, true)
 		return p.finish(nil, nil, nil, maxFindingsBytes)
