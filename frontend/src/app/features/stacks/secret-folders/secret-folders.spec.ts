@@ -133,7 +133,9 @@ describe('SecretFolders', () => {
     expect(rows[1].querySelector('[data-action="revoke"]')).not.toBeNull();
     expect(rows[2].textContent).toContain(t['secretFolders.fromPolicy']);
     expect(rows[2].querySelector('[data-action="revoke"]')).toBeNull();
-    expect(el.textContent).toContain(t['secretFolders.changesUnavailable']);
+    const help = el.querySelector('#secret-folder-help')!.textContent;
+    expect(help).toContain(t['secretFolders.path.help']);
+    expect(help).toContain(t['secretFolders.changesUnavailable']);
   });
 
   it('zeigt bei ausgeschaltetem Feature den Grund, ohne Formular, Einträge bleiben widerrufbar', async () => {
