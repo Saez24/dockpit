@@ -202,6 +202,9 @@ func folderAttrs(ev secretfolder.AuditEvent) []any {
 	attrs := []any{"outcome", ev.Outcome, "path", ev.Path, "id", ev.ID, "owner", ev.Owner, "owner_uid", ev.OwnerUID,
 		"create", ev.Create, "fix", ev.Fix, "created", ev.Created, "changed", ev.Changed,
 		"codes", ev.Codes, "rolled_back", ev.RolledBack}
+	if ev.UnitStopped != nil {
+		attrs = append(attrs, "unit_stopped", *ev.UnitStopped)
+	}
 	if ev.Reason != "" {
 		attrs = append(attrs, "reason", ev.Reason)
 	}

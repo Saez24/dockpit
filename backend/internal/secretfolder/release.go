@@ -129,10 +129,13 @@ func (s *Service) List(ctx context.Context, actor string) (*ListResult, error) {
 	if s.storeBroken {
 		return nil, fail(CodeUnavailable, nil)
 	}
-	out := &ListResult{Enabled: s.enabled(), ChangesUnavailable: true, Interrupted: []InterruptedView{}, Folders: []FolderView{}}
+	out := &ListResult{Enabled: s.enabled(), ChangesUnavailable: s.unavailable(ctx, actor) != nil,
+		Interrupted: []InterruptedView{}, Folders: []FolderView{}}
 	self := s.checkOwner(ctx, actor)
 	if self.reason == "" {
 		out.Home = homeOf(actor)
+		// Name and UID select the entries of the admin (spec §7.5).
+		out.Interrupted = interruptedViews(actor, s.journal.own(actor, self.uid))
 	}
 	owners := map[string]ownerCheck{actor: self}
 	for _, f := range s.store.all() {

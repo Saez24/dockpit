@@ -370,6 +370,16 @@ func (u *unitControl) run(ctx context.Context, p workerPlan) unitOutcome {
 	return out
 }
 
+// open reports whether an earlier run is not proven inactive yet, or another
+// operation runs.
+func (u *unitControl) open() bool {
+	if !u.mu.TryLock() {
+		return true
+	}
+	defer u.mu.Unlock()
+	return u.last != nil
+}
+
 // settle stops the unit and reports whether it is proven inactive, for a run
 // that could not prove it and for a start of the helper with a pending file.
 // After a restart there is no stdout left, so the state of the unit decides.

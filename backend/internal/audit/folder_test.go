@@ -28,3 +28,18 @@ func TestHelperFolderFields(t *testing.T) {
 		t.Errorf("event = %v", got)
 	}
 }
+
+// unit_stopped appears only if the folder unit ran.
+func TestHelperFolderUnitStopped(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		var buf bytes.Buffer
+		New(&buf).HelperFolder(secretfolder.AuditEvent{Operation: "apply", UnitStopped: &stopped})
+		var got map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["unit_stopped"] != stopped {
+			t.Errorf("unit_stopped = %v, want %v", got["unit_stopped"], stopped)
+		}
+	}
+}

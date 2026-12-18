@@ -40,6 +40,10 @@ type testEnv struct {
 	uids   map[string]uint32
 	admins map[string]bool
 	events []AuditEvent
+	// unit stands for the folder unit; changes opens the lock on create and
+	// fix for the services of start.
+	unit    *fakeUnit
+	changes bool
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -57,6 +61,7 @@ func newEnv(t *testing.T) *testEnv {
 	}
 	e.write("/home/alice/compose/secrets/app.env", "A=alice\n", 0o600)
 	e.write("/home/bob/compose/secrets/app.env", "A=bob\n", 0o600)
+	e.unit = &fakeUnit{e: e}
 	e.start()
 	return e
 }
@@ -81,6 +86,7 @@ func (e *testEnv) start() {
 	}
 	e.s.hardlinksPath = sysctl
 	e.s.fs = hostFS{base: e.base, uidOf: e.uidOf}
+	e.s.unit, e.s.changesEnabled = e.unit, e.changes
 	e.s.Start()
 	e.s.startup.Wait()
 }

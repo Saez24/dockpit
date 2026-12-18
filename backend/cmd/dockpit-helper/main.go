@@ -139,6 +139,7 @@ func main() {
 	srv.Folders = secretfolder.New(secretfolder.Config{
 		StateDir: *stateDir, Policy: pol, TrustedPolicyRoots: trustedSecretRoots,
 		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Log: editLog, Audit: journalAudit.HelperFolder,
+		HelperSocket: *sock, DockerSocket: *dockerSocket,
 	})
 	srv.Folders.Start()
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)

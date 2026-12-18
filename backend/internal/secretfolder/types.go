@@ -3,8 +3,9 @@
 // read-only check of a folder in the admin's home, the release and revoke
 // operations and the view of the env reader on the stored releases.
 //
-// Phase P1 releases existing folders only. It never creates, changes or
-// writes anything below /home.
+// Apply can create folders and remove mode bits, through a transient unit
+// that runs as the admin; the helper itself never writes below /home. Create
+// and fix are refused until they are released (spec §15 step 9).
 package secretfolder
 
 import "time"
@@ -106,8 +107,8 @@ const (
 	StateMissing = "missing"
 )
 
-// FixNone and the other correction modes of preview (spec §5). Only
-// FixNone without create is available in this phase.
+// FixNone and the other correction modes of preview (spec §5). While changes
+// are locked only FixNone without create is available.
 const (
 	FixNone    = "none"
 	FixMinimal = "minimal"
@@ -164,8 +165,7 @@ const (
 	maxFindingsBytes = 192 << 10
 )
 
-// Change is one file system change of a preview or an apply. Changes are not
-// wired yet, so every answer has none.
+// Change is one file system change of a preview or an apply.
 type Change struct {
 	Op    string `json:"op"`
 	Entry string `json:"entry"`
@@ -185,7 +185,7 @@ type FolderView struct {
 	Codes    []string `json:"codes"`
 }
 
-// ListResult answers list. Interrupted stays empty until changes exist.
+// ListResult answers list. Interrupted holds the entries of the caller only.
 type ListResult struct {
 	Enabled            bool              `json:"enabled"`
 	ChangesUnavailable bool              `json:"changesUnavailable"`

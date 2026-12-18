@@ -586,6 +586,18 @@ func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secre
 		return
 	}
 	status, body, dropped := publicFolderError(f, ev.User, confirmed)
+	// A rejected apply_failed may still mean changed folders, so its audit
+	// record says so.
+	if confirmed != "" && f.Code == secretfolder.CodeApplyFailed && f.Status == http.StatusInternalServerError &&
+		status == http.StatusBadGateway {
+		ev.Outcome, ev.Reason = "failed", secretfolder.ReasonAnswerRejected
+		if secretfolder.ValidPath(confirmed) {
+			ev.Path = confirmed
+		}
+		s.log.WarnContext(r.Context(), "helper folder apply failure rejected")
+		httpjson.Write(w, status, body)
+		return
+	}
 	if dropped {
 		s.log.WarnContext(r.Context(), "helper undo commands rejected", "count", len(f.UndoCommands))
 	}

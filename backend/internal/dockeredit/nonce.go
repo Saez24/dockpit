@@ -54,6 +54,10 @@ type Plan struct {
 	// Stack is the checked stack plan (Kind stack only). ContainerID and
 	// Name hold the stack name, PlanHash its digest (stack spec §10.2).
 	Stack *stackPlan
+	// FolderCreate and FolderFix are the request of a secret folder apply;
+	// Name holds the path, PlanHash binds the plan (stack folders spec SF-23).
+	FolderCreate bool
+	FolderFix    string
 }
 
 // PlannedVolume records a named volume as seen in the preview (M4).
