@@ -264,15 +264,15 @@ func (s *Server) handleStackImport(w http.ResponseWriter, r *http.Request, audit
 		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
 		return
 	}
-	revision, findings, err := s.Edit.ImportStackAudited(r.Context(), audit.User, audit.Name, yaml, audit)
+	result, err := s.Edit.ImportStackAudited(r.Context(), audit.User, audit.Name, yaml, audit)
 	s.auditReleasesInactive(audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
 	}
-	audit.Outcome, audit.Revision = "success", revision
-	auditFindings(audit, findings)
-	if !writeStackJSON(w, StackSaveResult{Revision: revision, Findings: findings}, maxStackSaveResponse) {
+	audit.Outcome, audit.Revision = "success", result.Revision
+	auditFindings(audit, result.Findings)
+	if !writeStackJSON(w, result, maxStackImportResponse) {
 		audit.Outcome = "invalid"
 	}
 }

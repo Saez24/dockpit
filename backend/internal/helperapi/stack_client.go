@@ -23,9 +23,12 @@ const StackClientTimeout = 30 * time.Second
 // ST-16); validate and preview share the helper's constants. Error bodies
 // are bounded by maxEditResponse like every helper answer.
 const (
-	maxStackListResponse    = 1 << 20
-	maxStackGetResponse     = 1 << 20
-	maxStackSaveResponse    = 256 << 10
+	maxStackListResponse = 1 << 20
+	maxStackGetResponse  = 1 << 20
+	maxStackSaveResponse = 256 << 10
+	// maxStackImportResponse adds room for the bounded env file list: a
+	// response must not fail after the stack has been stored.
+	maxStackImportResponse  = maxStackSaveResponse + 256<<10
 	maxStackSmallResponse   = 64 << 10
 	maxStackPrepareResponse = dockeredit.MaxStackSaveBody + maxStackSaveResponse
 )
@@ -102,8 +105,8 @@ func (c *Client) StackPrepare(ctx context.Context, name, token string, in *docke
 }
 
 // StackImport stores the uploaded draft and adopts the current Compose project.
-func (c *Client) StackImport(ctx context.Context, name, token string, in *StackValidateBody, out *StackSaveResult) error {
-	return c.stackNamed(ctx, http.MethodPost, name, "/import", token, in, http.StatusOK, maxStackSaveResponse, out)
+func (c *Client) StackImport(ctx context.Context, name, token string, in *StackValidateBody, out *dockeredit.StackImportResult) error {
+	return c.stackNamed(ctx, http.MethodPost, name, "/import", token, in, http.StatusOK, maxStackImportResponse, out)
 }
 
 // StackValidate checks YAML without saving it (docker.stack.validate).

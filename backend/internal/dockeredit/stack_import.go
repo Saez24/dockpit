@@ -49,26 +49,31 @@ func (a *stackAdoption) valid() bool {
 // ImportStack stores an uploaded draft and adopts the exact live objects
 // checked by the planner. Import performs no writes to the Docker engine.
 func (s *Service) ImportStack(ctx context.Context, user, name, yaml string) (string, []StackFinding, error) {
-	return s.ImportStackAudited(ctx, user, name, yaml, nil)
-}
-
-// ImportStackAudited is [Service.ImportStack] that also records the env
-// files read from the host in ev (names relative to the directory they were found in, a count of failed
-// reads; never contents or directories). ev may be nil.
-func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml string, ev *AuditEvent) (string, []StackFinding, error) {
-	if !s.StackAvailable() {
-		return "", nil, editErr(ErrCodeStackUnavailable, nil)
-	}
-	if !ValidStackName(name) || name == "new" || !reActor.MatchString(user) || len(yaml) > maxStackYAML || !utf8.ValidString(yaml) {
-		return "", nil, editErr(ErrCodeInvalid, nil)
-	}
-	ctx, release, err := s.beginStackCheck(ctx, user)
+	res, err := s.ImportStackAudited(ctx, user, name, yaml, nil)
 	if err != nil {
 		return "", nil, err
 	}
+	return res.Revision, res.Findings, nil
+}
+
+// ImportStackAudited is [Service.ImportStack] that also returns the env files
+// read from the host and records them in ev (names relative to the directory
+// they were found in, a count of failed reads; never contents or
+// directories). ev may be nil.
+func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml string, ev *AuditEvent) (*StackImportResult, error) {
+	if !s.StackAvailable() {
+		return nil, editErr(ErrCodeStackUnavailable, nil)
+	}
+	if !ValidStackName(name) || name == "new" || !reActor.MatchString(user) || len(yaml) > maxStackYAML || !utf8.ValidString(yaml) {
+		return nil, editErr(ErrCodeInvalid, nil)
+	}
+	ctx, release, err := s.beginStackCheck(ctx, user)
+	if err != nil {
+		return nil, err
+	}
 	defer release()
 	if !s.jobs.run.TryLock() {
-		return "", nil, editErr(ErrCodeBusy, nil)
+		return nil, editErr(ErrCodeBusy, nil)
 	}
 	defer s.jobs.run.Unlock()
 
@@ -77,13 +82,13 @@ func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml strin
 	err = st.canCreate(name)
 	st.mu.Unlock()
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	s.jobs.mu.Lock()
 	blocked := s.jobs.open > 0 || s.jobs.broken
 	s.jobs.mu.Unlock()
 	if blocked {
-		return "", nil, editErr(ErrCodeBusy, nil)
+		return nil, editErr(ErrCodeBusy, nil)
 	}
 	raw := []byte(yaml)
 	var hostEnv hostEnvAudit
@@ -93,28 +98,28 @@ func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml strin
 			ev.EnvFilesUI, ev.EnvFolderIDs, ev.ReleasesInactive = hostEnv.ui, hostEnv.folderIDs, hostEnv.inactive
 		}()
 	}
-	raw, def, findings, snapshots, err := s.parseImportedStack(ctx, user, name, raw, &hostEnv)
+	raw, def, findings, snapshots, envFiles, err := s.parseImportedStack(ctx, user, name, raw, &hostEnv)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if def == nil {
-		return "", nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
 	}
 	info, err := s.stackEngineInfo(ctx)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	adopted, err := s.discoverStackAdoption(ctx, def)
 	if err != nil {
-		return "", nil, stackContextErr(ctx, err)
+		return nil, stackContextErr(ctx, err)
 	}
 	if snapshots != nil {
 		if len(snapshots) != len(adopted.Containers) {
-			return "", nil, editErr(ErrCodeConflict, nil)
+			return nil, editErr(ErrCodeConflict, nil)
 		}
 		for service, snapshot := range snapshots {
 			if snapshot.ID != adopted.Containers[service] {
-				return "", nil, editErr(ErrCodeConflict, nil)
+				return nil, editErr(ErrCodeConflict, nil)
 			}
 		}
 	}
@@ -124,39 +129,39 @@ func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml strin
 	}
 	selected, finding := stackServiceSubset(def, active)
 	if finding != nil {
-		return "", nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: []StackFinding{*finding}})
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: []StackFinding{*finding}})
 	}
 	checked, err := s.checkStack(ctx, user, selected, info, false, adopted)
 	if err != nil {
-		return "", nil, stackEditErr(stackContextErr(ctx, err))
+		return nil, stackEditErr(stackContextErr(ctx, err))
 	}
 	if checked.failCode != "" {
-		return "", nil, stackErr(checked.failCode, nil, &StackFailure{Findings: checked.findings, MissingImages: checked.missing})
+		return nil, stackErr(checked.failCode, nil, &StackFailure{Findings: checked.findings, MissingImages: checked.missing})
 	}
 	if !adopted.matches(checked.inv) {
-		return "", nil, editErr(ErrCodeConflict, nil)
+		return nil, editErr(ErrCodeConflict, nil)
 	}
 	for _, svc := range checked.services {
 		if svc.old == nil || svc.old.revision == "" {
-			return "", nil, editErr(ErrCodeStackUnsupported, nil)
+			return nil, editErr(ErrCodeStackUnsupported, nil)
 		}
 		if snapshot := snapshots[svc.name]; snapshot != nil &&
 			snapshot.Revision != svc.old.revision {
-			return "", nil, editErr(ErrCodeConflict, nil)
+			return nil, editErr(ErrCodeConflict, nil)
 		}
 		switch svc.old.state {
 		case "running", "exited", "created":
 		default:
-			return "", nil, stackErr(ErrCodeStackServiceState, nil, &StackFailure{Service: svc.name, State: stackStateCode(svc.old.state)})
+			return nil, stackErr(ErrCodeStackServiceState, nil, &StackFailure{Service: svc.name, State: stackStateCode(svc.old.state)})
 		}
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return "", nil, stackContextErr(ctx, err)
+		return nil, stackContextErr(ctx, err)
 	}
 	if err := st.canCreate(name); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	now := s.now().UTC()
 	meta := &stackMetadata{
@@ -165,9 +170,11 @@ func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml strin
 	}
 	defer s.stackList.invalidate()
 	if err := st.writeImportedStack(meta, raw); err != nil {
-		return "", nil, editErr(ErrCodeStackStorage, err)
+		return nil, editErr(ErrCodeStackStorage, err)
 	}
-	return meta.DraftRevision, findings, nil
+	res := &StackImportResult{Revision: meta.DraftRevision, Findings: findings}
+	res.EnvFiles, res.EnvFilesTruncated = boundStackEnvFiles(envFiles)
+	return res, nil
 }
 
 // discoverStackAdoption verifies Compose ownership and matches the project's

@@ -4,8 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -181,6 +185,42 @@ func checkStackSave(r *helperapi.StackSaveResult) error {
 	}
 	nonNilSlice(&r.Findings)
 	return nil
+}
+
+// checkStackImport checks the import result, including the env file list:
+// names stay relative, whatever the helper sends.
+func checkStackImport(r *dockeredit.StackImportResult) error {
+	if !stackRevisionRe.MatchString(r.Revision) {
+		return stackBad("revision")
+	}
+	if err := checkStackFindings(r.Findings); err != nil {
+		return err
+	}
+	if len(r.EnvFiles) > dockeredit.MaxStackEnvFiles {
+		return stackBad("envFiles")
+	}
+	size := 0
+	for _, f := range r.EnvFiles {
+		size += len(f.Name)
+		switch {
+		case !stackServiceRe.MatchString(f.Service):
+			return stackBad("envFiles.service")
+		case f.Source != dockeredit.StackEnvProject && f.Source != dockeredit.StackEnvUI && f.Source != dockeredit.StackEnvPolicy:
+			return stackBad("envFiles.source")
+		case size > dockeredit.MaxStackEnvNameBytes || !validStackEnvName(f.Name):
+			return stackBad("envFiles.name")
+		}
+	}
+	nonNilSlice(&r.Findings)
+	nonNilSlice(&r.EnvFiles)
+	return nil
+}
+
+// validStackEnvName reports whether name is a clean path below its directory
+// without control or format characters.
+func validStackEnvName(name string) bool {
+	return name != "." && filepath.IsLocal(name) && path.Clean(name) == name &&
+		!strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
 
 func checkStackPrepare(result *helperapi.StackPrepareResult) error {

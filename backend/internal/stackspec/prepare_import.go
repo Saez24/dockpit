@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -135,7 +136,7 @@ func (p *preparation) envFileReference(n location) (file, format string, require
 }
 
 // readHostEnvFiles resolves env files of a service without a live container
-// from the project directory. Only the explicit raw format is accepted: the
+// against the project directory. Only the explicit raw format is accepted: the
 // default Compose dotenv syntax (quotes, interpolation) is not reproduced.
 func (p *preparation) readHostEnvFiles(items []location, values map[string]string) {
 	for _, item := range items {
@@ -147,11 +148,10 @@ func (p *preparation) readHostEnvFiles(items []location, values map[string]strin
 			p.add("invalid_value", item)
 			return
 		}
-		// Absolute paths are never read (B1): a relative reference reaches
-		// every approved place. Whether a relative path that leaves the
-		// project directory is acceptable is the reader's decision.
-		if filepath.IsAbs(file) {
-			p.add("env_file_outside_project", item)
+		// An absolute path is taken only as written: cleaning it would read
+		// another name than the one in the file (SF-20).
+		if path.IsAbs(file) && path.Clean(file) != file {
+			p.add("invalid_value", item)
 			return
 		}
 		if p.directory == "" {
@@ -162,8 +162,12 @@ func (p *preparation) readHostEnvFiles(items []location, values map[string]strin
 			p.add("invalid_value", item)
 			return
 		}
-		file = path.Clean(file)
-		result, ok := p.hostEnvFile(file, item)
+		rel, err := projectRelative(p.directory, file)
+		if err != nil {
+			p.add("invalid_value", item)
+			return
+		}
+		result, ok := p.hostEnvFile(rel, item)
 		if !ok {
 			return
 		}
@@ -181,6 +185,26 @@ func (p *preparation) readHostEnvFiles(items []location, values map[string]strin
 		for key, value := range result.values {
 			values[key] = value
 		}
+		p.addEnvRead(item.service, result)
+	}
+}
+
+// projectRelative returns the clean path of file relative to dir, the only
+// form the reader takes. For a clean absolute file, joining dir and the result
+// gives file again, so absolute and relative references pass the very same
+// checks of the reader (inside dir or an approved root, deny list, descriptor).
+func projectRelative(dir, file string) (string, error) {
+	if !path.IsAbs(file) {
+		return path.Clean(file), nil
+	}
+	return filepath.Rel(dir, file)
+}
+
+// addEnvRead lists a file read for service once.
+func (p *preparation) addEnvRead(service string, result rawEnvResult) {
+	entry := dockeredit.StackEnvFile{Service: service, Name: result.name, Source: result.source}
+	if !slices.Contains(p.envRead, entry) {
+		p.envRead = append(p.envRead, entry)
 	}
 }
 
@@ -221,8 +245,19 @@ func (p *preparation) hostEnvFile(file string, at location) (rawEnvResult, bool)
 		return rawEnvResult{}, false
 	default:
 		p.hostBytes += len(contents)
+		result.name, result.source = envFile.Name, envSource(envFile)
 		result.code = parseRawEnv(contents, result.values)
 	}
 	p.parsedFiles[file] = result
 	return result, true
+}
+
+func envSource(f dockeredit.HostEnvFile) string {
+	switch {
+	case f.FolderID != "":
+		return dockeredit.StackEnvUI
+	case f.Secret:
+		return dockeredit.StackEnvPolicy
+	}
+	return dockeredit.StackEnvProject
 }

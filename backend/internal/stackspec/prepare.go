@@ -35,31 +35,34 @@ func Prepare(raw []byte, name, projectDirectory string, envFiles map[string]stri
 		contextBytes += len(contents)
 	}
 
-	return prepare(context.Background(), raw, name, projectDirectory, envFiles, nil, nil)
+	out, _, findings = prepare(context.Background(), raw, name, projectDirectory, envFiles, nil, nil)
+	return out, findings
 }
 
 // PrepareImported resolves Compose references from verified Docker snapshots.
 // Services without a snapshot are resolved against the project directory the
 // snapshots agree on (Compose label working_dir; never client input): relative
-// bind sources are joined to it and env files below it are read through
-// readEnv (paths outside the directory are env_file_outside_project). A missing,
+// bind sources are joined to it and env files are read through readEnv, which
+// decides which targets are acceptable (others are env_file_outside_project).
+// An env_file path is relative to that directory or absolute and clean. The
+// files read are returned per service, only together with a result. A missing,
 // relative or inconsistent label (or a nil readEnv for env files) leaves such
 // services unresolved.
 // This package never touches the file system itself; readEnv is the only
 // access, and neither its paths nor its contents appear in findings.
-func PrepareImported(ctx context.Context, raw []byte, name string, live map[string]*dockeredit.Inspect, readEnv dockeredit.ProjectEnvReader) ([]byte, []Finding) {
+func PrepareImported(ctx context.Context, raw []byte, name string, live map[string]*dockeredit.Inspect, readEnv dockeredit.ProjectEnvReader) ([]byte, []dockeredit.StackEnvFile, []Finding) {
 	return prepare(ctx, raw, name, importProjectDirectory(live), nil, live, readEnv)
 }
 
-func prepare(ctx context.Context, raw []byte, name, projectDirectory string, envFiles map[string]string, live map[string]*dockeredit.Inspect, readEnv dockeredit.ProjectEnvReader) (out []byte, findings []Finding) {
+func prepare(ctx context.Context, raw []byte, name, projectDirectory string, envFiles map[string]string, live map[string]*dockeredit.Inspect, readEnv dockeredit.ProjectEnvReader) (out []byte, read []dockeredit.StackEnvFile, findings []Finding) {
 	_, release, ok := (Gate{}).Acquire(ctx)
 	if !ok {
-		return nil, []Finding{{Code: "rate_limited"}}
+		return nil, nil, []Finding{{Code: "rate_limited"}}
 	}
 	defer release()
 	defer func() {
 		if recover() != nil {
-			out, findings = nil, []Finding{{Code: "yaml_syntax", Structural: true}}
+			out, read, findings = nil, nil, []Finding{{Code: "yaml_syntax", Structural: true}}
 		}
 	}()
 
@@ -69,7 +72,7 @@ func prepare(ctx context.Context, raw []byte, name, projectDirectory string, env
 
 	p, root := readTree(raw, decodeDocument)
 	if p.failed {
-		return nil, p.findings
+		return nil, nil, p.findings
 	}
 	services := findEntry(root, "services")
 	prep := preparation{
@@ -88,26 +91,26 @@ func prepare(ctx context.Context, raw []byte, name, projectDirectory string, env
 		p.stack(location{Node: root}, name)
 	}
 	if ctx.Err() != nil {
-		return nil, []Finding{{Code: "rate_limited"}}
+		return nil, nil, []Finding{{Code: "rate_limited"}}
 	}
 	if p.failed {
-		return nil, p.findings
+		return nil, nil, p.findings
 	}
 	if !prep.changed {
-		return raw, nil
+		return raw, prep.envRead, nil
 	}
 
 	// Escape normalized values for their next trip through the parser.
 	escapeDocument(root)
 	out, err := yaml.Marshal(root)
 	if err != nil {
-		return nil, []Finding{{Code: "yaml_syntax", Structural: true}}
+		return nil, nil, []Finding{{Code: "yaml_syntax", Structural: true}}
 	}
 	if f := inputFinding(out); f.Code != "" {
 		f.Structural = true
-		return nil, []Finding{f}
+		return nil, nil, []Finding{f}
 	}
-	return out, nil
+	return out, prep.envRead, nil
 }
 
 const (
@@ -121,6 +124,8 @@ type rawEnvResult struct {
 	values  map[string]string
 	code    string
 	missing bool
+	// name and source describe the file for the import preview.
+	name, source string
 }
 
 type preparation struct {
@@ -137,6 +142,7 @@ type preparation struct {
 	readEnv   dockeredit.ProjectEnvReader
 	hostFiles int
 	hostBytes int
+	envRead   []dockeredit.StackEnvFile
 }
 
 func (p *preparation) service(n location) {

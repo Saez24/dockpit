@@ -171,7 +171,7 @@ func TestImportStackPinsRuntimeConfiguration(t *testing.T) {
 			return parse(ctx, raw, name)
 		}
 		id := f.ae.byService(t, "app")
-		f.s.StackPrepareImported = func(_ context.Context, _ []byte, _ string, live map[string]*Inspect, _ ProjectEnvReader) ([]byte, []StackFinding) {
+		f.s.StackPrepareImported = func(_ context.Context, _ []byte, _ string, live map[string]*Inspect, _ ProjectEnvReader) ([]byte, []StackEnvFile, []StackFinding) {
 			if live["app"] == nil || live["app"].ID != id {
 				t.Fatal("no verified snapshot for the matched service")
 			}
@@ -181,7 +181,7 @@ func TestImportStackPinsRuntimeConfiguration(t *testing.T) {
 			}
 			doc["Config"].(map[string]any)["Env"] = []string{"MODE=changed"}
 			f.ae.put(id, doc)
-			return []byte(testStackYAML), nil
+			return []byte(testStackYAML), nil, nil
 		}
 		if _, _, err := f.s.ImportStack(t.Context(), f.user, testStackName, input); !isCode(err, ErrCodeConflict) {
 			t.Fatalf("ImportStack() = %v, want %s", err, ErrCodeConflict)
@@ -206,10 +206,10 @@ func TestImportStackPassesHostEnvReader(t *testing.T) {
 		marker := errors.New("marker")
 		f.s.StackReadHostEnv = func(context.Context, string, string, string) (HostEnvFile, error) { return HostEnvFile{}, marker }
 		var gotReader bool
-		f.s.StackPrepareImported = func(ctx context.Context, _ []byte, _ string, _ map[string]*Inspect, read ProjectEnvReader) ([]byte, []StackFinding) {
+		f.s.StackPrepareImported = func(ctx context.Context, _ []byte, _ string, _ map[string]*Inspect, read ProjectEnvReader) ([]byte, []StackEnvFile, []StackFinding) {
 			_, err := read(ctx, "/x", "a.env")
 			gotReader = errors.Is(err, marker)
-			return nil, []StackFinding{{Code: "required_missing", Path: "services.app.env_file[0]"}}
+			return nil, nil, []StackFinding{{Code: "required_missing", Path: "services.app.env_file[0]"}}
 		}
 		if _, _, err := f.s.ImportStack(t.Context(), f.user, testStackName, input); err != nil && !gotReader {
 			t.Fatalf("ImportStack() = %v", err)
@@ -241,14 +241,14 @@ func TestImportStackAuditsHostEnvFiles(t *testing.T) {
 			// Name is relative to the directory the reader found the file in.
 			return HostEnvFile{Contents: "TOKEN=secret-sentinel\n", Name: path.Base(rel), Secret: strings.HasPrefix(rel, "../secrets/")}, nil
 		}
-		f.s.StackPrepareImported = func(ctx context.Context, _ []byte, _ string, _ map[string]*Inspect, read ProjectEnvReader) ([]byte, []StackFinding) {
+		f.s.StackPrepareImported = func(ctx context.Context, _ []byte, _ string, _ map[string]*Inspect, read ProjectEnvReader) ([]byte, []StackEnvFile, []StackFinding) {
 			for _, rel := range []string{"a.env", "missing.env", "sub/b.env", "../outside.env", "../secrets/c.env"} {
 				_, _ = read(ctx, "/p", rel)
 			}
-			return nil, []StackFinding{{Code: "invalid_value", Path: "services.app.env_file[0]"}}
+			return nil, nil, []StackFinding{{Code: "invalid_value", Path: "services.app.env_file[0]"}}
 		}
 		ev := &AuditEvent{Operation: "stack_import"}
-		if _, _, err := f.s.ImportStackAudited(t.Context(), f.user, testStackName, input, ev); err == nil {
+		if _, err := f.s.ImportStackAudited(t.Context(), f.user, testStackName, input, ev); err == nil {
 			t.Fatal("ImportStackAudited() succeeded, want a stack_invalid error")
 		}
 		ev.Bound()
@@ -301,9 +301,9 @@ func TestImportStackRejectsWorkingDirLabelFromImage(t *testing.T) {
 					}
 					return parse(ctx, raw, name)
 				}
-				f.s.StackPrepareImported = func(context.Context, []byte, string, map[string]*Inspect, ProjectEnvReader) ([]byte, []StackFinding) {
+				f.s.StackPrepareImported = func(context.Context, []byte, string, map[string]*Inspect, ProjectEnvReader) ([]byte, []StackEnvFile, []StackFinding) {
 					t.Error("StackPrepareImported ran although the label is not trustworthy")
-					return nil, nil
+					return nil, nil, nil
 				}
 				tt.images(f)
 				if _, _, err := f.s.ImportStack(t.Context(), f.user, testStackName, input); !isCode(err, ErrCodeStackAmbiguous) {
