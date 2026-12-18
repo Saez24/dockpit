@@ -289,7 +289,7 @@ Die Nonce bindet Akteur, UID, Pfad, `dev`/`ino` des Ordners, `create`, `fix`, di
 
 Bei leerer Änderungsliste entfallen Schritte 2 und 3 sowie der Vergleich der Planobjekte.
 
-**Fehlschlag nach Senden des Plans.** Sobald der Plan an den Worker gesendet ist, gilt **jeder** Fehlschlag in Schritt 3 bis 5 als möglicherweise geändert, unabhängig von der Meldung des Workers. Es gilt §7.5. Fehler davor behalten ihren eigenen Code. Scheitert der Lauf, bevor der Plan gesendet wurde, löscht der Helper die Pending-Datei, sobald die Unit inaktiv ist; es entsteht kein `interrupted`-Eintrag. Nach einem Helper-Neustart ist unbekannt, ob der Plan gesendet war, dort bleibt es bei der Überführung (§7.5).
+**Fehlschlag nach Senden des Plans.** Sobald der Plan an den Worker gesendet ist, gilt **jeder** Fehlschlag in Schritt 3 bis 5 als möglicherweise geändert, unabhängig von der Meldung des Workers. Es gilt §7.5. Fehler davor behalten ihren eigenen Code. Die Meldung des Workers allein (`failed`, `changed`) ist auch kein Fehlschlag: Es entscheidet die eigene vollständige Nachprüfung (Schritt 4). Scheitert der Lauf, bevor der Plan gesendet wurde, löscht der Helper die Pending-Datei, sobald die Unit inaktiv ist; es entsteht kein `interrupted`-Eintrag. Nach einem Helper-Neustart ist unbekannt, ob der Plan gesendet war, dort bleibt es bei der Überführung (§7.5).
 
 ### 7.5 Rollback, Pending- und Interrupted-Datei
 
@@ -408,6 +408,7 @@ Ereignisse `docker_stack_folder_{preview,apply_start,apply,revoke_preview,revoke
 
 - `owner` und `owner_uid` des betroffenen Eintrags (bei Widerruf durch einen anderen Admin verschieden von `user`).
 - `apply`: `outcome`, Abbruchgrund als fester Code (`timeout`, `canceled`, `output_limit`, `unit_error`, `changed`, `verify_failed`, `store_failed`, `pending_failed`, `rollback_failed`), `rolled_back`, `unit_stopped`. Scheitert der Rückbau, ist der Grund `rollback_failed`; die erste Ursache steht im Helper-Log. `dockpitd` übernimmt `create`, `fix`, die Anzahlen und `rolled_back` aus der Antwort des Helpers; sein `apply_start` entsteht vor dem Aufruf und enthält sie nicht.
+- Bei einem Fehlschlag stehen die Anzahlen und der Abbruchgrund **nur im Helper-Audit**; die Fehlerantwort trägt sie nicht, `dockpitd` protokolliert dort `create`, `fix` und `rolled_back`. Zugeordnet werden beide Einträge über `request_id`. Die Anzahlen nennen, was der Lauf anlegen und ändern sollte; ohne gesendeten Plan sind sie 0.
 - Eigene Ereignisse `apply_interrupted` (bei jeder Überführung nach `interrupted`) und `store_rejected` (beim Start; Gründe `pending_invalid`, `interrupted_invalid` für §7.5).
 - `release_inactive` (Freigabe zur Laufzeit unwirksam): `id`, `owner`, `owner_uid`, fester Grund (`switch_off`, `account`, `uid_changed`, `policy_overlap`, `untrusted_owner`, `untrusted_mode`, `acl`, `mount_boundary`, `missing`, `timeout`). Ausgelöst, wenn ein Import oder der Start einen gespeicherten Eintrag verwirft, höchstens einmal je Eintrag und Import; `list`-Polling erzeugt keines.
 - `stack_import`: Anzahl der aus Oberflächen-Freigaben gelesenen Dateien und deren Ordner-`id`, kein Dateipfad darüber hinaus.
