@@ -49,6 +49,11 @@ const (
 )
 
 func main() {
+	// First, so that nothing else is set up in the unprivileged worker and it
+	// never reaches the root check of cli (spec stack-folders §7.2).
+	if len(os.Args) > 1 && os.Args[1] == folderWorkerCommand {
+		os.Exit(folderWorker(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, secretfolder.RunWorker))
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli(os.Args[1], os.Args[2:]))
 	}
