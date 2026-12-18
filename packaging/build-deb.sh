@@ -67,7 +67,8 @@ Maintainer: $MAINTAINER
 Installed-Size: $SIZE
 Section: admin
 Priority: optional
-Depends: libc6 (>= 2.34), libpam0g, docker.io | docker-ce, docker-compose | docker-compose-v2 | docker-compose-plugin, passwd, adduser, smartmontools
+Depends: libc6 (>= 2.34), libpam0g, docker.io | docker-ce, docker-compose | docker-compose-v2 | docker-compose-plugin, passwd, adduser
+Recommends: smartmontools
 Homepage: https://github.com/Saez24/dockpit
 Description: Schlankes Web-Cockpit für Docker und Linux-Server
  Dashboard (CPU, RAM, Laufwerke, Netzwerk), Docker-Container-Verwaltung,
