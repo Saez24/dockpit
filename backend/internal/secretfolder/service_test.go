@@ -765,3 +765,26 @@ func TestStartDoesNotWaitForHomes(t *testing.T) {
 		t.Errorf("events = %+v, %+v", first, second)
 	}
 }
+
+// A hanging foreign home blocks its own entries only, at every call.
+func TestListWithHangingForeignHome(t *testing.T) {
+	e := newEnv(t)
+	e.release("alice", rel)
+	e.release("bob", rel)
+	block := make(chan struct{})
+	defer close(block)
+	e.s.fs.uidOf = func(logical string, st *syscall.Stat_t) uint32 {
+		if logical == "/home/bob" {
+			<-block
+		}
+		return e.uidOf(logical, st)
+	}
+	e.s.ownerTimeout = 50 * time.Millisecond
+	for range 2 {
+		list, err := e.s.List(t.Context(), "alice")
+		if err != nil || len(list.Folders) != 2 || list.Folders[0].State != StateActive ||
+			list.Folders[1].State != StateBlocked || !slices.Equal(list.Folders[1].Codes, []string{ReasonTimeout}) {
+			t.Fatalf("List = %+v, %v", list, err)
+		}
+	}
+}

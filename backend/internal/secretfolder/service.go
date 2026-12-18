@@ -63,12 +63,12 @@ type Service struct {
 
 	nonces   dockeredit.NonceStore
 	previews dockeredit.PreviewLimiter
-	// One check of each kind runs at a time, so a hung file system pins at
-	// most one goroutine per slot.
-	checkSlot, listSlot chan struct{}
-	applying            sync.Mutex
-	timeout             time.Duration
-	ownerTimeout        time.Duration
+	// One preview or apply check runs at a time, so a hung file system pins
+	// at most one goroutine.
+	checkSlot    chan struct{}
+	applying     sync.Mutex
+	timeout      time.Duration
+	ownerTimeout time.Duration
 	// ownerSlots holds one slot per owner, so a hung home pins one goroutine
 	// and delays only the checks of that owner.
 	slotMu     sync.Mutex
@@ -89,7 +89,7 @@ func New(c Config) *Service {
 		lookup: c.Lookup, isAdmin: c.IsAdmin, hardlinksPath: dockeredit.ProtectedHardlinksPath,
 		log: log, audit: c.Audit, timeout: checkTimeout, ownerTimeout: ownerTimeout, now: time.Now,
 		ownerSlots: map[string]chan struct{}{},
-		checkSlot:  make(chan struct{}, 1), listSlot: make(chan struct{}, 1),
+		checkSlot:  make(chan struct{}, 1),
 	}
 }
 
