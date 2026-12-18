@@ -230,12 +230,8 @@ func parserSeeds() []string {
 	}
 }
 
-// parseTimeBudget is generous on purpose: the race detector and a loaded CI
-// host slow a 256 KiB parse to a few hundred milliseconds, while a parser
-// that goes quadratic needs many seconds. The allocation bound below is the
-// precise guard.
-const parseTimeBudget = 3 * time.Second
-
+// TestParserBudget bounds time (parseTimeBudget, set per race/norace build)
+// and allocations of a parse; the allocation bound is the precise guard.
 func TestParserBudget(t *testing.T) {
 	inputs := parserSeeds()
 	pad := strings.Repeat("#"+strings.Repeat("a", 1022)+"\n", MaxBytes/1024)
