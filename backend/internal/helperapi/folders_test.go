@@ -3,6 +3,7 @@ package helperapi
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -108,5 +109,26 @@ func TestImportReleaseInactiveAudit(t *testing.T) {
 	if len(*events) != 1 || (*events)[0].Operation != want.Operation || (*events)[0].Reason != want.Reason ||
 		(*events)[0].OwnerUID != want.OwnerUID {
 		t.Errorf("events = %+v", *events)
+	}
+}
+
+func TestFolderTimeout(t *testing.T) {
+	if got := folderTimeout(folderPath + "/apply"); got != FolderApplyTimeout || got <= 45*time.Second || got >= ServerWriteTimeout {
+		t.Errorf("apply timeout = %v", got)
+	}
+	if got := folderTimeout(folderPath + "/preview"); got != StackClientTimeout {
+		t.Errorf("preview timeout = %v", got)
+	}
+}
+
+// The apply failure fields reach the body of the helper only for that code.
+func TestFolderApplyFailedBody(t *testing.T) {
+	rolledBack := false
+	w := httptest.NewRecorder()
+	folderError(w, &secretfolder.AuditEvent{}, &secretfolder.Error{Code: secretfolder.CodeApplyFailed,
+		RolledBack: &rolledBack, Fix: secretfolder.FixStrict, UndoCommands: []string{"rmdir -- '/home/alex/a'"}})
+	want := `{"error":"secret_folder_apply_failed","rolledBack":false,"create":false,"fix":"strict","undoCommands":["rmdir -- '/home/alex/a'"]}`
+	if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusInternalServerError || got != want {
+		t.Errorf("body = %d %s, want %s", w.Code, got, want)
 	}
 }

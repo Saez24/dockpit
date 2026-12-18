@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Saez24/dockpit/internal/secretfolder"
@@ -27,6 +28,10 @@ type FolderFailure struct {
 	RolledBack         *bool
 	ChangesUnavailable bool
 	RouteMissing       bool
+	// Create, Fix and UndoCommands belong to secret_folder_apply_failed.
+	Create       *bool
+	Fix          string
+	UndoCommands []string
 }
 
 // Error implements the error interface.
@@ -35,6 +40,11 @@ func (e *FolderFailure) Error() string {
 }
 
 const folderPath = "/v1/docker/stack-folders"
+
+// FolderApplyTimeout bounds an apply, every other folder request has
+// [StackClientTimeout]. It is above the apply budget of the helper (45 s) and
+// below the 60 s WriteTimeout of dockpitd (stack folders spec §7.6).
+const FolderApplyTimeout = 55 * time.Second
 
 // FolderList reads docker.stack.folder.list; the helper does not extend the
 // grant.
@@ -82,6 +92,13 @@ func (c *Client) FolderRevoke(ctx context.Context, id, token string, in *secretf
 	return name, uint32(n), nil
 }
 
+func folderTimeout(path string) time.Duration {
+	if path == folderPath+"/apply" {
+		return FolderApplyTimeout
+	}
+	return StackClientTimeout
+}
+
 // folderRequest sends one folder request and decodes a bounded answer.
 func (c *Client) folderRequest(ctx context.Context, method, path, token string, in any, expected int, out any) (http.Header, error) {
 	var body bytes.Buffer
@@ -102,7 +119,7 @@ func (c *Client) folderRequest(ctx context.Context, method, path, token string, 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	cl := *c.http
-	cl.Timeout = StackClientTimeout
+	cl.Timeout = folderTimeout(path)
 	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := cl.Do(req)
 	if err != nil {
@@ -132,5 +149,6 @@ func (c *Client) folderRequest(ctx context.Context, method, path, token string, 
 		return nil, errors.New("decode helper folder error")
 	}
 	return nil, &FolderFailure{Status: resp.StatusCode, Code: failure.Error, Reason: failure.Reason,
-		Findings: failure.Findings, RolledBack: failure.RolledBack, ChangesUnavailable: failure.ChangesUnavailable}
+		Findings: failure.Findings, RolledBack: failure.RolledBack, ChangesUnavailable: failure.ChangesUnavailable,
+		Create: failure.Create, Fix: failure.Fix, UndoCommands: failure.UndoCommands}
 }
