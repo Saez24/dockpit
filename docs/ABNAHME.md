@@ -230,7 +230,8 @@ Erwartet: Conffiles unter `/etc/dockpit` und `/etc/default/dockpit` entfernt; `/
 `/var/lib/dockpit-helper` (einschließlich Stack-Daten) und `/var/log/dockpit` entfernt; keine Unit-Dateien und
 keine Masken mehr. Benutzer und Gruppe `dockpit` bleiben mit derselben UID/GID bestehen, der Benutzer ist gesperrt
 (`passwd -S` zeigt `L`) und abgelaufen (`chage -l`: Konto läuft am 01.01.1970 oder 02.01.1970 ab). Die Gruppe
-`dockpit-admin` ist gelöscht (dokumentierte Ausnahme von `linux-standards` §5).
+`dockpit-admin` ist gelöscht (dokumentierte Ausnahme von `linux-standards` §5). Die Purge-Ausgabe enthält keinen
+Hinweis, dass der Benutzer nicht gesperrt wurde.
 
 Neuinstallation nach dem Purge:
 
@@ -243,7 +244,8 @@ systemctl is-active dockpit-helper dockpitd
 
 Erwartet: Installation ohne Fehler; UID/GID wie vor dem Purge; das Ablaufdatum ist aufgehoben (`chage -l`: nie),
 das Passwort bleibt gesperrt (`L`); beide Verzeichnisse gehören `dockpit:dockpit` (`0750`); beide Dienste sind
-`active`. Die Anmeldegruppe `dockpit-admin` ist neu angelegt; frühere Mitgliedschaften sind weg.
+`active`. Die Anmeldegruppe `dockpit-admin` ist neu angelegt; frühere Mitgliedschaften sind weg, nur der per
+`sudo` installierende Benutzer ist wieder Mitglied. Kein Hinweis zu zusätzlichen Gruppen von `dockpit`.
 
 - [ ] Debian 13 – Ergebnis: offen · Messwert: · Bemerkung:
 - [ ] Debian 12 – Ergebnis: offen · Messwert: · Bemerkung:

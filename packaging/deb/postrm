@@ -13,12 +13,18 @@ if [ "$1" = "purge" ]; then
     # Benutzer und Gruppe dockpit nie löschen: eine freie UID/GID könnte neu
     # vergeben werden und übrig gebliebene Dateien besitzen. Stattdessen sperren.
     # Nur das eigene Konto (Home), kein fremdes gleichen Namens.
-    case $(getent passwd dockpit) in
+    entry=$(getent passwd dockpit) || entry=""
+    case $entry in
+    "") ;;
     *:/var/lib/dockpit:*)
-        if command -v usermod >/dev/null; then
-            usermod --lock --expiredate 1 dockpit ||
-                echo "Hinweis: Benutzer dockpit konnte nicht gesperrt werden." >&2
+        if ! command -v usermod >/dev/null; then
+            echo "Hinweis: Benutzer dockpit wurde nicht gesperrt (usermod fehlt)." >&2
+        elif ! usermod --lock --expiredate 1 dockpit; then
+            echo "Hinweis: Benutzer dockpit konnte nicht gesperrt werden." >&2
         fi
+        ;;
+    *)
+        echo "Hinweis: Benutzer dockpit hat ein anderes Home als /var/lib/dockpit und wurde deshalb nicht gesperrt." >&2
         ;;
     esac
     # Ausnahme: die Anmeldegruppe dockpit-admin wird gelöscht.
