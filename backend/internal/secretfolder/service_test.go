@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -457,6 +458,97 @@ func TestHangingCheck(t *testing.T) {
 		t.Errorf("read = %+v, %v; want timeout", got.Inactive, err)
 	}
 	close(block)
+}
+
+// waitChecks waits until no check holds a slot.
+func (e *testEnv) waitChecks() {
+	e.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		e.s.slotMu.Lock()
+		n := len(e.s.checks)
+		e.s.slotMu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("%d check slots still taken", n)
+		}
+	}
+}
+
+// SF-T-46: a hung home blocks the checks of its owner only, and the slot stays
+// taken after the time limit until the system call returns.
+func TestHangingCheckPerAdmin(t *testing.T) {
+	e := newEnv(t)
+	block := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(block) })
+	defer unblock()
+	e.s.fs.uidOf = func(logical string, st *syscall.Stat_t) uint32 {
+		if strings.HasPrefix(logical, "/home/alice") {
+			<-block
+		}
+		return e.uidOf(logical, st)
+	}
+	e.s.timeout = 500 * time.Millisecond
+	if _, err := e.preview("alice", rel); codeOf(err) != CodeUnavailable {
+		t.Fatalf("Preview(alice) error = %v, want unavailable", err)
+	}
+	for range 3 {
+		e.s.previews = dockeredit.PreviewLimiter{}
+		if _, err := e.preview("alice", rel); codeOf(err) != CodeBusy {
+			t.Fatalf("Preview(alice) while hung error = %v, want busy", err)
+		}
+	}
+	e.release("bob", rel) // preview and apply
+
+	unblock()
+	e.waitChecks()
+	e.release("alice", rel)
+}
+
+// Previews of different admins run side by side.
+func TestParallelChecks(t *testing.T) {
+	e := newEnv(t)
+	var wg sync.WaitGroup
+	for _, actor := range []string{"alice", "bob"} {
+		wg.Go(func() {
+			if _, err := e.preview(actor, rel); err != nil {
+				t.Errorf("Preview(%s) error = %v", actor, err)
+			}
+		})
+	}
+	wg.Wait()
+	e.waitChecks()
+}
+
+// One slot per admin, a bounded number in total, no entry left behind.
+func TestAcquireCheck(t *testing.T) {
+	s := New(Config{})
+	releases := make([]func(), maxChecks)
+	for i := range releases {
+		release, ok := s.acquireCheck(fmt.Sprintf("admin%d", i))
+		if !ok {
+			t.Fatalf("acquireCheck(admin%d) failed", i)
+		}
+		releases[i] = release
+	}
+	for _, actor := range []string{"admin0", "onemore"} {
+		if _, ok := s.acquireCheck(actor); ok {
+			t.Errorf("acquireCheck(%q) with all slots taken succeeded", actor)
+		}
+	}
+	releases[0]()
+	release, ok := s.acquireCheck("onemore")
+	if !ok {
+		t.Fatal("acquireCheck(onemore) after a release failed")
+	}
+	release()
+	for _, release := range releases[1:] {
+		release()
+	}
+	if len(s.checks) != 0 {
+		t.Errorf("checks = %v, want empty", s.checks)
+	}
 }
 
 func TestConflictsAndLimits(t *testing.T) {

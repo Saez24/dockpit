@@ -25,6 +25,10 @@ const (
 	ownerTimeout = time.Second
 )
 
+// maxChecks bounds the preview and apply checks of all admins that run or
+// hang at once, and with them the goroutines a hung file system can pin.
+const maxChecks = 16
+
 // Nonce kinds: one is never valid for the other operation (spec §5).
 const (
 	kindApply  = "secret_folder_apply"
@@ -62,11 +66,8 @@ type Service struct {
 	audit         func(AuditEvent)
 	storeBroken   bool
 
-	nonces   dockeredit.NonceStore
-	previews dockeredit.PreviewLimiter
-	// One preview or apply check runs at a time, so a hung file system pins
-	// at most one goroutine.
-	checkSlot    chan struct{}
+	nonces       dockeredit.NonceStore
+	previews     dockeredit.PreviewLimiter
 	applying     sync.Mutex
 	timeout      time.Duration
 	ownerTimeout time.Duration
@@ -74,6 +75,10 @@ type Service struct {
 	// and delays only the checks of that owner.
 	slotMu     sync.Mutex
 	ownerSlots map[string]chan struct{}
+	// checks names the admins whose preview or apply check is running: one
+	// per admin (spec §5), so a hung home blocks only its owner. An entry
+	// exists only while its check runs.
+	checks map[string]bool
 	// startup is the release check of [Service.Start].
 	startup sync.WaitGroup
 	now     func() time.Time
@@ -90,7 +95,7 @@ func New(c Config) *Service {
 		lookup: c.Lookup, isAdmin: c.IsAdmin, hardlinksPath: dockeredit.ProtectedHardlinksPath,
 		log: log, audit: c.Audit, timeout: checkTimeout, ownerTimeout: ownerTimeout, now: time.Now,
 		ownerSlots: map[string]chan struct{}{},
-		checkSlot:  make(chan struct{}, 1),
+		checks:     map[string]bool{},
 	}
 }
 
@@ -231,15 +236,27 @@ var (
 	errTimeout = errors.New("check timed out")
 )
 
-// bounded runs fn in its own goroutine under a time limit. The slot stays
-// taken until fn returns, so a hung system call pins one goroutine only.
-func bounded[T any](ctx context.Context, slot chan struct{}, limit time.Duration, fn func(context.Context) (T, error)) (T, error) {
-	var zero T
-	select {
-	case slot <- struct{}{}:
-	default:
-		return zero, errBusy
+// acquireCheck takes the check slot of actor without waiting. It fails while a
+// check of actor is running, or [maxChecks] checks of other admins are.
+func (s *Service) acquireCheck(actor string) (release func(), ok bool) {
+	s.slotMu.Lock()
+	defer s.slotMu.Unlock()
+	if s.checks[actor] || len(s.checks) >= maxChecks {
+		return nil, false
 	}
+	s.checks[actor] = true
+	return func() {
+		s.slotMu.Lock()
+		defer s.slotMu.Unlock()
+		delete(s.checks, actor)
+	}, true
+}
+
+// bounded runs fn in its own goroutine under a time limit. It calls release
+// only when fn returns, so a hung system call keeps its slot and pins one
+// goroutine only.
+func bounded[T any](ctx context.Context, release func(), limit time.Duration, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	type result struct {
 		v   T
@@ -249,7 +266,7 @@ func bounded[T any](ctx context.Context, slot chan struct{}, limit time.Duration
 	go func() {
 		defer cancel()
 		v, err := fn(ctx)
-		<-slot // free before the caller sees the result
+		release() // free before the caller sees the result
 		done <- result{v, err}
 	}()
 	select {
@@ -361,7 +378,11 @@ func boundFindings(items []item) []Finding {
 }
 
 func (s *Service) runCheck(ctx context.Context, actor, rel string) (checked, error) {
-	out, err := bounded(ctx, s.checkSlot, s.timeout, func(ctx context.Context) (checked, error) {
+	release, ok := s.acquireCheck(actor)
+	if !ok {
+		return checked{}, checkError(errBusy)
+	}
+	out, err := bounded(ctx, release, s.timeout, func(ctx context.Context) (checked, error) {
 		return s.inspect(ctx, actor, rel)
 	})
 	if err != nil {
