@@ -3,6 +3,7 @@ package secretfolder
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -325,16 +326,38 @@ func (s *Service) inspect(ctx context.Context, name, rel string) (checked, error
 		}
 		return 1
 	})
-	out.findings = []Finding{}
+	// releasable is decided above from all findings, never from what fits
+	// into the answer.
+	out.findings = boundFindings(c.items)
 	for _, it := range c.items {
-		if len(out.findings) < maxEntries {
-			out.findings = append(out.findings, it.Finding)
-		}
 		if (it.Code == FindLooseMode || it.Code == FindContainsCompose) && !slices.Contains(out.warnings, it.Code) {
 			out.warnings = append(out.warnings, it.Code)
 		}
 	}
 	return out, nil
+}
+
+// boundFindings returns the findings of items, in their order, as far as
+// they fit into one answer: at most maxEntries and maxFindingsBytes encoded.
+func boundFindings(items []item) []Finding {
+	out := []Finding{}
+	size := 0
+	for _, it := range items {
+		f := it.Finding
+		f.Entry = clip(f.Entry)
+		if len(f.ManualCommand) > MaxCommandLen {
+			f.ManualCommand = ""
+		}
+		b, err := json.Marshal(f) // escapes at least as much as any sink
+		if err != nil {
+			continue
+		}
+		if size += len(b) + 1; size > maxFindingsBytes || len(out) == maxEntries {
+			break
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 func (s *Service) runCheck(ctx context.Context, actor, rel string) (checked, error) {

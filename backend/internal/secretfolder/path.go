@@ -69,3 +69,12 @@ func display(rel string) (shown string, safe bool) {
 	}
 	return rel, true
 }
+
+// clip shortens a shown (ASCII) path to MaxEntryLen, marked by "...". Only
+// escaped or policy paths get that long, and no command is built from them.
+func clip(shown string) string {
+	if len(shown) <= MaxEntryLen {
+		return shown
+	}
+	return shown[:MaxEntryLen-3] + "..."
+}

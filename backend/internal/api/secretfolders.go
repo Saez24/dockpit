@@ -227,19 +227,15 @@ var folderWarnings = setOf(secretfolder.WarnLooseMode, secretfolder.WarnComposeF
 var folderAccountReasons = setOf(secretfolder.AccountName, secretfolder.AccountLookup, secretfolder.AccountUID,
 	secretfolder.AccountHome, secretfolder.AccountNotAdmin, secretfolder.AccountHardlinks, secretfolder.AccountHomeOwner)
 
-const (
-	maxFolderFindings = 200
-	maxEntryLen       = 2048
-	maxCommandLen     = 2048
-)
+const maxFolderFindings = 200
 
 func checkFindings(findings []secretfolder.Finding) error {
 	if len(findings) > maxFolderFindings {
 		return errFolderProjection
 	}
 	for _, f := range findings {
-		if !folderFindingCodes[f.Code] || !printable(f.Entry, maxEntryLen) || !reFolderMode.MatchString(f.Mode) ||
-			!printable(f.ManualCommand, maxCommandLen) {
+		if !folderFindingCodes[f.Code] || !printable(f.Entry, secretfolder.MaxEntryLen) || !reFolderMode.MatchString(f.Mode) ||
+			!printable(f.ManualCommand, secretfolder.MaxCommandLen) {
 			return errFolderProjection
 		}
 	}
@@ -266,7 +262,7 @@ func checkWarnings(warnings []string) error {
 }
 
 func checkFolderView(v *secretfolder.FolderView) error {
-	ok := printable(v.Path, maxEntryLen) && v.Path != "" &&
+	ok := printable(v.Path, secretfolder.MaxEntryLen) && v.Path != "" &&
 		(v.State == secretfolder.StateActive || v.State == secretfolder.StateBlocked || v.State == secretfolder.StateMissing)
 	switch v.Source {
 	case secretfolder.SourceUI:
@@ -309,7 +305,7 @@ func checkFolderPreview(p *secretfolder.PreviewResult, path string) error {
 		return errFolderProjection
 	}
 	for _, c := range p.Commands {
-		if !printable(c, maxCommandLen) {
+		if !printable(c, secretfolder.MaxCommandLen) {
 			return errFolderProjection
 		}
 	}

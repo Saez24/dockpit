@@ -170,7 +170,7 @@ func (s *Service) List(ctx context.Context, actor string) (*ListResult, error) {
 			state = StateActive
 		}
 		shown, _ := display(rel)
-		out.Folders = append(out.Folders, FolderView{Path: shown, Source: SourcePolicy, State: state, Codes: []string{}})
+		out.Folders = append(out.Folders, FolderView{Path: clip(shown), Source: SourcePolicy, State: state, Codes: []string{}})
 	}
 	return out, nil
 }

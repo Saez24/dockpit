@@ -1,6 +1,7 @@
 package secretfolder
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -819,5 +820,55 @@ func TestStoreNotDurable(t *testing.T) {
 		if err != nil || ev.Reason != c.reason || len(e.s.store.all()) != 0 {
 			t.Errorf("Revoke with %d failures = %v, reason %q", c.failures, err, ev.Reason)
 		}
+	}
+}
+
+// Long escaped names are shortened and the findings bounded by size; what is
+// left out never turns a blocked folder into a releasable one.
+func TestFindingsBudget(t *testing.T) {
+	for _, writable := range []bool{false, true} {
+		e := newEnv(t)
+		dir := "/home/alice/compose/secrets"
+		long := strings.Repeat("", 250)
+		for range 3 {
+			dir += "/" + long
+			e.mkdir(dir, 0o700)
+		}
+		for i := range 150 {
+			e.write(fmt.Sprintf("%s/%03d%s", dir, i, long[:240]), "", 0o600)
+		}
+		if writable {
+			e.write(dir+"/zzz", "", 0o666)
+		}
+		out := e.mustPreview("alice", rel)
+		raw, err := json.Marshal(out)
+		if err != nil || len(raw) > 256<<10 {
+			t.Fatalf("answer of %d bytes, %v", len(raw), err)
+		}
+		if len(out.Findings) == 0 || len(out.Findings) >= 150 {
+			t.Errorf("findings = %d, want a bounded subset", len(out.Findings))
+		}
+		for _, f := range out.Findings {
+			if len(f.Entry) > MaxEntryLen || len(f.ManualCommand) > MaxCommandLen {
+				t.Fatalf("entry of %d bytes, command of %d", len(f.Entry), len(f.ManualCommand))
+			}
+		}
+		if out.Releasable == writable || (out.ConfirmNonce == "") != writable {
+			t.Errorf("writable %v: releasable = %v", writable, out.Releasable)
+		}
+	}
+}
+
+// Findings that do not fit are dropped from the answer only.
+func TestBoundFindings(t *testing.T) {
+	items := make([]item, maxEntries+5)
+	for i := range items {
+		items[i].Finding = Finding{Code: FindForeignOwner, Entry: strings.Repeat("a", MaxEntryLen+1),
+			ManualCommand: strings.Repeat("c", MaxCommandLen+1)}
+	}
+	got := boundFindings(items)
+	raw, err := json.Marshal(got)
+	if err != nil || len(raw) > maxFindingsBytes+2 || len(got) == 0 || len(got[0].Entry) != MaxEntryLen || got[0].ManualCommand != "" {
+		t.Errorf("boundFindings: %d findings, %d bytes, %v", len(got), len(raw), err)
 	}
 }

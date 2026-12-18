@@ -141,6 +141,15 @@ type Finding struct {
 	ManualCommand string `json:"manualCommand,omitempty"`
 }
 
+// Size limits of findings. dockpitd rejects an answer with a longer entry or
+// command, so the helper shortens or drops them itself, and it bounds the
+// encoded findings of one answer well below the response limit.
+const (
+	MaxEntryLen      = 2048
+	MaxCommandLen    = 4096
+	maxFindingsBytes = 192 << 10
+)
+
 // Change is one file system change of a preview; phase P1 has none.
 type Change struct {
 	Op    string `json:"op"`
