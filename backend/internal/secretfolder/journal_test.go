@@ -69,6 +69,19 @@ func abort(t *testing.T, j *journal, p workerPlan, now time.Time) interruptedRec
 	return rec
 }
 
+// admit asks the real way whether an apply of p may start: it stores the plan
+// and, if that works, discards it again.
+func admit(t *testing.T, j *journal, p workerPlan, now time.Time) error {
+	t.Helper()
+	if err := j.writePending(p, now); err != nil {
+		return err
+	}
+	if err := j.discardPending(); err != nil {
+		t.Fatalf("discardPending = %v", err)
+	}
+	return nil
+}
+
 // SF-T-25: after a restart the pending plan becomes an entry with the old
 // modes; nothing below /home is touched.
 func TestJournalRestart(t *testing.T) {
@@ -217,18 +230,15 @@ func TestJournalKeys(t *testing.T) {
 		abort(t, j, planFor("alice", aliceUID, fmt.Sprintf("p%d", i)), t0.Add(time.Duration(i)*time.Second))
 	}
 	fifth := planFor("alice", aliceUID, "p4")
-	if err := j.room(fifth, t1); !errors.Is(err, errLimit) {
-		t.Errorf("room = %v", err)
-	}
 	if err := j.writePending(fifth, t1); !errors.Is(err, errLimit) || e.content(pendingFile) != "" {
 		t.Errorf("writePending = %v", err)
 	}
 	// Another name with the same UID counts, but shares nothing.
-	if err := j.room(planFor("carol", aliceUID, "p0"), t1); !errors.Is(err, errLimit) {
-		t.Errorf("room for the same UID = %v", err)
+	if err := admit(t, j, planFor("carol", aliceUID, "p0"), t1); !errors.Is(err, errLimit) {
+		t.Errorf("admit for the same UID = %v", err)
 	}
-	if err := j.room(planFor("alice", aliceUID, "p0"), t1); err != nil {
-		t.Errorf("room for an existing key = %v", err)
+	if err := admit(t, j, planFor("alice", aliceUID, "p0"), t1); err != nil {
+		t.Errorf("admit for an existing key = %v", err)
 	}
 	abort(t, j, planFor("bob", bobUID, "p0"), t1)
 	before := e.content(interFile)
@@ -259,8 +269,8 @@ func TestJournalKeys(t *testing.T) {
 	if j = e.journal(); len(j.own("alice", aliceUID)) != 3 || len(j.own("bob", bobUID)) != 1 {
 		t.Error("wrong entries after removal")
 	}
-	if err := j.room(fifth, t1); err != nil {
-		t.Errorf("room after removal = %v", err)
+	if err := admit(t, j, fifth, t1); err != nil {
+		t.Errorf("admit after removal = %v", err)
 	}
 }
 
@@ -274,9 +284,6 @@ func TestJournalPendingBlocks(t *testing.T) {
 	before := e.content(pendingFile)
 	for _, j := range []*journal{j, e.journal()} {
 		p := planFor("bob", bobUID, "b")
-		if err := j.room(p, t1); !errors.Is(err, errPendingExists) {
-			t.Errorf("room = %v", err)
-		}
 		if err := j.writePending(p, t1); !errors.Is(err, errPendingExists) || e.content(pendingFile) != before {
 			t.Errorf("writePending = %v", err)
 		}
@@ -305,11 +312,11 @@ func TestJournalLimits(t *testing.T) {
 	e := newEnv(t)
 	j := e.journal()
 	abort(t, j, planFor("alice", aliceUID, "a", bigChanges("a", 0, 150)...), t0)
-	if err := j.room(planFor("alice", aliceUID, "a", bigChanges("a", 100, 100)...), t1); err != nil {
-		t.Errorf("room for 200 objects = %v", err)
+	if err := admit(t, j, planFor("alice", aliceUID, "a", bigChanges("a", 100, 100)...), t1); err != nil {
+		t.Errorf("admit for 200 objects = %v", err)
 	}
-	if err := j.room(planFor("alice", aliceUID, "a", bigChanges("a", 150, 51)...), t1); !errors.Is(err, errLimit) {
-		t.Errorf("room for 201 objects = %v", err)
+	if err := admit(t, j, planFor("alice", aliceUID, "a", bigChanges("a", 150, 51)...), t1); !errors.Is(err, errLimit) {
+		t.Errorf("admit for 201 objects = %v", err)
 	}
 	// Encoded size: names of 2000 bytes fill a record below 200 objects.
 	long := func(from, n int) workerPlan {
@@ -321,8 +328,8 @@ func TestJournalLimits(t *testing.T) {
 	}
 	abort(t, j, long(0, 20), t0)
 	abort(t, j, long(20, 20), t0)
-	if err := j.room(long(40, 20), t1); !errors.Is(err, errLimit) {
-		t.Errorf("room above 128 KiB = %v", err)
+	if err := admit(t, j, long(40, 20), t1); !errors.Is(err, errLimit) {
+		t.Errorf("admit above 128 KiB = %v", err)
 	}
 
 	// The file limit: more than 16 UIDs, each record close to 128 KiB.
@@ -448,9 +455,6 @@ func checkRejected(t *testing.T, e *testEnv, pending bool) {
 		t.Fatalf("errors = %v, %v", j.pendingErr, j.interruptedErr)
 	}
 	p := planFor("alice", aliceUID, "a")
-	if err := j.room(p, t0); !errors.Is(err, errJournalRejected) {
-		t.Errorf("room = %v", err)
-	}
 	if err := j.writePending(p, t0); !errors.Is(err, errJournalRejected) {
 		t.Errorf("writePending = %v", err)
 	}
