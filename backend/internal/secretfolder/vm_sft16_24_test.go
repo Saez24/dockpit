@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,6 +233,7 @@ func vmService(t *testing.T) (*Service, *unitControl) {
 		StateDir: vmState, Policy: &dockeredit.Policy{AllowUISecretRoots: true},
 		Lookup: dockeredit.LookupUser, IsAdmin: func(name string) bool { return name == admin },
 		HelperSocket: defaultHelperSocket, DockerSocket: defaultDockerSocket,
+		Log:   slog.New(slog.NewTextHandler(os.Stdout, nil)),
 		Audit: func(e AuditEvent) { t.Logf("info audit %+v", e) },
 	})
 	s.changesEnabled = true // test binary only; the service stays locked
@@ -629,7 +631,9 @@ func TestVMFolderUnit(t *testing.T) {
 	if info, err := os.Stat(vmPackaged); err == nil && info.Mode().IsRegular() {
 		one("installed", true)
 	} else {
-		t.Logf("info OPEN installed: %s is missing, the packaged worker was not run", vmPackaged)
+		t.Run("installed", func(t *testing.T) {
+			t.Errorf("FAIL installed: %s is missing; install the package of this state first, see the manual", vmPackaged)
+		})
 	}
 	since := fmt.Sprintf("@%d", time.Now().Unix())
 	one("runtime", true)
