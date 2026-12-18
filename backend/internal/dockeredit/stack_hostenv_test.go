@@ -423,7 +423,7 @@ func TestHostEnvReaderValidatesAndHonoursContext(t *testing.T) {
 
 func TestNewHostEnvReaderDeniesTemp(t *testing.T) {
 	// The production list closes /tmp: a project below it is refused.
-	read := NewHostEnvReader([]string{filepath.Join(os.TempDir(), "secrets")}, nil, nil)
+	read := NewHostEnvReader([]string{filepath.Join(os.TempDir(), "secrets")}, nil, nil, nil)
 	if _, err := read(t.Context(), filepath.Join(os.TempDir(), "p"), "a.env"); !errors.Is(err, ErrHostEnvRejected) {
 		t.Errorf("project below the temp directory: error = %v, want %v", err, ErrHostEnvRejected)
 	}
@@ -732,6 +732,7 @@ func TestReadHostEnvFileOwnerHome(t *testing.T) {
 		g := testGuard(t, anchor, secrets)
 		g.rootUID, g.owners, g.anchor = me+1, owners, filepath.Join(anchor, "home")
 		g.lookup = func(string) (uint32, string, error) { return me, home, nil }
+		g.isAdmin = func(string) bool { return true }
 		return g
 	}
 	saez := SecretOwner{Name: "saez", UID: me, Home: home}
@@ -784,6 +785,7 @@ func TestReadHostEnvFileOwnerChain(t *testing.T) {
 		g.rootUID, g.owners, g.anchor = rootUID, []SecretOwner{owner}, filepath.Join(anchor, "home")
 		g.uidOf = virtualOwners(rootUID, ownerUID, rootNames...)
 		g.lookup = func(string) (uint32, string, error) { return ownerUID, home, nil }
+		g.isAdmin = func(string) bool { return true }
 		return g
 	}
 
@@ -824,6 +826,8 @@ func TestReadHostEnvFileOwnerLookedUpAgain(t *testing.T) {
 		calls = append(calls, name)
 		return current()
 	}
+	admin := true
+	g.isAdmin = func(name string) bool { return admin && name == "saez" }
 	const rel = "../secrets/own.env"
 	runReadCases(t, g, []readCase{{"unchanged account", project, rel, nil, "OWN=1\n", "own.env"}})
 	runReadCases(t, g, []readCase{{"unchanged account, again", project, rel, nil, "OWN=1\n", "own.env"}})
@@ -836,6 +840,14 @@ func TestReadHostEnvFileOwnerLookedUpAgain(t *testing.T) {
 	runReadCases(t, g, []readCase{{"home changed", project, rel, ErrHostEnvRejected, "", ""}})
 	current = func() (uint32, string, error) { return 0, "", errors.New("unknown user") }
 	runReadCases(t, g, []readCase{{"account deleted", project, rel, ErrHostEnvRejected, "", ""}})
+	current = func() (uint32, string, error) { return ownerUID, home, nil }
+	admin = false // removed from the admin group after the start (L-A)
+	runReadCases(t, g, []readCase{{"no longer an admin", project, rel, ErrHostEnvRejected, "", ""}})
+	admin = true
+	runReadCases(t, g, []readCase{{"admin again", project, rel, nil, "OWN=1\n", "own.env"}})
+	g.isAdmin = nil
+	runReadCases(t, g, []readCase{{"no group check available", project, rel, ErrHostEnvRejected, "", ""}})
+	g.isAdmin = func(string) bool { return true }
 	g.lookup = nil
 	runReadCases(t, g, []readCase{{"no lookup available", project, rel, ErrHostEnvRejected, "", ""}})
 }

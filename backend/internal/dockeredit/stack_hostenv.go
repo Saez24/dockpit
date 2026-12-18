@@ -81,6 +81,9 @@ type hostEnvGuard struct {
 	// lookup resolves an owner again at every read from an owner chain (L2);
 	// nil rejects such reads.
 	lookup UserLookup
+	// isAdmin reports whether an owner is still a member of a Dockpit admin
+	// group, asked at every read like lookup; nil rejects such reads.
+	isAdmin func(name string) bool
 	// uidOf returns the owner of a file or directory (nil: from its stat).
 	// Tests cannot chown; production never sets it.
 	uidOf func(os.FileInfo) (uint32, bool)
@@ -186,14 +189,16 @@ type hostEnvReader struct {
 // NewHostEnvReader returns the production [HostEnvReader]. secretRoots are the
 // approved, already trusted (see [TrustedSecretRoots]) directories outside project
 // directories, owners the users resolved at start (see [ResolveSecretOwners]), looked up
-// again with lookup at every read below an owner's directories;
+// again with lookup and isAdmin at every read below an owner's directories;
 // invalid roots are ignored. It is safe for concurrent use.
 // Each read runs in its own goroutine under a hard timeout; while a timed-out
 // read still hangs in the kernel, every further call is rejected immediately
 // instead of piling up goroutines. The hung goroutine ends with its system
 // call.
-func NewHostEnvReader(secretRoots []string, owners []SecretOwner, lookup UserLookup) HostEnvReader {
-	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners), lookup: lookup}
+func NewHostEnvReader(secretRoots []string, owners []SecretOwner, lookup UserLookup,
+	isAdmin func(name string) bool) HostEnvReader {
+	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners),
+		lookup: lookup, isAdmin: isAdmin}
 	for _, r := range secretRoots {
 		if ValidSecretRoot(r) {
 			g.secretRoots = append(g.secretRoots, r)
@@ -372,8 +377,8 @@ type chainDir struct {
 // say one moved into the root, is refused, so the helper never reads with
 // root's rights what only the owner could have reached. owner is that user,
 // nil for a chain of root-owned directories. The owner is looked up again
-// here (L2): a deleted or re-created account (another UID or home) no longer
-// inherits the root.
+// here (L2): a deleted or re-created account (another UID or home), or one
+// that has left the admin groups (L-A), no longer inherits the root.
 //
 // The ancestors are addressed by path, the root and below through the open
 // handle; the later real-path comparison pins the chain to symlink-free
@@ -450,13 +455,13 @@ func (g *hostEnvGuard) ownerFor(uid uint32, dir string, depth int) *SecretOwner 
 }
 
 // ownerUnchanged looks the owner up again and compares UID and home with the
-// state of the start (L2).
+// state of the start (L2), and checks the admin group membership again (L-A).
 func (g *hostEnvGuard) ownerUnchanged(o *SecretOwner) bool {
-	if g.lookup == nil {
+	if g.lookup == nil || g.isAdmin == nil {
 		return false
 	}
 	uid, home, err := g.lookup(o.Name)
-	return err == nil && uid == o.UID && home == o.Home
+	return err == nil && uid == o.UID && home == o.Home && g.isAdmin(o.Name)
 }
 
 func btoi(b bool) int {

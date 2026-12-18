@@ -133,10 +133,11 @@ func main() {
 		srv.StackPrepare = stackspec.Prepare
 		edit.StackPrepareImported = stackspec.PrepareImported
 		// Sole host file access of the import path; see dockeredit.NewHostEnvReader.
-		// Owners are looked up once, here; reads use the cached UIDs.
+		// Owners are resolved here; every read from an owner's directory looks
+		// the account and its admin group membership up again.
 		owners := dockeredit.ResolveSecretOwners(editLog, pol.SecretRootOwners, dockeredit.LookupUser, elevateAuthorize)
 		secretRoots, _ := dockeredit.TrustedSecretRoots(editLog, pol.SecretRoots, owners, &dockeredit.FDWalker{})
-		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(secretRoots, owners, dockeredit.LookupUser)
+		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(secretRoots, owners, dockeredit.LookupUser, elevateAuthorize)
 		// SIGTERM: a stack apply job finishes its current Docker call and
 		// starts no new step; its journal stays (stack spec §11.8).
 		go func() {
