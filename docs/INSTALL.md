@@ -104,7 +104,7 @@ Meldet die Installation oder ein Upgrade, dass der Benutzer `dockpit` Mitglied z
 `smartmontools` ist nur empfohlen (`Recommends`), damit apt den `smartd`-Daemon nicht erzwingt. Ohne das Paket zeigt Dockpit keine SMART-Werte. Nachinstallieren: `sudo apt install smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
 
 ## Paket selbst bauen
-Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.4; ältere Go-Versionen laden sie automatisch nach, sofern `GOTOOLCHAIN` das erlaubt), `gcc`, `libpam0g-dev`, Node.js (aktuelle LTS) mit `npm`, `dpkg-dev`. Node wird nur für den Build gebraucht, nicht auf dem Server.
+Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.5; ältere Go-Versionen laden sie automatisch nach, sofern `GOTOOLCHAIN` das erlaubt), `gcc`, `libpam0g-dev`, Node.js (aktuelle LTS) mit `npm`, `dpkg-dev`. Node wird nur für den Build gebraucht, nicht auf dem Server.
 ```bash
 make deb          # erzeugt dist/dockpit_<version>_amd64.deb
 ```
