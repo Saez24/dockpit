@@ -431,6 +431,32 @@ func TestFolderAuditValues(t *testing.T) {
 	e.logs.Reset()
 	e.do("POST", folderBase+"/preview", `{"path":"compose/secrets"}`, nil, plain)
 	checkFolderAudit(t, "denied", e.logs.String(), []map[string]any{event("denied", "denied")})
+
+	// The list records refusals only, from dockpitd or from the helper, with
+	// the client address.
+	e.fake.set("GET "+folderHlp, stackJSON(200, validFolderList()))
+	for _, c := range []struct {
+		name    string
+		session *session
+		status  int
+		want    []map[string]any
+	}{
+		{"list", e.s, 200, nil},
+		{"list without elevation", plain, 403, []map[string]any{event("denied", "denied")}},
+		{"list refused by the helper", e.s, 403, []map[string]any{event("denied", "denied")}},
+	} {
+		if c.name == "list refused by the helper" {
+			e.fake.set("GET "+folderHlp, stackJSON(403, map[string]any{"error": "elevation_required"}))
+		}
+		e.logs.Reset()
+		if w := e.do("GET", folderBase, "", nil, c.session); w.Code != c.status {
+			t.Errorf("%s = %d %s", c.name, w.Code, w.Body)
+		}
+		checkFolderAudit(t, c.name, e.logs.String(), c.want)
+		if c.want != nil && !strings.Contains(e.logs.String(), `"ip":"`) {
+			t.Errorf("%s: no address in %s", c.name, e.logs)
+		}
+	}
 }
 
 // checkFolderAudit compares the folder events in logs with want, without the
