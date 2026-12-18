@@ -480,7 +480,6 @@ type AuditEvent struct {
 	EnvFiles         []string `json:",omitempty"`
 	EnvFilesDropped  int      `json:",omitempty"`
 	EnvFilesRejected int      `json:",omitempty"`
-	// EnvFilesSecret is how many of the files came from a secret root
 	// EnvFilesUI counts the env files read from releases made in the web UI,
 	// EnvFolderIDs names those releases (stack folders spec §11).
 	EnvFilesUI   int      `json:",omitempty"`
@@ -488,6 +487,7 @@ type AuditEvent struct {
 	// ReleasesInactive are the releases an import had to discard; the helper
 	// records one release_inactive event each.
 	ReleasesInactive []InactiveRelease `json:",omitempty"`
+	// EnvFilesSecret is how many of the files came from a secret root
 	// (source=secret) rather than the project directory; a count only.
 	EnvFilesSecret int `json:",omitempty"`
 	// AdjustmentPaths are the paths of the server-side adjustments of
