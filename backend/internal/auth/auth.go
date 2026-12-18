@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -230,15 +231,30 @@ func validPassword(p string) bool {
 	return p != "" && len(p) <= maxPasswordLen && !strings.ContainsRune(p, 0)
 }
 
-// Reserve reserves a rate-limited attempt for scope (e.g. "login", "setup") from
-// the client of r, optionally also for user. If the attempt is blocked, it returns
-// nil and the time to wait.
-func (m *Manager) Reserve(r *http.Request, scope, user string) (*Ticket, time.Duration) {
+// Reserve reserves a rate-limited attempt for scope ("login", "elevate" or
+// "setup") from the client of r, optionally also for user. If the attempt is
+// blocked, it returns nil and the time to wait and records <scope>_blocked for
+// auditUser. A rejection because the table is full has the reason
+// limit_table_full and is recorded at most once per minute, with an alarm in
+// the server log; the client sees no difference.
+func (m *Manager) Reserve(r *http.Request, scope, user, auditUser string) (*Ticket, time.Duration) {
 	ukey := ""
 	if user != "" {
 		ukey = userLimitKey(scope, user)
 	}
-	return m.limit.reserve(m.cfg.Now, ipLimitKey(scope, reqinfo.LimitKey(reqinfo.ClientIP(r))), ukey)
+	tk, wait, full := m.limit.reserveChecked(m.cfg.Now, ipLimitKey(scope, reqinfo.LimitKey(reqinfo.ClientIP(r))), ukey)
+	switch {
+	case tk != nil:
+	case !full:
+		m.audit.Event(r, auditUser, scope+"_blocked", "rate limit")
+	default:
+		if n, report := m.limit.reportFull(m.cfg.Now()); report {
+			m.audit.Event(r, auditUser, scope+"_blocked", fmt.Sprintf("limit_table_full suppressed=%d", n))
+			m.log.ErrorContext(r.Context(), "ALARM: rate limit table full, new clients are rejected; possible attack",
+				"reason", "limit_table_full", "scope", scope, "suppressed", n)
+		}
+	}
+	return tk, wait
 }
 
 // Login handles POST /api/auth/login.
@@ -256,9 +272,8 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
 		return
 	}
-	tk, wait := m.Reserve(r, "login", req.Username)
+	tk, wait := m.Reserve(r, "login", req.Username, req.Username)
 	if tk == nil {
-		m.audit.Event(r, req.Username, "login_blocked", "rate limit")
 		httpjson.RateLimited(w, wait)
 		return
 	}
@@ -339,9 +354,8 @@ func (m *Manager) Elevate(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusBadRequest, httpjson.CodeBadRequest)
 		return
 	}
-	tk, wait := m.Reserve(r, "elevate", s.user)
+	tk, wait := m.Reserve(r, "elevate", s.user, s.user)
 	if tk == nil {
-		m.audit.Event(r, s.user, "elevate_blocked", "rate limit")
 		httpjson.RateLimited(w, wait)
 		return
 	}

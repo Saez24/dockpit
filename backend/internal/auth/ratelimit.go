@@ -29,6 +29,9 @@ type limiter struct {
 	m      map[string]*limitEntry
 	nIPs   int
 	nUsers int
+
+	fullAt     time.Time // last record of a full table
+	suppressed int       // rejections since then without a record
 }
 
 type limitEntry struct {
@@ -39,6 +42,10 @@ type limitEntry struct {
 	next         time.Time // user keys: earliest time of the next attempt
 	nextRevision uint64
 }
+
+// fullReportInterval is the minimum distance between two records of a full
+// table, so that a flood cannot turn the rejections into a log flood.
+const fullReportInterval = time.Minute
 
 // Ticket is a reserved attempt. Exactly one of Succeeded, Failed or Aborted must be called.
 type Ticket struct {
@@ -76,15 +83,35 @@ func (l *limiter) backoff(count int) time.Duration {
 // fullWait is the Retry-After for attempts rejected because the table is full.
 func (l *limiter) fullWait() time.Duration { return max(l.backoffMax, time.Second) }
 
+// reportFull counts one rejection because of a full table. report is true at
+// most once per [fullReportInterval]; suppressed is then the number of
+// rejections since the previous report that were not recorded.
+func (l *limiter) reportFull(now time.Time) (suppressed int, report bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.fullAt.IsZero() && now.Sub(l.fullAt) < fullReportInterval {
+		l.suppressed++
+		return 0, false
+	}
+	suppressed, l.suppressed, l.fullAt = l.suppressed, 0, now
+	return suppressed, true
+}
+
 // reserve checks both keys and, if neither is blocked, counts the attempt.
 // userKey may be empty. It returns the wait time when blocked. An attempt whose
 // key is new is also blocked when no slot for that key kind can be freed.
 func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket, time.Duration) {
+	tk, wait, _ := l.reserveChecked(now, ipKey, userKey)
+	return tk, wait
+}
+
+// reserveChecked is [limiter.reserve] that also reports whether the attempt was
+// rejected because the table is full rather than because of its own history.
+func (l *limiter) reserveChecked(now func() time.Time, ipKey, userKey string) (tk *Ticket, wait time.Duration, full bool) {
 	t := now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	var wait time.Duration
 	if e := l.m[ipKey]; e != nil {
 		if l.expired(e, t) {
 			l.deleteLocked(ipKey)
@@ -102,15 +129,15 @@ func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket,
 		}
 	}
 	if wait > 0 {
-		return nil, wait
+		return nil, wait, false
 	}
 	// Make room for both new keys before changing anything, so a rejected
 	// attempt leaves no partial bookkeeping behind.
 	if !l.roomLocked(ipKey, false, t) || (userKey != "" && !l.roomLocked(userKey, true, t)) {
-		return nil, l.fullWait()
+		return nil, l.fullWait(), true
 	}
 
-	tk := &Ticket{l: l, now: now, ipKey: ipKey, userKey: userKey}
+	tk = &Ticket{l: l, now: now, ipKey: ipKey, userKey: userKey}
 	ip := l.entry(ipKey, false, t)
 	tk.ipEntry = ip
 	ip.count++
@@ -127,7 +154,7 @@ func (l *limiter) reserve(now func() time.Time, ipKey, userKey string) (*Ticket,
 			tk.nextRevision = u.nextRevision
 		}
 	}
-	return tk, 0
+	return tk, 0, false
 }
 
 // roomLocked reports whether key exists or a slot of its kind is free, evicting
