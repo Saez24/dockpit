@@ -507,7 +507,7 @@ func (s *Service) Apply(ctx context.Context, actor string, grant [sha256.Size]by
 	f, err := s.store.add(actor, c.uid, rel, s.policyRoots(), s.now())
 	if errors.Is(err, errNotDurable) {
 		s.log.Warn("secret folder store", "error", err)
-		err = nil
+		ev.Reason, err = ReasonNotDurable, nil
 	}
 	if err != nil {
 		if errors.Is(err, errConflict) || errors.Is(err, errLimit) {
@@ -588,7 +588,7 @@ func (s *Service) Revoke(actor string, grant [sha256.Size]byte, id string, req C
 	f, err := s.store.remove(id)
 	if errors.Is(err, errNotDurable) {
 		s.log.Warn("secret folder store", "error", err)
-		err = nil
+		ev.Reason, err = ReasonNotDurable, nil
 	}
 	if errors.Is(err, errNotFound) {
 		return Folder{}, fail(CodeNotFound, nil)

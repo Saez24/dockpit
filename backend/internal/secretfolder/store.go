@@ -66,6 +66,8 @@ type storeFile struct {
 type store struct {
 	dir   string
 	owner dockeredit.OwnerFunc
+	// sync replaces the directory fsync (tests; nil: [syncDir]).
+	sync func(dir string) error
 
 	mu      sync.Mutex
 	folders []Folder
@@ -246,8 +248,16 @@ func (s *store) write(folders []Folder) (err error) {
 		return fmt.Errorf("replace secret folder store: %w", err)
 	}
 	s.folders = folders
-	if serr := syncDir(s.dir); serr != nil {
-		return fmt.Errorf("%w: %w", errNotDurable, serr)
+	sync := s.sync
+	if sync == nil {
+		sync = syncDir
+	}
+	// A second attempt before giving up: the change is in effect either way,
+	// it only might not survive a power loss.
+	if serr := sync(s.dir); serr != nil {
+		if serr = sync(s.dir); serr != nil {
+			return fmt.Errorf("%w: %w", errNotDurable, serr)
+		}
 	}
 	return nil
 }

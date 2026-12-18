@@ -788,3 +788,36 @@ func TestListWithHangingForeignHome(t *testing.T) {
 		}
 	}
 }
+
+// A directory fsync that fails after the rename leaves the change in effect
+// and is recorded as not_durable; a second attempt that works is not.
+func TestStoreNotDurable(t *testing.T) {
+	for _, c := range []struct {
+		failures int
+		reason   string
+	}{{1, ""}, {2, ReasonNotDurable}} {
+		e := newEnv(t)
+		calls := 0
+		e.s.store.sync = func(string) error {
+			if calls++; calls <= c.failures {
+				return errors.New("io error")
+			}
+			return nil
+		}
+		pre := e.mustPreview("alice", rel)
+		ev := &AuditEvent{}
+		out, err := e.s.Apply(t.Context(), "alice", grantA, ConfirmRequest{pre.ConfirmNonce, rel}, ev, nil)
+		if err != nil || ev.Reason != c.reason || len(e.s.store.all()) != 1 {
+			t.Fatalf("Apply with %d failures = %v, reason %q", c.failures, err, ev.Reason)
+		}
+		rp, err := e.s.RevokePreview("alice", grantA, out.Folder.ID, &AuditEvent{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls, ev = 0, &AuditEvent{}
+		_, err = e.s.Revoke("alice", grantA, out.Folder.ID, ConfirmRequest{rp.ConfirmNonce, rel}, ev)
+		if err != nil || ev.Reason != c.reason || len(e.s.store.all()) != 0 {
+			t.Errorf("Revoke with %d failures = %v, reason %q", c.failures, err, ev.Reason)
+		}
+	}
+}

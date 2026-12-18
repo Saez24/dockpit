@@ -85,6 +85,10 @@ const (
 	ReasonTimeout        = "timeout"
 )
 
+// ReasonNotDurable is the audit reason of an apply or revoke that is in
+// effect although the state directory could not be synced.
+const ReasonNotDurable = "not_durable"
+
 // Sources and states of a listed folder.
 const (
 	SourceUI     = "ui"

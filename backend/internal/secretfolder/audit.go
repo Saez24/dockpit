@@ -34,8 +34,8 @@ type AuditEvent struct {
 	Created, Changed int
 	Codes            []string
 	RolledBack       bool
-	// Reason is the abort reason of apply or the reason of
-	// release_inactive.
+	// Reason is the abort reason of apply, the reason of release_inactive or
+	// [ReasonNotDurable].
 	Reason string
 }
 
