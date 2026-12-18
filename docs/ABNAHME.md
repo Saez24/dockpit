@@ -215,26 +215,35 @@ bestehende Anmeldung geht, keine neue Ersteinrichtung nötig). Stack-Daten siehe
 - [ ] Debian 13 – Ergebnis: offen · Messwert: · Bemerkung:
 - [ ] Debian 12 – Ergebnis: offen · Messwert: · Bemerkung:
 
-### 1.9 `apt purge`
+### 1.9 `apt purge` und Neuinstallation danach
 
 ```bash
+id dockpit                                        # UID/GID vor dem Purge notieren
 sudo apt purge dockpit
 ls -ld /etc/dockpit /etc/default/dockpit /var/lib/dockpit /var/lib/dockpit-helper /var/log/dockpit /run/dockpit 2>&1
 getent passwd dockpit; getent group dockpit dockpit-admin
+sudo passwd -S dockpit; sudo chage -l dockpit
 systemctl list-unit-files 'dockpit*' 2>&1 | head
 ```
 
-Erwartet (nach aktuellem `postrm`): Conffiles unter `/etc/dockpit` und `/etc/default/dockpit` entfernt;
-`/var/lib/dockpit`, `/var/lib/dockpit-helper` (einschließlich Stack-Daten) und `/var/log/dockpit` entfernt;
-keine Unit-Dateien und keine Masken mehr.
-Das aktuelle `postrm` entfernt außerdem Benutzer `dockpit` und die Gruppen `dockpit` und `dockpit-admin`
-(`deluser`/`delgroup --system`). **Hinweis:** `linux-standards` §5 verlangt dagegen, den Systembenutzer nie zu
-löschen, sondern auf `purge` zu sperren (UID-Wiederverwendung). Das Ergebnis dieses Schritts zeigt den
-**Ist-Zustand**. Bewertung und Entscheidung: Lukas legt dazu einen Eintrag in der ROADMAP an (noch nicht vorhanden).
-**Nach Änderung** (eigener Packaging-PR, nicht Teil dieses Branches, Empfehlung Elena): Benutzer `dockpit` bleibt
-bestehen, ist aber gesperrt und abgelaufen (`passwd -S dockpit` zeigt `L`, `chage -l dockpit` ein abgelaufenes
-Konto) und `postinst configure` hebt den Ablauf nach einer Neuinstallation wieder auf. Die Gruppe `dockpit-admin`
-wird beim Purge weiterhin gelöscht (dokumentierte Ausnahme). Bis zur Änderung gilt oben der Ist-Zustand.
+Erwartet: Conffiles unter `/etc/dockpit` und `/etc/default/dockpit` entfernt; `/var/lib/dockpit`,
+`/var/lib/dockpit-helper` (einschließlich Stack-Daten) und `/var/log/dockpit` entfernt; keine Unit-Dateien und
+keine Masken mehr. Benutzer und Gruppe `dockpit` bleiben mit derselben UID/GID bestehen, der Benutzer ist gesperrt
+(`passwd -S` zeigt `L`) und abgelaufen (`chage -l`: Konto läuft am 01.01.1970 oder 02.01.1970 ab). Die Gruppe
+`dockpit-admin` ist gelöscht (dokumentierte Ausnahme von `linux-standards` §5).
+
+Neuinstallation nach dem Purge:
+
+```bash
+sudo apt install "$PAKET"
+id dockpit; sudo passwd -S dockpit; sudo chage -l dockpit
+ls -ld /var/lib/dockpit /var/log/dockpit
+systemctl is-active dockpit-helper dockpitd
+```
+
+Erwartet: Installation ohne Fehler; UID/GID wie vor dem Purge; das Ablaufdatum ist aufgehoben (`chage -l`: nie),
+das Passwort bleibt gesperrt (`L`); beide Verzeichnisse gehören `dockpit:dockpit` (`0750`); beide Dienste sind
+`active`. Die Anmeldegruppe `dockpit-admin` ist neu angelegt; frühere Mitgliedschaften sind weg.
 
 - [ ] Debian 13 – Ergebnis: offen · Messwert: · Bemerkung:
 - [ ] Debian 12 – Ergebnis: offen · Messwert: · Bemerkung:
