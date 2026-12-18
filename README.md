@@ -14,6 +14,13 @@ und Systemverwaltung bleiben dort. Cockpit ist für Dockpit nicht erforderlich.
 **Inhalt:** [Funktionen](#funktionen-heute) · [Installation](#installation) ·
 [Sicherheitsmodell](#sicherheitsmodell) · [Entwicklung](#entwicklung)
 
+## Dockpit aufrufen
+
+Im Browser: **`https://<server-ip>:8443`** (mit `https`, z. B. `https://192.168.1.10:8443`).
+
+Die IP-Adresse zeigt `hostname -I` auf dem Server. Zur Zertifikatswarnung und zur Anmeldung siehe
+[Erste Anmeldung](#erste-anmeldung).
+
 ## Funktionen heute
 
 **Dashboard (live per Server-Sent Events)**
@@ -180,8 +187,17 @@ cd dockpit
 make deb                                                        # Ergebnis: dist/dockpit_<version>_amd64.deb
 ```
 
-Die Version ergibt sich aus dem Git-Tag, ohne Tag entsteht eine Entwicklungsversion (`0.0.0+git.…`), siehe
-[Paket selbst bauen](docs/INSTALL.md#paket-selbst-bauen).
+Die Version ergibt sich aus dem Git-Tag, ohne Tag entsteht eine Entwicklungsversion (`0.0.0+git.…`).
+
+**Eigene Version vergeben:** Mit `VERSION` bestimmst du Versionsnummer und Dateinamen selbst:
+
+```bash
+VERSION=0.2.7+pr1 make deb       # Ergebnis: dist/dockpit_0.2.7+pr1_amd64.deb
+```
+
+`VERSION` muss eine gültige Debian-Version sein und mit einer Ziffer beginnen. `_amd64.deb` hängt das
+Build-Skript selbst an. Für ein Upgrade muss die neue Version höher sein als die installierte
+(`dpkg-query -W dockpit`). Mehr unter [Paket selbst bauen](docs/INSTALL.md#paket-selbst-bauen).
 
 ### Installieren
 
