@@ -11,15 +11,15 @@ und Systemverwaltung bleiben dort. Cockpit ist für Dockpit nicht erforderlich.
 > **Dockpit ist noch nicht für den Betrieb aus dem Internet gedacht** – nur im vertrauenswürdigen Netz
 > betreiben (siehe [Sicherheitsmodell](#sicherheitsmodell)).
 
+**Inhalt:** [Funktionen](#funktionen-heute) · [Installation](#installation) ·
+[Sicherheitsmodell](#sicherheitsmodell) · [Entwicklung](#entwicklung)
+
 ## Dockpit aufrufen
 
 Im Browser: **`https://<server-ip>:8443`** (mit `https`, z. B. `https://192.168.1.10:8443`).
 
 Die IP-Adresse zeigt `hostname -I` auf dem Server. Zur Zertifikatswarnung und zur Anmeldung siehe
 [Erste Anmeldung](#erste-anmeldung).
-
-**Inhalt:** [Funktionen](#funktionen-heute) · [Installation](#installation) ·
-[Sicherheitsmodell](#sicherheitsmodell) · [Entwicklung](#entwicklung)
 
 ## Funktionen heute
 
