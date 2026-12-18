@@ -1,0 +1,79 @@
+package secretfolder
+
+import (
+	"errors"
+	"path"
+	"slices"
+	"syscall"
+)
+
+// addCommands attaches the copyable commands of spec §6.1 to the findings.
+// Dockpit never runs them. Every command names exactly one object, is never
+// recursive and uses sudo only as "chown -h". Objects with a name outside the
+// segment pattern get no command. It returns the warnings the commands need.
+func (h *hostFS) addCommands(c *chain, name string) (warnings []string) {
+	warn := func(w string) {
+		if !slices.Contains(warnings, w) {
+			warnings = append(warnings, w)
+		}
+	}
+	for i := range c.items {
+		it := &c.items[i]
+		if it.level == levelSystem || it.Mode == "" || !reSegment.MatchString(name) {
+			continue
+		}
+		p, ok := homeOf(name), true
+		if it.rel != "." {
+			var shown string
+			shown, ok = display(it.rel)
+			p = path.Join(p, shown)
+		}
+		if !ok {
+			continue
+		}
+		chown := "sudo chown -h " + name + ":" + name + " -- " + quote(p)
+		switch it.Code {
+		case FindForeignOwner:
+			switch {
+			case it.level == 0:
+				it.ManualCommand = chown
+				warn(WarnSudoChown)
+			case it.dir:
+				if it.parentOwn && h.free(c.homeFD, it.rel+".alt") {
+					it.ManualCommand = "mv -n -T -- " + quote(p) + " " + quote(p+".alt") +
+						" && mkdir -m 0700 -- " + quote(p)
+					warn(WarnRename)
+				}
+			case it.parentOwn && it.otherRead:
+				if h.free(c.homeFD, it.rel+".neu") {
+					it.ManualCommand = "install -m 0600 -T -- " + quote(p) + " " + quote(p+".neu") +
+						" && mv -T -- " + quote(p+".neu") + " " + quote(p)
+				}
+			default:
+				it.ManualCommand = chown
+				warn(WarnSudoChown)
+			}
+		case FindACL:
+			k := ""
+			if it.dir {
+				k = " -k"
+			}
+			it.ManualCommand = "setfacl -P -b" + k + " -- " + quote(p)
+		}
+	}
+	return warnings
+}
+
+// quote puts p in single quotes. Callers pass only paths whose segments match
+// the segment pattern, which has no quote.
+func quote(p string) string { return "'" + p + "'" }
+
+// free reports whether nothing exists at rel below the home.
+func (h *hostFS) free(homeFD int, rel string) bool {
+	fd, err := h.beneath(homeFD, rel, oPath|syscall.O_NOFOLLOW)
+	if err == nil {
+		syscall.Close(fd)
+		return false
+	}
+	return errors.Is(err, syscall.ENOENT)
+}

@@ -1,0 +1,215 @@
+// Package secretfolder implements the secret folders an admin releases under
+// "Stacks" (docs/specs/stack-folders.md): the helper's own store, the
+// read-only check of a folder in the admin's home, the release and revoke
+// operations and the view of the env reader on the stored releases.
+//
+// Phase P1 releases existing folders only. It never creates, changes or
+// writes anything below /home.
+package secretfolder
+
+import "time"
+
+// Fixed error codes of the folder operations (spec §10.2).
+const (
+	CodeInvalid     = "invalid_input"
+	CodeElevation   = "elevation_required"
+	CodeAccount     = "secret_folder_account"
+	CodeNotFound    = "secret_folder_not_found"
+	CodeConflict    = "secret_folder_conflict"
+	CodeChanged     = "secret_folder_changed"
+	CodeNonce       = "conflict"
+	CodeBusy        = "busy"
+	CodeBlocked     = "secret_folder_blocked"
+	CodeLimit       = "secret_folder_limit"
+	CodeRateLimited = "rate_limited"
+	CodeTooMany     = "too_many_confirmations"
+	CodeApplyFailed = "secret_folder_apply_failed"
+	CodeDisabled    = "secret_folders_disabled"
+	CodeUnavailable = "secret_folders_unavailable"
+)
+
+// Finding codes of the check (spec §6).
+const (
+	FindMissing         = "missing"
+	FindWritable        = "group_or_other_writable"
+	FindLooseMode       = "loose_mode"
+	FindForeignOwner    = "foreign_owner"
+	FindACL             = "acl_present"
+	FindSymlink         = "symlink"
+	FindSymlinkEntry    = "symlink_entry"
+	FindHardlinked      = "hardlinked"
+	FindMountBoundary   = "mount_boundary"
+	FindSpecialFile     = "special_file"
+	FindUnreadable      = "unreadable"
+	FindNameUnsupported = "name_unsupported"
+	FindPolicyOverlap   = "policy_overlap"
+	FindSpecialBits     = "special_bits"
+	FindSystemUntrusted = "system_untrusted"
+	FindContainsCompose = "contains_compose_files"
+	FindTreeTooLarge    = "tree_too_large"
+)
+
+// Warning codes of preview and apply.
+const (
+	WarnLooseMode    = FindLooseMode
+	WarnComposeFiles = FindContainsCompose
+	// WarnSudoChown marks a command that runs chown with root (spec §6.1).
+	WarnSudoChown = "sudo_chown"
+	// WarnRename marks the mv command: containers that bind the path see the
+	// new empty folder after a restart.
+	WarnRename = "renamed_folder"
+)
+
+// Reasons why an account may not release folders (spec §3).
+const (
+	AccountName      = "name"
+	AccountLookup    = "lookup"
+	AccountUID       = "uid"
+	AccountHome      = "home"
+	AccountNotAdmin  = "not_admin"
+	AccountHardlinks = "protected_hardlinks"
+	AccountHomeOwner = "home_owner"
+)
+
+// Fixed reasons of release_inactive (spec §11), also used as list codes.
+const (
+	ReasonSwitchOff      = "switch_off"
+	ReasonAccount        = "account"
+	ReasonUIDChanged     = "uid_changed"
+	ReasonPolicyOverlap  = FindPolicyOverlap
+	ReasonUntrustedOwner = "untrusted_owner"
+	ReasonUntrustedMode  = "untrusted_mode"
+	ReasonACL            = "acl"
+	ReasonMountBoundary  = FindMountBoundary
+	ReasonMissing        = FindMissing
+	ReasonTimeout        = "timeout"
+)
+
+// Sources and states of a listed folder.
+const (
+	SourceUI     = "ui"
+	SourcePolicy = "policy"
+
+	StateActive  = "active"
+	StateBlocked = "blocked"
+	StateMissing = "missing"
+)
+
+// FixNone and the other correction modes of preview (spec §5). Only
+// FixNone without create is available in this phase.
+const (
+	FixNone    = "none"
+	FixMinimal = "minimal"
+	FixStrict  = "strict"
+)
+
+// Error is a classified failure of a folder operation. It carries no paths
+// beyond the findings and no system error text.
+type Error struct {
+	Code string
+	// Reason is the account reason of [CodeAccount].
+	Reason string
+	// Findings explain [CodeBlocked].
+	Findings []Finding
+	// RolledBack is set for [CodeApplyFailed].
+	RolledBack *bool
+	// ChangesUnavailable marks a refused create or fix.
+	ChangesUnavailable bool
+	// Err is the cause, for the helper log only.
+	Err error
+}
+
+// Error implements the error interface.
+func (e *Error) Error() string { return "secret folder: " + e.Code }
+
+// Unwrap returns the cause.
+func (e *Error) Unwrap() error { return e.Err }
+
+func fail(code string, err error) *Error { return &Error{Code: code, Err: err} }
+
+// Finding is one result of the check. Entry is relative to the admin's home
+// ("." is the home itself, "" stands for "/" and "/home"); a name outside the
+// segment pattern is shown escaped (ASCII only).
+type Finding struct {
+	Code          string `json:"code"`
+	Entry         string `json:"entry"`
+	Mode          string `json:"mode,omitempty"`
+	ManualCommand string `json:"manualCommand,omitempty"`
+}
+
+// Change is one file system change of a preview; phase P1 has none.
+type Change struct {
+	Op    string `json:"op"`
+	Entry string `json:"entry"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+}
+
+// FolderView is one folder of the list.
+type FolderView struct {
+	ID       string   `json:"id"`
+	Owner    string   `json:"owner"`
+	OwnerUID uint32   `json:"ownerUid"`
+	Own      bool     `json:"own"`
+	Path     string   `json:"path"`
+	Source   string   `json:"source"`
+	State    string   `json:"state"`
+	Codes    []string `json:"codes"`
+}
+
+// ListResult answers list. Interrupted stays empty until changes exist.
+type ListResult struct {
+	Enabled            bool         `json:"enabled"`
+	ChangesUnavailable bool         `json:"changesUnavailable"`
+	Home               string       `json:"home"`
+	Interrupted        []struct{}   `json:"interrupted"`
+	Folders            []FolderView `json:"folders"`
+}
+
+// PreviewRequest is the body of preview. A missing fix means the default
+// "minimal" of the spec, which is refused while changes are unavailable.
+type PreviewRequest struct {
+	Path   string `json:"path"`
+	Create bool   `json:"create"`
+	Fix    string `json:"fix"`
+}
+
+// PreviewResult answers preview. Without Releasable there is no nonce.
+type PreviewResult struct {
+	Path               string     `json:"path"`
+	ChangesUnavailable bool       `json:"changesUnavailable"`
+	Findings           []Finding  `json:"findings"`
+	Changes            []Change   `json:"changes"`
+	Commands           []string   `json:"commands"`
+	Warnings           []string   `json:"warnings"`
+	Releasable         bool       `json:"releasable"`
+	ConfirmNonce       string     `json:"confirmNonce,omitempty"`
+	ExpiresAt          *time.Time `json:"expiresAt,omitempty"`
+}
+
+// ConfirmRequest is the body of apply and revoke.
+type ConfirmRequest struct {
+	ConfirmNonce string `json:"confirmNonce"`
+	ConfirmName  string `json:"confirmName"`
+}
+
+// ApplyResult answers apply.
+type ApplyResult struct {
+	Folder       FolderView `json:"folder"`
+	Applied      []Change   `json:"applied"`
+	UndoCommands []string   `json:"undoCommands"`
+	Warnings     []string   `json:"warnings"`
+}
+
+// RevokePreviewResult answers revoke.preview.
+type RevokePreviewResult struct {
+	ID           string    `json:"id"`
+	Owner        string    `json:"owner"`
+	OwnerUID     uint32    `json:"ownerUid"`
+	Own          bool      `json:"own"`
+	Path         string    `json:"path"`
+	CreatedAt    time.Time `json:"createdAt"`
+	ConfirmName  string    `json:"confirmName"`
+	ConfirmNonce string    `json:"confirmNonce"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+}
