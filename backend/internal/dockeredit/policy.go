@@ -46,6 +46,10 @@ type Policy struct {
 	// roots such as /home/anna/compose/secrets. Everything above stays
 	// root's. Empty or missing: secret roots are root-owned throughout.
 	SecretRootOwners []string `json:"secretRootOwners"`
+	// AllowUISecretRoots switches on the secret folders an admin releases in
+	// the web UI (stack folders spec §4.3). Missing or false: the feature is
+	// off and stored releases have no effect. Read at start only.
+	AllowUISecretRoots bool `json:"allowUiSecretRoots"`
 }
 
 // maxSecretRootOwners bounds secretRootOwners in the policy.

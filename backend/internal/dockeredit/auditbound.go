@@ -121,6 +121,16 @@ func (ev *AuditEvent) Bound() {
 	ev.EnvFilesRejected = addDropped(ev.EnvFilesRejected, 0)
 	ev.EnvFilesSecret = addDropped(ev.EnvFilesSecret, 0)
 
+	// Both lists hold fixed-size values and at most one entry per stored
+	// release (16).
+	ev.EnvFilesUI = addDropped(ev.EnvFilesUI, 0)
+	if len(ev.EnvFolderIDs) > 16 {
+		ev.EnvFolderIDs = ev.EnvFolderIDs[:16]
+	}
+	if len(ev.ReleasesInactive) > 16 {
+		ev.ReleasesInactive = ev.ReleasesInactive[:16]
+	}
+
 	ev.Mounts, dropped = boundMounts(ev.Mounts)
 	ev.MountsDropped = addDropped(ev.MountsDropped, dropped)
 

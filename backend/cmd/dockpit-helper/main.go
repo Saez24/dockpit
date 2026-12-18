@@ -139,7 +139,7 @@ func main() {
 		owners := dockeredit.ResolveSecretOwners(editLog, pol.SecretRootOwners, dockeredit.LookupUser, elevateAuthorize)
 		owners = dockeredit.RequireProtectedHardlinks(editLog, owners, dockeredit.ProtectedHardlinksPath)
 		secretRoots, _ := dockeredit.TrustedSecretRoots(editLog, pol.SecretRoots, owners, &dockeredit.FDWalker{})
-		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(editLog, secretRoots, owners, dockeredit.LookupUser, elevateAuthorize)
+		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(editLog, secretRoots, owners, dockeredit.LookupUser, elevateAuthorize, nil)
 		// SIGTERM: a stack apply job finishes its current Docker call and
 		// starts no new step; its journal stays (stack spec §11.8).
 		go func() {

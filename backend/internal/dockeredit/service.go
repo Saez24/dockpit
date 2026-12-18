@@ -103,7 +103,7 @@ type Service struct {
 	// StackPrepareImported resolves draft references against verified Docker snapshots.
 	// The reader serves env files of services without a live container; nil
 	// leaves such services unresolved. Only the helper wires it.
-	StackPrepareImported func(context.Context, []byte, string, map[string]*Inspect, HostEnvReader) ([]byte, []StackFinding)
+	StackPrepareImported func(context.Context, []byte, string, map[string]*Inspect, ProjectEnvReader) ([]byte, []StackFinding)
 	// StackReadHostEnv reads one env file from the host (see ReadHostEnvFile).
 	StackReadHostEnv HostEnvReader
 	// StackAcquire takes a parse slot for the apply check (SA-8.1); nil
@@ -481,6 +481,13 @@ type AuditEvent struct {
 	EnvFilesDropped  int      `json:",omitempty"`
 	EnvFilesRejected int      `json:",omitempty"`
 	// EnvFilesSecret is how many of the files came from a secret root
+	// EnvFilesUI counts the env files read from releases made in the web UI,
+	// EnvFolderIDs names those releases (stack folders spec §11).
+	EnvFilesUI   int      `json:",omitempty"`
+	EnvFolderIDs []string `json:",omitempty"`
+	// ReleasesInactive are the releases an import had to discard; the helper
+	// records one release_inactive event each.
+	ReleasesInactive []InactiveRelease `json:",omitempty"`
 	// (source=secret) rather than the project directory; a count only.
 	EnvFilesSecret int `json:",omitempty"`
 	// AdjustmentPaths are the paths of the server-side adjustments of
