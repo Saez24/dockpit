@@ -57,7 +57,8 @@ func (s *Server) folderRoute(op string, handle folderHandler) http.Handler {
 }
 
 // folderListRoute applies the elevation gate without extending it. Polling
-// the list is not recorded, a refusal by dockpitd or the helper is (spec §11).
+// the list is not recorded; a refusal by dockpitd or the helper and a rejected
+// answer of the helper are (spec §11).
 func (s *Server) folderListRoute() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ev := secretfolder.AuditEvent{User: auth.UserFrom(r.Context()), Outcome: "denied"}
@@ -65,7 +66,7 @@ func (s *Server) folderListRoute() http.Handler {
 			ev.Outcome = "success"
 			s.folderList(w, r, &ev)
 		})).ServeHTTP(w, r)
-		if ev.Outcome == "denied" {
+		if ev.Outcome == "denied" || ev.Reason == secretfolder.ReasonAnswerRejected {
 			ev.Operation = secretfolder.OpDenied
 			s.audit.Folder(r, ev)
 		}
@@ -618,25 +619,27 @@ func (s *Server) folderFailure(w http.ResponseWriter, r *http.Request, ev *secre
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
 		return
 	case !errors.As(err, &f):
-		ev.Outcome = "unavailable"
+		ev.Outcome, ev.Reason = "failed", secretfolder.ReasonAnswerRejected
 		s.log.WarnContext(r.Context(), "helper folder answer rejected", "err", err)
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
 		return
 	}
 	status, body, dropped := publicFolderError(f, ev.User, confirmed)
-	// A rejected apply_failed may still mean changed folders, so its audit
-	// record says so.
-	if confirmed != "" && f.Code == secretfolder.CodeApplyFailed && f.Status == http.StatusInternalServerError &&
-		status == http.StatusBadGateway {
+	// Only a rejected answer gives 502. The log never takes over its text.
+	if status == http.StatusBadGateway {
 		ev.Outcome, ev.Reason = "failed", secretfolder.ReasonAnswerRejected
-		if secretfolder.ValidPath(confirmed) {
+		// A rejected apply_failed may still mean changed folders, so its
+		// audit record names the folder.
+		if f.Code == secretfolder.CodeApplyFailed && f.Status == http.StatusInternalServerError &&
+			secretfolder.ValidPath(confirmed) {
 			ev.Path = confirmed
 		}
-		s.log.WarnContext(r.Context(), "helper folder apply failure rejected")
+		s.log.WarnContext(r.Context(), "helper folder failure rejected")
 		httpjson.Write(w, status, body)
 		return
 	}
 	if dropped {
+		ev.Reason = secretfolder.ReasonAnswerRejected
 		s.log.WarnContext(r.Context(), "helper undo commands rejected", "count", len(f.UndoCommands))
 	}
 	code := string(body.Error)

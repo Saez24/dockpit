@@ -268,7 +268,8 @@ func TestFolderApplyFailedProjection(t *testing.T) {
 	e.logs.Reset()
 	e.fake.set("POST "+folderHlp+"/apply", stackJSON(500, failed("create", false)))
 	e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
-	for _, want := range []string{"helper undo commands rejected", `"outcome":"failed","path":"compose/secrets"`} {
+	for _, want := range []string{"helper undo commands rejected", `"outcome":"failed","path":"compose/secrets"`,
+		`"reason":"answer_rejected"`} {
 		if !strings.Contains(e.logs.String(), want) {
 			t.Errorf("logs lack %s: %s", want, e.logs)
 		}
@@ -536,6 +537,48 @@ func TestFolderAuditValues(t *testing.T) {
 	checkFolderAudit(t, "failed apply", e.logs.String(), []map[string]any{
 		event("apply_start", "started"),
 		event("apply", "failed", "path", "compose/secrets", "create", true, "fix", "minimal", "rolled_back", true)})
+
+	// Every rejected answer is failed with answer_rejected, without its text.
+	finding := []any{map[string]any{"code": "symlink", "entry": "compose", "manualCommand": "RAW"}}
+	rejected := func(op string, kv ...any) map[string]any {
+		return with(event(op, "failed", kv...), "reason", "answer_rejected")
+	}
+	asked := []any{"path", "compose/secrets", "fix", "none"}
+	for _, c := range []struct {
+		name, method, path, hlp, body string
+		answer                        func(http.ResponseWriter, *http.Request)
+		want                          []map[string]any
+	}{
+		{"preview check", "POST", "/preview", "/preview", `{"path":"compose/secrets","fix":"none"}`,
+			stackJSON(200, with(validFolderPreview(), "findings", finding)),
+			[]map[string]any{rejected("preview", asked...)}},
+		{"preview no JSON", "POST", "/preview", "/preview", `{"path":"compose/secrets","fix":"none"}`,
+			stackRaw(200, "application/json", "{RAW"), []map[string]any{rejected("preview", asked...)}},
+		{"preview failure", "POST", "/preview", "/preview", `{"path":"compose/secrets","fix":"none"}`,
+			stackJSON(409, map[string]any{"error": "RAW"}), []map[string]any{rejected("preview", asked...)}},
+		{"blocked apply", "POST", "/apply", "/apply", folderConfirmBody,
+			stackJSON(422, map[string]any{"error": "secret_folder_blocked", "findings": finding}),
+			[]map[string]any{event("apply_start", "started"), rejected("apply")}},
+		{"revoke preview", "POST", "/" + folderID + "/revoke/preview", "/" + folderID + "/revoke/preview", "",
+			stackJSON(200, map[string]any{"id": "RAW"}),
+			[]map[string]any{rejected("revoke_preview", "id", folderID)}},
+		{"revoke", "POST", "/" + folderID + "/revoke", "/" + folderID + "/revoke", revokeConfirm,
+			stackJSON(409, map[string]any{"error": "RAW"}), []map[string]any{rejected("revoke", "id", folderID)}},
+		{"list", "GET", "", "", "", stackJSON(200, with(validFolderList(), "home", "RAW")),
+			[]map[string]any{rejected("denied")}},
+		{"list failure", "GET", "", "", "", stackJSON(409, map[string]any{"error": "RAW"}),
+			[]map[string]any{rejected("denied")}},
+	} {
+		e.fake.set(c.method+" "+folderHlp+c.hlp, c.answer)
+		e.logs.Reset()
+		if w := e.do(c.method, folderBase+c.path, c.body, nil, e.s); w.Code != http.StatusBadGateway {
+			t.Errorf("%s = %d %s", c.name, w.Code, w.Body)
+		}
+		checkFolderAudit(t, c.name, e.logs.String(), c.want)
+		if strings.Contains(e.logs.String(), "RAW") {
+			t.Errorf("%s: answer text in the log: %s", c.name, e.logs)
+		}
+	}
 
 	// Without elevation nothing of the request is read.
 	plain := e.login(t)
