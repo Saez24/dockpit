@@ -988,8 +988,7 @@ Sperre von 15 min aus. Deshalb zuerst alle anderen Aktionen, dann die Sperren (2
 
 1. Ersteinrichtung im **Browser** mit falschem und richtigem Code. Das geht nur vor der Einrichtung: **bei 2.1 ausführen** und die
    Einträge hier nachtragen (oder eine frische VM verwenden). `sudo dockpit-helper add-admin` schreibt
-   aktuell **keinen** Dockpit-Audit-Eintrag (`main.go`, Befund für Gregor, eigener PR); bis zur Korrektur wird dafür
-   nur der Browserweg erwartet.
+   `helper_add_admin` ins Journal; prüfen mit `journalctl -t dockpit-helper _UID=0`.
 2. Fehlgeschlagene Anmeldung und fehlgeschlagene Erhöhung (falsches Passwort).
 3. Container starten, stoppen, neu starten (auch einen Fehlerfall).
 4. Container-Entfernen (Vorschau und Ausführung), Stack bereitstellen (`apply`), Stack-Discard (Vorschau und Ausführung).

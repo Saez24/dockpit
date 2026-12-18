@@ -11,8 +11,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
+	"log/syslog"
 	"net"
 	"net/http"
 	"os"
@@ -27,6 +29,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/audit"
+	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/dockerproxy"
 	"github.com/Saez24/dockpit/internal/drivesmart"
@@ -131,10 +134,12 @@ func main() {
 		srv.StackPrepare = stackspec.Prepare
 		edit.StackPrepareImported = stackspec.PrepareImported
 		// Sole host file access of the import path; see dockeredit.NewHostEnvReader.
-		// Owners are looked up once, here; reads use the cached UIDs.
+		// Owners are resolved here; every read from an owner's directory looks
+		// the account and its admin group membership up again.
 		owners := dockeredit.ResolveSecretOwners(editLog, pol.SecretRootOwners, dockeredit.LookupUser, elevateAuthorize)
+		owners = dockeredit.RequireProtectedHardlinks(editLog, owners, dockeredit.ProtectedHardlinksPath)
 		secretRoots, _ := dockeredit.TrustedSecretRoots(editLog, pol.SecretRoots, owners, &dockeredit.FDWalker{})
-		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(secretRoots, owners, dockeredit.LookupUser)
+		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(editLog, secretRoots, owners, dockeredit.LookupUser, elevateAuthorize)
 		// SIGTERM: a stack apply job finishes its current Docker call and
 		// starts no new step; its journal stays (stack spec §11.8).
 		go func() {
@@ -315,21 +320,84 @@ func cli(cmd string, args []string) int {
 			fmt.Fprintln(os.Stderr, "Aufruf: dockpit-helper add-admin [--sudo] BENUTZERNAME")
 			return 2
 		}
-		if err := setup.New([]string{"dockpit-admin", "sudo", "wheel"}, codeFile).AddAdmin(fs.Arg(0), *sudo); err != nil {
-			fmt.Fprintln(os.Stderr, "Fehler:", err)
-			return 1
-		}
-		pw := exec.Command("/usr/bin/passwd", "--", fs.Arg(0))
-		pw.Stdin, pw.Stdout, pw.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if err := pw.Run(); err != nil {
-			fmt.Fprintln(os.Stderr, "Passwort konnte nicht gesetzt werden; Benutzer bleibt ohne Passwort gesperrt:", err)
-			return 1
-		}
-		fmt.Printf("Administrator %q angelegt.\n", fs.Arg(0))
-		return 0
+		add := setup.New([]string{"dockpit-admin", "sudo", "wheel"}, codeFile).AddAdmin
+		return addAdmin(cliAudit(), cliActor(os.Getenv("SUDO_USER")), fs.Arg(0), *sudo, add, runPasswd)
 	}
 	fmt.Fprintln(os.Stderr, "Unbekannter Befehl. Verfügbar: setup-info, add-admin [--sudo] NAME")
 	return 2
+}
+
+// addAdmin creates an administrator for the add-admin subcommand and audits
+// it as helper_add_admin. The account is recorded as soon as it exists,
+// because an interrupt at the password prompt ends the process before the
+// final record. The password never passes through this process.
+func addAdmin(a *audit.Logger, actor, name string, sudo bool,
+	add func(name string, sudo bool) error, setPassword func(name string) error) int {
+	target := name
+	if !setup.ValidName(target) {
+		target = "<invalid>" // e.g. a password typed in place of the name
+	}
+	record := func(outcome string) {
+		a.Event(nil, actor, "helper_add_admin", fmt.Sprintf("%s target=%s sudo=%t", outcome, target, sudo))
+	}
+	if err := add(name, sudo); err != nil {
+		record("failed stage=create")
+		fmt.Fprintln(os.Stderr, "Fehler:", err)
+		return 1
+	}
+	record("created")
+	if err := setPassword(name); err != nil {
+		record("failed stage=password")
+		fmt.Fprintln(os.Stderr, "Passwort konnte nicht gesetzt werden; Benutzer bleibt ohne Passwort gesperrt:", err)
+		return 1
+	}
+	record("ok")
+	fmt.Printf("Administrator %q angelegt.\n", name)
+	return 0
+}
+
+// runPasswd lets passwd read the new password from the terminal.
+func runPasswd(name string) error {
+	pw := exec.Command("/usr/bin/passwd", "--", name)
+	pw.Stdin, pw.Stdout, pw.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return pw.Run()
+}
+
+// cliAudit returns the audit log of a console command. The service writes
+// audit lines to stderr, which systemd puts into the journal; on a terminal
+// they would be lost, so they go to the local syslog socket (journald,
+// identifier dockpit-helper). If the socket cannot be opened or written, they
+// are printed, so that a broken log service neither loses the record nor
+// blocks the recovery of an admin account.
+func cliAudit() *audit.Logger {
+	w, err := syslog.New(syslog.LOG_AUTHPRIV|syslog.LOG_INFO, "dockpit-helper")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Warnung: Journal nicht erreichbar, Audit-Eintrag folgt auf stderr:", err)
+		return audit.New(os.Stderr)
+	}
+	// The connection ends with the process.
+	return audit.New(fallbackWriter{primary: w, fallback: os.Stderr})
+}
+
+// fallbackWriter writes to fallback what primary fails to take.
+type fallbackWriter struct{ primary, fallback io.Writer }
+
+// Write implements [io.Writer].
+func (f fallbackWriter) Write(p []byte) (int, error) {
+	if _, err := f.primary.Write(p); err != nil {
+		fmt.Fprintln(f.fallback, "Warnung: Journal nicht beschreibbar, Audit-Eintrag folgt:", err)
+		return f.fallback.Write(p)
+	}
+	return len(p), nil
+}
+
+// cliActor names who ran a console command: the sudo user if it is a
+// plausible account name, otherwise root.
+func cliActor(sudoUser string) string {
+	if auth.ValidUsername(sudoUser) {
+		return sudoUser
+	}
+	return "root"
 }
 
 func fingerprint(file string) string {

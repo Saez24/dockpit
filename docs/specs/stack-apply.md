@@ -480,9 +480,13 @@ von Elena freigegeben am 2026-12-04), etwa `"secretRootOwners": ["saez"]`:
   erneut nachgeschlagen. Hat sich UID oder Home geändert, ist das Konto
   gelöscht oder schlägt der Lookup fehl, wird die Datei abgelehnt (fail
   closed).
-- Gruppenmitgliedschaften werden nur beim Start geprüft. Gruppenänderungen
-  und neue Owner wirken erst nach einem Neustart des Helpers.
+- **L-A:** Die Mitgliedschaft in der Verwaltungsgruppe wird auch bei jedem
+  Lesen geprüft. Ein Entzug wirkt sofort (Warnung `secret root owner rejected`
+  mit Grund). Neue oder beim Start verworfene Owner wirken erst nach einem
+  Neustart des Helpers.
 - **Pflicht:** `fs.protected_hardlinks=1` (Standard auf Debian und Ubuntu).
+  Der Helper prüft den Wert beim Start. Ist er nicht `1`, werden die Owner
+  verworfen (`secret root owner dropped`).
 - Homes mit `0775` (Ubuntu-Standard für neue Benutzer) bestehen die
   Vertrauensregel nicht. Die Wurzel darunter wird verworfen.
 
@@ -1051,11 +1055,11 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 | Datenverlust | `v=false` immer, Volumes nie gelöscht, Netzwerke nur eigene leere im Rollback |
 | Informationsabfluss | `get` nur mit Erhöhung und Audit; Befunde ohne Werte; Liste ohne YAML |
 | Ressourcen | Rate-Limits, Gate, ein Job helperweit, 64 Stacks, 16 Dienste |
-| **Neue Fähigkeit Host-Lesen beim Import (§7.5.1):** Admin oder manipuliertes Docker-Label lässt den Helper als root beliebige Dateien lesen (Symlink, Hardlink, `../`, Gerätedatei, hängendes NFS) | Projektordner nur aus übereinstimmenden Container-Labels, nie vom Client, Image-Label → `stack_state_ambiguous`; Ziele nur im Projektordner oder in `secretRoots` (Vorfahren bis `/` und Zwischenverzeichnisse beim Start und bei jedem Lesen root-eigen, mit `secretRootOwners` ab Tiefe 2 unter `/home/<owner>` auch Owner-eigen, dann durchgehende Owner-Kette bis zu den Dateien (L2), Owner nur aus Verwaltungsgruppe (L1, nur beim Start geprüft), erneuter Lookup bei jedem Lesen (L3), `fs.protected_hardlinks=1` Pflicht; von Elena freigegeben (2026-12-04); ohne Group/Other- und ACL-Schreibrecht, keine Sticky-Ausnahme, Neustart nötig); Denylist; `os.OpenRoot`, `O_NOFOLLOW`, Realpath-Gleichheit, `Nlink == 1`, nur reguläre Dateien, Größen-, Anzahl- und Zeitgrenzen, Semaphor mit einem Platz; Inhalt nur über `parseRawEnv`, nie in Befunden, Logs oder Audit |
+| **Neue Fähigkeit Host-Lesen beim Import (§7.5.1):** Admin oder manipuliertes Docker-Label lässt den Helper als root beliebige Dateien lesen (Symlink, Hardlink, `../`, Gerätedatei, hängendes NFS) | Projektordner nur aus übereinstimmenden Container-Labels, nie vom Client, Image-Label → `stack_state_ambiguous`; Ziele nur im Projektordner oder in `secretRoots` (Vorfahren bis `/` und Zwischenverzeichnisse beim Start und bei jedem Lesen root-eigen, mit `secretRootOwners` ab Tiefe 2 unter `/home/<owner>` auch Owner-eigen, dann durchgehende Owner-Kette bis zu den Dateien (L2), Owner nur aus Verwaltungsgruppe (L1, beim Start und bei jedem Lesen geprüft, L-A), erneuter Lookup bei jedem Lesen (L3), `fs.protected_hardlinks=1` Pflicht und beim Start geprüft; von Elena freigegeben (2026-12-04); ohne Group/Other- und ACL-Schreibrecht, keine Sticky-Ausnahme, Neustart nötig); Denylist; `os.OpenRoot`, `O_NOFOLLOW`, Realpath-Gleichheit, `Nlink == 1`, nur reguläre Dateien, Größen-, Anzahl- und Zeitgrenzen, Semaphor mit einem Platz; Inhalt nur über `parseRawEnv`, nie in Befunden, Logs oder Audit |
 
 Restrisiko: Ein Admin mit Verwaltungszugriff kann im Rahmen der Host-Policy beliebige Stacks bereitstellen. Das ist gewollt und durch das Audit nachvollziehbar. Die Stack-Dateien liegen im Klartext mit `0600 root` im Zustandsverzeichnis des Helpers, wie Env-Werte im Docker-Datenverzeichnis.
 
-Restrisiko Import (§7.5.1): Ein Admin mit Verwaltungszugriff liest über den Import Env-Dateien aus dem Projektordner und den freigegebenen `secretRoots` in einen Entwurf. Liegt ein Projektordner in einer `secretRoot`, sind auch dessen Nachbarordner erreichbar. Das ist auf vom Admin freigegebene Orte begrenzt und im Audit (`env_files`, `env_files_secret`, `env_files_dropped`, `env_files_rejected`) nachvollziehbar. Von Elena akzeptiert mit der Freigabe vom 2026-12-04 (nach N1/M1). Zusätzlich mit `secretRootOwners` (Auflagen L1–L3 eingearbeitet, von Elena freigegeben am 2026-12-04; die Gruppenmitgliedschaft wird nur beim Start geprüft, Änderungen wirken erst nach einem Neustart, Folgeaufgabe L-A): Ein Prozess, der als freigegebener Owner läuft, kann Dateien in dessen Wurzel ändern und so Werte in einen Import einschleusen. Der Owner ist der Admin, Docker-Zugriff ist root-gleich. Das ist ein bewusst eingegrenztes Zugeständnis.
+Restrisiko Import (§7.5.1): Ein Admin mit Verwaltungszugriff liest über den Import Env-Dateien aus dem Projektordner und den freigegebenen `secretRoots` in einen Entwurf. Liegt ein Projektordner in einer `secretRoot`, sind auch dessen Nachbarordner erreichbar. Das ist auf vom Admin freigegebene Orte begrenzt und im Audit (`env_files`, `env_files_secret`, `env_files_dropped`, `env_files_rejected`) nachvollziehbar. Von Elena akzeptiert mit der Freigabe vom 2026-12-04 (nach N1/M1). Zusätzlich mit `secretRootOwners` (Auflagen L1–L3 eingearbeitet, von Elena freigegeben am 2026-12-04; die Gruppenmitgliedschaft wird beim Start und bei jedem Lesen geprüft, L-A: Ein Entzug wirkt sofort, neue oder beim Start verworfene Owner brauchen einen Neustart): Ein Prozess, der als freigegebener Owner läuft, kann Dateien in dessen Wurzel ändern und so Werte in einen Import einschleusen. Der Owner ist der Admin, Docker-Zugriff ist root-gleich. Das ist ein bewusst eingegrenztes Zugeständnis.
 
 ## 22. Testplan
 

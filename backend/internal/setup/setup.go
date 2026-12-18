@@ -32,6 +32,10 @@ const (
 
 var userRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
+// ValidName reports whether name has the form of an account that setup and
+// add-admin accept. It does not check the reserved names.
+func ValidName(name string) bool { return userRe.MatchString(name) }
+
 // Namen, die nie vergeben werden dürfen.
 var reserved = map[string]bool{"root": true, "dockpit": true, "docker": true, "sudo": true, "wheel": true,
 	"daemon": true, "bin": true, "sys": true, "nobody": true, "www-data": true, "admin": true}

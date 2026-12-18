@@ -43,6 +43,36 @@ journalctl -u dockpitd -u dockpit-helper -f   # Logs
 sudo nano /etc/default/dockpit                # Port/Optionen; danach: sudo systemctl restart dockpitd
 sudo tail -f /var/log/dockpit/audit.log       # Audit-Log (Logins, Container-Aktionen)
 ```
+
+### Audit: `add-admin` auf der Konsole
+`sudo dockpit-helper add-admin` schreibt das Ereignis `helper_add_admin` über syslog ins Journal, nicht in `audit.log`. Es nennt den
+aufrufenden Benutzer (`SUDO_USER`, sonst `root`), das Ziel, `sudo=true|false` und das Ergebnis (`created`, `ok`,
+`failed stage=create|password`).
+
+```bash
+sudo journalctl -t dockpit-helper _UID=0 | grep helper_add_admin
+```
+
+Nicht mit `-u dockpit-helper` suchen, der Befehl läuft außerhalb der Unit. `_UID=0` nicht weglassen: Ohne den Filter kann jeder
+lokale Benutzer mit `logger -t dockpit-helper` Einträge fälschen. Ist das Journal nicht erreichbar oder nicht beschreibbar, erscheint
+der Eintrag nur auf stderr und der Admin wird trotzdem angelegt, damit die Wiederherstellung nicht blockiert (akzeptiertes Restrisiko).
+
+### Alarm: volle Rate-Limit-Tabelle (`limit_table_full`)
+Dockpit merkt sich Fehlversuche je Client-IP und Benutzername in begrenzten Tabellen. Ist eine Tabelle voll mit aktiven Sperren,
+werden neue Clients mit `429` abgewiesen, **auch Administratoren**. Das deutet auf einen verteilten Angriff (Passwort- oder
+Code-Raten von vielen Adressen) hin. Prüfe dann, ob Dockpit unbeabsichtigt aus dem Internet erreichbar ist, und sperre die Quellen
+an Firewall oder Reverse-Proxy.
+
+- Server-Log: Fehler `ALARM: rate limit table full …` mit `reason=limit_table_full`, `scope` (`login`, `elevate`, `setup`) und `suppressed`.
+- Audit-Log: `<scope>_blocked` mit `limit_table_full suppressed=<n>`.
+- Je Scope höchstens ein Eintrag pro Minute. `suppressed` zählt die seit dem letzten Eintrag nicht protokollierten Abweisungen und
+  wird nach dem Ende einer Welle nachgereicht. In diesem Nachtrag sind IP, Benutzer und Request-ID leer.
+
+```bash
+journalctl -u dockpitd | grep limit_table_full
+sudo grep limit_table_full /var/log/dockpit/audit.log
+```
+
 ### Optionen von `dockpitd` (Auszug, vollständig: `dockpitd -h`)
 | Flag | Default | Zweck |
 |---|---|---|
@@ -361,13 +391,16 @@ deinen Benutzer zusätzlich in `secretRootOwners`:
 - Die Env-Dateien gehören dir, etwa `<admin>:<admin> 0600`. Nimm `0600` oder
   strenger. Sie dürfen für Gruppe und andere nicht beschreibbar sein und
   keine Hardlinks haben.
-- **Pflicht:** `fs.protected_hardlinks=1` (Standard auf Debian und Ubuntu).
+- **Pflicht:** `fs.protected_hardlinks=1` (Standard auf Debian und Ubuntu). Der Helper prüft das beim Start. Ist der
+  Wert nicht `1`, verwirft er alle Owner und meldet `secret root owner dropped`. Nach dem Korrigieren den Helper neu starten.
 - **Ubuntu:** Neue Homes haben dort oft `0775`. Solche Wurzeln verwirft der
   Helper. Setze das Home auf `0755` oder `0700`.
-- Bei jedem Lesen schlägt der Helper den Benutzer erneut nach. Ist das Konto
-  gelöscht, hat sich UID oder Home geändert oder schlägt der Lookup fehl,
-  lehnt er die Datei ab. Gruppenänderungen und neue Owner wirken erst nach
-  einem Neustart des Helpers.
+- Bei jedem Lesen schlägt der Helper den Benutzer erneut nach und prüft die
+  Verwaltungsgruppe. Ist das Konto gelöscht, hat sich UID oder Home geändert,
+  fehlt die Gruppe oder schlägt der Lookup fehl, lehnt er die Datei ab und
+  warnt mit `secret root owner rejected`. Ein Gruppenentzug wirkt also sofort.
+  Neue Owner und beim Start verworfene Owner (auch nach nachträglich
+  vergebener Gruppe) wirken erst nach einem Neustart des Helpers.
 - Ohne `secretRootOwners` müssen alle Verzeichnisse root gehören.
 
 Prüfen:
@@ -379,7 +412,7 @@ namei -l /home/<admin>/compose/secrets      # Eigentümer und Rechte aller Ebene
 ls -l /home/<admin>/compose/secrets         # alle Dateien <admin>, 0600, Linkzahl 1
 getfacl -p /home/<admin>/compose/secrets    # keine Schreibrechte über ACLs
 sudo systemctl restart dockpit-helper
-journalctl -u dockpit-helper | grep -i "secret root"   # keine "dropped"-Meldung erwartet
+journalctl -u dockpit-helper | grep -i "secret root"   # keine "dropped"- oder "rejected"-Meldung erwartet
 ```
 
 Restrisiko: Ein Prozess, der unter deinem Benutzer läuft, kann Dateien in
