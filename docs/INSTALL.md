@@ -90,7 +90,7 @@ Beispiel für Port 8080: `DOCKPIT_HELPER_ARGS="-reserved-ports 22/tcp,8080/tcp"`
 Prüfe beim Upgrade einer angepassten Konfigurationsdatei, ob der neue Eintrag übernommen wurde.
 
 Firewall: Port 8443/tcp freigeben, falls eine Firewall aktiv ist (z. B. `sudo ufw allow 8443/tcp`).
-Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Konfiguration, Zustand, Logs und Benutzer entfernen).
+Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Konfiguration, Zustand, Logs und die Gruppe `dockpit-admin` entfernen). Der Systembenutzer `dockpit` und seine Gruppe bleiben auch nach `purge` bestehen; der Benutzer wird gesperrt, damit seine UID nicht neu vergeben wird. Eine Neuinstallation verwendet ihn weiter.
 
 `smartmontools` ist nur empfohlen (`Recommends`), damit apt den `smartd`-Daemon nicht erzwingt. Ohne das Paket zeigt Dockpit keine SMART-Werte. Nachinstallieren: `sudo apt install smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
 
@@ -450,7 +450,8 @@ Der Helper speichert Entwürfe und den zuletzt bereitgestellten Stand unter
 `/var/lib/dockpit-helper/stacks/`. `apt remove dockpit` erhält die Stack-Daten
 für eine erneute Installation. `apt purge dockpit` löscht das gesamte
 Helper-Zustandsverzeichnis samt Stack-Daten. Sichere benötigte Entwürfe und
-bereitgestellte YAML-Dateien vor einem Purge.
+bereitgestellte YAML-Dateien vor einem Purge. Der gesperrte Systembenutzer
+`dockpit` bleibt erhalten (siehe „Deinstallieren“ oben).
 
 Die [VM-Abnahme ST-T-40–49](specs/stack-apply.md#223-integration-wegwerf-vms-debian-13-mit-dockerio-261-und-debian-12-mit-docker-ce-29x-nicht-auf-dem-entwicklerrechner)
 für Compose-CLI, Rollback, Recovery, Netzwerk, Health, Kompatibilität und

@@ -5,6 +5,16 @@ configure)
     getent group dockpit-admin >/dev/null || addgroup --system dockpit-admin
     getent passwd dockpit >/dev/null || adduser --system --group --home /var/lib/dockpit \
         --no-create-home --shell /usr/sbin/nologin dockpit
+    # "purge" sperrt das Konto und lässt es ablaufen; den Ablauf hier aufheben.
+    # Das Passwort bleibt gesperrt. Nur das eigene Konto (Home) anfassen.
+    case $(getent passwd dockpit) in
+    *:/var/lib/dockpit:*)
+        if command -v usermod >/dev/null; then
+            usermod --expiredate '' dockpit ||
+                echo "Hinweis: Ablaufdatum des Benutzers dockpit nicht aufgehoben." >&2
+        fi
+        ;;
+    esac
     for dir in /var/lib/dockpit /var/log/dockpit; do
         mkdir -p "$dir"
         chown dockpit:dockpit "$dir"

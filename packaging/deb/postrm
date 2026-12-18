@@ -10,11 +10,19 @@ if [ "$1" = "purge" ]; then
         deb-systemd-helper unmask dockpitd.service dockpit-helper.service >/dev/null || true
     fi
     rm -rf /var/lib/dockpit /var/lib/dockpit-helper /var/log/dockpit
-    if command -v deluser >/dev/null; then
-        deluser --system dockpit >/dev/null 2>&1 || true
-    fi
+    # Benutzer und Gruppe dockpit nie löschen: eine freie UID/GID könnte neu
+    # vergeben werden und übrig gebliebene Dateien besitzen. Stattdessen sperren.
+    # Nur das eigene Konto (Home), kein fremdes gleichen Namens.
+    case $(getent passwd dockpit) in
+    *:/var/lib/dockpit:*)
+        if command -v usermod >/dev/null; then
+            usermod --lock --expiredate 1 dockpit ||
+                echo "Hinweis: Benutzer dockpit konnte nicht gesperrt werden." >&2
+        fi
+        ;;
+    esac
+    # Ausnahme: die Anmeldegruppe dockpit-admin wird gelöscht.
     if command -v delgroup >/dev/null; then
-        delgroup --system dockpit >/dev/null 2>&1 || true
         delgroup --system dockpit-admin >/dev/null 2>&1 || true
     fi
 fi
