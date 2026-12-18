@@ -8,12 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -32,9 +29,6 @@ var (
 	errLimit    = errors.New("too many secret folders")
 	errConflict = errors.New("secret folder overlaps another")
 	errNotFound = errors.New("secret folder not found")
-	// errNotDurable reports that the new file is in place and in effect but
-	// the directory could not be synced.
-	errNotDurable = errors.New("secret folder store written but not synced")
 )
 
 var reFolderID = regexp.MustCompile(`^[a-f0-9]{16}$`)
@@ -84,29 +78,13 @@ func (s *store) all() []Folder {
 // missing file or directory is an empty store. A rejected file is never
 // overwritten: the caller keeps the whole feature off.
 func (s *store) load() error {
-	if err := s.check(s.dir, true); errors.Is(err, fs.ErrNotExist) {
+	f, err := openState(s.dir, StoreName, s.owner)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
-		return err
-	}
-	name := filepath.Join(s.dir, StoreName)
-	if err := s.check(name, false); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return fmt.Errorf("open secret folder store: %w", err)
+		return fmt.Errorf("secret folder store: %w", err)
 	}
 	defer f.Close() // read-only
-	fi, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("stat secret folder store: %w", err)
-	}
-	if err := s.checkInfo(name, fi, false); err != nil {
-		return err
-	}
 	folders, err := decodeStore(f)
 	if err != nil {
 		return err
@@ -114,32 +92,6 @@ func (s *store) load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.folders = folders
-	return nil
-}
-
-func (s *store) check(name string, dir bool) error {
-	fi, err := os.Lstat(name)
-	if err != nil {
-		return err
-	}
-	return s.checkInfo(name, fi, dir)
-}
-
-func (s *store) checkInfo(name string, fi fs.FileInfo, dir bool) error {
-	m := fi.Mode()
-	owner := s.owner
-	if owner == nil {
-		owner = dockeredit.StatOwner
-	}
-	uid, gid, ok := owner(fi)
-	switch {
-	case dir && !m.IsDir(), !dir && !m.IsRegular():
-		return fmt.Errorf("%s has the wrong type", name)
-	case m.Perm()&0o022 != 0:
-		return fmt.Errorf("%s is writable by group or others", name)
-	case !ok || uid != 0 || gid != 0:
-		return fmt.Errorf("%s is not owned by root:root", name)
-	}
 	return nil
 }
 
@@ -216,11 +168,10 @@ func (s *store) remove(id string) (Folder, error) {
 	return f, s.write(slices.Delete(slices.Clone(s.folders), i, i+1))
 }
 
-// write replaces the file atomically (temporary file, fsync, rename, fsync of
-// the directory) with mode 0600 and, once renamed, the snapshot. A failure
-// after the rename is [errNotDurable]: the change is in effect. The caller
-// holds the lock.
-func (s *store) write(folders []Folder) (err error) {
+// write replaces the file with [replaceState] and, once renamed, the
+// snapshot. A failure after the rename is [errNotDurable]: the change is in
+// effect. The caller holds the lock.
+func (s *store) write(folders []Folder) error {
 	data, err := json.Marshal(storeFile{Version: storeVersion, Folders: folders})
 	if err != nil {
 		return fmt.Errorf("encode secret folder store: %w", err)
@@ -228,44 +179,9 @@ func (s *store) write(folders []Folder) (err error) {
 	if len(data) > maxStoreSize {
 		return errLimit
 	}
-	if err := os.Mkdir(s.dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("create state directory: %w", err)
+	err = replaceState(s.dir, StoreName, data, s.sync)
+	if err == nil || errors.Is(err, errNotDurable) {
+		s.folders = folders
 	}
-	tmp, err := os.CreateTemp(s.dir, "."+StoreName+".*")
-	if err != nil {
-		return fmt.Errorf("create temporary store: %w", err)
-	}
-	defer func() {
-		if err != nil && !errors.Is(err, errNotDurable) {
-			_ = os.Remove(tmp.Name()) // best effort; the store is unchanged
-		}
-	}()
-	_, werr := tmp.Write(data)
-	if err := errors.Join(werr, tmp.Chmod(0o600), tmp.Sync(), tmp.Close()); err != nil {
-		return fmt.Errorf("write temporary store: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(s.dir, StoreName)); err != nil {
-		return fmt.Errorf("replace secret folder store: %w", err)
-	}
-	s.folders = folders
-	sync := s.sync
-	if sync == nil {
-		sync = syncDir
-	}
-	// The change is in effect either way, it only might not survive a power
-	// loss. No retry: Linux reports a writeback error once, so a second fsync
-	// would succeed without anything having reached the disk.
-	if serr := sync(s.dir); serr != nil {
-		return fmt.Errorf("%w: %w", errNotDurable, serr)
-	}
-	return nil
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close() // read-only
-	return d.Sync()
+	return err
 }

@@ -59,6 +59,19 @@ func (h *hostFS) addCommands(c *chain, name string) (warnings []string) {
 	return warnings
 }
 
+// undoCommand is the command that takes ch back: the old mode, or rmdir for a
+// new folder. It is empty for a name without a command (spec §6.1).
+func undoCommand(name string, ch plannedChange) string {
+	p, ok := commandPath(name, string(ch.Name))
+	switch {
+	case !ok:
+		return ""
+	case ch.Op == opMkdir:
+		return "rmdir -- " + quote(p)
+	}
+	return "chmod " + modeString(ch.OldMode) + " -- " + quote(p)
+}
+
 // commandPath returns the absolute path of rel below the home of name for a
 // command. It reports false if the account name or a segment does not match
 // the segment pattern (spec §6.1).

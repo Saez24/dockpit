@@ -173,11 +173,11 @@ type FolderView struct {
 
 // ListResult answers list. Interrupted stays empty until changes exist.
 type ListResult struct {
-	Enabled            bool         `json:"enabled"`
-	ChangesUnavailable bool         `json:"changesUnavailable"`
-	Home               string       `json:"home"`
-	Interrupted        []struct{}   `json:"interrupted"`
-	Folders            []FolderView `json:"folders"`
+	Enabled            bool              `json:"enabled"`
+	ChangesUnavailable bool              `json:"changesUnavailable"`
+	Home               string            `json:"home"`
+	Interrupted        []InterruptedView `json:"interrupted"`
+	Folders            []FolderView      `json:"folders"`
 }
 
 // PreviewRequest is the body of preview. A missing fix means the default
