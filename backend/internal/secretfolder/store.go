@@ -252,12 +252,11 @@ func (s *store) write(folders []Folder) (err error) {
 	if sync == nil {
 		sync = syncDir
 	}
-	// A second attempt before giving up: the change is in effect either way,
-	// it only might not survive a power loss.
+	// The change is in effect either way, it only might not survive a power
+	// loss. No retry: Linux reports a writeback error once, so a second fsync
+	// would succeed without anything having reached the disk.
 	if serr := sync(s.dir); serr != nil {
-		if serr = sync(s.dir); serr != nil {
-			return fmt.Errorf("%w: %w", errNotDurable, serr)
-		}
+		return fmt.Errorf("%w: %w", errNotDurable, serr)
 	}
 	return nil
 }

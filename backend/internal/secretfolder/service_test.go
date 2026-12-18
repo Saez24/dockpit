@@ -796,7 +796,7 @@ func TestStoreNotDurable(t *testing.T) {
 	for _, c := range []struct {
 		failures int
 		reason   string
-	}{{1, ""}, {2, ReasonNotDurable}} {
+	}{{0, ""}, {1, ReasonNotDurable}} {
 		e := newEnv(t)
 		calls := 0
 		e.s.store.sync = func(string) error {
