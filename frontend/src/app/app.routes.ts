@@ -24,8 +24,6 @@ export const routes: Routes = [
       // Reihenfolge wichtig: `new` vor `:name` („new“ ist als Stack-Name gesperrt, F-1).
       { path: 'stacks/new', loadComponent: stackEditor, canDeactivate: [confirmLeave], data: { mode: 'create' } },
       { path: 'stacks/:name', loadComponent: stackEditor, canDeactivate: [confirmLeave] },
-      { path: 'users', loadComponent: () => import('./shared/placeholder/placeholder').then((m) => m.Placeholder), data: { titleKey: 'nav.users', milestone: '0.3' } },
-      { path: 'shares', loadComponent: () => import('./shared/placeholder/placeholder').then((m) => m.Placeholder), data: { titleKey: 'nav.shares', milestone: '0.4' } },
     ],
   },
   { path: '**', redirectTo: '' },
