@@ -244,7 +244,7 @@ Ein `setuid`-Kindprozess des Helpers scheidet aus: Er erbt dessen Sandbox mit nu
 - Der feste Unit-Name verhindert parallele Läufe.
 - **`RestrictAddressFamilies=` (leerer Wert) sperrt alle Socket-Familien.** `none` gilt nur in Unit-Dateien; `systemd-run -p` lehnt den Wert mit `Invalid argument` ab (Vorprobe Debian 13, systemd 257).
 - **`RestrictSUIDSGID=` wird bewusst nicht gesetzt.** Sein Filter sperrt `openat2` vollständig mit `ENOSYS`, und der Worker hat dafür keinen Ersatz (SF-14). Gemessen auf Debian 13; im Quelltext von systemd 252 steht dieselbe Sperre. Verzicht: siehe §13.
-- Vorprobe des Nutzers am 2026-12-18: Debian 13 bestanden. **Debian 12 (systemd 252) ist ungeprüft** (keine VM vorhanden), das gilt auch für den leeren Wert oben. Fedora/Arch: gleiche Aufrufe, VM nicht geprüft.
+- Vorprobe des Nutzers am 2026-12-18: Debian 13 bestanden. **Debian 12 (systemd 252) ist ungeprüft** (keine VM vorhanden, für P4 vorerst ausgenommen, §14), das gilt auch für den leeren Wert oben. Fedora/Arch: gleiche Aufrufe, VM nicht geprüft.
 - Debian 13 (Vorprobe): `systemd-run --wait --pipe` gelingt aus der gehärteten Helper-Unit ohne Änderung; `dbus` war installiert. Ob das Paket davon abhängen muss, klärt P5.
 - Verhalten von `systemd-run` und `systemctl` (Debian 13): Ein fehlendes Programm endet mit Exit 1, nicht 203. Ein zweiter Start desselben Unit-Namens wird abgelehnt. Bei einer nicht geladenen Unit meldet `show` `ActiveState=inactive` (Exit 0), `stop` endet mit Exit 5; dieser Exit 5 ist kein Fehler, solange `show` die Inaktivität bestätigt.
 
@@ -502,7 +502,7 @@ Unit-Tests unprivilegiert; alles mit root, systemd oder fremden UIDs nur auf Weg
 | SF-T-50 | `mkdir`: Elternordner nach der Vorschau ersetzt oder Modus geändert (vor dem Worker und vor der Nachprüfung); Datei am Zielpfad, `ENOTDIR` | `secret_folder_changed` bzw. Rückbau; kein `mkdir` geplant |
 | SF-T-51 | `interrupted`-Eintrag entsteht oder ändert sich zwischen Vorschau und `apply`; `errNotDurable` beim Pending-Schreiben; Rückbau bei nicht leerem Ordner oder Modus ungleich `0700` | `secret_folder_changed`; keine Änderung, keine Pending-Datei; Ordner bleibt, `rolledBack: false` |
 
-**Release-Sperre (M7):** Kein Release, das P4 enthält, ohne bestandene SF-T-15, SF-T-16, SF-T-24 und SF-T-31 auf Debian 12 **und** 13. **Kein Release mit Schritt 9 ohne P6** (die Oberfläche muss Änderungen, `interrupted` und `undoCommands` zeigen).
+**Release-Sperre (M7):** Kein Release, das P4 enthält, ohne bestandene SF-T-15, SF-T-16, SF-T-24 und SF-T-31 auf Debian 13. **Debian 12 ist für P4 vorerst ausgenommen** (Entscheidung des Nutzers, 2026-12-18; keine VM): Anlegen und Korrigieren gelten dort als ungeprüft. **Kein Release mit Schritt 9 ohne P6** (die Oberfläche muss Änderungen, `interrupted` und `undoCommands` zeigen).
 
 ## 15. Phasen
 
