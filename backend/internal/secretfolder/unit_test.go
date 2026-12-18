@@ -113,6 +113,25 @@ func TestUnitSockets(t *testing.T) {
 	}
 }
 
+// The configured sockets reach the unit through [Config] and [New] (SF-T-31;
+// the flags of the helper are wired into Config in cmd/dockpit-helper).
+func TestConfigSocketsReachUnit(t *testing.T) {
+	s := New(Config{StateDir: t.TempDir(), HelperSocket: "/run/h/helper.sock", DockerSocket: "/run/d/docker.sock"})
+	u, ok := s.unit.(*unitControl)
+	if !ok {
+		t.Fatalf("unit = %T, want *unitControl", s.unit)
+	}
+	args, err := u.args("alice")
+	if err != nil {
+		t.Fatalf("args: %v", err)
+	}
+	for _, want := range []string{"InaccessiblePaths=-/run/h/helper.sock", "InaccessiblePaths=-/run/h", "InaccessiblePaths=-/run/d/docker.sock"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("args = %q, want %q", args, want)
+		}
+	}
+}
+
 func TestUnitArgsUser(t *testing.T) {
 	u := newUnitControl(defaultHelperSocket, defaultDockerSocket)
 	for _, user := range []string{"", "root", "a b", "a%h", "a:b", "../x", "-x", "a\nb"} {
