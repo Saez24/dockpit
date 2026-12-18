@@ -81,6 +81,8 @@ func TestMain(m *testing.M) {
 		os.Exit(vmShim(name))
 	case vmProbe:
 		os.Exit(vmProbeMain())
+	default:
+		vmApplyRole(name) // SF-T-16/-24; returns for any other name
 	}
 	os.Exit(m.Run())
 }
@@ -339,7 +341,7 @@ type vmHost struct {
 func vmPrepare(t *testing.T) vmHost {
 	t.Helper()
 	if *vmAdmin == "" {
-		t.Skip("VM test: needs -vm.admin, see docs/vm/sf-t-31.md")
+		t.Skip("VM test: needs -vm.admin, see docs/vm")
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("precondition: run as root on a disposable VM")
