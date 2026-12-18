@@ -51,6 +51,11 @@ configure)
         echo "Hinweis: $policy enthält keinen Schlüssel \"registries\" - Image-Laden bleibt aus." >&2
         echo "  Vorlage: /usr/share/doc/dockpit/examples/container-policy.json, danach: systemctl restart dockpit-helper" >&2
     fi
+    # Ebenso ohne "allowUiSecretRoots": Secrets-Ordner aus der Oberfläche bleiben aus.
+    if [ -f "$policy" ] && ! grep -q '"allowUiSecretRoots"' "$policy"; then
+        echo "Hinweis: $policy enthält keinen Schlüssel \"allowUiSecretRoots\" - die Freigabe von Secrets-Ordnern in der Oberfläche bleibt aus." >&2
+        echo "  Zum Einschalten \"allowUiSecretRoots\": true eintragen, danach: systemctl restart dockpit-helper" >&2
+    fi
     for unit in dockpit-helper.service dockpitd.service; do
         deb-systemd-helper unmask "$unit" >/dev/null || true
         if deb-systemd-helper --quiet was-enabled "$unit"; then

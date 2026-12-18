@@ -52,6 +52,15 @@ cat <<CHANGELOG | gzip -n -9 > "$DOC/changelog.gz"
 dockpit ($VERSION) unstable; urgency=medium
 
   * Build Dockpit from the upstream source. See the Git history for changes.
+  * Container policy key "allowUiSecretRoots": administrators may release
+    secret folders for stack imports in Dockpit. The shipped policy sets it to
+    true, so upgrading from a version without this key with an unmodified
+    /etc/dockpit/container-policy.json switches this feature on. A modified
+    policy without the key keeps it off.
+  * To switch it off, set "allowUiSecretRoots": false in that file and run
+    "systemctl restart dockpit-helper".
+  * Before downgrading, remove the key: versions that do not know it reject
+    the whole policy, which disables container editing, stacks and image pulls.
 
  -- $MAINTAINER  $changelog_date
 CHANGELOG

@@ -19,5 +19,6 @@
     "ghcr.io",
     "lscr.io",
     "quay.io"
-  ]
+  ],
+  "allowUiSecretRoots": true
 }
