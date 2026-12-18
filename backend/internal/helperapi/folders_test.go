@@ -1,0 +1,112 @@
+package helperapi
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/secretfolder"
+)
+
+const folderRoute = "/v1/docker/stack-folders"
+
+func newFolderServer(t *testing.T, policy *dockeredit.Policy) (*Server, *[]secretfolder.AuditEvent) {
+	t.Helper()
+	events := &[]secretfolder.AuditEvent{}
+	admin := func(name string) bool { return name == "alex" }
+	folders := secretfolder.New(secretfolder.Config{StateDir: t.TempDir() + "/absent", Policy: policy, IsAdmin: admin,
+		Lookup: func(string) (uint32, string, error) { return 0, "", errors.New("unknown") }})
+	folders.Start()
+	return &Server{ClientUID: 1000, ElevateAuthorize: admin, Folders: folders,
+		FolderAudit: func(e secretfolder.AuditEvent) { *events = append(*events, e) }}, events
+}
+
+// The folder routes: elevation from the grant only, strict bodies, fixed
+// codes and one audit event per request (spec §5, §10, §11).
+func TestFolderRoutes(t *testing.T) {
+	s, events := newFolderServer(t, &dockeredit.Policy{AllowUISecretRoots: true})
+	h := s.Handler()
+	token, ok := s.elevations.issue("alex", time.Now())
+	if !ok {
+		t.Fatal("no grant")
+	}
+	id := "0123456789abcdef"
+	confirm := `{"confirmNonce":"ABCDEFGHIJKLMNOPQRSTUV","confirmName":"a"}`
+	for _, c := range []struct {
+		name, method, path, token, body string
+		status                          int
+		code, op                        string
+	}{
+		{"list without grant", "GET", folderRoute, "", "", 403, "elevation_required", "denied"},
+		{"preview without grant", "POST", folderRoute + "/preview", "", `{"path":"a"}`, 403, "elevation_required", "denied"},
+		{"revoke without grant", "POST", folderRoute + "/" + id + "/revoke", "", confirm, 403, "elevation_required", "denied"},
+		{"user in body", "POST", folderRoute + "/preview", token, `{"path":"a","user":"bob"}`, 400, "invalid_input", "preview"},
+		{"absolute path", "POST", folderRoute + "/preview", token, `{"path":"/home/bob"}`, 400, "invalid_input", "preview"},
+		{"large body", "POST", folderRoute + "/preview", token, `{"path":"` + strings.Repeat("a", 2000) + `"}`, 400, "invalid_input", "preview"},
+		{"default fix", "POST", folderRoute + "/preview", token, `{"path":"a"}`, 503, "secret_folders_unavailable", "preview"},
+		{"create", "POST", folderRoute + "/preview", token, `{"path":"a","fix":"none","create":true}`, 503, "secret_folders_unavailable", "preview"},
+		{"account", "POST", folderRoute + "/preview", token, `{"path":"a/b","fix":"none"}`, 403, "secret_folder_account", "preview"},
+		{"apply nonce", "POST", folderRoute + "/apply", token, confirm, 409, "conflict", "apply"},
+		{"apply extra field", "POST", folderRoute + "/apply", token, `{"confirmNonce":"ABCDEFGHIJKLMNOPQRSTUV","confirmName":"a","path":"a"}`, 400, "invalid_input", "apply"},
+		{"revoke preview body", "POST", folderRoute + "/" + id + "/revoke/preview", token, `{}`, 400, "invalid_input", "revoke_preview"},
+		{"unknown id", "POST", folderRoute + "/" + id + "/revoke/preview", token, "", 404, "secret_folder_not_found", "revoke_preview"},
+		{"bad id", "POST", folderRoute + "/x/revoke/preview", token, "", 404, "secret_folder_not_found", "revoke_preview"},
+		{"revoke nonce", "POST", folderRoute + "/" + id + "/revoke", token, confirm, 409, "conflict", "revoke"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			*events = nil
+			w := stackRouteRequest(t, h, 1000, c.method, c.path, c.token, c.body)
+			if w.Code != c.status || !strings.Contains(w.Body.String(), `"error":"`+c.code+`"`) ||
+				w.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("%s %s = %d %s, want %d %s", c.method, c.path, w.Code, w.Body, c.status, c.code)
+			}
+			if len(*events) != 1 || (*events)[0].Operation != c.op {
+				t.Errorf("audit = %+v, want one %s", *events, c.op)
+			}
+		})
+	}
+	if w := stackRouteRequest(t, h, 999, "GET", folderRoute, token, ""); w.Code != http.StatusForbidden {
+		t.Errorf("foreign peer = %d", w.Code)
+	}
+}
+
+// SF-T-26: polling the list never extends the elevation; dropping the grant
+// ends it.
+func TestFolderListDoesNotExtend(t *testing.T) {
+	s, events := newFolderServer(t, &dockeredit.Policy{})
+	h := s.Handler()
+	issued := time.Now().Add(-elevationIdle + time.Minute)
+	token, _ := s.elevations.issue("alex", issued)
+	before := s.elevations.grants
+	var expires []time.Time
+	for _, g := range before {
+		expires = append(expires, g.expires)
+	}
+	w := stackRouteRequest(t, h, 1000, "GET", folderRoute, token, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"enabled":false`) || len(*events) != 0 {
+		t.Errorf("list = %d %s, audit %v", w.Code, w.Body, *events)
+	}
+	var after []time.Time
+	for _, g := range s.elevations.grants {
+		after = append(after, g.expires)
+	}
+	if !slices.Equal(expires, after) {
+		t.Errorf("grant extended: %v -> %v", expires, after)
+	}
+}
+
+func TestImportReleaseInactiveAudit(t *testing.T) {
+	s, events := newFolderServer(t, &dockeredit.Policy{})
+	s.auditReleasesInactive(&dockeredit.AuditEvent{User: "alex", RequestID: "r", ReleasesInactive: []dockeredit.InactiveRelease{
+		{ID: "0123456789abcdef", Owner: "alex", OwnerUID: 1000, Reason: "switch_off"}}})
+	want := secretfolder.AuditEvent{Operation: "release_inactive", Outcome: "inactive", User: "alex", RequestID: "r",
+		ID: "0123456789abcdef", Owner: "alex", OwnerUID: 1000, Reason: "switch_off"}
+	if len(*events) != 1 || (*events)[0].Operation != want.Operation || (*events)[0].Reason != want.Reason ||
+		(*events)[0].OwnerUID != want.OwnerUID {
+		t.Errorf("events = %+v", *events)
+	}
+}

@@ -397,13 +397,19 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
         - (e) Befundtext `env_file_outside_project` prüfen (Jelena).
         - ✅ (f) `govulncheck` läuft in der CI (Job `Go`, feste Version v1.11.0, 2026-12-18). Kein `tool`-Eintrag in `go.mod`, weil er weitere Module hineinzöge; die Version wird in `ci.yml` und README von Hand angehoben.
         - (g) Zielserver-Abnahme: `/home`, `/tmp`, Owner-Home, Ubuntu-Home mit `0775`, Unraid `/mnt/user` (umfasst Offen (c) oben).
-        - Restrisiko Host-Lesepfad: VM-Schritt 4.11 (`ABNAHME.md`) und die Start-Log-Meldungen belegen den Lesepfad auf dem echten Zielserver nicht (eigenes `/home`-Dateisystem ZFS/NFS/Btrfs, Default-ACLs, sssd/LDAP, AppArmor/SELinux). Regel in `ABNAHME-ZIELSERVER.md` Schritt 1: Entspricht der Host der VM, gelten Offen (c) und (g) als erfüllt. Unraid ist ausgenommen (kein systemd, Neustart- und Logweg trägt der Tester ein). Weicht der Host ab, bleibt der Lesepfad offen bis zur Stufe „Prüfen“ des Verzeichnis-Assistenten (Schritt 3, P1).
-      - ⏳ 3. Verzeichnis-Assistent für den Stack-Import (geplant, Plan Lukas/Max 2026-12-04). Ziel: Der Admin legt unter `/home/<angemeldeter Admin>/<Name>` (genau eine Ebene, nie oberhalb) die festen Ordner `compose`, `secrets` und `volumes` fest. Der Admin stammt aus der Sitzung des Helpers, nie aus dem Request. Nur `secrets` wird `secretRoot`.
-        - Stufe 1 Prüfen (zuerst): nur lesen. Prüft Eigentümer, Modus, ACL, Symlinks und `Nlink` der Dateien in `secrets`, Verwaltungsgruppe, `fs.protected_hardlinks` und Policy-Eintrag; zeigt die Soll-Befehle zum Kopieren. Kein neues Root-Recht.
-        - Stufe 2 Anlegen (nur auf Wunsch, nach Erfahrung mit Stufe 1): `mkdir`/`chmod` nur für neue oder leere Ordner, nie rekursiv; Bestandsordner nur melden. Vorschau, Nonce, Namenseingabe, Audit. Policy-Eintrag in eigener Helper-Datei `/var/lib/dockpit-helper/secret-roots.json` statt `container-policy.json`, Schalter `allowUiSecretRoots`, Live-Reload statt Neustart. Ausführung bevorzugt mit den Rechten des Admins statt root (Max), sonst über Deskriptoren (Lukas). Unit-Änderung (`/home` schreibbar oder eigener gehärteter Dienst) entscheiden Lars/Elena.
-        - Phasen: P0 Spec `docs/specs/stack-folders.md` (Lars, Elena) · P1 Backend Prüfen (Gregor) · P2 Frontend Prüfen (Kilian, Isabel, Jelena) · danach optional P3 Unit (Lars) · P4 Anlegen Backend (Gregor) · P5 Anlegen Frontend · P6 Doku. Jeder PR betrifft einen Bereich.
-        - Unraid: ohne `/home/<name>` nur Prüfung; Referenz bleibt Debian.
-        - Offene Nutzerentscheidungen: Umfang (empfohlen nur Stufe 1), Ordnerlage (empfohlen eine Ebene), Ausführung von Stufe 2, Unraid.
+        - Restrisiko Host-Lesepfad: VM-Schritt 4.11 (`ABNAHME.md`) und die Start-Log-Meldungen belegen den Lesepfad auf dem echten Zielserver nicht (eigenes `/home`-Dateisystem ZFS/NFS/Btrfs, Default-ACLs, sssd/LDAP, AppArmor/SELinux). Regel in `ABNAHME-ZIELSERVER.md` Schritt 1: Entspricht der Host der VM, gelten Offen (c) und (g) als erfüllt. Unraid ist ausgenommen (kein systemd, Neustart- und Logweg trägt der Tester ein). Weicht der Host ab, bleibt der Lesepfad offen bis zur Stufe „Prüfen“ des Verzeichnis-Assistenten (Schritt 3, mit P2 und P3 nutzbar).
+      - ⏳ 3. Verzeichnis-Assistent: Secrets-Ordner unter „Stacks“ prüfen, anlegen, korrigieren und freigeben. Maßgeblich ist [specs/stack-folders.md](specs/stack-folders.md) (Lars, Elena freigegeben; Entscheidungen N-1 bis N-5 in §16): jeder Ordner im Home des angemeldeten Admins, Bestandsordner werden korrigiert. Ersetzt den Plan vom 2026-12-04. Je PR ein Bereich.
+        - ✅ P0 Spec.
+        - ✅ P1 Backend (Stand 2026-12-18, Branch `feature/stack-folders-p1`, Gregor; **noch nicht gemergt**): Ablage, Policy-Schlüssel, Live-Reload, Eigentümerbindung, `list`, `preview`/`apply` nur mit `create=false` und `fix=none`, `revoke`. Elena: einzeln freigegeben, Bedingungen B1–B3 und R1 erfüllt. Das Feature bleibt auf Installationen aus, bis P2 `allowUiSecretRoots` in die Policy bringt.
+          - ⏳ VM-Prüfungen: Kontoprüfung mit `protected_hardlinks=1`; Ablage `root:root` nach Neustart; `openat2`/`getxattr` in der gehärteten Unit; zwei Admins; ACL, Hardlinks, Mount; `/home` als eigenes Dateisystem.
+          - ⏳ `ownerTimeout` von 1 s ist knapp (schlafende Platte).
+        - ⏳ P1b Backend: absolute `env_file`-Pfade beim Import (SF-20); eigene Freigabe Elenas.
+        - ⏳ P2 Paketierung: `allowUiSecretRoots` in Policy und Beispiel, `postinst`-Hinweis.
+        - ⏳ P3 Frontend: Prüfen, Freigeben, Widerrufen; `API.md` und `de.json`.
+          - P3 sendet `fix:"none"` ausdrücklich.
+          - `API.md` nennt zusätzlich: `ownerUid`, `warnings` bei `apply`, `changesUnavailable`, `reason` bei `secret_folder_account`.
+        - ⏳ P4 Backend Anlegen und Korrigieren (eigene Freigabe Elenas; Release-Sperre Spec §14). **Vor P4:** den Prüf-Slot von `preview`/`apply` je Admin führen.
+        - ⏳ P5 Paketierung (eigene Freigabe Elenas) · P6 Frontend Anlegen und Korrigieren · P7 Doku.
     - YAML-Anker, Aliase und Merge-Schlüssel sowie Top-Level-Erweiterungen `x-*` unterstützt. Zyklenerkennung und feste Expansionsgrenzen, Schema- und Policy-Prüfung nach der Auflösung.
     - Kompakte Stack-Buttons mit 32 px am Desktop und 44 px auf Touch-Geräten. 981 Frontend-Tests, Produktionsbuild und Chromium-Importprüfung grün. Sicherheitsreview des Imports einschließlich Host-Dateizugriff ohne offene blockierende Befunde (Elena, 2026-12-04). Zielserver-Abnahme des Imports offen.
   - **F später:** Netzwerke verwalten, Registry-Auth, CodeMirror als Editor.
@@ -414,7 +420,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Geplant (Formular): P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Geplant (später, Wunsch 2026-12-17): Schnellanpassung von IP-Adresse und DNS-Server je Container, ohne den vollen Editor zu öffnen. Hintergrund: Manche Container sollen über den Pi-hole auflösen. Der Editor kann das schon (IPv4/IPv6 je Netzwerk, Felder `dns`, `dnsSearch`, `dnsOptions`, `extraHosts`). Neu wäre ein kurzer Dialog, optional mit einer Vorgabe „Pi-hole“ (DNS-Server) für mehrere Container auf einmal. Es gilt derselbe Ablauf wie beim Bearbeiten (Vorschau, Ersatz mit Journal und Rollback, Namenseingabe). Eigene Spezifikation (Lars), Umsetzung Gregor/Kilian, Review Elena. Der Unraid-XML-Import (P3) bleibt ausdrücklich geplant.
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
-- Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick. Eingeplant (Nutzerentscheidung 2026-12-18) direkt nach dem Secrets-Ordner unter „Stacks“ (Verzeichnis-Assistent).
+- Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick. Eingeplant (Nutzerentscheidung 2026-12-18) direkt nach dem Secrets-Ordner unter „Stacks“ (Verzeichnis-Assistent, Schritt 3 oben).
 
 ## 0.6 – System (entfällt, übernimmt Cockpit)
 - ~~apt update/upgrade mit Live-Ausgabe, Reboot-Hinweis; Ordner-Rechte und ACLs~~ → Cockpit

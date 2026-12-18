@@ -50,16 +50,63 @@ type HostEnvFile struct {
 	// Secret reports that the file came from a secret root, not from the
 	// project directory.
 	Secret bool
+	// FolderID is the ID of the UI release the file came from, "" for the
+	// project directory and policy roots.
+	FolderID string
+	// Inactive is the stored release this read had to discard, nil if none.
+	// It is set together with an error too, for the audit.
+	Inactive *InactiveRelease
 }
 
+// InactiveRelease is a stored UI release without effect at runtime (stack
+// folders spec §11, release_inactive). Reason is one of a fixed catalogue.
+type InactiveRelease struct {
+	ID       string
+	Owner    string
+	OwnerUID uint32
+	Reason   string
+}
+
+// UIRelease is the release of the acting admin that contains a read target.
+type UIRelease struct {
+	ID       string
+	Owner    string
+	OwnerUID uint32
+	// Root is the released directory, absolute and clean.
+	Root string
+	// Inactive is the reason, known without touching the file system, why
+	// the release has no effect; "" means Open decides.
+	Inactive string
+	// Open runs every check of the release (account and trust chain) and
+	// returns the regular file name below Root, opened read-only, with its
+	// metadata already verified. It is called inside the reader's time-bound
+	// goroutine. A [ReleaseError] means the release itself has no effect.
+	Open func(name string) (*os.File, error)
+}
+
+// UIReleaseSource returns the release of actor that contains target. It must
+// not touch the file system and never returns releases of other admins.
+type UIReleaseSource func(actor, target string) (UIRelease, bool)
+
+// ReleaseError reports that a UI release has no effect for the reason given.
+type ReleaseError struct{ Reason string }
+
+// Error implements the error interface.
+func (e *ReleaseError) Error() string { return "secret folder release inactive: " + e.Reason }
+
 // HostEnvReader returns the raw contents of one env file of a Compose
-// project: rel is the clean path of the Compose file's env_file relative to
+// project. actor is the admin whose elevation runs the import; only that
+// admin's UI releases are visible, and an empty actor sees none. rel is the clean path of the Compose file's env_file relative to
 // the absolute project directory projectDir and may climb out of it with "..".
 // The reader decides whether the target is acceptable (inside projectDir or
 // below an approved secret root) and validates both arguments again. The
 // caller owns budgeting across files and never reflects contents or paths in
 // an error, log or audit entry.
-type HostEnvReader func(ctx context.Context, projectDir, rel string) (HostEnvFile, error)
+type HostEnvReader func(ctx context.Context, actor, projectDir, rel string) (HostEnvFile, error)
+
+// ProjectEnvReader is a [HostEnvReader] bound to the acting admin, the form
+// the Compose parser gets.
+type ProjectEnvReader func(ctx context.Context, projectDir, rel string) (HostEnvFile, error)
 
 // hostEnvExtraDenied are denied in addition to [HardDenyPaths]: library state
 // and the Unraid emhttp state. /usr (and with it /usr/local/emhttp) is part
@@ -73,6 +120,8 @@ var hostEnvExtraDenied = []string{"/var/lib", "/var/local/emhttp"}
 type hostEnvGuard struct {
 	denied      []string
 	secretRoots []string
+	// ui returns the actor's UI release for a target (nil: feature absent).
+	ui UIReleaseSource
 	// rootUID is the UID that must own secret roots (0 in production; tests
 	// substitute their own UID); owners may own their directories from
 	// depth 2 on, inside their home.
@@ -149,24 +198,36 @@ type hostEnvTarget struct {
 	// secret is set when base is a secret root rather than the project
 	// directory.
 	secret bool
+	// ui is set when base is a UI release instead.
+	ui *UIRelease
 }
 
 // resolve validates projectDir and rel and chooses the directory to open in:
 // the project directory when the target lies below it, otherwise the single
-// secret root containing it (secret roots never nest, see the policy). A
-// target equal to a directory itself, or anywhere else, is outside.
-func (g *hostEnvGuard) resolve(projectDir, rel string) (hostEnvTarget, error) {
+// secret root containing it (secret roots never nest, see the policy) or the
+// actor's UI release containing it. A target equal to a directory itself, or
+// anywhere else, is outside. inactive is the actor's release that contains
+// the target but has no effect.
+func (g *hostEnvGuard) resolve(actor, projectDir, rel string) (t hostEnvTarget, inactive *InactiveRelease, err error) {
 	if !plainPath(projectDir) || !path.IsAbs(projectDir) || path.Clean(projectDir) != projectDir ||
 		projectDir == "/" || g.isDenied(projectDir) ||
 		!plainPath(rel) || path.IsAbs(rel) || path.Clean(rel) != rel || rel == "." {
-		return hostEnvTarget{}, ErrHostEnvRejected
+		return hostEnvTarget{}, nil, ErrHostEnvRejected
 	}
 	target := path.Join(projectDir, rel)
 	if g.isDenied(target) {
-		return hostEnvTarget{}, ErrHostEnvRejected
+		return hostEnvTarget{}, nil, ErrHostEnvRejected
 	}
 	if strings.HasPrefix(target, projectDir+"/") {
-		return hostEnvTarget{base: projectDir, name: target[len(projectDir)+1:]}, nil
+		return hostEnvTarget{base: projectDir, name: target[len(projectDir)+1:]}, nil, nil
+	}
+	if g.ui != nil && actor != "" {
+		if u, ok := g.ui(actor, target); ok && strings.HasPrefix(target, u.Root+"/") {
+			if u.Inactive == "" {
+				return hostEnvTarget{base: u.Root, name: target[len(u.Root)+1:], secret: true, ui: &u}, nil, nil
+			}
+			inactive = u.inactive(u.Inactive)
+		}
 	}
 	best := ""
 	for _, r := range g.secretRoots {
@@ -175,9 +236,13 @@ func (g *hostEnvGuard) resolve(projectDir, rel string) (hostEnvTarget, error) {
 		}
 	}
 	if best == "" {
-		return hostEnvTarget{}, ErrHostEnvOutside
+		return hostEnvTarget{}, inactive, ErrHostEnvOutside
 	}
-	return hostEnvTarget{base: best, name: target[len(best)+1:], secret: true}, nil
+	return hostEnvTarget{base: best, name: target[len(best)+1:], secret: true}, inactive, nil
+}
+
+func (u *UIRelease) inactive(reason string) *InactiveRelease {
+	return &InactiveRelease{ID: u.ID, Owner: u.Owner, OwnerUID: u.OwnerUID, Reason: reason}
 }
 
 // hostEnvReader serializes host reads: at most one is in flight, so a hung
@@ -193,15 +258,17 @@ type hostEnvReader struct {
 // approved, already trusted (see [TrustedSecretRoots]) directories outside project
 // directories, owners the users resolved at start (see [ResolveSecretOwners]), looked up
 // again with lookup and isAdmin at every read below an owner's directories;
-// invalid roots are ignored. It is safe for concurrent use.
+// invalid roots are ignored. ui returns the acting admin's releases made in
+// the web UI (nil: none); they are bound to their own owner and never use
+// the policy owners. It is safe for concurrent use.
 // Each read runs in its own goroutine under a hard timeout; while a timed-out
 // read still hangs in the kernel, every further call is rejected immediately
 // instead of piling up goroutines. The hung goroutine ends with its system
 // call.
 func NewHostEnvReader(log *slog.Logger, secretRoots []string, owners []SecretOwner, lookup UserLookup,
-	isAdmin func(name string) bool) HostEnvReader {
+	isAdmin func(name string) bool, ui UIReleaseSource) HostEnvReader {
 	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners),
-		lookup: lookup, isAdmin: isAdmin, log: log}
+		lookup: lookup, isAdmin: isAdmin, log: log, ui: ui}
 	for _, r := range secretRoots {
 		if ValidSecretRoot(r) {
 			g.secretRoots = append(g.secretRoots, r)
@@ -215,13 +282,13 @@ func newHostEnvReader(timeout time.Duration, g hostEnvGuard, read func(*hostEnvG
 }
 
 // Read implements [HostEnvReader].
-func (r *hostEnvReader) Read(ctx context.Context, projectDir, rel string) (HostEnvFile, error) {
+func (r *hostEnvReader) Read(ctx context.Context, actor, projectDir, rel string) (HostEnvFile, error) {
 	if err := ctx.Err(); err != nil {
 		return HostEnvFile{}, err
 	}
-	t, err := r.guard.resolve(projectDir, rel)
+	t, inactive, err := r.guard.resolve(actor, projectDir, rel)
 	if err != nil {
-		return HostEnvFile{}, err
+		return HostEnvFile{Inactive: inactive}, err
 	}
 	select {
 	case r.slot <- struct{}{}:
@@ -234,8 +301,8 @@ func (r *hostEnvReader) Read(ctx context.Context, projectDir, rel string) (HostE
 	}
 	done := make(chan result, 1)
 	go func() {
-		defer func() { <-r.slot }()
 		c, err := r.read(&r.guard, t)
+		<-r.slot // free before the caller sees the result
 		done <- result{c, err}
 	}()
 	timer := time.NewTimer(r.timeout)
@@ -243,12 +310,23 @@ func (r *hostEnvReader) Read(ctx context.Context, projectDir, rel string) (HostE
 	select {
 	case res := <-done:
 		if res.err != nil {
-			return HostEnvFile{}, res.err
+			var re *ReleaseError
+			if t.ui != nil && errors.As(res.err, &re) {
+				return HostEnvFile{Inactive: t.ui.inactive(re.Reason)}, ErrHostEnvRejected
+			}
+			return HostEnvFile{Inactive: inactive}, res.err
 		}
-		return HostEnvFile{Contents: res.contents, Name: t.name, Secret: t.secret}, nil
+		file := HostEnvFile{Contents: res.contents, Name: t.name, Secret: t.secret, Inactive: inactive}
+		if t.ui != nil {
+			file.FolderID = t.ui.ID
+		}
+		return file, nil
 	case <-ctx.Done():
 		return HostEnvFile{}, ctx.Err()
 	case <-timer.C:
+		if t.ui != nil {
+			return HostEnvFile{Inactive: t.ui.inactive("timeout")}, ErrHostEnvRejected
+		}
 		return HostEnvFile{}, ErrHostEnvRejected
 	}
 }
@@ -270,6 +348,16 @@ func (r *hostEnvReader) Read(ctx context.Context, projectDir, rel string) (HostE
 func readHostEnvFile(g *hostEnvGuard, t hostEnvTarget) (string, error) {
 	if g.isDenied(t.base) || !filepath.IsLocal(t.name) {
 		return "", ErrHostEnvRejected
+	}
+	if t.ui != nil {
+		// Every file system check of a UI release lives in Open (openat2
+		// from the owner's home, no mount crossing, no root alternative).
+		f, err := t.ui.Open(t.name)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		return readEnvContent(f)
 	}
 	root, err := os.OpenRoot(t.base)
 	if err != nil {
@@ -315,6 +403,12 @@ func readHostEnvFile(g *hostEnvGuard, t hostEnvTarget) (string, error) {
 	if err != nil || real != path.Join(t.base, t.name) || g.isDenied(real) {
 		return "", ErrHostEnvRejected
 	}
+	return readEnvContent(f)
+}
+
+// readEnvContent reads a verified env file: at most [MaxHostEnvFileBytes] of
+// valid UTF-8 without NUL bytes.
+func readEnvContent(f *os.File) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(f, MaxHostEnvFileBytes+1))
 	if err != nil || len(data) > MaxHostEnvFileBytes || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
 		return "", ErrHostEnvRejected

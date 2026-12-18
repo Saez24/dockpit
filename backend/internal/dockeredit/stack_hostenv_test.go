@@ -41,7 +41,7 @@ func testGuard(t *testing.T, tmp string, secretRoots ...string) *hostEnvGuard {
 
 // readFile runs the production path without the goroutine wrapper.
 func readFile(g *hostEnvGuard, projectDir, rel string) (HostEnvFile, error) {
-	target, err := g.resolve(projectDir, rel)
+	target, _, err := g.resolve("", projectDir, rel)
 	if err != nil {
 		return HostEnvFile{}, err
 	}
@@ -230,7 +230,7 @@ func TestReadHostEnvFileOverlap(t *testing.T) {
 func TestResolveLongestRootWins(t *testing.T) {
 	// Policy validation rejects nested roots; resolve stays unambiguous anyway.
 	g := &hostEnvGuard{denied: defaultHostEnvDenied(), secretRoots: []string{"/mnt/s", "/mnt/s/deep"}}
-	got, err := g.resolve("/mnt/p", "../s/deep/x.env")
+	got, _, err := g.resolve("", "/mnt/p", "../s/deep/x.env")
 	if err != nil || got != (hostEnvTarget{base: "/mnt/s/deep", name: "x.env", secret: true}) {
 		t.Errorf("resolve() = %+v, %v; want the longest root", got, err)
 	}
@@ -246,18 +246,18 @@ func TestHostEnvDeniedPaths(t *testing.T) {
 		"/tmp", "/tmp/p", "/var/tmp/p", "/opt/p", "/bin", "/sbin/x", "/lib/x", "/lib64/x", "/lib32", "/libx32",
 	}
 	for _, dir := range denied {
-		if _, err := g.resolve(dir, "a.env"); !errors.Is(err, ErrHostEnvRejected) {
+		if _, _, err := g.resolve("", dir, "a.env"); !errors.Is(err, ErrHostEnvRejected) {
 			t.Errorf("resolve(%q, a.env) error = %v, want %v", dir, err, ErrHostEnvRejected)
 		}
 	}
 	// A project directory outside the list must not reach into it through rel.
 	for _, p := range [][2]string{{"/mnt/p", "../../etc/shadow"}, {"/mnt/p", "../../usr/x"}, {"/mnt/p", "../../var/lib/x"}} {
-		if _, err := g.resolve(p[0], p[1]); !errors.Is(err, ErrHostEnvRejected) {
+		if _, _, err := g.resolve("", p[0], p[1]); !errors.Is(err, ErrHostEnvRejected) {
 			t.Errorf("resolve(%q, %q) error = %v, want %v", p[0], p[1], err, ErrHostEnvRejected)
 		}
 	}
 	for _, dir := range []string{"/mnt/user/appdata/compose/webapps", "/home/u/p", "/srv/p", "/runtime/p", "/etcetera/p", "/var/libx/p", "/boots/p", "/media/p"} {
-		if _, err := g.resolve(dir, "a/b.env"); err != nil {
+		if _, _, err := g.resolve("", dir, "a/b.env"); err != nil {
 			t.Errorf("resolve(%q) error = %v, want an allowed directory", dir, err)
 		}
 	}
@@ -269,12 +269,12 @@ func TestHostEnvRelValidation(t *testing.T) {
 		"", ".", "/a", "a/..", "./a", "a//b", "a/", "a\x00b", "a\nb", "a\u202eb", "a\u200bb", "a\ufeffb",
 		strings.Repeat("a", 4097), "a\xffb",
 	} {
-		if _, err := g.resolve("/mnt/p", rel); !errors.Is(err, ErrHostEnvRejected) {
+		if _, _, err := g.resolve("", "/mnt/p", rel); !errors.Is(err, ErrHostEnvRejected) {
 			t.Errorf("resolve(/mnt/p, %q) error = %v, want %v", rel, err, ErrHostEnvRejected)
 		}
 	}
 	for _, dir := range []string{"/mnt/p\u202e", "/mnt/p\x00", "/mnt/p\u2066x"} {
-		if _, err := g.resolve(dir, "a.env"); !errors.Is(err, ErrHostEnvRejected) {
+		if _, _, err := g.resolve("", dir, "a.env"); !errors.Is(err, ErrHostEnvRejected) {
 			t.Errorf("resolve(%q) error = %v, want %v", dir, err, ErrHostEnvRejected)
 		}
 	}
@@ -340,7 +340,7 @@ func FuzzHostEnvTarget(f *testing.F) {
 	}
 	g := &hostEnvGuard{denied: defaultHostEnvDenied(), secretRoots: []string{"/s"}}
 	f.Fuzz(func(t *testing.T, dir, rel string) {
-		got, err := g.resolve(dir, rel)
+		got, _, err := g.resolve("", dir, rel)
 		if err != nil {
 			return
 		}
@@ -364,12 +364,12 @@ func TestHostEnvReaderHangingFileSystem(t *testing.T) {
 		<-block
 		return "late", nil
 	})
-	if _, err := r.Read(t.Context(), "/srv/p", "a.env"); !errors.Is(err, ErrHostEnvRejected) {
+	if _, err := r.Read(t.Context(), "", "/srv/p", "a.env"); !errors.Is(err, ErrHostEnvRejected) {
 		t.Fatalf("hanging read error = %v, want %v", err, ErrHostEnvRejected)
 	}
 	// The old read still hangs: the next one is refused at once, no new goroutine.
 	start := time.Now()
-	if _, err := r.Read(t.Context(), "/srv/p", "b.env"); !errors.Is(err, ErrHostEnvRejected) || time.Since(start) > 20*time.Millisecond {
+	if _, err := r.Read(t.Context(), "", "/srv/p", "b.env"); !errors.Is(err, ErrHostEnvRejected) || time.Since(start) > 20*time.Millisecond {
 		t.Errorf("second read error = %v after %v, want an immediate %v", err, time.Since(start), ErrHostEnvRejected)
 	}
 	if n := calls.Load(); n != 1 {
@@ -378,7 +378,7 @@ func TestHostEnvReaderHangingFileSystem(t *testing.T) {
 	close(block)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if _, err := r.Read(t.Context(), "/srv/p", "c.env"); err == nil {
+		if _, err := r.Read(t.Context(), "", "/srv/p", "c.env"); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -395,18 +395,18 @@ func TestHostEnvReaderValidatesAndHonoursContext(t *testing.T) {
 		called.Store(true)
 		return "x", nil
 	})
-	if _, err := r.Read(t.Context(), "/etc", "passwd"); !errors.Is(err, ErrHostEnvRejected) || called.Load() {
+	if _, err := r.Read(t.Context(), "", "/etc", "passwd"); !errors.Is(err, ErrHostEnvRejected) || called.Load() {
 		t.Errorf("denied directory: error %v, read called %v", err, called.Load())
 	}
-	if _, err := r.Read(t.Context(), "/srv/p", "../x"); !errors.Is(err, ErrHostEnvOutside) || called.Load() {
+	if _, err := r.Read(t.Context(), "", "/srv/p", "../x"); !errors.Is(err, ErrHostEnvOutside) || called.Load() {
 		t.Errorf("escape outside every root: error %v, read called %v", err, called.Load())
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := r.Read(ctx, "/srv/p", "a.env"); !errors.Is(err, context.Canceled) || called.Load() {
+	if _, err := r.Read(ctx, "", "/srv/p", "a.env"); !errors.Is(err, context.Canceled) || called.Load() {
 		t.Errorf("cancelled context: error %v, read called %v", err, called.Load())
 	}
-	got, err := r.Read(t.Context(), "/srv/p", "../s/a.env")
+	got, err := r.Read(t.Context(), "", "/srv/p", "../s/a.env")
 	if err != nil || got != (HostEnvFile{Contents: "x", Name: "a.env", Secret: true}) {
 		t.Errorf("Read() = %+v, %v; want the name relative to the secret root", got, err)
 	}
@@ -416,15 +416,15 @@ func TestHostEnvReaderValidatesAndHonoursContext(t *testing.T) {
 	r = newHostEnvReader(time.Minute, g, func(*hostEnvGuard, hostEnvTarget) (string, error) { <-blocked; return "", nil })
 	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.Read(ctx, "/srv/p", "a.env"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := r.Read(ctx, "", "/srv/p", "a.env"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("deadline during hung read: error = %v", err)
 	}
 }
 
 func TestNewHostEnvReaderDeniesTemp(t *testing.T) {
 	// The production list closes /tmp: a project below it is refused.
-	read := NewHostEnvReader(nil, []string{filepath.Join(os.TempDir(), "secrets")}, nil, nil, nil)
-	if _, err := read(t.Context(), filepath.Join(os.TempDir(), "p"), "a.env"); !errors.Is(err, ErrHostEnvRejected) {
+	read := NewHostEnvReader(nil, []string{filepath.Join(os.TempDir(), "secrets")}, nil, nil, nil, nil)
+	if _, err := read(t.Context(), "", filepath.Join(os.TempDir(), "p"), "a.env"); !errors.Is(err, ErrHostEnvRejected) {
 		t.Errorf("project below the temp directory: error = %v, want %v", err, ErrHostEnvRejected)
 	}
 }
@@ -433,7 +433,7 @@ func TestReadHostEnvFileHidesDetails(t *testing.T) {
 	dir := realTempDir(t)
 	mustWrite(t, filepath.Join(dir, "secret-sentinel.env"), "secret-sentinel\xff")
 	r := newHostEnvReader(time.Second, *testGuard(t, dir), readHostEnvFile)
-	_, err := r.Read(t.Context(), dir, "secret-sentinel.env")
+	_, err := r.Read(t.Context(), "", dir, "secret-sentinel.env")
 	if err == nil || strings.Contains(err.Error(), "secret-sentinel") || strings.Contains(err.Error(), dir) {
 		t.Fatalf("error %v leaks path or contents", err)
 	}

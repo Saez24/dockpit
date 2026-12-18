@@ -9,7 +9,7 @@ import (
 
 // parseImportedStack takes the normal parser path first. A draft that needs
 // Compose context may be resolved against the existing Docker project.
-func (s *Service) parseImportedStack(ctx context.Context, name string, raw []byte, readLog *hostEnvAudit) ([]byte, *StackDefinition, []StackFinding, map[string]*Inspect, error) {
+func (s *Service) parseImportedStack(ctx context.Context, actor, name string, raw []byte, readLog *hostEnvAudit) ([]byte, *StackDefinition, []StackFinding, map[string]*Inspect, error) {
 	def, findings, err := s.parseStackDraft(ctx, raw, name)
 	if err != nil || def != nil || s.StackPrepareImported == nil || !slices.ContainsFunc(findings, requiresComposeContext) {
 		return raw, def, findings, nil, err
@@ -18,7 +18,7 @@ func (s *Service) parseImportedStack(ctx context.Context, name string, raw []byt
 	if err != nil {
 		return nil, nil, nil, nil, stackContextErr(ctx, err)
 	}
-	prepared, findings := s.StackPrepareImported(ctx, raw, name, snapshots, loggedHostEnvReader(s.StackReadHostEnv, readLog))
+	prepared, findings := s.StackPrepareImported(ctx, raw, name, snapshots, loggedHostEnvReader(s.StackReadHostEnv, actor, readLog))
 	if prepared == nil {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, nil, nil, stackContextErr(ctx, err)
@@ -39,20 +39,38 @@ type hostEnvAudit struct {
 	files    []string
 	rejected int
 	secret   int // files read from a secret root
+	// ui counts the files read from UI releases, folderIDs names those
+	// releases, inactive the discarded ones, each release once per import.
+	ui        int
+	folderIDs []string
+	inactive  []InactiveRelease
 }
 
-// loggedHostEnvReader records every read in log.
-func loggedHostEnvReader(read HostEnvReader, log *hostEnvAudit) HostEnvReader {
-	if read == nil || log == nil {
-		return read
+// loggedHostEnvReader binds read to actor and records every read in log.
+func loggedHostEnvReader(read HostEnvReader, actor string, log *hostEnvAudit) ProjectEnvReader {
+	if read == nil {
+		return nil
 	}
 	return func(ctx context.Context, projectDir, rel string) (HostEnvFile, error) {
-		file, err := read(ctx, projectDir, rel)
+		file, err := read(ctx, actor, projectDir, rel)
+		if log == nil {
+			return file, err
+		}
+		if in := file.Inactive; in != nil && !slices.ContainsFunc(log.inactive,
+			func(o InactiveRelease) bool { return o.ID == in.ID }) {
+			log.inactive = append(log.inactive, *in)
+		}
 		switch {
 		case err == nil:
 			log.files = append(log.files, file.Name)
 			if file.Secret {
 				log.secret++
+			}
+			if file.FolderID != "" {
+				log.ui++
+				if !slices.Contains(log.folderIDs, file.FolderID) {
+					log.folderIDs = append(log.folderIDs, file.FolderID)
+				}
 			}
 		case ctx.Err() == nil:
 			log.rejected++

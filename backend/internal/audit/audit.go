@@ -13,6 +13,7 @@ import (
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/reqinfo"
+	"github.com/Saez24/dockpit/internal/secretfolder"
 )
 
 // Logger writes audit events. It is safe for concurrent use.
@@ -151,6 +152,9 @@ func editTail(ev dockeredit.AuditEvent) []any {
 		attrs = append(attrs, "env_files", ev.EnvFiles, "env_files_dropped", ev.EnvFilesDropped,
 			"env_files_rejected", ev.EnvFilesRejected, "env_files_secret", ev.EnvFilesSecret)
 	}
+	if ev.EnvFilesUI > 0 {
+		attrs = append(attrs, "env_files_ui", ev.EnvFilesUI, "env_folder_ids", ev.EnvFolderIDs)
+	}
 	return append(attrs, "codes", ev.Codes, "codes_dropped", ev.CodesDropped,
 		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,
 		"truncated", ev.Truncated)
@@ -172,6 +176,36 @@ func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
 	a.edit(ev, "helper_docker_"+editEventName(ev), append(attrs,
 		"job", ev.JobID, "new_id", ev.NewID, "backup", ev.BackupName, "trigger_user", ev.TriggerUser,
 		"step", ev.Step, "note", ev.Note, "duration_ms", ev.DurationMS)...)
+}
+
+// HelperFolder records a secret folder event of the root helper as
+// helper_docker_stack_folder_<operation> (stack folders spec §11).
+func (a *Logger) HelperFolder(ev secretfolder.AuditEvent) {
+	a.Attrs(ev.User, "helper_docker_stack_folder_"+ev.Operation,
+		append([]any{"request_id", ev.RequestID}, folderAttrs(ev)...)...)
+}
+
+// Folder records a secret folder event of dockpitd as
+// docker_stack_folder_<operation> with request correlation.
+func (a *Logger) Folder(r *http.Request, ev secretfolder.AuditEvent) {
+	ip := ""
+	if addr := reqinfo.ClientIP(r); addr.IsValid() {
+		ip = addr.String()
+	}
+	a.Attrs(ev.User, "docker_stack_folder_"+ev.Operation,
+		append([]any{"request_id", reqinfo.ID(r.Context()), "ip", ip}, folderAttrs(ev)...)...)
+}
+
+// folderAttrs are the fields of a folder event; every value is validated or
+// from a fixed catalogue.
+func folderAttrs(ev secretfolder.AuditEvent) []any {
+	attrs := []any{"outcome", ev.Outcome, "path", ev.Path, "id", ev.ID, "owner", ev.Owner, "owner_uid", ev.OwnerUID,
+		"create", ev.Create, "fix", ev.Fix, "created", ev.Created, "changed", ev.Changed,
+		"codes", ev.Codes, "rolled_back", ev.RolledBack}
+	if ev.Reason != "" {
+		attrs = append(attrs, "reason", ev.Reason)
+	}
+	return attrs
 }
 
 // HelperPull records an image pull event of the root helper (image-pull

@@ -90,9 +90,10 @@ func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml strin
 	if ev != nil {
 		defer func() {
 			ev.EnvFiles, ev.EnvFilesRejected, ev.EnvFilesSecret = hostEnv.files, hostEnv.rejected, hostEnv.secret
+			ev.EnvFilesUI, ev.EnvFolderIDs, ev.ReleasesInactive = hostEnv.ui, hostEnv.folderIDs, hostEnv.inactive
 		}()
 	}
-	raw, def, findings, snapshots, err := s.parseImportedStack(ctx, name, raw, &hostEnv)
+	raw, def, findings, snapshots, err := s.parseImportedStack(ctx, user, name, raw, &hostEnv)
 	if err != nil {
 		return "", nil, err
 	}

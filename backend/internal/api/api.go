@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerEditRoutes(protected)
 	s.registerPullRoutes(protected)
 	s.registerStackRoutes(protected)
+	s.registerFolderRoutes(protected)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {

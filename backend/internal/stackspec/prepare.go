@@ -47,11 +47,11 @@ func Prepare(raw []byte, name, projectDirectory string, envFiles map[string]stri
 // services unresolved.
 // This package never touches the file system itself; readEnv is the only
 // access, and neither its paths nor its contents appear in findings.
-func PrepareImported(ctx context.Context, raw []byte, name string, live map[string]*dockeredit.Inspect, readEnv dockeredit.HostEnvReader) ([]byte, []Finding) {
+func PrepareImported(ctx context.Context, raw []byte, name string, live map[string]*dockeredit.Inspect, readEnv dockeredit.ProjectEnvReader) ([]byte, []Finding) {
 	return prepare(ctx, raw, name, importProjectDirectory(live), nil, live, readEnv)
 }
 
-func prepare(ctx context.Context, raw []byte, name, projectDirectory string, envFiles map[string]string, live map[string]*dockeredit.Inspect, readEnv dockeredit.HostEnvReader) (out []byte, findings []Finding) {
+func prepare(ctx context.Context, raw []byte, name, projectDirectory string, envFiles map[string]string, live map[string]*dockeredit.Inspect, readEnv dockeredit.ProjectEnvReader) (out []byte, findings []Finding) {
 	_, release, ok := (Gate{}).Acquire(ctx)
 	if !ok {
 		return nil, []Finding{{Code: "rate_limited"}}
@@ -134,7 +134,7 @@ type preparation struct {
 
 	// Host env files of services without a live container (import only).
 	hostCtx   context.Context
-	readEnv   dockeredit.HostEnvReader
+	readEnv   dockeredit.ProjectEnvReader
 	hostFiles int
 	hostBytes int
 }
