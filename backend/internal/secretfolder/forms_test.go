@@ -129,3 +129,90 @@ func FuzzValidChange(f *testing.F) {
 		}
 	})
 }
+
+func TestCheckManualCommand(t *testing.T) {
+	const (
+		p      = "'/home/alex/a/b'"
+		chown  = "sudo chown -h alex:alex -- " + p
+		rename = "mv -n -T -- " + p + " '/home/alex/a/b.alt' && mkdir -m 0700 -- " + p
+		inst   = "install -m 0600 -T -- " + p + " '/home/alex/a/b.neu' && mv -T -- '/home/alex/a/b.neu' " + p
+		acl    = "setfacl -P -b -- " + p
+		aclDir = "setfacl -P -b -k -- " + p
+	)
+	for _, c := range []struct {
+		name, code, entry, cmd, warning string
+		want                            bool
+	}{
+		{"none", FindSymlink, "a/b", "", "", true},
+		{"chown", FindForeignOwner, "a/b", chown, WarnSudoChown, true},
+		{"chown home", FindForeignOwner, ".", "sudo chown -h alex:alex -- '/home/alex'", WarnSudoChown, true},
+		{"rename", FindForeignOwner, "a/b", rename, WarnRename, true},
+		{"install", FindForeignOwner, "a/b", inst, "", true},
+		{"acl file", FindACL, "a/b", acl, "", true},
+		{"acl directory", FindACL, "a/b", aclDir, "", true},
+		{"acl home", FindACL, ".", "setfacl -P -b -k -- '/home/alex'", "", true},
+		{"acl home as file", FindACL, ".", "setfacl -P -b -- '/home/alex'", "", false},
+		{"rename of the home", FindForeignOwner, ".",
+			"mv -n -T -- '/home/alex' '/home/alex.alt' && mkdir -m 0700 -- '/home/alex'", "", false},
+		{"other user", FindForeignOwner, "a/b", "sudo chown -h bob:bob -- " + p, "", false},
+		{"other owner", FindForeignOwner, "a/b", "sudo chown -h root:root -- " + p, "", false},
+		{"other home", FindForeignOwner, "a/b", "sudo chown -h alex:alex -- '/home/bob/a/b'", "", false},
+		{"other path", FindForeignOwner, "a/c", chown, "", false},
+		{"system path", FindForeignOwner, "a/b", "sudo chown -h alex:alex -- '/etc/shadow'", "", false},
+		{"system entry", FindForeignOwner, "", "sudo chown -h alex:alex -- '/home/alex'", "", false},
+		{"appended", FindForeignOwner, "a/b", chown + "; rm -r ~", "", false},
+		{"newline", FindForeignOwner, "a/b", chown + "\n", "", false},
+		{"recursive", FindForeignOwner, "a/b", "sudo chown -R alex:alex -- " + p, "", false},
+		{"recursive too", FindForeignOwner, "a/b", "sudo chown -h -R alex:alex -- " + p, "", false},
+		{"sudo acl", FindACL, "a/b", "sudo " + aclDir, "", false},
+		{"sudo rename", FindForeignOwner, "a/b", "sudo " + rename, "", false},
+		{"wrong code for chown", FindACL, "a/b", chown, "", false},
+		{"wrong code for acl", FindForeignOwner, "a/b", acl, "", false},
+		{"code without command", FindWritable, "a/b", chown, "", false},
+		{"parent reference", FindForeignOwner, "a/../b", "sudo chown -h alex:alex -- '/home/alex/b'", "", false},
+		{"unclean entry", FindForeignOwner, "a//b", chown, "", false},
+		{"hidden", FindForeignOwner, ".ssh", "sudo chown -h alex:alex -- '/home/alex/.ssh'", "", false},
+		{"quote", FindForeignOwner, "a'b", "sudo chown -h alex:alex -- '/home/alex/a'b'", "", false},
+		{"space", FindForeignOwner, "a b", "sudo chown -h alex:alex -- '/home/alex/a b'", "", false},
+	} {
+		warning, ok := CheckManualCommand("alex", c.code, c.entry, c.cmd)
+		if warning != c.warning || ok != c.want {
+			t.Errorf("%s: CheckManualCommand(%q) = %q, %v, want %q, %v", c.name, c.cmd, warning, ok, c.warning, c.want)
+		}
+	}
+	for _, name := range []string{"", "a b", "../bob", "alex'"} {
+		if _, ok := CheckManualCommand(name, FindForeignOwner, "a/b", chownCommand(name, "/home/"+name+"/a/b")); ok {
+			t.Errorf("command for account %q accepted", name)
+		}
+	}
+}
+
+func FuzzCheckManualCommand(f *testing.F) {
+	for _, s := range [][3]string{
+		{FindForeignOwner, "a/b", "sudo chown -h alex:alex -- '/home/alex/a/b'"},
+		{FindACL, ".", "setfacl -P -b -k -- '/home/alex'"},
+		{FindACL, "a'b", "setfacl -P -b -- '/home/alex/a'b'"},
+		{FindForeignOwner, "..", "sudo chown -h alex:alex -- '/home'"},
+	} {
+		f.Add(s[0], s[1], s[2])
+	}
+	f.Fuzz(func(t *testing.T, code, entry, cmd string) {
+		if _, ok := CheckManualCommand("alex", code, entry, cmd); !ok || cmd == "" {
+			return
+		}
+		if _, safe := display(entry); !safe || entry == "" || (code != FindForeignOwner && code != FindACL) {
+			t.Errorf("accepted %q for %s at entry %q", cmd, code, entry)
+		}
+		// Every quoted path lies in the home and no word outside is free.
+		parts := strings.Split(cmd, "'")
+		for i := 1; i < len(parts); i += 2 {
+			if parts[i] != "/home/alex" && !strings.HasPrefix(parts[i], "/home/alex/") {
+				t.Errorf("accepted the path %q", parts[i])
+			}
+		}
+		if len(parts)%2 == 0 || strings.ContainsFunc(cmd, func(r rune) bool { return r < 0x20 || r > 0x7e || r == ';' }) ||
+			strings.HasPrefix(cmd, "sudo ") && !strings.HasPrefix(cmd, "sudo chown -h alex:alex -- '/home/alex") {
+			t.Errorf("accepted %q at entry %q", cmd, entry)
+		}
+	})
+}

@@ -276,13 +276,18 @@ var folderAccountReasons = setOf(secretfolder.AccountName, secretfolder.AccountL
 
 const maxFolderFindings = 200
 
-func checkFindings(findings []secretfolder.Finding) error {
+// checkFindings checks findings[] of an answer to the admin user. A manual
+// command must have a form of spec §6.1 for the code and entry of its finding.
+func checkFindings(findings []secretfolder.Finding, user string) error {
 	if len(findings) > maxFolderFindings {
 		return errFolderProjection
 	}
 	for _, f := range findings {
 		if !folderFindingCodes[f.Code] || !printable(f.Entry, secretfolder.MaxEntryLen) || !reFolderMode.MatchString(f.Mode) ||
 			!printable(f.ManualCommand, secretfolder.MaxCommandLen) {
+			return errFolderProjection
+		}
+		if _, ok := secretfolder.CheckManualCommand(user, f.Code, f.Entry, f.ManualCommand); !ok {
 			return errFolderProjection
 		}
 	}
@@ -415,7 +420,8 @@ func checkFolderList(l *secretfolder.ListResult, user string) error {
 
 // checkFolderPreview checks the answer to req of the admin user. commands[]
 // must be exactly the commands of changes[], followed on a releasable folder
-// by at most the line naming the store entry.
+// by at most the line naming the store entry. A manual command that needs a
+// warning comes with it.
 func checkFolderPreview(p *secretfolder.PreviewResult, user string, req *secretfolder.PreviewRequest) error {
 	if p.Path != req.Path ||
 		p.Releasable != (p.ConfirmNonce != "") || p.Releasable != (p.ExpiresAt != nil) ||
@@ -439,8 +445,14 @@ func checkFolderPreview(p *secretfolder.PreviewResult, user string, req *secretf
 	if !slices.Equal(got, want) {
 		return errFolderProjection
 	}
-	if err := checkFindings(p.Findings); err != nil {
+	if err := checkFindings(p.Findings, user); err != nil {
 		return err
+	}
+	for _, f := range p.Findings {
+		w, _ := secretfolder.CheckManualCommand(user, f.Code, f.Entry, f.ManualCommand)
+		if w != "" && !slices.Contains(p.Warnings, w) {
+			return errFolderProjection
+		}
 	}
 	nonNilSlice(&p.Findings)
 	nonNilSlice(&p.Changes)
@@ -555,7 +567,7 @@ func publicFolderError(f *helperapi.FolderFailure, user, confirmed string) (stat
 	if f.RouteMissing {
 		return http.StatusServiceUnavailable, folderErrorBody{Error: secretfolder.CodeUnavailable}, false
 	}
-	if !slices.Contains(folderAllowed[f.Status], f.Code) || checkFindings(f.Findings) != nil {
+	if !slices.Contains(folderAllowed[f.Status], f.Code) || checkFindings(f.Findings, user) != nil {
 		return http.StatusBadGateway, bad, false
 	}
 	body := folderErrorBody{Error: httpjson.Code(f.Code)}

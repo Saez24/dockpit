@@ -27,7 +27,8 @@ func TestFolderContract(t *testing.T) {
 			Fix          string   `json:"fix"`
 			UndoCommands []string `json:"undoCommands"`
 		} `json:"failed"`
-		List secretfolder.ListResult `json:"list"`
+		List   secretfolder.ListResult    `json:"list"`
+		Manual secretfolder.PreviewResult `json:"manual"`
 	}
 	if err := json.Unmarshal(data, &c); err != nil {
 		t.Fatal(err)
@@ -35,6 +36,16 @@ func TestFolderContract(t *testing.T) {
 	req := secretfolder.PreviewRequest{Path: "compose/secrets", Fix: secretfolder.FixStrict}
 	if err := checkFolderPreview(&c.Preview, "alice", &req); err != nil {
 		t.Errorf("preview: %v", err)
+	}
+	manual := secretfolder.PreviewRequest{Path: "compose/secrets", Fix: secretfolder.FixNone}
+	if err := checkFolderPreview(&c.Manual, "alice", &manual); err != nil {
+		t.Errorf("manual commands: %v", err)
+	}
+	blocked, out, _ := publicFolderError(&helperapi.FolderFailure{
+		Status: http.StatusUnprocessableEntity, Code: secretfolder.CodeBlocked, Findings: c.Manual.Findings,
+	}, "alice", "compose/secrets")
+	if blocked != http.StatusUnprocessableEntity || len(out.Findings) != len(c.Manual.Findings) {
+		t.Errorf("blocked = %d %+v", blocked, out)
 	}
 	if err := checkFolderApply(&c.Apply, "alice", "compose/secrets"); err != nil {
 		t.Errorf("apply: %v", err)

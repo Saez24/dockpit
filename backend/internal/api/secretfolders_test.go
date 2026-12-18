@@ -375,6 +375,67 @@ func largeChanges(n int) []any {
 	return out
 }
 
+// A helper cannot hand a command of its own to the admin alex, neither with a
+// preview nor with secret_folder_blocked.
+func TestFolderManualCommandProjection(t *testing.T) {
+	e := newStackEnv(t)
+	const (
+		p     = "'/home/alex/compose/secrets'"
+		chown = "sudo chown -h alex:alex -- " + p
+		mv    = "mv -n -T -- " + p + " '/home/alex/compose/secrets.alt' && mkdir -m 0700 -- " + p
+	)
+	finding := func(code, cmd string) []any {
+		return []any{map[string]any{"code": code, "entry": "compose/secrets", "mode": "0755", "manualCommand": cmd}}
+	}
+	preview := func(findings []any, warnings ...any) map[string]any {
+		return with(validFolderPreview(), "findings", findings, "warnings", append([]any{}, warnings...),
+			"commands", []any{}, "releasable", false, "confirmNonce", "", "expiresAt", nil)
+	}
+	for _, c := range []struct {
+		name, code, cmd, warning string
+		ok                       bool
+	}{
+		{"chown", "foreign_owner", chown, "sudo_chown", true},
+		{"rename", "foreign_owner", mv, "renamed_folder", true},
+		{"acl", "acl_present", "setfacl -P -b -k -- " + p, "", true},
+		{"foreign user", "foreign_owner", "sudo chown -h bob:bob -- " + p, "sudo_chown", false},
+		{"other path", "foreign_owner", "sudo chown -h alex:alex -- '/home/alex/compose'", "sudo_chown", false},
+		{"appended", "foreign_owner", chown + "; rm -r /home/alex", "sudo_chown", false},
+		{"recursive", "foreign_owner", "sudo chown -R alex:alex -- " + p, "sudo_chown", false},
+		{"sudo elsewhere", "acl_present", "sudo setfacl -P -b -k -- " + p, "", false},
+		{"wrong code", "loose_mode", chown, "sudo_chown", false},
+		{"chown without warning", "foreign_owner", chown, "", false},
+		{"rename without warning", "foreign_owner", mv, "sudo_chown", false},
+	} {
+		warnings := []any{}
+		if c.warning != "" {
+			warnings = append(warnings, c.warning)
+		}
+		e.fake.set("POST "+folderHlp+"/preview", stackJSON(200, preview(finding(c.code, c.cmd), warnings...)))
+		w := e.do("POST", folderBase+"/preview", `{"path":"compose/secrets","fix":"none"}`, nil, e.s)
+		want := http.StatusBadGateway
+		if c.ok {
+			want = http.StatusOK
+		}
+		if w.Code != want || !c.ok && (errCode(t, w) != "docker_error" || strings.Contains(w.Body.String(), "/home")) {
+			t.Errorf("preview %s = %d %s, want %d", c.name, w.Code, w.Body, want)
+		}
+		// secret_folder_blocked carries no warnings.
+		if strings.HasSuffix(c.name, "without warning") {
+			continue
+		}
+		e.fake.set("POST "+folderHlp+"/apply", stackJSON(422,
+			map[string]any{"error": "secret_folder_blocked", "findings": finding(c.code, c.cmd)}))
+		w = e.do("POST", folderBase+"/apply", folderConfirmBody, nil, e.s)
+		if c.ok {
+			want = http.StatusUnprocessableEntity
+		}
+		if w.Code != want || !c.ok && (errCode(t, w) != "docker_error" || strings.Contains(w.Body.String(), "/home")) {
+			t.Errorf("apply %s = %d %s, want %d", c.name, w.Code, w.Body, want)
+		}
+	}
+}
+
 // SF-T-18: what dockpitd records on each of its ways (spec §11).
 func TestFolderAuditValues(t *testing.T) {
 	e := newStackEnv(t)

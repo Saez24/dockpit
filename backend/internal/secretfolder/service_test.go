@@ -727,6 +727,11 @@ func TestCommands(t *testing.T) {
 		out := e.mustPreview("alice", rel)
 		for _, f := range out.Findings {
 			if f.Code == code && f.Entry == entry {
+				// What the helper builds passes the check of dockpitd.
+				w, ok := CheckManualCommand("alice", f.Code, f.Entry, f.ManualCommand)
+				if !ok || w != "" && !slices.Contains(out.Warnings, w) {
+					t.Errorf("CheckManualCommand(%q) = %q, %v with %v", f.ManualCommand, w, ok, out.Warnings)
+				}
 				return f.ManualCommand, out.Warnings
 			}
 		}
@@ -763,6 +768,24 @@ func TestCommands(t *testing.T) {
 		got, warnings := command(e, FindForeignOwner, rel+"/app.env")
 		if got != "sudo chown -h alice:alice -- '"+secretFile+"'" || !slices.Contains(warnings, WarnSudoChown) {
 			t.Errorf("command = %q %v", got, warnings)
+		}
+	})
+	t.Run("foreign home", func(t *testing.T) {
+		e := newEnv(t)
+		e.setOwner("/home/alice", 0)
+		c, err := e.s.fs.walkChain("alice", 1000, strings.Split(rel, "/"))
+		if c != nil {
+			defer c.close()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := e.s.fs.addCommands(c, "alice")
+		f := c.items[0].Finding
+		w, ok := CheckManualCommand("alice", f.Code, f.Entry, f.ManualCommand)
+		if f.ManualCommand != "sudo chown -h alice:alice -- '/home/alice'" || !ok || w != WarnSudoChown ||
+			!slices.Contains(warnings, w) {
+			t.Errorf("finding %+v, warnings %v", f, warnings)
 		}
 	})
 	t.Run("acl", func(t *testing.T) {
