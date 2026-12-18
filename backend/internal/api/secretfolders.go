@@ -212,12 +212,12 @@ func (s *Server) folderRevoke(w http.ResponseWriter, r *http.Request, ev *secret
 	if err != nil {
 		return err
 	}
+	// The helper removed the release, so confirmName matched the stored path.
+	if secretfolder.ValidPath(req.ConfirmName) {
+		ev.Path = req.ConfirmName
+	}
 	if validFolderOwner(owner) {
 		ev.Owner, ev.OwnerUID = owner, uid
-		// The helper compared confirmName with the stored path.
-		if secretfolder.ValidPath(req.ConfirmName) {
-			ev.Path = req.ConfirmName
-		}
 	} else {
 		// The revoke happened; only whose entry it was is missing. The header
 		// value is not logged.

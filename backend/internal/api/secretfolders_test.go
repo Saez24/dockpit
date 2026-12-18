@@ -400,6 +400,22 @@ func TestFolderApplyUnreadableFailureAudit(t *testing.T) {
 			}
 		})
 	}
+	// A confirmName without the form of a path is never taken over.
+	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"unreadable":  stackRaw(500, "application/json", "{zztext"),
+		"not allowed": stackJSON(409, map[string]any{"error": "zztext"}),
+	} {
+		t.Run("invalid confirmName, "+name, func(t *testing.T) {
+			e.logs.Reset()
+			e.fake.set("POST "+folderHlp+"/apply", answer)
+			w := e.do("POST", folderBase+"/apply", `{"confirmNonce":"`+testNonce+`","confirmName":"../zz"}`, nil, e.s)
+			_, end, _ := strings.Cut(e.logs.String(), `"docker_stack_folder_apply"`)
+			if w.Code != http.StatusBadGateway || !strings.Contains(end, `"outcome":"failed","path":""`) ||
+				!strings.Contains(end, `"reason":"answer_rejected"`) {
+				t.Errorf("status = %d, logs = %s", w.Code, e.logs)
+			}
+		})
+	}
 	t.Run("no answer", func(t *testing.T) {
 		status, end := apply(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 		if status != http.StatusBadGateway || !strings.Contains(end, `"outcome":"unavailable","path":""`) ||
@@ -435,7 +451,7 @@ func TestFolderRevokeRejectedOwner(t *testing.T) {
 			}
 			logs := e.logs.String()
 			for _, want := range []string{`level=WARN msg="helper folder revoke owner rejected"`,
-				`"outcome":"success"`, `"reason":"answer_rejected"`, `"owner":"","owner_uid":0`} {
+				`"outcome":"success"`, `"reason":"answer_rejected"`, `"path":"compose/secrets"`, `"owner":"","owner_uid":0`} {
 				if !strings.Contains(logs, want) {
 					t.Errorf("logs lack %s: %s", want, logs)
 				}
