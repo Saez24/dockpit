@@ -43,6 +43,20 @@ func ACLState(fd int) (present, write bool, err error) {
 	return present, write, nil
 }
 
+// HasDefaultACL reports whether the directory behind fd (an O_PATH descriptor
+// is enough) carries a default POSIX ACL, which new entries inherit. Any
+// failure other than a missing attribute is an error.
+func HasDefaultACL(fd int) (bool, error) {
+	_, err := syscall.Getxattr("/proc/self/fd/"+strconv.Itoa(fd), "system.posix_acl_default", nil)
+	switch {
+	case errors.Is(err, syscall.ENODATA), errors.Is(err, syscall.EOPNOTSUPP):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("getxattr: %w", err)
+	}
+	return true, nil
+}
+
 // PreviewLimiter bounds concurrent previews and their rate per user like
 // the previews of edit and stack (M6). The zero value is ready.
 type PreviewLimiter struct{ gate previewGate }

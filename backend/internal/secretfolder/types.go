@@ -150,7 +150,8 @@ const (
 	maxFindingsBytes = 192 << 10
 )
 
-// Change is one file system change of a preview; phase P1 has none.
+// Change is one file system change of a preview. Changes are not wired yet, so
+// every answer has none.
 type Change struct {
 	Op    string `json:"op"`
 	Entry string `json:"entry"`

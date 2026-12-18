@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -24,6 +25,28 @@ type item struct {
 	dir, parentOwn, otherRead bool
 }
 
+// specialBits are setuid, setgid and sticky: an object that has one of them
+// is never changed (SF-22).
+const specialBits = syscall.S_ISUID | syscall.S_ISGID | syscall.S_ISVTX
+
+// object is a directory or regular file of the admin whose mode could be
+// changed: owned by the admin, readable for the owner, reached without a
+// symlink or mount, files with one link only.
+type object struct {
+	// rel is the raw path relative to the home ("." is the home).
+	rel      string
+	dev, ino uint64
+	// mode holds the permission and special bits.
+	mode uint32
+	// inFolder marks the folder itself and everything below it.
+	inFolder        bool
+	acl, defaultACL bool
+}
+
+func newObject(rel string, st *syscall.Stat_t) object {
+	return object{rel: rel, dev: uint64(st.Dev), ino: st.Ino, mode: st.Mode & 0o7777}
+}
+
 // chain is the result of walking from "/" down to the folder.
 type chain struct {
 	homeFD int
@@ -31,6 +54,16 @@ type chain struct {
 	fd    int
 	st    syscall.Stat_t
 	items []item
+	// objects are the changeable objects seen by the walks, for the planner.
+	objects []object
+	// absent is the level of the first segment that does not exist (ENOENT
+	// only), 0 if there is none.
+	absent int
+}
+
+// drop removes the object at rel.
+func (c *chain) drop(rel string) {
+	c.objects = slices.DeleteFunc(c.objects, func(o object) bool { return o.rel == rel })
 }
 
 func (c *chain) close() {
@@ -124,6 +157,9 @@ func (h *hostFS) walkChain(name string, uid uint32, segs []string) (*chain, erro
 				return c, ferr
 			}
 			c.add(code, i+1, rel, nil, true)
+			if errors.Is(err, syscall.ENOENT) {
+				c.absent = i + 1
+			}
 			return c, nil
 		}
 		last := i == len(segs)-1
@@ -178,7 +214,7 @@ func (h *hostFS) level(c *chain, fd int, st *syscall.Stat_t, uid uint32, level i
 	writable := st.Mode&0o022 != 0
 	if writable {
 		add(FindWritable, true)
-		if st.Mode&(syscall.S_ISUID|syscall.S_ISGID) != 0 {
+		if st.Mode&specialBits != 0 {
 			add(FindSpecialBits, true)
 		}
 	} else if leaf && st.Mode&0o044 != 0 {
@@ -196,5 +232,9 @@ func (h *hostFS) level(c *chain, fd int, st *syscall.Stat_t, uid uint32, level i
 		add(FindUnreadable, true)
 		return false
 	}
+	o := newObject(rel, st)
+	o.inFolder, o.acl = leaf, present
+	o.defaultACL = present && h.inherits(fd)
+	c.objects = append(c.objects, o)
 	return true
 }

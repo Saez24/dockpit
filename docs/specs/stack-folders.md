@@ -134,12 +134,12 @@ Alle Operationen: Peer-Prüfung `SO_PEERCRED`, Bearer-Erhöhung, `Cache-Control:
 | `docker.stack.folder.revoke` | `id`, `confirmNonce`, `confirmName` | nur Ablage | verbraucht `secret_folder_revoke` |
 
 - `create` (bool): fehlende Segmente anlegen.
-- `fix`: `none` (nur prüfen und freigeben), `minimal` (Schreibrecht für Gruppe/andere entfernen), `strict` (Ordner zusätzlich auf höchstens `0700`, Dateien auf höchstens `0600`). Vorgabe `minimal`.
+- `fix`: `none` (nur prüfen und freigeben), `minimal` (Schreibrecht für Gruppe/andere entfernen), `strict` (entfernt im Freigabeordner und darin alle Rechte für Gruppe und andere, Eigentümerbits bleiben). Vorgabe `minimal`.
 - `confirmName` ist der relative Pfad, exakt wie angezeigt.
 - `preview` und `apply` wirken nur im Home des Admins der Erhöhung. `list` zeigt **alle** Einträge, `revoke` darf jeden Eintrag entfernen, jeweils nur mit Verwaltungszugriff (§9). Eine unbekannte `id` ergibt `secret_folder_not_found`.
 - `list` liest die Erhöhung mit `elevations.peek` und verlängert sie nicht.
 - Nonce: bestehender `NonceStore`, **getrennte Arten** `secret_folder_apply` und `secret_folder_revoke`, gebunden an handelnden Benutzer, Erhöhung und Plan bzw. `id`, 2 Minuten gültig. Eine Nonce der einen Art gilt nie für die andere Operation. Vorschauen laufen durch eine Ratenbegrenzung wie `previewGate`.
-- Gleichzeitig läuft höchstens ein `apply` (`busy`). Der Prüf-Slot von `preview` und `apply` gilt **je Admin**, nicht global: Ein hängendes Home blockiert nur seinen Eigentümer. Vor der ersten Änderung ergibt ein belegter Slot `busy`; die Nachprüfung nach Änderungen (§7.4) wartet innerhalb ihrer Zeitgrenze auf den Slot, damit eine parallele Vorschau keinen Rückbau auslöst. **`revoke` hängt nie am Zustand der transienten Unit, an einer Pending-Datei oder an einem laufenden `apply`.** Er braucht nur die Schreibsperre der Ablage, die `apply` allein für das Speichern hält, nie während eines Laufs oder des Wartens.
+- Gleichzeitig läuft höchstens ein `apply` (`busy`). Der Prüf-Slot von `preview` und `apply` gilt **je Admin**, nicht global: Ein hängendes Home blockiert nur seinen Eigentümer. Insgesamt laufen oder hängen höchstens 16 Prüfungen gleichzeitig, darüber `busy`. Vor der ersten Änderung ergibt ein belegter Slot `busy`; die Nachprüfung nach Änderungen (§7.4) wartet innerhalb ihrer Zeitgrenze auf den Slot, damit eine parallele Vorschau keinen Rückbau auslöst. **`revoke` hängt nie am Zustand der transienten Unit, an einer Pending-Datei oder an einem laufenden `apply`.** Er braucht nur die Schreibsperre der Ablage, die `apply` allein für das Speichern hält, nie während eines Laufs oder des Wartens.
 
 Benötigte Rechte: keine neuen Capabilities. Prüfen nutzt das vorhandene lesende `/home` des Helpers, Ändern die transiente Unit (§8).
 
@@ -149,7 +149,7 @@ Vorbedingungen für `create`/`fix`: systemd als PID 1, `/usr/bin/systemd-run`, e
 
 **SF-14** Alle Zugriffe über Deskriptoren: `/home/<name>` öffnen, darunter `openat2` mit `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS`, Verzeichnisse zunächst `O_PATH`. Keine Pfadoperation nach der Prüfung. `/` und `/home` werden wie in der Vertrauensregel geprüft. `openat2` wird als roher Syscall aufgerufen (keine neue Abhängigkeit, `CGO_ENABLED` des Helpers unverändert). Ohne `openat2` (Kernel < 5.6 oder durch Filter gesperrt) gibt es keinen Ersatzweg: fail closed.
 
-**Grenzen:** im Ordner höchstens 4 Ebenen und 200 Einträge, Zeitgrenze 5 s, ein Lauf je Admin. Darüber `tree_too_large`: **gar keine Änderungen** (weder im Ordner noch in der Kette, auch kein `mkdir`); die Freigabe ohne Änderungen bleibt möglich, wenn die Kette stimmt.
+**Grenzen:** im Ordner höchstens 4 Ebenen und 200 Einträge, Zeitgrenze 5 s, ein Lauf je Admin. Ist der Baum größer (Ebenen oder Einträge), meldet die Prüfung `tree_too_large`: **gar keine Änderungen** (weder im Ordner noch in der Kette, auch kein `mkdir`); die Freigabe ohne Änderungen bleibt möglich, wenn die Kette stimmt. Die zweite Art von `tree_too_large` (Änderungsliste über ihrer Grenze) ist dagegen nicht `releasable` (SF-23).
 
 **SF-15** Beim **ersten Kettensegment, das nicht dem Admin gehört** (ab `/home/<name>`), bricht die Prüfung ab: Darunter wird nichts mehr geöffnet, abgefragt oder gemeldet. Im Ordner steigt sie in fremde Verzeichnisse nicht ab und listet ihren Inhalt nicht (kein Confused Deputy).
 
@@ -260,16 +260,19 @@ Ein `setuid`-Kindprozess des Helpers scheidet aus: Er erbt dessen Sandbox mit nu
 - Nicht lesbare Objekte (`unreadable`).
 - **Eigentümer.** Root-eigene Ordner (oft von Docker als Bind-Ziel angelegt) brauchen root; die Vorschau zeigt nur den Befehl (N-3).
 - ACLs, Symlinks, Hardlinks, Spezialdateien, Objekte mit setuid/setgid/Sticky.
-- Fehlende Rechte des Eigentümers werden nicht ergänzt.
+- Fehlende Rechte des Eigentümers werden nicht ergänzt: kein `mkdir` unter einem Elternordner ohne `u+w`.
+- Nicht listbare Ordner werden nie geändert.
 - `/`, `/home`, alles außerhalb des eigenen Homes, Geschwisterordner.
 
-**Bei `loose_mode` und der Vorgabe `minimal`** steht in Vorschau und Ergebnis eine deutliche Warnung: Die genannten Dateien bleiben für andere Benutzer des Servers **lesbar**, soweit die Verzeichnisrechte darüber das zulassen; `strict` entzieht das (N-4).
+**Warnung `loose_mode`.** Sie richtet sich nach dem Zustand **nach** den Änderungen, auch bei `minimal` (z. B. `0664` → `0644`), und entfällt, wenn `strict` alle Rechte für Gruppe und andere entzieht. Bleibt etwas lesbar, steht in Vorschau und Ergebnis eine deutliche Warnung: Die genannten Dateien bleiben für andere Benutzer des Servers **lesbar**, soweit die Verzeichnisrechte darüber das zulassen; `strict` entzieht das (N-4).
 
-`strict` kann Container stören, die Dateien aus dem Ordner per Bind als andere UID lesen. Die Vorschau warnt davor.
+`strict` kann Container stören, die Dateien aus dem Ordner per Bind als andere UID lesen. Diesen Hinweis zeigt die Oberfläche als festen Text, der Helper liefert dafür **keinen Warncode** (Pflicht für P6, §12).
 
 **`mkdir` nur bei `ENOENT`.** Der Befund `missing` steht in `chain.go` auch für „dort liegt eine Datei“ und `ENOTDIR`. Der Planer plant ein `mkdir` nur, wenn das Öffnen des Segments `ENOENT` ergibt; in den anderen Fällen gibt es keine Änderung und keine Nonce mit `create`.
 
-**SF-23 Änderungsliste, `releasable` und Nonce.** Mit `create`/`fix` ist `releasable` wahr, wenn nach Ausführung **aller** gelisteten Änderungen kein blockierender Befund bliebe. Die Liste ist vollständig oder sie ist nicht ausführbar: höchstens 200 Änderungen, Name je Objekt höchstens 2048 Byte (roh), Plan höchstens 64 KiB, und `changes` samt `commands` (später `applied`, `undoCommands`) passen in die Antwortgrenze von 256 KiB (die Befundliste wird dafür zuerst gekürzt). Sonst Befund `tree_too_large`, **keine Änderungen, keine Nonce**. Nichts wird stillschweigend abgeschnitten.
+**SF-23 Änderungsliste, `releasable` und Nonce.** Mit `create`/`fix` ist `releasable` wahr, wenn nach Ausführung **aller** gelisteten Änderungen kein blockierender Befund bliebe. Die Liste ist vollständig oder sie ist nicht ausführbar: höchstens 200 Änderungen, Name je Objekt höchstens 2048 Byte (roh **und** in der escapten Anzeigeform), Plan höchstens 64 KiB, und `changes` samt `commands` (später `applied`, `undoCommands`) passen in die Antwortgrenze von 256 KiB (die Befundliste wird dafür zuerst gekürzt). Sonst Befund `tree_too_large`: **nicht `releasable`, keine Änderungen, keine Nonce** (anders als beim zu großen Baum, §6). Nichts wird stillschweigend abgeschnitten.
+
+`preview` darf `changes[]` und `commands[]` auch ohne `releasable` liefern. Sie sind dann rein informativ und haben keine Nonce; die Oberfläche kennzeichnet sie als nicht ausführbar (P6).
 
 Die Nonce bindet Akteur, UID, Pfad, `dev`/`ino` des Ordners, `create`, `fix`, die `id` einer bestehenden Freigabe (SF-21), die ganze Änderungsliste (je Objekt `op`, Name, `dev`, `ino`, alter und neuer Modus; je `mkdir` stattdessen `dev`, `ino` und Modus des **nächsten vorhandenen Elternordners**) und Existenz und Inhalt des `interrupted`-Eintrags dieses Akteurs (Name und UID) für den Pfad. `apply` prüft neu und bildet die Liste neu; jede Abweichung ergibt `secret_folder_changed`.
 
@@ -416,6 +419,8 @@ Keine Dateinamen aus dem Ordner, keine Inhalte, keine Befehlsausgaben. Größen 
 - Ergebnis: Befunde als Text mit Symbol (nie nur Farbe), Änderungen alt → neu, Befehle, manuelle Befehle zum Kopieren, Warnungen. „Freigeben“ öffnet die Namensbestätigung.
 - Import-Ergebnis mit der Liste der gelesenen Env-Dateien (SF-20).
 - Deutliche Warnung bei `loose_mode` (§7.3).
+- Bei Auswahl von `strict` fester Hinweistext, dass Container mit anderer UID die Dateien danach nicht mehr lesen können; er hängt an keinem Warncode (§7.3, Pflicht für P6).
+- `changes` und `commands` ohne `releasable` sind als nicht ausführbar gekennzeichnet (SF-23, Pflicht für P6).
 - Unterbrochene Läufe (`interrupted`) mit Pfad, Zeitpunkt, Änderungen und Befehlen, Hinweis bei `truncated`; kein „Verwerfen“, sondern „erneut prüfen“; bei `interrupted_cleared` nennt die Bestätigung, dass der Eintrag entfällt. Nach gescheitertem Rückbau die `undoCommands` anzeigen.
 - Beim Importbefund `env_file_outside_project` ein Verweis auf diesen Bereich samt dem Hinweis aus SF-1.
 - Feature aus: Bereich sichtbar mit Grund und Verweis auf die Policy.

@@ -302,6 +302,13 @@ type checked struct {
 	// identify it.
 	reached  bool
 	dev, ino uint64
+	// What the planner needs: the folder relative to the home, all findings
+	// (findings above is bounded), the changeable objects and the level of
+	// the first absent segment.
+	rel     string
+	items   []item
+	objects []object
+	absent  int
 }
 
 // inspect checks the folder rel of name: account, chain, content and policy
@@ -313,7 +320,7 @@ func (s *Service) inspect(ctx context.Context, name, rel string) (checked, error
 		out.account = reason
 		return out, nil
 	}
-	out.uid = uid
+	out.uid, out.rel = uid, rel
 	c, err := s.fs.walkChain(name, uid, strings.Split(rel, "/"))
 	if c != nil {
 		defer c.close()
@@ -333,19 +340,11 @@ func (s *Service) inspect(ctx context.Context, name, rel string) (checked, error
 	}
 	out.releasable = c.firstBlocking() == nil
 	out.warnings = s.fs.addCommands(c, name)
-	// Blocking findings first, so the bound never hides them.
-	slices.SortStableFunc(c.items, func(a, b item) int {
-		switch {
-		case a.blocking == b.blocking:
-			return 0
-		case a.blocking:
-			return -1
-		}
-		return 1
-	})
+	sortItems(c.items)
 	// releasable is decided above from all findings, never from what fits
 	// into the answer.
-	out.findings = boundFindings(c.items)
+	out.findings = boundFindings(c.items, maxFindingsBytes)
+	out.items, out.objects, out.absent = c.items, c.objects, c.absent
 	for _, it := range c.items {
 		if (it.Code == FindLooseMode || it.Code == FindContainsCompose) && !slices.Contains(out.warnings, it.Code) {
 			out.warnings = append(out.warnings, it.Code)
@@ -354,9 +353,22 @@ func (s *Service) inspect(ctx context.Context, name, rel string) (checked, error
 	return out, nil
 }
 
+// sortItems puts the blocking findings first, so a bound never hides them.
+func sortItems(items []item) {
+	slices.SortStableFunc(items, func(a, b item) int {
+		switch {
+		case a.blocking == b.blocking:
+			return 0
+		case a.blocking:
+			return -1
+		}
+		return 1
+	})
+}
+
 // boundFindings returns the findings of items, in their order, as far as
-// they fit into one answer: at most maxEntries and maxFindingsBytes encoded.
-func boundFindings(items []item) []Finding {
+// they fit into one answer: at most maxEntries and maxBytes encoded.
+func boundFindings(items []item, maxBytes int) []Finding {
 	out := []Finding{}
 	size := 0
 	for _, it := range items {
@@ -369,7 +381,7 @@ func boundFindings(items []item) []Finding {
 		if err != nil {
 			continue
 		}
-		if size += len(b) + 1; size > maxFindingsBytes || len(out) == maxEntries {
+		if size += len(b) + 1; size > maxBytes || len(out) == maxEntries {
 			break
 		}
 		out = append(out, f)

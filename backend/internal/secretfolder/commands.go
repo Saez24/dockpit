@@ -22,12 +22,7 @@ func (h *hostFS) addCommands(c *chain, name string) (warnings []string) {
 		if it.level == levelSystem || it.Mode == "" || !reSegment.MatchString(name) {
 			continue
 		}
-		p, ok := homeOf(name), true
-		if it.rel != "." {
-			var shown string
-			shown, ok = display(it.rel)
-			p = path.Join(p, shown)
-		}
+		p, ok := commandPath(name, it.rel)
 		if !ok {
 			continue
 		}
@@ -62,6 +57,17 @@ func (h *hostFS) addCommands(c *chain, name string) (warnings []string) {
 		}
 	}
 	return warnings
+}
+
+// commandPath returns the absolute path of rel below the home of name for a
+// command. It reports false if the account name or a segment does not match
+// the segment pattern (spec §6.1).
+func commandPath(name, rel string) (string, bool) {
+	shown, safe := display(rel)
+	if !safe || !reSegment.MatchString(name) {
+		return "", false
+	}
+	return path.Join(homeOf(name), shown), true
 }
 
 // quote puts p in single quotes. Callers pass only paths whose segments match

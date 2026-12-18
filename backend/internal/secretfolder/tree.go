@@ -70,6 +70,7 @@ func (w *treeWalk) dir(ctx context.Context, fd int, rel string, depth int) error
 			return fmt.Errorf("openat2: %w", err)
 		}
 		w.c.add(FindUnreadable, depth, rel, nil, false)
+		w.c.drop(rel) // never change what cannot be listed
 		return nil
 	}
 	if depth > maxDepth {
@@ -130,7 +131,7 @@ func (w *treeWalk) entry(ctx context.Context, parent int, base, rel string, dept
 	}
 	if st.Mode&0o022 != 0 {
 		add(FindWritable, true)
-		if st.Mode&(syscall.S_ISUID|syscall.S_ISGID) != 0 {
+		if st.Mode&specialBits != 0 {
 			add(FindSpecialBits, true)
 		}
 	} else if st.Mode&0o044 != 0 {
@@ -144,8 +145,15 @@ func (w *treeWalk) entry(ctx context.Context, parent int, base, rel string, dept
 	case present:
 		add(FindACL, write)
 	}
+	record := func() {
+		o := newObject(rel, &st)
+		o.inFolder, o.acl = true, present
+		w.c.objects = append(w.c.objects, o)
+	}
 	if typ == syscall.S_IFREG {
-		if st.Mode&0o400 == 0 {
+		if st.Mode&0o400 != 0 {
+			record()
+		} else {
 			add(FindUnreadable, false)
 		}
 		if !w.compose && slices.Contains(composeNames, base) {
@@ -158,5 +166,6 @@ func (w *treeWalk) entry(ctx context.Context, parent int, base, rel string, dept
 		add(FindUnreadable, false)
 		return nil
 	}
+	record()
 	return w.dir(ctx, fd, rel, depth+1)
 }

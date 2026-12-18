@@ -26,6 +26,8 @@ type hostFS struct {
 	openBeneath func(dirfd int, name string, flags int) (int, error)
 	// aclState replaces the ACL check (tests).
 	aclState func(fd int) (present, write bool, err error)
+	// defaultACL replaces the default ACL check (tests).
+	defaultACL func(fd int) (bool, error)
 }
 
 func (h *hostFS) root() string {
@@ -56,6 +58,17 @@ func (h *hostFS) acl(fd int) (present, write bool, err error) {
 		return h.aclState(fd)
 	}
 	return dockeredit.ACLState(fd)
+}
+
+// inherits reports whether the directory behind fd passes a default ACL on to
+// new entries. A failed check counts as yes (fail closed).
+func (h *hostFS) inherits(fd int) bool {
+	check := dockeredit.HasDefaultACL
+	if h.defaultACL != nil {
+		check = h.defaultACL
+	}
+	present, err := check(fd)
+	return err != nil || present
 }
 
 // openStat opens one component below dirfd without following it (dirfd < 0:
