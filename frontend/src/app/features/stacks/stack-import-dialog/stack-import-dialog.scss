@@ -65,3 +65,32 @@ mat-dialog-actions {
   gap: .5rem;
   flex-wrap: wrap;
 }
+
+.truncated {
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--bad);
+  border-radius: var(--r-sm);
+  padding: var(--space-2) var(--space-3);
+}
+
+.read-scroll {
+  max-block-size: 40vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--bg-surface);
+}
+
+td {
+  vertical-align: top;
+}
+
+.read-name {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
