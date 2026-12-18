@@ -323,7 +323,8 @@ Oberfläche fragt ihn nicht ab. Relative Bind-Quellen setzt der Helper an
 diesen Ordner an und prüft sie danach wie absolute Quellen gegen die Policy.
 
 `env_file` liest der Helper beim Import nur für Dienste ohne laufenden
-Container. Unterstützt ist nur die Langform mit relativem Pfad:
+Container. Unterstützt ist nur die Langform mit `format: raw`, mit relativem
+oder absolutem Pfad:
 
 ```yaml
 env_file:
@@ -331,13 +332,16 @@ env_file:
     format: raw
 ```
 
-Die Kurzform `env_file: .env` meldet `invalid_value`. Ein absoluter Pfad
-oder ein Ziel außerhalb des Projektordners meldet `env_file_outside_project`.
-Die gelesenen Werte stehen danach fest im Entwurf. Spätere Änderungen an der
+Die Kurzform `env_file: .env` meldet `invalid_value`. Ein absoluter Pfad muss
+sauber geschrieben sein (ohne `..`, `.`, doppelte oder abschließende
+Schrägstriche), sonst meldet der Import `invalid_value`. Liegt das Ziel weder
+im Projektordner noch unter einer freigegebenen Wurzel (Secrets-Ordner der
+Oberfläche oder `secretRoots`), meldet er `env_file_outside_project`; die
+Wurzel selbst zählt nicht als Ziel. Die gelesenen Werte stehen danach fest im Entwurf. Spätere Änderungen an der
 Datei auf dem Server übernimmt Dockpit nicht.
 
 **Env-Dateien außerhalb des Projektordners:** Liegen Geheimnisse in einem
-eigenen Ordner, den das YAML über `../` erreicht, gib diesen Ordner in
+eigenen Ordner, den das YAML über `../` oder einen absoluten Pfad erreicht, gib diesen Ordner in
 `/etc/dockpit/container-policy.json` frei:
 
 ```json
