@@ -143,7 +143,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - ✅ `ngCspNonce="__CSP_NONCE__"` an `<app-root>` in `index.html` (Schritt 5)
     - Shell später ggf. als Layout-Route statt fest in `app.ts`
     - Design-Briefing (Hinweis Isabel, 2026-11-28): `styles.scss` nutzt noch `system-ui` und `--r-sm`/`--r-md` statt DM Sans und `--r-lg` 22px → angleichen (Isabel/Kilian). Teilweise erledigt: `--r-lg` 22px existiert seit `1ec4ee9` (bisher nur im Edit-Dialog genutzt). DM Sans fehlt noch → eigener globaler Schritt, Bundle-Größe mit Finn prüfen.
-  - ⏳ Eigener Schritt, später (User): `.github/dependabot.yml` (npm + GitHub Actions) fehlt – über `/devteam:deps-update`, eigener Commit/PR
+  - ✅ `.github/dependabot.yml` vorhanden: GitHub Actions mit wöchentlichen Versions-Updates, npm und Go-Module nur Security-Updates
 
 ## Frontend – Dashboard-Anpassung nach VM-Test
 
