@@ -19,7 +19,7 @@ sudo usermod -aG docker "$USER"   # der Admin; Home muss /home/<name> sein, UID 
 
 Dockpit muss nicht installiert sein. Ohne Installation legt der Test `/run/dockpit` leer an und entfernt es wieder (Hinweiszeile `note:`).
 
-## Bauen (Entwicklerrechner, im Repo-Root, Branch `feature/stack-folders-p4-sft31`)
+## Bauen (Entwicklerrechner, im Repo-Root, Branch `main`)
 
 ```sh
 (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 ~/.local/go-1.27.4/go/bin/go test -c -tags vm -o ../bin/sft31.test ./internal/secretfolder)
