@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"log/syslog"
 	"net"
 	"net/http"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/audit"
+	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/dockerproxy"
 	"github.com/Saez24/dockpit/internal/drivesmart"
@@ -315,21 +317,70 @@ func cli(cmd string, args []string) int {
 			fmt.Fprintln(os.Stderr, "Aufruf: dockpit-helper add-admin [--sudo] BENUTZERNAME")
 			return 2
 		}
-		if err := setup.New([]string{"dockpit-admin", "sudo", "wheel"}, codeFile).AddAdmin(fs.Arg(0), *sudo); err != nil {
-			fmt.Fprintln(os.Stderr, "Fehler:", err)
-			return 1
-		}
-		pw := exec.Command("/usr/bin/passwd", "--", fs.Arg(0))
-		pw.Stdin, pw.Stdout, pw.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if err := pw.Run(); err != nil {
-			fmt.Fprintln(os.Stderr, "Passwort konnte nicht gesetzt werden; Benutzer bleibt ohne Passwort gesperrt:", err)
-			return 1
-		}
-		fmt.Printf("Administrator %q angelegt.\n", fs.Arg(0))
-		return 0
+		add := setup.New([]string{"dockpit-admin", "sudo", "wheel"}, codeFile).AddAdmin
+		return addAdmin(cliAudit(), cliActor(os.Getenv("SUDO_USER")), fs.Arg(0), *sudo, add, runPasswd)
 	}
 	fmt.Fprintln(os.Stderr, "Unbekannter Befehl. Verfügbar: setup-info, add-admin [--sudo] NAME")
 	return 2
+}
+
+// addAdmin creates an administrator for the add-admin subcommand and audits
+// it as helper_add_admin. The account is recorded as soon as it exists,
+// because an interrupt at the password prompt ends the process before the
+// final record. The password never passes through this process.
+func addAdmin(a *audit.Logger, actor, name string, sudo bool,
+	add func(name string, sudo bool) error, setPassword func(name string) error) int {
+	target := name
+	if !auth.ValidUsername(target) {
+		target = "<invalid>" // e.g. a password typed in place of the name
+	}
+	record := func(outcome string) {
+		a.Event(nil, actor, "helper_add_admin", fmt.Sprintf("%s target=%s sudo=%t", outcome, target, sudo))
+	}
+	if err := add(name, sudo); err != nil {
+		record("failed stage=create")
+		fmt.Fprintln(os.Stderr, "Fehler:", err)
+		return 1
+	}
+	record("created")
+	if err := setPassword(name); err != nil {
+		record("failed stage=password")
+		fmt.Fprintln(os.Stderr, "Passwort konnte nicht gesetzt werden; Benutzer bleibt ohne Passwort gesperrt:", err)
+		return 1
+	}
+	record("ok")
+	fmt.Printf("Administrator %q angelegt.\n", name)
+	return 0
+}
+
+// runPasswd lets passwd read the new password from the terminal.
+func runPasswd(name string) error {
+	pw := exec.Command("/usr/bin/passwd", "--", name)
+	pw.Stdin, pw.Stdout, pw.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return pw.Run()
+}
+
+// cliAudit returns the audit log of a console command. The service writes
+// audit lines to stderr, which systemd puts into the journal; on a terminal
+// they would be lost, so they go to the local syslog socket (journald,
+// identifier dockpit-helper). Without it they are printed, so that a broken
+// log service does not block the recovery of an admin account.
+func cliAudit() *audit.Logger {
+	w, err := syslog.New(syslog.LOG_AUTHPRIV|syslog.LOG_INFO, "dockpit-helper")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Warnung: Journal nicht erreichbar, Audit-Eintrag folgt auf stderr:", err)
+		return audit.New(os.Stderr)
+	}
+	return audit.New(w) // the connection ends with the process
+}
+
+// cliActor names who ran a console command: the sudo user if it is a
+// plausible account name, otherwise root.
+func cliActor(sudoUser string) string {
+	if auth.ValidUsername(sudoUser) {
+		return sudoUser
+	}
+	return "root"
 }
 
 func fingerprint(file string) string {
