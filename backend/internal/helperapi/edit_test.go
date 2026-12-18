@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -133,6 +134,23 @@ func readEditFixture(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// startIdleEditService starts edit and returns after its first maintenance
+// run, which holds the job lock: an apply that meets it is answered with
+// 409 busy. The returned cancel ends the service; callers then use
+// [dockeredit.Service.Wait]. It must be called inside a synctest bubble,
+// before the test server starts: a goroutine blocked on the network would
+// keep synctest.Wait from returning.
+func startIdleEditService(t *testing.T, edit *dockeredit.Service) context.CancelFunc {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := edit.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); edit.Wait() })
+	synctest.Wait()
+	return cancel
 }
 
 func TestEditRoutes(t *testing.T) {
