@@ -200,7 +200,7 @@ describe('StackList', () => {
     await settle();
     const imported = ctrl.expectOne({ method: 'POST', url: importUrl });
     expect(imported.request.body).toEqual({ yaml: prepared });
-    imported.flush({ revision: REV_A, findings: [] });
+    imported.flush({ revision: REV_A, findings: [], envFiles: [], envFilesTruncated: false });
     await vi.waitFor(() => expect(overlay.querySelector('form')).toBeNull());
     await settle();
     ctrl.expectOne(URL).flush({ stacks: [{ ...MEDIA, name: 'nextcloud', deployed: false, imported: true }], unmanagedProjects: [] });

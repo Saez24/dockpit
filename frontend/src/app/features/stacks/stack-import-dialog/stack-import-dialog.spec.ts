@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Injector } from '@angular/core';
+import { createEnvironmentInjector, EnvironmentInjector, Injector, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import de from '../../../../i18n/de.json';
@@ -22,7 +22,7 @@ describe('StackImportDialog', () => {
         { provide: MAT_DIALOG_DATA, useValue: { project: 'media' } },
         { provide: MatDialogRef, useValue: { close } },
         { provide: StackService, useValue: { importCompose } },
-        { provide: AuthService, useValue: { requestElevation: async () => true } },
+        { provide: AuthService, useValue: { requestElevation: async () => true, elevated: signal(true), user: signal('anna') } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
     });
@@ -59,11 +59,16 @@ function response(extra: object) {
   return parseImportResult({ revision: REVISION, findings: [], ...extra });
 }
 
+const elevated = signal(true);
+const user = signal<string | null>('anna');
+
 async function configure(importCompose: unknown, providers: unknown[] = []) {
+  elevated.set(true);
+  user.set('anna');
   TestBed.configureTestingModule({
     providers: [
       { provide: StackService, useValue: { importCompose } },
-      { provide: AuthService, useValue: { requestElevation: async () => true } },
+      { provide: AuthService, useValue: { requestElevation: async () => true, elevated, user } },
       { provide: LOCALE_LOADER, useValue: async () => de },
       ...(providers as []),
     ],
@@ -80,9 +85,12 @@ function submitFile(element: ParentNode) {
 }
 
 describe('StackImportDialog: gelesene Env-Dateien', () => {
-  async function run(extra: object) {
+  async function run(extra: object, during: () => void = () => undefined) {
     const close = vi.fn();
-    const importCompose = vi.fn().mockResolvedValue(response(extra));
+    const importCompose = vi.fn(async () => {
+      during();
+      return response(extra);
+    });
     await configure(importCompose, [
       { provide: MAT_DIALOG_DATA, useValue: { project: 'media' } },
       { provide: MatDialogRef, useValue: { close } },
@@ -128,13 +136,62 @@ describe('StackImportDialog: gelesene Env-Dateien', () => {
     element.remove();
   });
 
-  it.each([
-    ['leere Liste', { envFiles: [], envFilesTruncated: false }],
-    ['fehlende Felder', {}],
-    ['unerwarteter Typ', { envFiles: 'x', envFilesTruncated: 'ja' }],
-  ])('schließt wie bisher sofort: %s', async (_label, extra) => {
-    const { close, element } = await run(extra);
+  it('schließt bei leerer, vollständiger Liste wie bisher sofort', async () => {
+    const { close, element } = await run({ envFiles: [], envFilesTruncated: false });
     await vi.waitFor(() => expect(close).toHaveBeenCalledWith(true));
+    element.remove();
+  });
+
+  it.each([
+    ['fehlende Felder', {}],
+    ['unerwarteter Typ', { envFiles: 'x', envFilesTruncated: false }],
+  ])('meldet die Liste als unvollständig statt als leer: %s', async (_label, extra) => {
+    const { close, element } = await run(extra);
+    await vi.waitFor(() => expect(element.querySelector('[data-truncated]')).not.toBeNull());
+    expect(element.querySelector('table')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    element.remove();
+  });
+
+  const listed = { envFiles: FILES, envFilesTruncated: false };
+
+  it.each([
+    ['der Verwaltungszugriff endet', () => elevated.set(false)],
+    ['der Benutzer wechselt', () => user.set('bernd')],
+    ['die Sitzung endet', () => user.set(null)],
+  ])('verwirft die Namen und schließt mit Erfolg, wenn %s', async (_label, change) => {
+    const { close, element } = await run(listed);
+    await vi.waitFor(() => expect(element.querySelector('table')).not.toBeNull());
+    expect(close).not.toHaveBeenCalled();
+
+    change();
+    TestBed.tick();
+    expect(close).toHaveBeenCalledWith(true);
+    expect(element.querySelector('table')).toBeNull();
+    expect(element.querySelector('form')).toBeNull();
+    element.remove();
+  });
+
+  it('verwirft die Namen sofort, wenn der Benutzer während des Imports wechselt', async () => {
+    const { close, element } = await run(listed, () => user.set('bernd'));
+    await vi.waitFor(() => expect(close).toHaveBeenCalledWith(true));
+    expect(element.querySelector('table')).toBeNull();
+    element.remove();
+  });
+
+  it('bleibt bei veraltetem Verwaltungszugriff offen und reagiert erst auf das spätere Ende', async () => {
+    const { close, element } = await run(listed, () => elevated.set(false));
+    await vi.waitFor(() => expect(element.querySelector('table')).not.toBeNull());
+    TestBed.tick();
+    expect(close).not.toHaveBeenCalled();
+
+    elevated.set(true); // refresh()
+    TestBed.tick();
+    expect(close).not.toHaveBeenCalled();
+
+    elevated.set(false);
+    TestBed.tick();
+    expect(close).toHaveBeenCalledWith(true);
     element.remove();
   });
 
@@ -154,6 +211,42 @@ describe('StackImportDialog: gelesene Env-Dateien', () => {
     }
     await expect(result).resolves.toBe(true);
     TestBed.inject(MatDialog).closeAll();
+  });
+
+  function openOwned() {
+    const owner = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+    const result = openStackImport(owner, 'media');
+    TestBed.tick();
+    submitFile(document);
+    return { owner, result };
+  }
+
+  it('schließt im Ergebnisschritt mit dem Aufrufer und meldet den Erfolg', async () => {
+    await configure(vi.fn().mockResolvedValue(response({ envFiles: FILES, envFilesTruncated: false })));
+    const { owner, result } = openOwned();
+    await vi.waitFor(() => {
+      TestBed.tick();
+      expect(document.querySelector('table')).not.toBeNull();
+    });
+
+    owner.destroy();
+    await expect(result).resolves.toBe(true);
+    await vi.waitFor(() => expect(TestBed.inject(MatDialog).openDialogs).toHaveLength(0));
+  });
+
+  it('schließt während des Imports mit dem Aufrufer ohne Erfolgsmeldung', async () => {
+    let finish!: (value: unknown) => void;
+    const importCompose = vi.fn(() => new Promise(resolve => (finish = resolve)));
+    await configure(importCompose);
+    const { owner, result } = openOwned();
+    await vi.waitFor(() => expect(importCompose).toHaveBeenCalled());
+
+    owner.destroy();
+    await expect(result).resolves.toBe(false);
+    await vi.waitFor(() => expect(TestBed.inject(MatDialog).openDialogs).toHaveLength(0));
+    finish(response({ envFiles: FILES, envFilesTruncated: false }));
+    await Promise.resolve();
+    expect(document.querySelector('table')).toBeNull();
   });
 
   it('meldet Escape vor dem Import weiterhin als Abbruch', async () => {

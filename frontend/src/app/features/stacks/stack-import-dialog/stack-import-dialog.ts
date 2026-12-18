@@ -1,5 +1,5 @@
 import {
-  afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, signal, viewChild,
+  afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, signal, untracked, viewChild,
 } from '@angular/core';
 import { FormField, form } from '@angular/forms/signals';
 import { MatButton } from '@angular/material/button';
@@ -92,6 +92,30 @@ export class StackImportDialog {
   protected readonly report = signal<Pick<StackImportResult, 'envFiles' | 'envFilesTruncated'> | null>(null);
   private readonly title = viewChild.required<ElementRef<HTMLElement>>('heading');
   private readonly injector = inject(Injector);
+  /** Die Dateinamen wurden verworfen; der Dialog schließt und zeigt auch kein Formular mehr. */
+  protected readonly discarded = signal(false);
+  /** Benutzer, dem der gespeicherte Import gehört. */
+  private owner: string | null = null;
+  private wasElevated = false;
+
+  constructor() {
+    // Ergebnisschritt: Endet der Verwaltungszugriff oder wechselt der Benutzer, verschwinden die Namen.
+    // Nur der Übergang zählt, `elevated` kann nach langem Import bis zum `refresh()` veraltet sein.
+    effect(() => {
+      const elevated = this.auth.elevated();
+      const user = this.auth.user();
+      if (!this.report()) return;
+      const lost = this.wasElevated && !elevated;
+      this.wasElevated = elevated;
+      if (lost || user !== this.owner) untracked(() => this.discardReport());
+    });
+  }
+
+  private discardReport() {
+    this.discarded.set(true);
+    this.report.set(null);
+    this.ref.close(true);
+  }
 
   protected choose(file: File | null) {
     this.file.set(null);
@@ -174,6 +198,7 @@ export class StackImportDialog {
         if (this.destroyRef.destroyed) return;
       }
       if (this.isImport) {
+        this.owner = this.auth.user();
         const { envFiles, envFilesTruncated } = await this.stack.importCompose(this.data.project, prepared?.yaml ?? yaml);
         this.imported.set(true);
         if (this.destroyRef.destroyed) return;

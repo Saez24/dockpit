@@ -39,7 +39,7 @@
   <mat-dialog-actions align="end">
     <button matButton="filled" type="button" data-action="done" (click)="done()">{{ locale.t('common.close') }}</button>
   </mat-dialog-actions>
-} @else {
+} @else if (!discarded()) {
   <form novalidate (submit)="submit($event)">
     <mat-dialog-content [attr.aria-busy]="busy()">
       <p>{{ locale.t(isImport ? 'stacks.import.body' : 'stacks.import.editorBody') }}</p>

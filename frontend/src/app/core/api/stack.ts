@@ -373,15 +373,17 @@ function isEnvFile(v: unknown): v is StackEnvFile {
 
 /**
  * Antwort des Imports. Der Stack ist dann schon gespeichert: Eine fehlende oder unerwartete Dateiliste
- * ist deshalb kein Fehler. Verworfene Einträge gelten als Kürzung.
+ * ist deshalb kein Fehler, gilt aber wie ein verworfener Eintrag als unvollständig und nie als
+ * „nichts gelesen“.
  */
 export function parseImportResult(v: unknown): StackImportResult {
   const result = parseSaveResult(v);
   const body = v as Obj;
-  const list: unknown[] = Array.isArray(body['envFiles']) ? body['envFiles'] : [];
+  const isList = Array.isArray(body['envFiles']);
+  const list: unknown[] = isList ? body['envFiles'] as unknown[] : [];
   const envFiles = list.filter(isEnvFile).slice(0, MAX_ENV_FILES)
     .map(({ service, name, source }) => ({ service, name, source }));
-  return { ...result, envFiles, envFilesTruncated: body['envFilesTruncated'] === true || envFiles.length < list.length };
+  return { ...result, envFiles, envFilesTruncated: !isList || body['envFilesTruncated'] === true || envFiles.length < list.length };
 }
 
 export function parsePreparedCompose(v: unknown): StackPreparedCompose {
