@@ -125,6 +125,8 @@ func (s *Service) Apply(ctx context.Context, actor string, grant [sha256.Size]by
 	}
 	rel, create, fix := nonce.Name, nonce.FolderCreate, nonce.FolderFix
 	ev.Path, ev.Create, ev.Fix = rel, create, fix
+	// A correction names its release from here on, also when it fails.
+	s.nameRelease(ev, actor, rel)
 	if req.ConfirmName != rel {
 		return nil, fail(CodeInvalid, nil)
 	}

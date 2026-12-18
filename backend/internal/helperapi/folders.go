@@ -37,8 +37,10 @@ func (s *Server) folderAudit(ev secretfolder.AuditEvent) {
 	}
 }
 
-func (s *Server) folderDenied(r *http.Request) {
-	s.folderAudit(secretfolder.AuditEvent{Operation: secretfolder.OpDenied, Outcome: "denied", RequestID: reqinfo.ID(r.Context())})
+// folderDenied records a refused request; user is "" without a valid grant.
+func (s *Server) folderDenied(r *http.Request, user string) {
+	s.folderAudit(secretfolder.AuditEvent{Operation: secretfolder.OpDenied, Outcome: "denied", User: user,
+		RequestID: reqinfo.ID(r.Context())})
 }
 
 type folderHandler func(http.ResponseWriter, *http.Request, *secretfolder.AuditEvent, [sha256.Size]byte)
@@ -51,7 +53,7 @@ func (s *Server) folderElevated(op string, handle folderHandler) http.HandlerFun
 		token := bearer(r)
 		user := s.elevations.use(token, time.Now())
 		if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
-			s.folderDenied(r)
+			s.folderDenied(r, user)
 			writeEdit(w, http.StatusForbidden, folderErrorBody{Error: secretfolder.CodeElevation})
 			return
 		}
@@ -66,7 +68,7 @@ func (s *Server) folderElevated(op string, handle folderHandler) http.HandlerFun
 func (s *Server) handleFolderList(w http.ResponseWriter, r *http.Request) {
 	user := s.elevations.peek(bearer(r), time.Now())
 	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
-		s.folderDenied(r)
+		s.folderDenied(r, user)
 		writeEdit(w, http.StatusForbidden, folderErrorBody{Error: secretfolder.CodeElevation})
 		return
 	}

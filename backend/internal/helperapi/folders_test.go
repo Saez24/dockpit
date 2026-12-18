@@ -132,3 +132,19 @@ func TestFolderApplyFailedBody(t *testing.T) {
 		t.Errorf("body = %d %s, want %s", w.Code, got, want)
 	}
 }
+
+// §11: a refused request names the user of the grant, if it has one.
+func TestFolderDeniedAuditUser(t *testing.T) {
+	s, events := newFolderServer(t, &dockeredit.Policy{AllowUISecretRoots: true})
+	h := s.Handler()
+	// The grant is older than the loss of the admin group.
+	token, _ := s.elevations.issue("bob", time.Now())
+	for method, path := range map[string]string{"GET": folderRoute, "POST": folderRoute + "/preview"} {
+		*events = nil
+		w := stackRouteRequest(t, h, 1000, method, path, token, `{"path":"a"}`)
+		if w.Code != http.StatusForbidden || len(*events) != 1 || (*events)[0].Operation != secretfolder.OpDenied ||
+			(*events)[0].User != "bob" || (*events)[0].Outcome != "denied" {
+			t.Errorf("%s %s = %d, audit %+v", method, path, w.Code, *events)
+		}
+	}
+}
