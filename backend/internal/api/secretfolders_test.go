@@ -436,6 +436,56 @@ func TestFolderManualCommandProjection(t *testing.T) {
 	}
 }
 
+// Findings are bound to the requested folder: a helper cannot report, or offer
+// a command for, another object of the admin's home.
+func TestFolderFindingScope(t *testing.T) {
+	e := newStackEnv(t)
+	for _, c := range []struct {
+		entry string
+		ok    bool
+	}{
+		{"", true}, {".", true}, {"compose", true}, {"compose/secrets", true}, {"compose/secrets/sub/a", true},
+		{`compose/secrets/\u00e9`, true},
+		{"compose/other", false}, {"compose/secrets2", false}, {"comp", false}, {"other", false},
+	} {
+		cmd := ""
+		if c.entry != "" && !strings.Contains(c.entry, `\`) {
+			p := "/home/alex"
+			if c.entry != "." {
+				p += "/" + c.entry
+			}
+			cmd = "sudo chown -h alex:alex -- '" + p + "'"
+		}
+		findings := []any{map[string]any{"code": "foreign_owner", "entry": c.entry, "manualCommand": cmd}}
+		e.fake.set("POST "+folderHlp+"/preview", stackJSON(200, with(validFolderPreview(), "findings", findings,
+			"warnings", []any{"sudo_chown"}, "commands", []any{}, "releasable", false, "confirmNonce", "", "expiresAt", nil)))
+		e.fake.set("POST "+folderHlp+"/apply", stackJSON(422,
+			map[string]any{"error": "secret_folder_blocked", "findings": findings}))
+		for _, r := range []struct {
+			path, body string
+			ok         int
+		}{
+			{"/preview", `{"path":"compose/secrets","fix":"none"}`, http.StatusOK},
+			{"/apply", folderConfirmBody, http.StatusUnprocessableEntity},
+		} {
+			want := r.ok
+			if !c.ok {
+				want = http.StatusBadGateway
+			}
+			if w := e.do("POST", folderBase+r.path, r.body, nil, e.s); w.Code != want {
+				t.Errorf("%s with entry %q = %d %s, want %d", r.path, c.entry, w.Code, w.Body, want)
+			}
+		}
+	}
+	// Only apply names the folder of a blocked answer.
+	e.fake.set("POST "+folderHlp+"/preview", stackJSON(422, map[string]any{"error": "secret_folder_blocked",
+		"findings": []any{map[string]any{"code": "symlink", "entry": "compose"}}}))
+	w := e.do("POST", folderBase+"/preview", `{"path":"compose/secrets","fix":"none"}`, nil, e.s)
+	if w.Code != http.StatusBadGateway {
+		t.Errorf("blocked with findings on preview = %d %s", w.Code, w.Body)
+	}
+}
+
 // SF-T-18: what dockpitd records on each of its ways (spec §11).
 func TestFolderAuditValues(t *testing.T) {
 	e := newStackEnv(t)

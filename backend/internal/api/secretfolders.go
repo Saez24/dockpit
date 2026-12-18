@@ -276,14 +276,25 @@ var folderAccountReasons = setOf(secretfolder.AccountName, secretfolder.AccountL
 
 const maxFolderFindings = 200
 
-// checkFindings checks findings[] of an answer to the admin user. A manual
-// command must have a form of spec §6.1 for the code and entry of its finding.
-func checkFindings(findings []secretfolder.Finding, user string) error {
-	if len(findings) > maxFolderFindings {
+// inScope reports whether a finding at entry belongs to the check of the folder
+// at folder: the system ("") or the home ("."), a level of the chain, the
+// folder or something below it. An escaped name keeps the folder as prefix.
+func inScope(folder, entry string) bool {
+	return entry == "" || entry == "." || entry == folder ||
+		strings.HasPrefix(folder, entry+"/") || strings.HasPrefix(entry, folder+"/")
+}
+
+// checkFindings checks findings[] of an answer to the admin user about folder.
+// Every entry must be in its scope, so without a valid folder there are none.
+// A manual command must have a form of spec §6.1 for the code and entry of its
+// finding.
+func checkFindings(findings []secretfolder.Finding, user, folder string) error {
+	if len(findings) > maxFolderFindings || len(findings) > 0 && !secretfolder.ValidPath(folder) {
 		return errFolderProjection
 	}
 	for _, f := range findings {
-		if !folderFindingCodes[f.Code] || !printable(f.Entry, secretfolder.MaxEntryLen) || !reFolderMode.MatchString(f.Mode) ||
+		if !folderFindingCodes[f.Code] || !printable(f.Entry, secretfolder.MaxEntryLen) || !inScope(folder, f.Entry) ||
+			!reFolderMode.MatchString(f.Mode) ||
 			!printable(f.ManualCommand, secretfolder.MaxCommandLen) {
 			return errFolderProjection
 		}
@@ -445,7 +456,7 @@ func checkFolderPreview(p *secretfolder.PreviewResult, user string, req *secretf
 	if !slices.Equal(got, want) {
 		return errFolderProjection
 	}
-	if err := checkFindings(p.Findings, user); err != nil {
+	if err := checkFindings(p.Findings, user, req.Path); err != nil {
 		return err
 	}
 	for _, f := range p.Findings {
@@ -567,7 +578,7 @@ func publicFolderError(f *helperapi.FolderFailure, user, confirmed string) (stat
 	if f.RouteMissing {
 		return http.StatusServiceUnavailable, folderErrorBody{Error: secretfolder.CodeUnavailable}, false
 	}
-	if !slices.Contains(folderAllowed[f.Status], f.Code) || checkFindings(f.Findings, user) != nil {
+	if !slices.Contains(folderAllowed[f.Status], f.Code) || checkFindings(f.Findings, user, confirmed) != nil {
 		return http.StatusBadGateway, bad, false
 	}
 	body := folderErrorBody{Error: httpjson.Code(f.Code)}
