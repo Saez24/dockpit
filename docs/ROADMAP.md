@@ -1,6 +1,21 @@
 # Roadmap
 
 Zielsystem zuerst Debian (12/13), weitere Distributionen über eine Abstraktionsschicht (apt, dnf, pacman).
+
+## Abgrenzung zu Cockpit (Entscheidung 2026-12-17)
+
+Dockpit ist die **Ergänzung zu Cockpit, kein Ersatz**. Der Zielserver wird ein Debian-Server (Umstieg von Unraid). Unraid ist kein Zielsystem mehr. Doppelte Software wird vermieden, der Aufwand so klein wie möglich gehalten.
+
+| Aufgabe | Werkzeug |
+|---|---|
+| Docker-Container, Compose-Stacks, Docker-Netzwerke (inkl. macvlan/ipvlan), Images, Volumes | **Dockpit** |
+| Systemauslastung (Echtzeit-Dashboard) und SMART-Anzeige | **Dockpit** |
+| Platten (Partitionieren, Formatieren, Mounten, RAID, LVM, LUKS), Benutzer und Gruppen, Updates (apt), Dienste, Logs, Netzwerk, Terminal | **Cockpit** (`cockpit-storaged` u. a.) |
+| SMB-Freigaben | **Cockpit**, voraussichtlich mit dem Drittanbieter-Plugin `cockpit-file-sharing` (Eignung für Debian 13 ungeprüft) |
+
+Bewusst nicht geplant: Dockpit als Cockpit-Plugin (Neubau des Frontends, Docker-Socket ohne Helper-Katalog), Dockpit als Portainer-artiger Container (Docker-Socket und Host-Zugriff widersprechen der Rechte-Trennung). Offen bleibt nur ein optionales Container-Image für `dockpitd` ohne Helper.
+
+**Offen für den Umstieg:** Unraids Array (gemischte Plattengrößen, Parität, `/mnt/user`) hat auf Debian kein Gegenstück in Cockpit. Speicherkonzept (mergerfs mit SnapRAID, mdadm/LVM, Btrfs oder ZFS) entscheidet der Nutzer außerhalb von Dockpit.
 Reihenfolge der nächsten Blöcke: **Backend-Härtung → Frontend → Packaging/Helper-Härtung**, je ein Bereich pro PR.
 
 ## 0.1 – Gerüst ✅
@@ -121,7 +136,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ✅ Weitere Produktionsbrowser-Prüfungen: In Chromium unter Xvfb schließt ein nativer Tabwechsel den Stream und die Rückkehr öffnet genau einen. Bei etwa 700 ms verzögertem Lazy-Chunk und wiederholtem Klick öffnet sich genau ein Elevate-Dialog. Das Elevate-Testpasswort erscheint ausschließlich im Body des Elevate-Requests. Der CSRF-Header erschien auf zwei eigenen API-Requests und fehlte in allen 14 beobachteten Nicht-API-Requests. Browser-Zurück schließt die ausstehende Restart-Bestätigung, gibt den Aktionsknopf frei und löst keinen Container-Request zur Änderung aus.
   - ✅ Container-Regression behoben (`b1ab786`): `names: null` verwendet die Container-ID, `ports: null` lässt die Port-Spalte leer. Im Produktionsbrowser blieb die Zeile bei einem vorübergehenden Docker-Listenfehler bedienbar und der Fehler verschwand beim nächsten erfolgreichen Poll. Produktionsbuild grün, 282/282 Tests, initial 83,28 kB geschätzter Transfer.
   - ⏳ Bundle-Regression eingrenzen (Finn/Kilian): Der initiale Transfer stieg von etwa 83,3 kB (`b1ab786`) auf 93,62 kB (`main` `d38c84c`). Die Ursache liegt zwischen diesen Ständen und ist nicht eingegrenzt. Aktueller Stand mit `feature/container-edit-page`: 346,23 kB roh / 93,94 kB übertragen, ohne Budget-Warnung.
-  - ⏳ Performance gemäß `FRONTEND.md` §9: Die Messung im lokalen Chromium/Xvfb-Aufbau hat die Ziele für Reload und gesamte Browser-CPU verfehlt. Die CPU-Anzeige aktualisierte sich im 1-Sekunden-Takt. Messaufbau und Werte stehen in `FRONTEND.md`.
+  - ✅ Browser-Performance ist kein Ziel mehr (2026-12-17): Das Endgerät zählt nicht. Maßgeblich ist der Ressourcenverbrauch auf dem Server, siehe „Packaging/Helper-Härtung“ unten. Die Browser-Messung bleibt in `FRONTEND.md` §9 als Beobachtung.
   - ⏳ Offen, ohne festen Schritt (nächste passende Gelegenheit):
     - ✅ `login`/`setup` ohne direkten `HttpClient` → `SetupService` (Schritt 4)
     - ✅ `api.service`: Container-ID mit `encodeURIComponent` (Schritt 5)
@@ -172,16 +187,19 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - Die Blockgerät-Prüfung in `drivesmart` ist als `isBlockDevice` isoliert. Die Tests prüfen die Ablehnung regulärer Dateien und Symlinks. Echte SATA-/NVMe-Geräte bleiben Teil der Hardwareprüfung.
   - ✅ Regel-Konflikt entschieden (2026-12-17): `.claude/rules/linux.md` verlangt Erhöhung und Audit nur für ändernde Operationen, wie `linux-standards` §1
 
-## 0.3 – Benutzer & Gruppen
-- Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)
+- ⏳ **Server-Ressourcenziele (2026-12-17):** So wenig CPU und RAM wie möglich, die Werte sind Obergrenzen: `dockpitd` unter 20 MB RSS ohne Zuschauer und unter 30 MB mit Dashboard (unter 1 % eines Kerns), `dockpit-helper` unter 30 MB (unter 1 %), zusammen unter 2 % eines Kerns und 60 MB. Referenz (Messung auf dem bisherigen Unraid-Server, Größenordnung für den künftigen Debian-Server): 8 Kerne, 29 GiB RAM, 18 laufende von 27 Containern, Host zu 96 % im Leerlauf, Docker 29.8.2 (API 1.56). Messschritt: `ABNAHME-ZIELSERVER.md` Abschnitt 10. Bisherige Messung (`API.md` „Ressourcenverbrauch“) stammt von einer VM ohne Docker und gilt nur für `dockpitd`.
+  - ⏳ Größter Hebel ist der Stats-Pfad: Die Container-Seite fragt alle 5 s je laufendem Container einzeln `stats?stream=false&one-shot=false` ab (höchstens 4 parallel). Der Docker-Daemon wartet je Aufruf etwa 1 s auf das zweite Sample (Annahme, noch nicht gemessen). Plan: (1) Messung vorher auf dem Zielserver, (2) `one-shot=true` mit CPU-Differenz aus dem letzten Sample je Container (Lars spezifiziert, Gregor setzt um, Elena prüft), (3) später cgroup-Dateien statt Docker-Stats-API (siehe 0.2.2 „Später“).
+
+## 0.3 – Benutzer & Gruppen (Verwaltung entfällt, übernimmt Cockpit; das Erhöhungs-Token bleibt, weil alle ändernden Docker-Operationen es brauchen: Aktionen, Bearbeiten, Entfernen, Stacks)
+- ~~Anlegen, ändern, löschen, Gruppenzugehörigkeit, Passwort setzen (`useradd`, `usermod`, `chpasswd`)~~ → Cockpit
 - **Erhöhungs-Token vom Helper** (Verteidigung in der Tiefe, Design Lars):
   - ✅ `/v1/elevate` stellt für Docker-Lifecycle-Aktionen zufällige Token aus (Helper speichert SHA-256; 15 min gleitend / 60 min absolut; max. 4 je Benutzer, 64 gesamt)
   - `dockpitd` hält das Token nur serverseitig, jede ändernde Op schickt es mit; der Helper nimmt den Benutzer aus dem Token, nicht aus der Anfrage
   - Destruktive Ops zweistufig: `preview` → `confirmNonce` (2 min, einmalig) → `execute`; eigenes Helper-Audit
   - ✅ `/v1/elevate/drop` bei Logout und Abgabe
 
-## 0.4 – SMB-Freigaben
-- Freigaben als Include-Datei unter `/etc/samba/conf.d/`, Samba-Benutzer (`smbpasswd`), `testparm`-Validierung vor Reload
+## 0.4 – SMB-Freigaben (entfällt, übernimmt Cockpit)
+- ~~Freigaben als Include-Datei unter `/etc/samba/conf.d/`, Samba-Benutzer (`smbpasswd`), `testparm`-Validierung vor Reload~~ → Cockpit
 
 ## Vor 0.5 – Docker-Proxy
 - ✅ Docker-Proxy im Helper für Liste, Statistik, Start, Stopp und Neustart. `dockpitd` verwendet standardmäßig den Helper-Socket. Die Paket-Unit entfernt die Docker-Zusatzgruppe und sperrt den Standardsocket. Lifecycle-Aktionen brauchen eine vom Helper nach PAM ausgestellte Verwaltungsfreigabe und werden im Webdienst und Helper auditiert. Go-Prüfungen mit Race-Detector bestanden. Debian-Paketupgrade und Prüfung mit echtem Docker-Daemon stehen aus.
@@ -391,11 +409,12 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - Vorlage-Wechsel per URL auf `/containers/new` (neues `?from=` ohne Neuladen der Seite).
   - Bundle beobachten: initial 93,84 → 93,96 kB übertragen (geschätzt).
 - Geplant (Formular): P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
+- Geplant (später, Wunsch 2026-12-17): Schnellanpassung von IP-Adresse und DNS-Server je Container, ohne den vollen Editor zu öffnen. Hintergrund: Manche Container sollen über den Pi-hole auflösen. Der Editor kann das schon (IPv4/IPv6 je Netzwerk, Felder `dns`, `dnsSearch`, `dnsOptions`, `extraHosts`). Neu wäre ein kurzer Dialog, optional mit einer Vorgabe „Pi-hole“ (DNS-Server) für mehrere Container auf einmal. Es gilt derselbe Ablauf wie beim Bearbeiten (Vorschau, Ersatz mit Journal und Rollback, Namenseingabe). Eigene Spezifikation (Lars), Umsetzung Gregor/Kilian, Review Elena. Der Unraid-XML-Import (P3) bleibt ausdrücklich geplant.
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick.
 
-## 0.6 – System
-- apt update/upgrade mit Live-Ausgabe, Reboot-Hinweis; Ordner-Rechte und ACLs
+## 0.6 – System (entfällt, übernimmt Cockpit)
+- ~~apt update/upgrade mit Live-Ausgabe, Reboot-Hinweis; Ordner-Rechte und ACLs~~ → Cockpit
 
 ## Releases & Plattformen ⏳ (Niko CI/Releases, Lars Paketierung)
 - Paketversion aus dem Git-Tag (`vX.Y.Z`), mit Entwicklungsversion für lokale Builds und optionalem `VERSION`-Override.
@@ -407,7 +426,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Vor Veröffentlichung des Repos: „Private vulnerability reporting“ in den GitHub-Einstellungen aktivieren (README verweist darauf)
 
 ## Später
-- Storage: SMART, Mounts, ext4/XFS/Btrfs/ZFS, mdadm-RAID, Snapshots, Quotas (zuerst nur lesend)
+- Storage: Eingriffe (Mounten, Formatieren, Partitionieren, RAID, Snapshots, Quotas) übernimmt Cockpit. Dockpit zeigt nur SMART und Belegung lesend.
 - Mehr-Host-Betrieb, persistente Sessions (weitere Distributionen: siehe „Releases & Plattformen“)
 
 ## Leitplanken

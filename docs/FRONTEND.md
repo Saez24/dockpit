@@ -183,7 +183,7 @@ Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte d
 ## 9. Abnahmekriterien
 
 - Genau ein SSE-Request im sichtbaren Dashboard. Beim Tabwechsel schließt der Stream, bei Rückkehr öffnet er erneut. Die Daten kommen aus `stream`, `static`, `disks` und `docker/summary`. Die beiden letzten Requests laufen höchstens alle 30 s.
-- Gesamtlast und alle Threads (inkl. Kern-Gruppierung) laufen flüssig im 1-Sekunden-Takt; Browser-CPU im Leerlauf des Tabs unter 2 %.
+- Gesamtlast und alle Threads (inkl. Kern-Gruppierung) laufen flüssig im 1-Sekunden-Takt. Die Performance-Ziele gelten dem Server (CPU und RAM von `dockpitd` und Helper, siehe `ABNAHME-ZIELSERVER.md` Abschnitt 10), nicht dem Browser als Endgerät.
 - Keine CSP-Verletzung in der Konsole (Build mit Produktionskonfiguration, ausgeliefert von `dockpitd`).
 - VM ohne Sensoren: Energie-Kachel zeigt Erklärung, keinen Fehler.
 - Ablauf der Session bzw. Logout in anderem Tab führt sauber zum Login, ohne Reconnect-Schleife.
@@ -191,6 +191,8 @@ Der zehnstufige Frontend-Umsetzungsplan ist abgeschlossen. Schritt 9 ergänzte d
 - Container-Seite: Lade-, Leer- und Fehlerzustand sind erkennbar. Bei einem vorübergehenden Listenfehler bleiben vorhandene Einträge sichtbar.
 
 ### Lokale Performance-Messung
+
+> Hinweis (2026-12-17): Die Browser-Werte unten sind nur eine Beobachtung zum Endgerät und kein Abnahmekriterium. Maßgeblich sind die Server-Ziele.
 
 Produktionsbuild über `dockpitd` und Loopback, Chromium unter Xvfb. Vom Navigationsstart bis zum ersten CPU-Wert im DOM dauerte ein normaler Reload im Median 379,8 ms (367,7–411,4 ms), mit Cache-Bypass 425,3 ms (416,4–446,8 ms), jeweils sieben Läufe. Das Ziel von etwa 300 ms wurde verfehlt. Der Sampler wartet beim ersten Abonnenten bereits 300 ms auf die zweite Messung für CPU- und Netzraten.
 
