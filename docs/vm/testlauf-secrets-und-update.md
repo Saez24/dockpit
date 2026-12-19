@@ -33,7 +33,7 @@ Oberfläche: `https://<vm>:8443`, anmelden, Verwaltungszugriff anfordern.
 
 ## 2. SF-T-17: Upgrade, Downgrade, Purge
 
-Je Fall vom Snapshot starten.
+Je Fall vom Snapshot starten, danach jeweils `cd /var/tmp/dockpit-test` und die Zeile `NEU=…; ALT=…` aus Abschnitt 0 erneut ausführen.
 
 **a) Unveränderte Policy**
 ```bash
