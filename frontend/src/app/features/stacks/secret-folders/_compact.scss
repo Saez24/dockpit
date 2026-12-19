@@ -1,0 +1,28 @@
+// Outlined-Buttons dieses Bereichs in der Dichte `--ed-*`: 44px Touch, 32px Maus.
+@use '@angular/material' as mat;
+
+@mixin buttons {
+  .compact {
+    @include mat.button-overrides(
+      (
+        filled-container-height: var(--ed-ctl),
+        filled-horizontal-padding: var(--ed-btn-px),
+        filled-label-text-size: var(--ed-text),
+        outlined-container-height: var(--ed-ctl),
+        outlined-horizontal-padding: var(--ed-btn-px),
+        outlined-label-text-size: var(--ed-text),
+      )
+    );
+  }
+
+  @media (pointer: fine) and (not (any-pointer: coarse)) {
+    .compact {
+      @include mat.button-overrides(
+        (
+          filled-touch-target-display: none,
+          outlined-touch-target-display: none,
+        )
+      );
+    }
+  }
+}

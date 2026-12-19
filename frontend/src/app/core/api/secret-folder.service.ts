@@ -3,7 +3,7 @@ import { Service, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import {
   isSecretFolderPath, parseSecretFolderApplied, parseSecretFolderPreview, parseSecretFolderRevokePreview, SECRET_FOLDER_ID,
-  SecretFolderApplied, SecretFolderConfirm, SecretFolderPreview, SecretFolderRevokePreview,
+  SecretFolderApplied, SecretFolderConfirm, SecretFolderFix, SecretFolderPreview, SecretFolderRevokePreview,
 } from './secret-folder';
 import { StackInputError } from './stack';
 
@@ -17,10 +17,10 @@ export const SECRET_FOLDERS_URL = '/api/docker/stack-folders';
 export class SecretFolderService {
   private readonly http = inject(HttpClient);
 
-  /** Nur prüfen: `create` und `fix` werden ausdrücklich gesendet, ohne `fix` gälte `minimal` (erst ab P6). */
-  async preview(path: string): Promise<SecretFolderPreview> {
+  /** `create` und `fix` werden immer ausdrücklich gesendet: ohne `fix` gälte `minimal`. */
+  async preview(path: string, create: boolean, fix: SecretFolderFix): Promise<SecretFolderPreview> {
     if (!isSecretFolderPath(path)) throw new StackInputError();
-    const body = { path, create: false, fix: 'none' };
+    const body = { path, create, fix };
     return parseSecretFolderPreview(await firstValueFrom(this.http.post<unknown>(`${SECRET_FOLDERS_URL}/preview`, body)), path);
   }
 

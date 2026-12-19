@@ -16,13 +16,33 @@ export interface SecretFolder {
   codes: string[];
 }
 
+/** Korrektur der Rechte (stack-folders.md §5). */
+export type SecretFolderFix = 'none' | 'minimal' | 'strict';
+
+export interface SecretFolderChange {
+  op: 'mkdir' | 'chmod';
+  /** Wie `SecretFolderFinding.entry`. */
+  entry: string;
+  /** Alter Modus, bei `mkdir` leer. */
+  from: string;
+  to: string;
+}
+
+/** Eigener abgebrochener Lauf (§7.5): Änderungen in der Reihenfolge des Zurücksetzens. */
+export interface SecretFolderInterrupted {
+  path: string;
+  since: string;
+  /** `command` stellt den alten Zustand her; bei nicht passenden Namen leer. */
+  changes: (SecretFolderChange & { command: string })[];
+  truncated: boolean;
+}
+
 export interface SecretFolderList {
   enabled: boolean;
   changesUnavailable: boolean;
   /** Leer, wenn das eigene Konto nicht zulässig ist. */
   home: string;
-  /** Erst ab P4 gefüllt, die Elementform steht noch nicht fest. */
-  interrupted: unknown[];
+  interrupted: SecretFolderInterrupted[];
   folders: SecretFolder[];
 }
 
@@ -38,6 +58,8 @@ export interface SecretFolderPreview {
   path: string;
   changesUnavailable: boolean;
   findings: SecretFolderFinding[];
+  /** Ohne `releasable` nur Information, ebenso `commands`. */
+  changes: SecretFolderChange[];
   commands: string[];
   warnings: string[];
   releasable: boolean;
@@ -47,6 +69,8 @@ export interface SecretFolderPreview {
 
 export interface SecretFolderApplied {
   folder: SecretFolder;
+  applied: SecretFolderChange[];
+  undoCommands: string[];
   warnings: string[];
 }
 
@@ -122,11 +146,24 @@ export function parseSecretFolderFindings(value: unknown): SecretFolderFinding[]
   });
 }
 
+function change(value: unknown): SecretFolderChange {
+  const o = obj(value);
+  return { op: oneOf(o['op'], ['mkdir', 'chmod']), entry: str(o['entry']), from: optStr(o['from']), to: str(o['to']) };
+}
+
+function interrupted(value: unknown): SecretFolderInterrupted {
+  const o = obj(value);
+  return {
+    path: str(o['path']), since: str(o['since']), truncated: bool(o['truncated']),
+    changes: arr(o['changes']).map((item) => ({ ...change(item), command: optStr(obj(item)['command']) })),
+  };
+}
+
 export function parseSecretFolderList(value: unknown): SecretFolderList {
   const o = obj(value);
   return {
     enabled: bool(o['enabled']), changesUnavailable: bool(o['changesUnavailable']), home: str(o['home']),
-    interrupted: arr(o['interrupted']), folders: arr(o['folders']).map(folder),
+    interrupted: arr(o['interrupted']).map(interrupted), folders: arr(o['folders']).map(folder),
   };
 }
 
@@ -134,7 +171,7 @@ export function parseSecretFolderPreview(value: unknown, path: string): SecretFo
   const o = obj(value);
   const preview: SecretFolderPreview = {
     path: str(o['path']), changesUnavailable: bool(o['changesUnavailable']),
-    findings: parseSecretFolderFindings(o['findings']), commands: arr(o['commands']).map(str),
+    findings: parseSecretFolderFindings(o['findings']), changes: arr(o['changes']).map(change), commands: arr(o['commands']).map(str),
     warnings: arr(o['warnings']).map(str), releasable: bool(o['releasable']),
     confirmNonce: optStr(o['confirmNonce']), expiresAt: optStr(o['expiresAt']),
   };
@@ -144,7 +181,10 @@ export function parseSecretFolderPreview(value: unknown, path: string): SecretFo
 
 export function parseSecretFolderApplied(value: unknown): SecretFolderApplied {
   const o = obj(value);
-  return { folder: folder(o['folder']), warnings: arr(o['warnings']).map(str) };
+  return {
+    folder: folder(o['folder']), applied: arr(o['applied']).map(change), undoCommands: arr(o['undoCommands']).map(str),
+    warnings: arr(o['warnings']).map(str),
+  };
 }
 
 export function parseSecretFolderRevokePreview(value: unknown, id: string): SecretFolderRevokePreview {
