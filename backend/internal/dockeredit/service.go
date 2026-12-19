@@ -866,7 +866,7 @@ func warnings(spec *EditSpec, env *BindEnv) []string {
 	}
 	for _, m := range spec.Mounts {
 		if m.Type == "bind" && !m.ReadOnly {
-			if underPath(m.Source, "/home") {
+			if underPath(m.Source, "/home") && !slices.Contains(out, WarnWritableHome) {
 				out = append(out, WarnWritableHome)
 			}
 			if !slices.Contains(out, WarnWritableBind) {

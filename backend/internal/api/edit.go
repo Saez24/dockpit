@@ -265,6 +265,9 @@ func (s *Server) updatePreview(w http.ResponseWriter, r *http.Request, ev *docke
 	meta, err := s.edit.PreviewUpdate(r.Context(), ev.ContainerID, auth.ElevationTokenFrom(r.Context()), req, &out)
 	setEditAudit(ev, meta)
 	if err == nil {
+		if err := checkUpdatePreview(&out); err != nil {
+			return err
+		}
 		if meta == nil {
 			ev.Name, ev.Ref, ev.RemoteDigest = out.ConfirmName, out.Update.Ref, out.Update.RemoteDigest
 			ev.ImageIDOld, ev.ImageIDTag, ev.ImageIDNew = out.Update.OldImageID, out.Update.TagImageID, out.Update.NewImageID

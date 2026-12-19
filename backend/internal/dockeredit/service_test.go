@@ -682,3 +682,11 @@ func TestServicePreviewStackNamespace(t *testing.T) {
 		t.Error("create called")
 	}
 }
+
+// Each warning appears once: the projection of dockpitd rejects repeats.
+func TestWarningsOnce(t *testing.T) {
+	got := warnings(&EditSpec{Mounts: []Mount{{Type: "bind", Source: "/home/a/x"}, {Type: "bind", Source: "/home/a/y"}}}, nil)
+	if !slices.Equal(got, []string{WarnWritableHome, WarnWritableBind}) {
+		t.Errorf("warnings = %v", got)
+	}
+}

@@ -237,7 +237,11 @@ func TestUpdateHelperErrors(t *testing.T) {
 // CU-T-18: the container update routes keep the gates of the edit routes and
 // forward only the typed projection and a fixed error vocabulary.
 func TestContainerUpdateRoutes(t *testing.T) {
-	h := &updateHelper{status: 200, body: `{"confirmNonce":"n","confirmName":"web","secret":"x","update":{"ref":"r","extra":"<script>"}}`}
+	id := "sha256:" + updateID
+	preview200 := `{"confirmNonce":"` + testNonce + `","expiresAt":"2026-12-19T10:00:00Z","confirmName":"web","secret":"x",
+"update":{"ref":"docker.io/library/nginx:latest","oldImageId":"` + id + `","tagImageId":"` + id + `","newImageId":"` + id + `",
+"remoteDigest":"` + id + `","extra":"<script>"}}`
+	h := &updateHelper{status: 200, body: preview200}
 	e := newPullEnv(t, h.ServeHTTP)
 	base := "/api/docker/containers/" + web1ID + "/update/"
 	preview := `{"remoteDigest":"sha256:` + updateID + `","waitSeconds":30,"keepBackup":false}`
@@ -270,9 +274,11 @@ func TestContainerUpdateRoutes(t *testing.T) {
 	}
 
 	out := do(base+"preview", preview, nil, s, 200, "")
-	if strings.Contains(out, "secret") || strings.Contains(out, "<script>") || !strings.Contains(out, `"ref":"r"`) {
+	if strings.Contains(out, "secret") || strings.Contains(out, "<script>") || !strings.Contains(out, `"ref":"docker.io/library/nginx:latest"`) {
 		t.Errorf("projection: %s", out)
 	}
+	h.set(200, strings.Replace(preview200, `"confirmName":"web"`, `"confirmName":"<b>"`, 1))
+	do(base+"preview", preview, nil, s, 502, "docker_error")
 	h.set(202, `{"jobId":"abcdefghijklmnopqrstuv"}`)
 	do(base+"apply", apply, nil, s, 202, "")
 	if got := h.got(); len(got) != 1 || got[0] != "POST /v1/docker/containers/"+web1ID+"/update/apply Bearer grant-alex "+apply {
