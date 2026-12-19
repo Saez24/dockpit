@@ -359,7 +359,7 @@ Verschiebt jemand den Tag zwischen 3a und `create`, greifen die bestehenden M-4-
 
 Edit-Spec §6.2 (`check_old`, `remove_new`, `rename_old`, `restore_restart`, `start_old`), danach **zuletzt** `restore_tag`. Der alte Container läuft ohnehin über seine Image-ID; das Zurücksetzen des Tags darf seinen Start nicht verzögern oder verhindern.
 
-`retrySteps` bricht beim ersten gescheiterten Schritt ab. `restore_tag` läuft deshalb außerhalb dieser Kette auch dann, wenn `restore_restart` oder `start_old` gescheitert sind, mit eigenem Zeitlimit; das Ergebnis bleibt `rollback_failed`. Nach einem Fehler in `check_old` läuft es **nicht**.
+`retrySteps` bricht beim ersten gescheiterten Schritt ab. `restore_tag` läuft deshalb außerhalb dieser Kette auch dann, wenn `restore_restart` oder `start_old` gescheitert sind, mit eigenem Zeitlimit; das Ergebnis bleibt `rollback_failed`. Nach einem Fehler in `remove_new` oder `rename_old` läuft es ebenfalls: Der Tag soll unabhängig vom Zustand der Container wieder auf `T` zeigen. Nach einem Fehler in `check_old` läuft es **nicht**.
 
 `restore_tag` nur, wenn das Journal `tagWriteAttempted = true` trägt. Der Intent taugt dafür nicht, weil Folgeschritte und der Rollback ihn überschreiben:
 
@@ -477,6 +477,8 @@ Stack: `update_available`, wenn mindestens ein Dienst das hat. Benachrichtigung 
 | `update_origin_set` | Nutzer | `ref`, `allowed`, Ergebnis |
 | `update_check_run` | `system` | nur Zahlen: geprüft, verfügbar, Fehler, ausgelassen, Dauer. Keine Image-Namen |
 | `update_preview` / `apply_start` / `apply_end` / `recover` | Nutzer / `system` | Felder aus Edit-Spec §7 bzw. Stack-Spec §16 plus `ref`, `remoteDigest`, alte, Tag- und neue Image-ID, Dienste, `rollback_data_compat`, Hinweise |
+
+Ausnahme `recover`: Das Ereignis trägt weder `remoteDigest` noch die alte Container-Image-ID, weil das Journal sie nicht führt (§8.5). Beide stehen im `apply_start` desselben Jobs.
 
 Jedes Setzen und Zurücksetzen eines Tags steht im Audit des Jobs. `tag_restore_failed` und `tag_moved_externally` tragen `Severity=warn` (bestehendes Feld, Log auf Warn-Stufe). Bei Vorschau und Job zusätzlich die Angaben aus §7.4. Keine Env-Werte, Token, Nonces oder Registry-Rohtexte.
 
