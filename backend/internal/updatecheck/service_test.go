@@ -510,8 +510,10 @@ func TestOriginsBrokenOrFull(t *testing.T) {
 	if c := v.one(t, "a"); c.Code != CodeOriginUnconfirmed {
 		t.Errorf("broken list: %+v", c)
 	}
-	if c := errCode(v.SetOrigins(t.Context(), "admin", consent(true, nginx))); c != CodeCheckDisabled {
-		t.Errorf("broken list: %q", c)
+	for _, req := range []OriginsRequest{consent(true, nginx), consent(false, nginx)} {
+		if c := errCode(v.SetOrigins(t.Context(), "admin", req)); c != CodeOriginListUnavailable {
+			t.Errorf("broken list: %q", c)
+		}
 	}
 
 	v = newEnv(t, e, defaultPolicy(), "")
@@ -538,6 +540,9 @@ func TestOriginsBrokenOrFull(t *testing.T) {
 	n := len(v.originRefs(t))
 	for i := range 200 {
 		v.RecordPull(fmt.Sprintf("docker.io/a/c:%d", i), "admin")
+	}
+	if c := errCode(v.SetOrigins(t.Context(), "admin", consent(true, nginx))); c != CodeOriginListFull {
+		t.Errorf("consent with a full list: %q", c)
 	}
 	got := v.originRefs(t)
 	info, err := os.Stat(filepath.Join(v.dir, originsFile))
