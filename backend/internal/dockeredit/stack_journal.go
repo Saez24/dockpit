@@ -14,9 +14,12 @@ import (
 // Stack job phases (stack spec §11.6). prepared, committed and
 // rolling_back are shared with edit.
 const (
-	StackPhaseNetworks   = "networks"
-	StackPhaseVolumes    = "volumes"
-	StackPhaseServices   = "services"
+	StackPhaseNetworks = "networks"
+	StackPhaseVolumes  = "volumes"
+	StackPhaseServices = "services"
+	// StackPhaseRetag moves the tags of a stack update before any service
+	// (container-update spec §9).
+	StackPhaseRetag      = "retag"
 	StackPhaseCommitting = "committing"
 )
 
@@ -27,31 +30,36 @@ const OutcomeInterrupted = "interrupted"
 // Stack job intents. The job writes each before the Docker call or file
 // operation it names (B4).
 const (
-	stackIntentNetwork   = "network_create"
-	stackIntentVolume    = "volume_create"
-	stackIntentService   = "service"
-	stackIntentBackups   = "commit_backups"
-	stackIntentDeployed  = "commit_deployed"
-	stackIntentMetadata  = "commit_metadata"
-	intentStartExisting  = "start_existing"
-	serviceRolledBack    = "rolled_back"
-	journalVersionStack  = 3
-	maxStackJobNetworks  = 8
-	maxStackJobVolumes   = 32
-	stackJournalFileTmpl = "stack-%s.json"
+	stackIntentNetwork  = "network_create"
+	stackIntentVolume   = "volume_create"
+	stackIntentService  = "service"
+	stackIntentBackups  = "commit_backups"
+	stackIntentDeployed = "commit_deployed"
+	stackIntentMetadata = "commit_metadata"
+	intentStartExisting = "start_existing"
+	serviceRolledBack   = "rolled_back"
+	journalVersionStack = 3
+	// journalVersionStackUpdate is the version of a stack update journal; an
+	// older helper keeps it as foreign and answers busy.
+	journalVersionStackUpdate = 5
+	maxStackJobTags           = 16
+	maxStackJobNetworks       = 8
+	maxStackJobVolumes        = 32
+	stackJournalFileTmpl      = "stack-%s.json"
 )
 
 var (
-	stackJobPhases  = []string{PhasePrepared, StackPhaseNetworks, StackPhaseVolumes, StackPhaseServices, StackPhaseCommitting, PhaseCommitted, PhaseRollingBack}
-	stackJobIntents = []string{"", stackIntentNetwork, stackIntentVolume, stackIntentService, stackIntentBackups, stackIntentDeployed, stackIntentMetadata, intentCommit, intentRollback}
+	stackJobPhases  = []string{PhasePrepared, StackPhaseNetworks, StackPhaseVolumes, StackPhaseServices, StackPhaseRetag, StackPhaseCommitting, PhaseCommitted, PhaseRollingBack}
+	stackJobIntents = []string{"", stackIntentNetwork, stackIntentVolume, stackIntentService, stackIntentBackups, stackIntentDeployed, stackIntentMetadata, intentCommit, intentRollback, intentRetag}
 	stackSvcPhases  = []string{PhasePrepared, PhaseRestartDisabled, PhaseOldStopped, PhaseOldRenamed, PhaseNewCreated, PhaseNewStarted, PhaseVerified, PhaseRollingBack, serviceRolledBack}
 	stackSvcIntents = []string{"", intentRestart, intentStop, intentRename, intentCreate, intentStart, intentStartExisting, intentVerify, intentRollback}
 	stackActions    = []string{StackActionCreate, StackActionUnchanged, StackActionStart, StackActionReplace}
 	stackJobCodes   = []string{"", ErrCodeStackStorage, "timeout", CodeNetworkSubnetOverlap, CodeNetworkHostOverlap, CodeNetworkNotPrivate, CodeNetworkIPv6Subnet, CodeNetworkConfigChanged, CodeInvalidValue}
 )
 
-// StackJournal is the version 3 journal of a stack apply job, stored as
-// edit-journal/stack-<jobId>.json (stack spec §11.5). It holds names, IDs
+// StackJournal is the journal of a stack apply job (version 3, stack spec
+// §11.5) or stack update job (version 5, container-update spec §9), stored
+// as edit-journal/stack-<jobId>.json. It holds names, IDs
 // and hashes only: no env or label values and no YAML.
 type StackJournal struct {
 	Version    int    `json:"version"`
@@ -78,6 +86,23 @@ type StackJournal struct {
 	Services         []StackJournalService `json:"services"`
 	Profiles         []string              `json:"profiles,omitempty"`
 	InactiveServices []string              `json:"inactiveServices,omitempty"`
+	// Tags are the tags a stack update moves; version 5 only.
+	Tags []StackJournalTag `json:"tags,omitempty"`
+
+	// tagResults is what the rollback did to the tags, for status and audit
+	// of this process only.
+	tagResults []stackTagResult
+}
+
+// StackJournalTag is one tag of a stack update. Ref, OldID (T) and NewID (N)
+// are written before the first Docker write call; TagWriteAttempted turns
+// true before the tag call and is never reset (CU-8).
+type StackJournalTag struct {
+	Ref               string `json:"ref"`
+	OldID             string `json:"oldId"`
+	NewID             string `json:"newId"`
+	Intent            string `json:"intent"`
+	TagWriteAttempted bool   `json:"tagWriteAttempted"`
 }
 
 // StackJournalNetwork is a network the job creates. The name is written
@@ -108,19 +133,24 @@ type StackJournalService struct {
 }
 
 func (r *StackJournal) fileName() string {
-	if r.Version != journalVersionStack || r.Kind != KindStack || !reJobID.MatchString(r.JobID) {
+	if !stackJournalKind(r.Version, r.Kind) || !reJobID.MatchString(r.JobID) {
 		return ""
 	}
 	return fmt.Sprintf(stackJournalFileTmpl, r.JobID)
+}
+
+// stackJournalKind reports whether version and kind belong together.
+func stackJournalKind(version int, kind string) bool {
+	return version == journalVersionStack && kind == KindStack || version == journalVersionStackUpdate && kind == KindStackUpdate
 }
 
 // validate checks every field against its whitelist (M-1/M-2 by analogy).
 func (r *StackJournal) validate() error {
 	bad := badJournal
 	switch {
-	case r.Version != journalVersionStack:
+	case r.Version != journalVersionStack && r.Version != journalVersionStackUpdate:
 		return bad("version")
-	case r.Kind != KindStack:
+	case !stackJournalKind(r.Version, r.Kind):
 		return bad("kind")
 	case !reJobID.MatchString(r.JobID):
 		return bad("jobId")
@@ -180,6 +210,52 @@ func (r *StackJournal) validate() error {
 			return bad("inactiveServices")
 		}
 		names["s:"+service] = true
+	}
+	return r.validateUpdate()
+}
+
+// validateUpdate rejects every cross combination of version 3 and 5.
+func (r *StackJournal) validateUpdate() error {
+	bad := badJournal
+	retagged := r.Phase == StackPhaseRetag || r.Intent == intentRetag
+	if r.Kind != KindStackUpdate {
+		if len(r.Tags) != 0 || retagged {
+			return bad("tags")
+		}
+		return nil
+	}
+	switch {
+	case len(r.Tags) == 0 || len(r.Tags) > maxStackJobTags:
+		return bad("tags")
+	case r.Phase == StackPhaseNetworks || r.Phase == StackPhaseVolumes || len(r.NetworksCreated) != 0 || len(r.VolumesCreated) != 0:
+		return bad("phase")
+	}
+	refs := map[string]string{} // canonical reference to new image
+	for _, t := range r.Tags {
+		canonical, ok := taggedCanonical(t.Ref)
+		switch {
+		case !ok || canonical != t.Ref || refs[t.Ref] != "":
+			return bad("tags.ref")
+		case !reImageID.MatchString(t.OldID) || !reImageID.MatchString(t.NewID):
+			return bad("tags.imageId")
+		case t.Intent != "" && t.Intent != intentRetag:
+			return bad("tags.intent")
+		case t.TagWriteAttempted && (r.Phase == PhasePrepared || t.Intent != intentRetag):
+			return bad("tags.tagWriteAttempted")
+		}
+		refs[t.Ref] = t.NewID
+	}
+	for _, sv := range r.Services {
+		switch sv.Action {
+		case StackActionUnchanged:
+		case StackActionReplace:
+			canonical, ok := taggedCanonical(sv.Image)
+			if !ok || refs[canonical] != sv.ImageID {
+				return bad("services.image")
+			}
+		default:
+			return bad("services.action")
+		}
 	}
 	return nil
 }

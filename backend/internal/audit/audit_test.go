@@ -256,6 +256,11 @@ func TestEditEventNames(t *testing.T) {
 		{"apply_end", "stack", "docker_stack_apply_end", "helper_docker_stack_apply_end"},
 		{"discard_preview", "stack", "docker_stack_discard_preview", "helper_docker_stack_discard_preview"},
 		{"discard", "stack", "docker_stack_discard", "helper_docker_stack_discard"},
+		{"stack_update_preview", "stack_update", "docker_stack_update_preview", "helper_docker_stack_update_preview"},
+		{"stack_update_apply_start", "stack_update", "docker_stack_update_apply_start", "helper_docker_stack_update_apply_start"},
+		{"stack_update_apply_end", "stack_update", "docker_stack_update_apply_end", "helper_docker_stack_update_apply_end"},
+		{"update_preview", "stack_update", "docker_stack_update_preview", "helper_docker_stack_update_preview"},
+		{"recover", "stack_update", "docker_stack_update_recover", "helper_docker_stack_update_recover"},
 	}
 	for _, tt := range tests {
 		lines := sinks(t, dockeredit.AuditEvent{Operation: tt.op, Kind: tt.kind, Outcome: "success"})

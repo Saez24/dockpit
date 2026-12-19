@@ -30,7 +30,7 @@ func TestStackServiceImages(t *testing.T) {
 		"worker": {Image: "local:1"}, "queue": {Image: "local:1"},
 		"bad": {Image: "bad:1"},
 	}
-	resolved, missing, err := s.stackServiceImages(t.Context(), services, []string{"db", "worker", "web", "queue"})
+	resolved, missing, err := s.stackServiceImages(t.Context(), services, []string{"db", "worker", "web", "queue"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestStackServiceImages(t *testing.T) {
 	if want := []string{"alpine:3", "local:1"}; !reflect.DeepEqual(engine.calls, want) {
 		t.Errorf("inspect calls = %v, want %v", engine.calls, want)
 	}
-	_, _, err = s.stackServiceImages(t.Context(), services, []string{"bad"})
+	_, _, err = s.stackServiceImages(t.Context(), services, []string{"bad"}, nil)
 	var failure *Error
 	if !errors.As(err, &failure) || failure.Code != ErrCodeUnsupported {
 		t.Errorf("bad image ID error = %v, want unsupported", err)

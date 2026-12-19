@@ -249,17 +249,84 @@ func checkStackValidate(r *dockeredit.StackValidateResult) error {
 // checkStackPreview checks the preview (§10.2) against the request.
 func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *dockeredit.StackPreviewRequest) error {
 	switch {
+	case p.Revision != req.Revision:
+		return stackBad("revision")
+	case !slices.Equal(p.Profiles, req.Profiles):
+		return stackBad("profiles")
+	case p.Updates != nil, slices.ContainsFunc(p.Services, func(sv dockeredit.StackServicePreview) bool { return sv.ImageChanges != nil }):
+		return stackBad("updates")
+	}
+	return checkStackPlan(p, name, req.KeepBackup, setOf(dockeredit.WarnOrphanedServices), stackServiceWarnings)
+}
+
+// checkStackUpdatePreview checks the update preview (container-update spec
+// §9): the deployment preview without anything to create, plus the moved
+// tags and the image changes.
+func checkStackUpdatePreview(p *dockeredit.StackPreviewResult, name string, req *dockeredit.StackUpdatePreviewRequest) error {
+	switch {
+	case len(p.NetworksCreated) != 0, len(p.VolumesCreated) != 0:
+		return stackBad("resources")
+	case len(p.Updates) == 0, len(p.Updates) > len(req.Updates):
+		return stackBad("updates")
+	}
+	wanted := map[string]string{}
+	for _, u := range req.Updates {
+		wanted[u.Ref] = u.RemoteDigest
+	}
+	for i := range p.Updates {
+		u := &p.Updates[i]
+		digest, ok := wanted[u.Ref]
+		delete(wanted, u.Ref)
+		switch {
+		case !ok || u.RemoteDigest != digest:
+			return stackBad("updates.ref")
+		case !imageIDRe.MatchString(u.TagImageID), !imageIDRe.MatchString(u.NewImageID):
+			return stackBad("updates.imageId")
+		case len(u.SharedTag.Containers) > maxUpdateImageList, len(u.SharedTag.Stacks) > maxUpdateImageList:
+			return stackBad("updates.sharedTag")
+		}
+		for _, n := range u.SharedTag.Containers {
+			if n == "" || !safeText(n, maxStackNameText) {
+				return stackBad("updates.sharedTag.containers")
+			}
+		}
+		for _, n := range u.SharedTag.Stacks {
+			if !dockeredit.ValidStackName(n) {
+				return stackBad("updates.sharedTag.stacks")
+			}
+		}
+		nonNilSlice(&u.SharedTag.Containers)
+		nonNilSlice(&u.SharedTag.Stacks)
+	}
+	for i := range p.Services {
+		sv := &p.Services[i]
+		switch {
+		case sv.Action != dockeredit.StackActionReplace && sv.Action != dockeredit.StackActionUnchanged:
+			return stackBad("services.action")
+		case (sv.ImageChanges != nil) != (sv.Action == dockeredit.StackActionReplace):
+			return stackBad("services.imageChanges")
+		}
+		if sv.ImageChanges != nil {
+			if err := checkImageChanges(sv.ImageChanges); err != nil {
+				return stackBad("services.imageChanges")
+			}
+		}
+	}
+	return checkStackPlan(p, name, req.KeepBackup, stackUpdateWarnings, stackUpdateServiceWarnings)
+}
+
+// checkStackPlan checks what both previews share.
+func checkStackPlan(p *dockeredit.StackPreviewResult, name string, keepBackup bool, warnings, serviceWarnings map[string]bool) error {
+	switch {
 	case !editJobID.MatchString(p.ConfirmNonce), p.ExpiresAt.IsZero():
 		return stackBad("confirmNonce")
 	case p.Stack != name, p.ConfirmName != name:
 		return stackBad("stack")
-	case p.Revision != req.Revision || !stackRevisionRe.MatchString(p.Revision):
+	case !stackRevisionRe.MatchString(p.Revision):
 		return stackBad("revision")
-	case !slices.Equal(p.Profiles, req.Profiles):
-		return stackBad("profiles")
 	case len(p.Order)+len(p.InactiveServices) > maxStackServices:
 		return stackBad("inactiveServices")
-	case p.KeepBackup != req.KeepBackup:
+	case p.KeepBackup != keepBackup:
 		return stackBad("keepBackup")
 	case p.EstimatedSeconds < 0, p.BudgetSeconds < 0:
 		return stackBad("seconds")
@@ -284,7 +351,7 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 		seen[service] = true
 	}
 	for i := range p.Services {
-		if err := checkStackServicePreview(&p.Services[i]); err != nil {
+		if err := checkStackServicePreview(&p.Services[i], serviceWarnings); err != nil {
 			return err
 		}
 	}
@@ -309,7 +376,7 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 		}
 	}
 	for _, w := range p.Warnings {
-		if w != dockeredit.WarnOrphanedServices {
+		if !warnings[w] {
 			return stackBad("warnings")
 		}
 	}
@@ -331,7 +398,7 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 	return nil
 }
 
-func checkStackServicePreview(sv *dockeredit.StackServicePreview) error {
+func checkStackServicePreview(sv *dockeredit.StackServicePreview, warnings map[string]bool) error {
 	switch {
 	case !stackServiceRe.MatchString(sv.Service), !dockerNameRe.MatchString(sv.ContainerName):
 		return stackBad("services.name")
@@ -344,7 +411,7 @@ func checkStackServicePreview(sv *dockeredit.StackServicePreview) error {
 		return stackBad("services.image")
 	case len(sv.Changes) > maxStackChanges, len(sv.Adjustments) > maxStackChanges:
 		return stackBad("services.changes")
-	case len(sv.Networks) > maxStackNetworks, len(sv.Warnings) > len(stackServiceWarnings):
+	case len(sv.Networks) > maxStackNetworks, len(sv.Warnings) > len(warnings):
 		return stackBad("services.lists")
 	case (sv.Impact != nil) != (sv.Action == dockeredit.StackActionReplace):
 		return stackBad("services.impact")
@@ -373,7 +440,7 @@ func checkStackServicePreview(sv *dockeredit.StackServicePreview) error {
 	}
 	seen := map[string]bool{}
 	for _, w := range sv.Warnings {
-		if !stackServiceWarnings[w] || seen[w] {
+		if !warnings[w] || seen[w] {
 			return stackBad("services.warnings")
 		}
 		seen[w] = true
@@ -425,7 +492,7 @@ func checkStackJob(st *dockeredit.StackJobStatus, jobID string) error {
 	switch {
 	case st.JobID != jobID:
 		return stackBad("jobId")
-	case st.Kind != dockeredit.KindStack:
+	case st.Kind != dockeredit.KindStack && st.Kind != dockeredit.KindStackUpdate:
 		return stackBad("kind")
 	case !dockeredit.ValidStackName(st.Stack):
 		return stackBad("stack")
@@ -455,6 +522,14 @@ func checkStackJob(st *dockeredit.StackJobStatus, jobID string) error {
 		if !stackJobNotes[n] {
 			return stackBad("notes")
 		}
+	}
+	for _, h := range st.Hints {
+		if !stackJobHints[h] {
+			return stackBad("hints")
+		}
+	}
+	if len(st.Hints) > len(stackJobHints) || len(st.Hints) != 0 && st.Kind != dockeredit.KindStackUpdate {
+		return stackBad("hints")
 	}
 	nonNilSlice(&st.Services)
 	nonNilSlice(&st.Notes)

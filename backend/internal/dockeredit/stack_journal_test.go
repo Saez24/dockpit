@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,12 +124,67 @@ func TestStackJournalFileNames(t *testing.T) {
 	}
 }
 
+func validStackUpdateJournal() *StackJournal {
+	r := validStackJournal()
+	r.Version, r.Kind = journalVersionStackUpdate, KindStackUpdate
+	r.NetworksCreated, r.VolumesCreated = nil, nil
+	r.Services[0].Image, r.Services[0].ImageID = updRef, updImgNew
+	r.Tags = []StackJournalTag{{Ref: updRef, OldID: jfImg, NewID: updImgNew, Intent: intentRetag, TagWriteAttempted: true}}
+	return r
+}
+
+// Container-update spec §9: version 5 is the stack update journal, and only it.
+func TestParseStackUpdateJournal(t *testing.T) {
+	parse := func(r *StackJournal) error {
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ParseStackJournal(data)
+		return err
+	}
+	if err := parse(validStackUpdateJournal()); err != nil {
+		t.Fatalf("valid v5 journal: %v", err)
+	}
+	for name, edit := range map[string]func(r *StackJournal){
+		"version 3":               func(r *StackJournal) { r.Version = journalVersionStack },
+		"stack kind":              func(r *StackJournal) { r.Kind = KindStack },
+		"v3 with tags":            func(r *StackJournal) { r.Version, r.Kind = journalVersionStack, KindStack },
+		"no tags":                 func(r *StackJournal) { r.Tags = nil },
+		"too many tags":           func(r *StackJournal) { r.Tags = slices.Repeat(r.Tags, maxStackJobTags+1) },
+		"duplicate ref":           func(r *StackJournal) { r.Tags = slices.Repeat(r.Tags, 2) },
+		"short ref":               func(r *StackJournal) { r.Tags[0].Ref = "jellyfin/jellyfin:10.10" },
+		"old id":                  func(r *StackJournal) { r.Tags[0].OldID = "latest" },
+		"new id":                  func(r *StackJournal) { r.Tags[0].NewID = "" },
+		"tag intent":              func(r *StackJournal) { r.Tags[0].Intent = intentStop },
+		"attempted without":       func(r *StackJournal) { r.Tags[0].Intent = "" },
+		"attempted when prepared": func(r *StackJournal) { r.Phase = PhasePrepared },
+		"network":                 func(r *StackJournal) { r.NetworksCreated = validStackJournal().NetworksCreated },
+		"volume":                  func(r *StackJournal) { r.VolumesCreated = []string{"media_data"} },
+		"create action": func(r *StackJournal) {
+			r.Services[0].Action, r.Services[0].OldID, r.Services[0].OldName, r.Services[0].BackupName = StackActionCreate, "", "", ""
+		},
+		"image without tag move": func(r *StackJournal) { r.Services[0].ImageID = updImgOther },
+	} {
+		r := validStackUpdateJournal()
+		edit(r)
+		if parse(r) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func FuzzParseStackJournal(f *testing.F) {
 	data, err := json.Marshal(validStackJournal())
 	if err != nil {
 		f.Fatal(err)
 	}
 	f.Add(data)
+	update, err := json.Marshal(validStackUpdateJournal())
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(update)
 	f.Add([]byte(`{"version":3,"kind":"stack"}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := ParseStackJournal(data)

@@ -17,7 +17,10 @@ import (
 // Stack audit and confirmation kinds use different values so a discard
 // confirmation cannot authorize an apply job.
 const (
-	KindStack        = "stack"
+	KindStack = "stack"
+	// KindStackUpdate is the image update of a stack (container-update
+	// spec §9).
+	KindStackUpdate  = "stack_update"
 	KindStackDiscard = "stack_discard"
 )
 

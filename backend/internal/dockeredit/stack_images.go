@@ -32,7 +32,7 @@ type StackMissingImage struct {
 
 // stackServiceImages resolves each reference once for a single plan. Missing
 // references are reported per service in dependency order.
-func (s *Service) stackServiceImages(ctx context.Context, services map[string]EditSpec, order []string) (map[string]*ImageConfig, []StackMissingImage, error) {
+func (s *Service) stackServiceImages(ctx context.Context, services map[string]EditSpec, order []string, pinned map[string]string) (map[string]*ImageConfig, []StackMissingImage, error) {
 	resolved := make(map[string]*ImageConfig, len(order))
 	byRef := make(map[string]*ImageConfig, len(order))
 	missing := make([]StackMissingImage, 0)
@@ -43,6 +43,9 @@ func (s *Service) stackServiceImages(ctx context.Context, services map[string]Ed
 		ref := services[service].Image
 		if !ValidImageRef(ref) {
 			return nil, nil, editErr(ErrCodeInvalid, nil)
+		}
+		if id := pinned[service]; id != "" {
+			ref = id
 		}
 		image, cached := byRef[ref]
 		if !cached {

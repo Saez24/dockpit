@@ -85,10 +85,15 @@ func (a *Logger) Edit(r *http.Request, ev dockeredit.AuditEvent) {
 // stackStep returns the failed step of a dockpitd stack event (apply_end,
 // stack spec §16), only when set; other lines stay as they were.
 func stackStep(ev dockeredit.AuditEvent) []any {
-	if ev.Kind != dockeredit.KindStack || ev.Step == "" {
+	if !isStack(ev) || ev.Step == "" {
 		return nil
 	}
 	return []any{"step", ev.Step}
+}
+
+// isStack reports whether ev belongs to a stack deployment or update.
+func isStack(ev dockeredit.AuditEvent) bool {
+	return ev.Kind == dockeredit.KindStack || ev.Kind == dockeredit.KindStackUpdate
 }
 
 // editNote returns the note of a dockpitd edit event, only when set (the
@@ -105,6 +110,10 @@ func editNote(ev dockeredit.AuditEvent) []any {
 // Edit names are kept for legacy operations (RM-13).
 func editEventName(ev dockeredit.AuditEvent) string {
 	switch {
+	case ev.Kind == dockeredit.KindStackUpdate:
+		// stack_update_preview, _apply_start, _apply_end, _recover, _denied.
+		name := strings.TrimPrefix(strings.TrimPrefix(ev.Operation, "stack_update_"), "update_")
+		return "stack_update_" + strings.TrimPrefix(name, "stack_")
 	case ev.Kind == dockeredit.KindUpdate:
 		// update_preview, update_apply_start, update_apply_end, update_recover.
 		return "update_" + strings.TrimPrefix(ev.Operation, "update_")
@@ -129,7 +138,7 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	if ev.Kind != "" {
 		attrs = append(attrs, "kind", ev.Kind)
 	}
-	if ev.Kind == dockeredit.KindStack {
+	if isStack(ev) {
 		if ev.Revision != "" {
 			attrs = append(attrs, "revision", ev.Revision)
 		}
@@ -159,6 +168,11 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	if ev.EnvFilesUI > 0 {
 		attrs = append(attrs, "env_files_ui", ev.EnvFilesUI, "env_folder_ids", ev.EnvFolderIDs)
 	}
+	if ev.Kind == dockeredit.KindStackUpdate {
+		// The tags per reference are in values.
+		attrs = append(attrs, "tag_write_attempted", ev.TagWriteAttempted, "tag_restored", ev.TagRestored,
+			"warnings", ev.Warnings, "hints", ev.Hints)
+	}
 	if ev.Kind == dockeredit.KindUpdate {
 		// Every setting and resetting of the tag is part of the job's record
 		// (container-update spec §11).
@@ -182,7 +196,7 @@ func (a *Logger) HelperEdit(ev dockeredit.AuditEvent) {
 		"image_old", ev.ImageOld, "image_new", ev.ImageNew, "image_id_old", ev.ImageIDOld, "image_id_new", ev.ImageIDNew,
 		"paths", ev.Paths, "paths_dropped", ev.PathsDropped, "values", ev.Values},
 		editTail(ev)...)
-	if ev.Kind == dockeredit.KindStack && ev.RequestID != "" {
+	if isStack(ev) && ev.RequestID != "" {
 		attrs = append(attrs, "request_id", ev.RequestID)
 	}
 	a.edit(ev, "helper_docker_"+editEventName(ev), append(attrs,
