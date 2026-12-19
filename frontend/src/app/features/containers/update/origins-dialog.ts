@@ -16,7 +16,7 @@ export interface OriginsDialogData {
 export async function openOriginsDialog(injector: Injector, data: OriginsDialogData): Promise<boolean> {
   const ref = injector.get(MatDialog).open<OriginsDialog, OriginsDialogData, boolean>(OriginsDialog, {
     data,
-    ariaDescribedBy: 'od-body',
+    ariaDescribedBy: data.allowed ? 'od-body od-warning' : 'od-body',
     autoFocus: 'first-tabbable',
     restoreFocus: true,
     width: 'min(560px, 92vw)',
@@ -43,7 +43,7 @@ export async function openOriginsDialog(injector: Injector, data: OriginsDialogD
     <h2 mat-dialog-title>{{ locale.t(data.allowed ? 'updates.dialog.allowTitle' : 'updates.dialog.revokeTitle') }}</h2>
     <mat-dialog-content>
       <p id="od-body">{{ locale.t(data.allowed ? 'updates.dialog.allowBody' : 'updates.dialog.revokeBody') }}</p>
-      @if (data.allowed) { <p class="warn">{{ locale.t('updates.dialog.allowWarning') }}</p> }
+      @if (data.allowed) { <p class="warn" id="od-warning">{{ locale.t('updates.dialog.allowWarning') }}</p> }
       <ul>
         @for (ref of data.refs; track ref) {
           <li>

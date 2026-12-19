@@ -89,6 +89,8 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/updates` | Session (verlängert den Verwaltungszugriff nicht) | Update-Check: Status je Container ([Abschnitt](#update-check)) |
 | `POST /api/docker/updates/check` | Verwaltungszugriff | Update-Check: Lauf starten |
 | `POST /api/docker/updates/origins` | Verwaltungszugriff | Update-Check: Prüfung je Referenz erlauben oder zurücknehmen |
+| `POST /api/docker/containers/{id}/update/preview` | Verwaltungszugriff | Update eines Einzelcontainers: Vorschau mit Nonce ([Abschnitt](#einzelcontainer-aktualisieren)) |
+| `POST /api/docker/containers/{id}/update/apply` | Verwaltungszugriff | Update eines Einzelcontainers: Job starten |
 | `POST /api/docker/containers/{id}/start` | Verwaltungszugriff | Container starten |
 | `POST /api/docker/containers/{id}/stop` | Verwaltungszugriff | Container stoppen |
 | `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
@@ -328,10 +330,11 @@ Alle vier Routen verlangen Verwaltungszugriff. POST verlangt außerdem `X-CSRF-T
 | `GET /api/docker/containers/{id}/edit` | – | `200` mit `id`, `name`, `revision`, `state`, `editable`, `violations`, `imageId`, `spec`, `adjustments`, `impact` |
 | `POST /api/docker/containers/{id}/edit/preview` | `{revision, spec, keepBackup, waitSeconds}`, max. 256 KiB | `200` mit `confirmNonce`, `expiresAt`, `confirmName`, `changes`, `adjustments`, `impact`, `warnings`, `calls`, `createBody` |
 | `POST /api/docker/containers/{id}/edit/apply` | `{confirmNonce, confirmName}`, max. 1 KiB. `confirmName` muss exakt dem aktuellen Namen entsprechen. Der Helper verbraucht die Nonce vor dem Namensabgleich. | `202 {"jobId":"…"}` |
-| `GET /api/docker/edit-jobs/{jobId}` | – | `200` mit `jobId`, `kind` (`edit` \| `create`), `containerId`, `name`, `phase`, `outcome`, `newId`, `steps`, `message`, optional `exitCode` und `lastState`. Der Helper prüft die Job-Zugehörigkeit. Gilt auch für Anlege-Jobs ([Einzelcontainer anlegen](#einzelcontainer-anlegen)). Die Abfrage **verlängert den Verwaltungszugriff nicht**; ist er abgelaufen: `403 elevation_required`. |
+| `GET /api/docker/edit-jobs/{jobId}` | – | `200` mit `jobId`, `kind` (`edit` \| `create` \| `update`), `containerId`, `name`, `phase`, `outcome`, `newId`, `steps`, `message`, optional `exitCode`, `lastState` und `hints`. Der Helper prüft die Job-Zugehörigkeit. Gilt auch für Anlege-Jobs ([Einzelcontainer anlegen](#einzelcontainer-anlegen)) und Update-Jobs ([Einzelcontainer aktualisieren](#einzelcontainer-aktualisieren)). Die Abfrage **verlängert den Verwaltungszugriff nicht**; ist er abgelaufen: `403 elevation_required`. |
 
 Die vollständigen Schemas stehen in [der Container-Edit-Spezifikation](specs/container-edit.md#3-operationskatalog-helper-socket). `inspect` kann bei `200` mit `editable: false` Befunde wie `compose_managed` oder `edit_unsupported` liefern. Stack-Erkennung wie beim Entfernen: `compose_managed` mit Pfad `labels.com.docker.compose.project`, sobald der Schlüssel existiert (auch leer), `project` nur bei gültigem Compose-Projektnamen; sonst `swarm_managed` bei einem Schlüssel mit Präfix `com.docker.swarm.` oder `com.docker.stack.namespace`, Pfad `labels.<Schlüssel>` mit dem lexikografisch kleinsten passenden Schlüssel; Compose hat Vorrang. Zustandsbefunde (Pfad `State.Status`) kommen aus einem festen Katalog: `state_paused`, `state_restarting`, `state_removing`, `state_dead`; ein unbekannter Docker-Zustand wird nie als Text übernommen, sondern zu `state_other`.
 
+- **Warnung `image_tag_moved`:** `warnings` der Vorschau (Bearbeiten und Stack) enthält sie, wenn die unveränderte Image-Referenz inzwischen ein anderes Image benennt. Das Ersetzen verwendet dann dieses Image.
 - **Maskierung:** Einträge in `changes[]` **und** `adjustments[]` (bei `inspect` und `preview`) tragen `sensitive: boolean`. Die Regel ist für beide gleich: `true` bei `env.*`, `labels.*`, `command`, `entrypoint`, `healthcheck.test` und `healthcheck` als Ganzes. Ist `sensitive` gesetzt, müssen Clients `old` und `new` maskieren und dürfen sie nur auf ausdrückliche Aktion zeigen. Clients leiten die Maskierung nur aus diesem Feld ab, nicht aus eigenen Pfadmustern.
 - **Labels:** Hinzufügen, Ändern **oder Entfernen** eines Schlüssels mit reserviertem Präfix (`com.docker.`, `io.dockpit.`) ergibt den Befund `label_reserved`. Bei einem privilegierten Präfix (`traefik.`, `caddy`, `ofelia.`, `com.centurylinklabs.watchtower.`, `diun.`, `docker-volume-backup.`), der nicht in `allowLabelPrefixes` der Host-Policy freigegeben ist, lautet er `label_privileged`. Pfad jeweils `labels.<key>`; Fehlercode `invalid_input` mit den Befunden in `violations[]` (siehe Fehlertabelle). Präfixe werden ohne Rücksicht auf Groß- und Kleinschreibung verglichen, der Schlüssel selbst exakt. Unveränderte Bestandslabels bleiben erlaubt. Labels mit demselben Wert wie im Image und das Job-Label `io.dockpit.edit.job` sind nicht betroffen, weil die Normalisierung sie entfernt. Das Entfernen ist gesperrt, weil etwa das Löschen einer Traefik-Auth-Middleware oder von `com.centurylinklabs.watchtower.enable=false` die Angriffsfläche vergrößert.
 - **Feste Adressen in Netzwerken:** Für `network.networks[<name>].ipv4Address` bzw. `.ipv6Address` (Pfad mit Netzwerk**name**, nicht Index) meldet die Prüfung in `preview` und `apply` diese Befunde (`invalid_input`, `violations[]`):
@@ -809,7 +812,7 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 
 ### Update-Check
 
-Prüft über dockerd, ob es zu den Images der Container neuere gibt (Spezifikation `specs/container-update.md`). Ein Update per Klick gibt es noch nicht.
+Prüft über dockerd, ob es zu den Images der Container neuere gibt (Spezifikation `specs/container-update.md`). Einzelcontainer lassen sich danach [aktualisieren](#einzelcontainer-aktualisieren); für Stacks gibt es das noch nicht.
 
 #### `GET /api/docker/updates`
 
@@ -874,6 +877,60 @@ Ohne Body. Antwort `202 {"running": true}`, auch wenn schon ein Lauf läuft. Dan
 | `500 internal`, `502 helper_unavailable` | wie oben |
 
 **Audit:** `docker_update_check_start` und `docker_update_origin_set` (Benutzer, Referenzen, `allowed`, Ergebnis). `dockpitd` meldet beim Lauf `accepted`, der Helper `started` oder `already_running`.
+
+---
+
+### Einzelcontainer aktualisieren
+
+Beide Routen verlangen Verwaltungszugriff, `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`. `{id}` wie beim Bearbeiten. Compose- und Stack-Container sind ausgeschlossen.
+
+#### `POST /api/docker/containers/{id}/update/preview`
+
+Max. 1 KiB, unbekannte Felder sind ein Fehler:
+
+```json
+{ "remoteDigest": "sha256:<64>", "waitSeconds": 30, "keepBackup": false }
+```
+
+`remoteDigest` ist der Wert aus `GET /api/docker/updates` und nur eine Erwartung: Die Vorschau fragt die Registry neu ab. `waitSeconds` 10 bis 120. Die Vorschau lädt nichts und verändert nichts. Antwort `200`:
+
+| Feld | Inhalt |
+|---|---|
+| `confirmNonce`, `expiresAt`, `confirmName` | Bestätigung wie beim Bearbeiten |
+| `changes`, `adjustments`, `calls`, `createBody` | wie beim Bearbeiten; `changes` ist leer, `calls` enthält vor dem Anlegen das Setzen des Tags |
+| `impact` | `downtime`, `willStart`, `writableLayerBytes`, `writableLayerLost`, `anonymousVolumesKept`, `anonymousVolumesDetached`, `namedVolumesCreated`, `backupName`, `imageVolumesCreated` |
+| `warnings` | `rollback_data_compat`, `shared_tag`, `tag_points_elsewhere`, `image_user_root`, `image_new_published_ports` und die Warnungen der Bearbeitung |
+| `update` | `ref`, `oldImageId`, `tagImageId`, `newImageId`, `remoteDigest`, `sharedTag{containers,stacks}`, `imageChanges` |
+
+`imageChanges` enthält nur geänderte Felder: `user{old,new}`, `entrypoint`, `cmd`, `healthcheck` (je `{old[],new[]}`), `exposedPorts`, `volumes` (je `{added[],removed[]}`), `labelKeys`, `envNames` (je `{added[],changed[],removed[]}`, nur Namen).
+
+#### `POST /api/docker/containers/{id}/update/apply`
+
+`{confirmNonce, confirmName}`, max. 1 KiB. Antwort `202 {"jobId":"…"}`. Die Registry wird nicht erneut gefragt. Bei `502` oder abgebrochener Verbindung ist offen, ob der Job läuft: nicht wiederholen, sondern den Container prüfen.
+
+Den Status liefert `GET /api/docker/edit-jobs/{jobId}` (`kind: "update"`). Scheitert der Job, wird der alte Container wiederhergestellt und der Tag zurückgesetzt. `hints`: `tag_restore_failed` (das alte Image fehlt, der Tag zeigt auf das neue), `tag_moved_externally` (der Tag wurde von außen geändert und bleibt so).
+
+#### Fehler
+
+| HTTP | Fehlercode | Bedeutung |
+|---|---|---|
+| 400 | `bad_request`, `invalid_input` | Pfadparameter, Body oder Größenlimit |
+| 401 | `unauthorized` | Keine Sitzung |
+| 403 | `forbidden`, `elevation_required`, `denied` | CSRF, Origin, Verwaltungszugriff oder Bestätigung |
+| 404 | `not_found` | Container unbekannt |
+| 409 | `conflict` | Zustand oder Digest weicht von der Erwartung bzw. Vorschau ab |
+| 409 | `busy`, `port_in_use` | Anderer Vorgang hält die Sperre bzw. Port belegt |
+| 409 | `check_stale` | Die Registry-Abfrage der Vorschau ist gescheitert; `code` wie bei `GET /api/docker/updates` |
+| 415 | `unsupported_media_type` | JSON erforderlich |
+| 422 | `update_check_disabled` | Update-Check ausgeschaltet |
+| 422 | `update_unsupported` | Nicht aktualisierbar; `status` nennt den Update-Status |
+| 422 | `no_update` | Bereits aktuell |
+| 422 | `image_missing` | Neues Image fehlt lokal: `pullRef` über [Image laden](#image-laden) holen, dann erneut Vorschau. Ohne `pullRef` fehlt der Tag selbst |
+| 422 | `policy_violation` | Mit `violations`; aus dem neuen Image `label_reserved`, `label_privileged` |
+| 422 | `compose_managed`, `edit_unsupported`, `invalid_input` | Wie beim Bearbeiten |
+| 429 | `rate_limited`, `too_many_confirmations` | Mit `Retry-After` |
+| 502 | `helper_unavailable`, `docker_error` | Helper oder Docker fehlerhaft |
+| 503 | `edit_unsupported` | Modul im Helper nicht verfügbar |
 
 ---
 

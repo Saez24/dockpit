@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { exhaustMap, Observable, takeWhile, timer } from 'rxjs';
 import {
@@ -64,14 +64,14 @@ export class ContainerEditService {
     });
   }
 
-  jobStatus(jobId: string): Observable<EditJobStatus> {
-    return this.http.get<EditJobStatus>(`/api/docker/edit-jobs/${encodeURIComponent(jobId)}`);
+  jobStatus(jobId: string, context?: HttpContext): Observable<EditJobStatus> {
+    return this.http.get<EditJobStatus>(`/api/docker/edit-jobs/${encodeURIComponent(jobId)}`, { context });
   }
 
   /** Fragt sofort und dann alle 2 s ab; endet nach dem ersten Status mit `outcome`. */
-  watchJob(jobId: string): Observable<EditJobStatus> {
+  watchJob(jobId: string, context?: HttpContext): Observable<EditJobStatus> {
     return timer(0, EDIT_JOB_POLL_MS).pipe(
-      exhaustMap(() => this.jobStatus(jobId)),
+      exhaustMap(() => this.jobStatus(jobId, context)),
       takeWhile((job) => !job.outcome, true),
     );
   }
