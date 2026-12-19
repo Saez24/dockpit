@@ -95,7 +95,7 @@ Belege:
 | `stackCommitFiles` baut `deployedServices` aus dem Journal neu auf | `dockeredit/stack_executor.go` | Das Update-Journal führt alle Dienste (§9) |
 | Die Policy prüft den Spec, nicht die Image-Config; `Normalize` entfernt Labels, die dem Image-Standard gleichen | `dockeredit/normalize.go`, `spec.go` | Prüfung der neuen Image-Config (§7.4) |
 | `/info` wird ohne `Mirrors` und `InsecureRegistryCIDRs` dekodiert; `registry-mirrors` wirken nur für Docker Hub | `imagepull/engine.go`; `moby` v26.1.0 `registry/service_v2.go` | CU-13 |
-| `handleEditStatus` nutzt `elevated()` → `use()`: Jedes Polling verlängert die Erhöhung. Nur `stack-jobs` (und Pull) nutzen `peek()` | `helperapi/edit.go`, `stack.go`, `elevation.go` | Eigener Fix S4a (§15) |
+| `handleEditStatus` nutzte `elevated()` → `use()`: Jedes Polling verlängerte die Erhöhung. Behoben mit S4a: `peek()` wie `stack-jobs` und Pull | `helperapi/edit.go`, `stack.go`, `elevation.go` | ✅ S4a (§15) |
 
 ## 5. Referenzen, Vergleich und Zustände
 
@@ -214,7 +214,7 @@ Keine neuen Capabilities, `ReadWritePaths` oder Adressfamilien; die Registry-Ver
 | `docker.stack.update.preview` | `POST /v1/docker/stacks/{name}/update/preview` | Plan und Nonce | ja, `use()` | `helper_docker_stack_update_preview` |
 | `docker.stack.update.apply` | `POST /v1/docker/stacks/{name}/update/apply` | Update-Job | ja, `use()` | `…_apply_start`, `…_apply_end` |
 
-Jobstatus über die bestehenden Routen `edit-jobs/{jobId}` und `stack-jobs/{jobId}` (nur derselbe Benutzer). `stack-jobs` liest die Erhöhung mit `peek()`. `edit-jobs` nutzt heute `use()`, Polling verlängert dort also die Erhöhung; das widerspricht CU-11 und wird vor S5 als eigener Fix behoben (S4a, §15). `{id}`, `{name}`, `{jobId}` wie in Edit- und Stack-Spec.
+Jobstatus über die bestehenden Routen `edit-jobs/{jobId}` und `stack-jobs/{jobId}` (nur derselbe Benutzer). `stack-jobs` liest die Erhöhung mit `peek()`. `edit-jobs` ebenso (seit S4a, CU-11). `{id}`, `{name}`, `{jobId}` wie in Edit- und Stack-Spec.
 
 **`docker.update.list`:**
 

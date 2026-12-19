@@ -29,8 +29,14 @@ type editErrorBody struct {
 // or writes 403 with an audit record. Edit routes need the grant even to
 // read, because inspect returns env values and labels.
 func (s *Server) elevated(w http.ResponseWriter, r *http.Request, op string) (string, [sha256.Size]byte, bool) {
+	return s.checkElevation(w, r, op, s.elevations.use)
+}
+
+// checkElevation is [Server.elevated] with the grant read by read: use
+// extends the grant, peek does not (polling).
+func (s *Server) checkElevation(w http.ResponseWriter, r *http.Request, op string, read func(string, time.Time) string) (string, [sha256.Size]byte, bool) {
 	token := bearer(r)
-	user := s.elevations.use(token, time.Now())
+	user := read(token, time.Now())
 	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
 		s.editAudit(dockeredit.AuditEvent{Operation: op, Kind: opKind(op), Outcome: "denied", ContainerID: r.PathValue("id")})
 		http.Error(w, "elevation required", http.StatusForbidden)
@@ -215,9 +221,10 @@ func (s *Server) handleCreateApply(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleEditStatus serves GET /v1/docker/edit-jobs/{jobId}; only the user
-// who started the job sees it.
+// who started the job sees it. The grant is read with peek(), so polling
+// never extends it (IP-1, CU-11).
 func (s *Server) handleEditStatus(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := s.elevated(w, r, "status")
+	user, _, ok := s.checkElevation(w, r, "status", s.elevations.peek)
 	if !ok {
 		return
 	}

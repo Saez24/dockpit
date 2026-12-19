@@ -51,7 +51,7 @@ A release is only effective for the administrator who granted it; every
 administrator can see and revoke it.
 .PP
 The administrator needs a user ID from 1000 to 65533 and the home directory
-.IR /home/ name,
+.RI /home/ name ,
 owned by that account, and the sysctl
 .B fs.protected_hardlinks
 must be 1.
@@ -96,6 +96,26 @@ sets
 to true.
 Releases can still be revoked.
 The policy is read when the helper starts.
+.SH IMAGE UPDATE CHECK
+The helper can ask, through
+.BR dockerd (8),
+whether the registry has a new digest for the tag of a container image.
+The check only reads: it pulls no image and changes no tag or container.
+.PP
+It is off unless
+.I /etc/dockpit/container\-policy.json
+has the key
+.B updateCheck
+with
+.BR intervalHours " (6 to 168) and a non\-empty " registries
+list.
+The shipped policy does not have the key.
+.PP
+A reference is queried only if its origin is known: the helper pulled it by tag
+itself, or an administrator consented to it.
+The first run starts 10 minutes after the helper, later runs follow every
+.B intervalHours
+with up to one hour of random deviation.
 .SH FILES
 .TP
 .I /var/lib/dockpit\-helper/secret\-roots.json
@@ -106,6 +126,14 @@ Plan of a change that is in progress.
 .TP
 .I /var/lib/dockpit\-helper/secret\-folder\-interrupted.json
 Previous permissions of changes that did not complete.
+.TP
+.I /var/lib/dockpit\-helper/update\-origins.json
+References the update check may query.
+Entries are not removed automatically; at most 512 entries and 64 KiB.
+.TP
+.I /var/lib/dockpit\-helper/update\-check.json
+Cached results of the update check.
+An invalid file is discarded and rebuilt.
 .SH SEE ALSO
 .BR dockpitd (8),
 .BR systemd-run (1)

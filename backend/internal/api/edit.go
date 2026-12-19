@@ -48,10 +48,15 @@ func opKind(op string) string {
 type editHandler func(http.ResponseWriter, *http.Request, *dockeredit.AuditEvent) error
 
 // editRoute correlates the web audit event with the request and maps helper errors.
+// The polled job status never extends the Verwaltungszugriff (IP-1, CU-11).
 func (s *Server) editRoute(op string, handle editHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ev := dockeredit.AuditEvent{Operation: op, Kind: opKind(op), User: auth.UserFrom(r.Context()), Outcome: "denied"}
-		s.auth.RequireElevated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require := s.auth.RequireElevated
+		if op == "status" {
+			require = s.auth.RequireElevatedNoExtend
+		}
+		require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ev.Outcome = "success"
 			if s.edit == nil && isRemoveOp(op) {
 				// RM-13: a fixed code for the remove routes.

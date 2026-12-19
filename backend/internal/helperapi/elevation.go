@@ -75,8 +75,8 @@ func (g *elevationGrants) use(token string, now time.Time) string {
 }
 
 // peek returns the actor of a valid grant WITHOUT extending it (IP-1).
-// Polling routes (pull config and status) use it, so polling cannot keep
-// the Verwaltungszugriff open; only pull and cancel use [use].
+// Read and polling routes (pull, stack and edit job status) use it, so
+// polling cannot keep the Verwaltungszugriff open.
 func (g *elevationGrants) peek(token string, now time.Time) string {
 	key := sha256.Sum256([]byte(token))
 	g.mu.Lock()

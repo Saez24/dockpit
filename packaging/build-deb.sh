@@ -68,6 +68,13 @@ dockpit ($VERSION) unstable; urgency=medium
     Debian 13 only.
   * Recommend the system message bus, which creating and correcting secret
     folders needs. Without it these two actions are unavailable.
+  * Image update check: the root helper can ask the registry, through dockerd,
+    whether the tag of a container image has a new digest. It is off. The
+    shipped policy has no "updateCheck" key; see
+    /usr/share/doc/dockpit/examples/container-policy.json. Turning it on sends
+    image names to their registries and uses up their pull limits.
+  * Before downgrading, remove "updateCheck" again if you added it: older
+    versions reject the whole policy.
 
  -- $MAINTAINER  $changelog_date
 CHANGELOG
