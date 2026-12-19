@@ -657,9 +657,18 @@ Voraussetzung ist Docker-API 1.44 wie beim Bearbeiten (nicht mit `docker.io` aus
    journalctl -u dockpit-helper -b --since "-1 min" | grep -iE "update check|policy"
    ```
 
-   Die Zeile `update check off` nennt mit `reason` die Ursache: `not_configured` (Schlüssel fehlt), `registries_not_set`, `unavailable` (Policy abgelehnt oder Zustandsverzeichnis unbrauchbar).
+   Ist der Check an, erscheint keine Zeile. Die Zeile `update check off` nennt mit `reason` die Ursache: `not_configured` (Schlüssel fehlt), `registries_not_set`, `unavailable` (Policy abgelehnt oder Zustandsverzeichnis unbrauchbar).
 
-**Abschalten:** Die Zeile entfernen und den Helper neu starten. Schon gesendete Namen lassen sich nicht zurückholen.
+**Abschalten:** Den ganzen Eintrag `"updateCheck": { … }` entfernen (er kann über mehrere Zeilen gehen) und auf gültiges JSON achten, etwa kein Komma vor `}`. Danach prüfen und den Helper neu starten:
+
+```bash
+python3 -I -m json.tool /etc/dockpit/container-policy.json >/dev/null && echo ok   # erwartet: ok
+sudo systemctl restart dockpit-helper
+journalctl -u dockpit-helper -b --since "-1 min" | grep -iE "update check|policy"
+# erwartet: "update check off" mit reason "not_configured", keine Zeile "policy rejected"
+```
+
+Schon gesendete Namen lassen sich nicht zurückholen.
 
 Der Helper protokolliert `helper_docker_update_check_start`, `helper_docker_update_check_run` (nur Zahlen) und `helper_docker_update_origin_set` in seinem Journal:
 
@@ -676,7 +685,7 @@ Ein Ergebnis, dessen letzte erfolgreiche Prüfung älter als 7 Tage ist, zeigt D
 - **`pulled`:** Dockpit hat die Referenz selbst per Tag geladen. Das wird auch bei ausgeschaltetem Check vermerkt. Pulls auf der Konsole, Pulls per Digest und Pulls mit älteren Dockpit-Versionen zählen nicht.
 - **`consent`:** Ein Admin hat die Prüfung dieser Referenz ausdrücklich erlaubt („Herkunft nicht bestätigt“ → „Prüfen erlauben“).
 
-> **Erlaube keine lokal gebauten Images.** Ihr Name ginge an die Registry, und ein fremdes Image gleichen Namens erschiene als Update. Der Nachweis gilt für den Namen: Baust du später unter einem schon nachgewiesenen Namen selbst, entferne den Eintrag. Im klassischen Store erkennt Dockpit den Neubau als „Lokales Image“, im containerd-Store nicht.
+> **Erlaube keine lokal gebauten Images.** Ihr Name ginge an die Registry, und ein fremdes Image gleichen Namens erschiene als Update. Der Nachweis gilt für den Namen: Baust du später unter einem schon nachgewiesenen Namen selbst, entferne den Eintrag. Im klassischen Store erkennt Dockpit den Neubau als „Lokales Image“, sobald der Container ihn verwendet, im containerd-Store nicht.
 
 #### Verwaiste Einträge und volle Liste
 
@@ -684,7 +693,7 @@ Einträge verfallen **nicht**, auch nicht, wenn kein Container die Referenz mehr
 
 Die Liste fasst 512 Einträge bzw. 64 KiB. Ist sie voll, entstehen keine neuen Nachweise: Das Journal meldet `update origin list is full`, neue Referenzen bleiben auf „Herkunft nicht bestätigt“, und eine Zustimmung wird abgelehnt. Ist die Datei unlesbar oder ungültig, gilt **keine** Referenz als nachgewiesen (`update origins unusable`).
 
-Einträge entfernt root von Hand (dafür wird `python3` gebraucht). Der Stopp des Helpers stoppt auch `dockpitd`; die Oberfläche ist bis zum letzten Schritt nicht erreichbar.
+Einträge entfernt root von Hand (dafür wird `python3` gebraucht). Tu das nur, wenn in Dockpit gerade keine Aktion läuft (Image laden, Bearbeiten, Anlegen, Stack, Secrets-Ordner). Der Stopp des Helpers stoppt auch `dockpitd`; die Oberfläche ist bis zum letzten Schritt nicht erreichbar.
 
 ```bash
 sudo systemctl stop dockpit-helper
@@ -702,6 +711,9 @@ sudo python3 -I -c 'import json,os,sys,tempfile
 p, drop = sys.argv[1], set(sys.argv[2:])
 with open(p) as f:
     d = json.load(f)
+missing = drop - {e["canonical"] for e in d["origins"]}
+if not drop or missing:
+    sys.exit("Nichts geändert. Nicht in der Liste: " + " ".join(sorted(missing)))
 d["origins"] = [e for e in d["origins"] if e["canonical"] not in drop]
 fd, t = tempfile.mkstemp(prefix=".edit.", dir=os.path.dirname(p))
 with os.fdopen(fd, "w") as f:
@@ -709,10 +721,21 @@ with os.fdopen(fd, "w") as f:
     f.flush()
     os.fsync(f.fileno())
 os.replace(t, p)
-os.fsync(os.open(os.path.dirname(p), os.O_RDONLY))' "$F" REFERENZ
+os.fsync(os.open(os.path.dirname(p), os.O_RDONLY))
+print("Entfernt:", len(drop))' "$F" REFERENZ
 sudo stat -c '%U:%G %a' "$F"                     # erwartet: root:root 600
 sudo systemctl start dockpit-helper dockpitd
+sleep 5
+systemctl is-active dockpit-helper dockpitd      # erwartet: zweimal active
 ```
+
+Öffne anschließend in Dockpit die Container-Ansicht und prüfe das Log. Erwartet ist keine Zeile:
+
+```bash
+journalctl -u dockpit-helper --since "-2 min" | grep "update origins unusable"
+```
+
+Erscheint sie, stelle die Sicherung wieder her (`sudo cp -a "$F.bak" "$F"`) und führe `sudo systemctl restart dockpit-helper` aus.
 
 Ist die Datei ungültig und nicht zu reparieren, kannst du sie bei gestopptem Helper löschen. Das kostet alle Nachweise, sendet aber nichts zusätzlich.
 
@@ -725,7 +748,7 @@ Er ist bei Neuinstallationen ab Docker Engine 29 Standard.
 
 ### Downgrade
 
-**Vor einem Downgrade** die Zeile mit `updateCheck` entfernen (auf gültiges JSON achten). Eine ältere Version kennt den Schlüssel nicht und verwirft die ganze Policy. Die Dateien `update-origins.json` und `update-check.json` können liegen bleiben. `apt purge` löscht sie mit dem Zustandsverzeichnis.
+**Vor einem Downgrade** den ganzen Eintrag `updateCheck` wie unter „Abschalten“ entfernen und die Kontrolle dort ausführen. Eine ältere Version kennt den Schlüssel nicht und verwirft die ganze Policy. Die Dateien `update-origins.json` und `update-check.json` können liegen bleiben. `apt purge` löscht sie mit dem Zustandsverzeichnis.
 
 ### Handreparatur nach einem Update: Tag zurücksetzen
 
@@ -743,6 +766,8 @@ Ist `tagWriteAttempted` `true`, bleibt der alte Container, und zeigt der Tag auf
 ```bash
 sudo docker tag <tagOldId> <tagRef>
 ```
+
+Erst danach `sudo rm /var/lib/dockpit-helper/edit-journal/update-<jobId>.json` (bei Stacks `stack-<jobId>.json`) und `sudo systemctl restart dockpit-helper`.
 
 Zeigt der Tag auf ein drittes Image, hat ihn jemand anderes gesetzt; prüfe das, bevor du ihn änderst. Bei Stacks gilt das für jede Referenz unter `tags` (`ref`, `oldId`, `newId`). Meldet Dockpit nur, dass der Tag nicht zurückgesetzt werden konnte, existiert das alte Image nicht mehr; der alte Container läuft, der Tag zeigt auf das neue Image.
 
