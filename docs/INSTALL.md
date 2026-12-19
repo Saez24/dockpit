@@ -773,20 +773,24 @@ Erst danach `sudo rm /var/lib/dockpit-helper/edit-journal/update-<jobId>.json` u
 
 #### Stacks (`stack-<jobId>.json`)
 
-Ein Stack-Journal beschreibt **mehrere** Dienste und Tags. Der Ablauf unter (a) gilt hier nur sinngemäß je Dienst.
+Ein Stack-Journal beschreibt **mehrere** Dienste und Tags. Der Ablauf unter (a) gilt hier nur sinngemäß je Dienst. Dieser Abschnitt gilt nur für `kind` `stack_update` (beim Bereitstellen entsteht dieselbe Datei). Halte vor der Handarbeit den Helper an (`sudo systemctl stop dockpit-helper`), damit der 6-Stunden-Lauf nicht dazwischengeht. Die Weboberfläche kann so lange keine Helper-Aktionen ausführen.
 
 ```bash
 sudo python3 -I -m json.tool /var/lib/dockpit-helper/edit-journal/stack-<jobId>.json
 sudo docker ps -a --no-trunc --filter "label=com.docker.compose.project=<stack>"
 ```
 
-`services[]` nennt je Dienst `action`, `oldId`, `oldName`, `backupName`, `oldWasRunning`, `oldRestartPolicy` und `newId`. Dienste mit `action` `unchanged` bleiben unberührt. Für jeden Dienst mit `replace`, dessen `phase` nicht `rolled_back` ist:
+**Zuerst `phase` oben im Journal prüfen.** Steht dort `committing` oder `committed`, sind die neuen Container geprüft und übernommen. Dann **nichts zurücksetzen** und keine Tags ändern: die Ursache im Log des Helpers beheben (`journalctl -u dockpit-helper`, meist das Stack-Verzeichnis) und den Helper neu starten (`sudo systemctl restart dockpit-helper`). Der Helper holt das Festschreiben nach. Bleibt der Fehler, die neuen Container behalten, das Journal löschen, den Helper neu starten und den Stack in Dockpit prüfen. Die Schritte unten gelten dann nicht.
 
-1. Gibt es den alten Container (`oldId`) noch? Wenn nein, bleibt der neue. Seine Referenz unten **nicht** zurücktaggen.
-2. Wenn ja: den neuen Container stoppen und entfernen (`docker stop <newId>`, `docker rm <newId>`, nie mit `-v`). Ist `newId` leer, findest du ihn mit `docker ps -a --filter "label=io.dockpit.edit.job=<jobId>"`.
-3. Den alten Container zurückbenennen, falls er `backupName` trägt (`docker rename <oldId> <oldName>`), die Neustartrichtlinie wiederherstellen (`docker update --restart <richtlinie> <oldId>`) und nur starten, wenn `oldWasRunning` `true` ist.
+`services[]` nennt je Dienst `service`, `action`, `phase`, `intent`, `oldId`, `oldName`, `backupName`, `oldWasRunning`, `oldRestartPolicy` und `newId`. **Unberührt bleiben** Dienste mit `action` `unchanged`, mit `phase` `rolled_back` und mit `phase` `prepared` bei leerem `intent` (noch nicht angefasst). Für jeden anderen Dienst mit `replace`:
 
-Danach jede Referenz unter `tags` (`ref`, `oldId`, `newId`) mit `tagWriteAttempted` `true` prüfen. Zeigt sie auf `newId` oder fehlt sie, und laufen ihre Dienste wieder mit dem alten Container:
+1. Gibt es den alten Container (`oldId`) noch? Wenn nein, bleibt der neue: nichts entfernen und die Referenz dieses Dienstes unten **nicht** zurücktaggen.
+2. Wenn ja: den neuen Container stoppen und entfernen (`docker stop <newId>`, `docker rm <newId>`, nie mit `-v`). Ist `newId` leer, suchst du ihn mit **beiden** Filtern und entfernst nur einen Treffer, der nicht `oldId` ist:
+   `sudo docker ps -a --no-trunc --filter "label=io.dockpit.edit.job=<jobId>" --filter "label=com.docker.compose.service=<service>"`
+   Ohne Treffer gibt es nichts zu entfernen.
+3. Trägt der alte Container `backupName`, ihn zurückbenennen (`docker rename <oldId> <oldName>`). Die Neustartrichtlinie aus `oldRestartPolicy` wiederherstellen (`docker update --restart <Name> <oldId>`; leerer Name heißt `no`, bei `on-failure` mit `MaximumRetryCount` größer 0 `on-failure:<Anzahl>`). Nur starten, wenn `oldWasRunning` `true` ist.
+
+Danach jede Referenz unter `tags` (`ref`, `oldId`, `newId`) mit `tagWriteAttempted` `true` prüfen. Zeigt sie auf `newId` oder fehlt sie, und hat jeder Dienst dieser Referenz wieder seinen alten Container (auch einen gestoppten), dann zurücksetzen:
 
 ```bash
 sudo docker image inspect -f '{{.Id}}' <ref>
@@ -797,7 +801,7 @@ Erst wenn jeder Dienst genau einen Container mit seinem Originalnamen hat und di
 
 ```bash
 sudo rm /var/lib/dockpit-helper/edit-journal/stack-<jobId>.json
-sudo systemctl restart dockpit-helper
+sudo systemctl start dockpit-helper
 ```
 
 Prüfe danach den Stack in Dockpit. Sind neue Container geblieben, meldet er eine Abweichung (`drift`); stelle ihn dann neu bereit.
