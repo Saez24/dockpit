@@ -7,6 +7,8 @@ import { DiskInfo, DockerNetwork, DockerSummary, DriveInfo } from './types';
 import { parseSecretFolderList, SecretFolderList } from './secret-folder';
 import { SECRET_FOLDERS_URL } from './secret-folder.service';
 import { parseStackList, StackList } from './stack';
+import { UPDATES_URL } from './update.service';
+import { parseUpdateList, UpdateList } from './updates';
 
 /*
  * Lesende Abfragen als `httpResource` (Injection-Kontext nötig). Die URLs stehen nur hier,
@@ -41,6 +43,10 @@ export const containersResource = (enabled: () => boolean = () => true): HttpRes
  */
 export const stacksResource = (enabled: () => boolean = () => true): HttpResourceRef<StackList | undefined> =>
   httpResource<StackList>(() => (enabled() ? '/api/docker/stacks' : undefined), { parse: parseStackList });
+
+/** `GET /api/docker/updates` (Sitzung, verlängert den Verwaltungszugriff nicht). */
+export const updatesResource = (): HttpResourceRef<UpdateList | undefined> =>
+  httpResource<UpdateList>(() => UPDATES_URL, { parse: parseUpdateList });
 
 /**
  * `GET /api/docker/stack-folders` (Verwaltungszugriff ohne Verlängerung, stack-folders.md §10). `owner` ist der

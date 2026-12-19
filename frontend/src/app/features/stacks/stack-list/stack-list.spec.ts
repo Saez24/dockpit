@@ -57,6 +57,7 @@ describe('StackList', () => {
   afterEach(() => {
     vi.useRealTimers();
     fixture.destroy();
+    ctrl.match('/api/docker/updates'); // Update-Check: eigene Tests in update.spec.ts
     ctrl.verify();
   });
 

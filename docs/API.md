@@ -86,6 +86,9 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/containers` | Session | Container-Liste |
 | `GET /api/docker/containers/{id}/stats` | Session | Ressourcen-Snapshot eines Containers |
 | `GET /api/docker/networks` | Session | Docker-Netzwerke mit Subnetzen (Auswahl im Bearbeitungsformular) |
+| `GET /api/docker/updates` | Session (verlängert den Verwaltungszugriff nicht) | Update-Check: Status je Container ([Abschnitt](#update-check)) |
+| `POST /api/docker/updates/check` | Verwaltungszugriff | Update-Check: Lauf starten |
+| `POST /api/docker/updates/origins` | Verwaltungszugriff | Update-Check: Prüfung je Referenz erlauben oder zurücknehmen |
 | `POST /api/docker/containers/{id}/start` | Verwaltungszugriff | Container starten |
 | `POST /api/docker/containers/{id}/stop` | Verwaltungszugriff | Container stoppen |
 | `POST /api/docker/containers/{id}/restart` | Verwaltungszugriff | Container neu starten |
@@ -803,6 +806,74 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 | `503 secret_folders_unavailable` | Ablage oder Policy unbrauchbar, Prüfung nicht abschließbar (Zeitgrenze), Helper-Modul fehlt oder Änderung angefordert (dann `changesUnavailable: true`) |
 
 **Audit:** `dockpitd` und Helper protokollieren `docker_stack_folder_{preview,apply_start,apply,revoke_preview,revoke,denied}` (Spec §11). Die Liste protokolliert nur der Helper, und nur bei Ablehnung. Ein `GET` ohne Verwaltungszugriff weist `dockpitd` ohne Folder-Audit ab, der Helper wird dabei nicht erreicht.
+
+### Update-Check
+
+Prüft über dockerd, ob es zu den Images der Container neuere gibt (Spezifikation `specs/container-update.md`). Ein Update per Klick gibt es noch nicht.
+
+#### `GET /api/docker/updates`
+
+Fragt keine Registry an. Antwort:
+
+```json
+{
+  "enabled": true, "reason": "", "running": false,
+  "lastRunAt": "2026-12-18T03:10:00Z", "nextRunAt": "2026-12-19T03:40:00Z",
+  "containers": [
+    { "id": "<64 hex>", "name": "jellyfin", "stack": "", "service": "",
+      "ref": "docker.io/jellyfin/jellyfin:latest", "status": "update_available",
+      "code": "", "origin": "consent", "hints": [], "remoteDigest": "sha256:<64>", "checkedAt": "2026-12-18T03:10:02Z" }
+  ]
+}
+```
+
+- **Zuerst `enabled` auswerten.** `reason`: `""`, `not_configured` (Policy-Schlüssel `updateCheck` fehlt), `registries_not_set`, `unavailable` (Policy oder Zustand unbrauchbar, Helper-Modul fehlt). Ohne Helper-Modul ist `containers` leer.
+- `lastRunAt`, `nextRunAt` und `checkedAt` fehlen, wenn es keinen Wert gibt.
+- `status`: `current`, `update_available`, `pinned`, `local`, `not_allowed`, `unsupported_ref`, `unmanaged_compose`, `unknown`, `error`.
+- `code`: `""`, `origin_unconfirmed` (bei `unknown`: die Referenz wird erst nach Zustimmung abgefragt), bei `error`: `image_not_found`, `registry_rate_limited`, `registry_unreachable`, `registry_insecure`, `timeout`, `check_failed`.
+- `origin`: `""`, `pulled` (Dockpit hat das Image selbst geladen), `consent` (Zustimmung).
+- `hints`: `tag_moved` (der Tag zeigt lokal auf ein anderes Image), `tag_ignored` (`tag@digest`, der Tag wird nicht verfolgt).
+- `ref` ist die kanonische Referenz (mit Registry); `""`, wenn die Angabe des Containers keine Referenz ist. Höchstens 1024 Container.
+
+| Fehler | Bedeutung |
+|---|---|
+| `500 internal` | Unerwartete Helper-Antwort |
+| `502 helper_unavailable` | Helper nicht erreichbar |
+| `503 docker_unavailable` | Docker nicht erreichbar |
+
+#### `POST /api/docker/updates/check`
+
+Ohne Body. Antwort `202 {"running": true}`, auch wenn schon ein Lauf läuft. Danach `GET /api/docker/updates` abfragen, bis `running` wieder `false` ist. Referenzen, die vor weniger als 1 h geprüft wurden, überspringt der Lauf.
+
+| Fehler | Bedeutung |
+|---|---|
+| `400 invalid_input` | Anfrage hat einen Body |
+| `403 elevation_required` | Kein Verwaltungszugriff |
+| `422 update_check_disabled` | Check ausgeschaltet oder nicht verfügbar |
+| `429 rate_limited` | Neuer Lauf frühestens 10 min nach dem letzten von Hand gestarteten (Header `Retry-After`: 600) |
+| `500 internal`, `502 helper_unavailable` | wie oben |
+
+#### `POST /api/docker/updates/origins`
+
+```json
+{ "refs": ["docker.io/library/nginx:latest"], "allowed": true }
+```
+
+1 bis 32 verschiedene Referenzen, höchstens 4 KiB, unbekannte Felder sind ein Fehler. Antwort `200 {}`. Es wird alles oder nichts übernommen. `allowed: true` braucht je Referenz einen vorhandenen Container mit `origin_unconfirmed`, `allowed: false` einen vorhandenen Eintrag. Zurücknehmen geht auch bei ausgeschaltetem Check. Der Image-Name geht nach dem Erlauben an die Registry.
+
+| Fehler | Bedeutung |
+|---|---|
+| `400 invalid_input` | Body nicht lesbar oder zu groß |
+| `415 unsupported_media_type` | Body ist nicht `application/json` |
+| `422 invalid_input` | Anzahl, Dublette oder Vorbedingung verletzt |
+| `403 elevation_required` | Kein Verwaltungszugriff |
+| `422 update_check_disabled` | `allowed: true` bei ausgeschaltetem Check, oder Zustand unbrauchbar |
+| `409 origin_list_full` | Liste voll (512 Einträge oder 64 KiB). Zurücknehmen kann helfen, reicht aber nicht immer |
+| `503 origin_list_unavailable` | Liste unlesbar, ungültig oder nicht speicherbar; der Administrator muss nachsehen |
+| `503 docker_unavailable` | Docker nicht erreichbar |
+| `500 internal`, `502 helper_unavailable` | wie oben |
+
+**Audit:** `docker_update_check_start` und `docker_update_origin_set` (Benutzer, Referenzen, `allowed`, Ergebnis). `dockpitd` meldet beim Lauf `accepted`, der Helper `started` oder `already_running`.
 
 ---
 

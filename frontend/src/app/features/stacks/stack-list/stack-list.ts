@@ -3,7 +3,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
 import { Router, RouterLink } from '@angular/router';
-import { reloadEvery, stacksResource } from '../../../core/api/resources';
+import { reloadEvery, stacksResource, updatesResource } from '../../../core/api/resources';
+import { availableUpdates } from '../../../core/api/updates';
 import { isStackName, StackList as StackListData, StackServiceStatus, StackSummary } from '../../../core/api/stack';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
@@ -12,6 +13,8 @@ import { SecretFolders } from '../secret-folders/secret-folders';
 
 /** Stack-Liste alle 5 s, nur bei sichtbarem Tab (wie die Container-Liste). */
 export const STACKS_REFRESH_MS = 5000;
+
+const UPDATES_REFRESH_MS = 30000;
 
 const EMPTY: StackListData = { stacks: [], unmanagedProjects: [] };
 
@@ -28,6 +31,11 @@ const EMPTY: StackListData = { stacks: [], unmanagedProjects: [] };
 export class StackList {
   protected readonly locale = inject(LocaleService);
   private readonly list = stacksResource();
+  private readonly updates = updatesResource();
+  /** Stacks mit mindestens einem verfügbaren Update (container-update.md §10). */
+  protected readonly stacksWithUpdate = computed(() => new Set(
+    availableUpdates(this.updates.hasValue() ? this.updates.value() : undefined).map((c) => c.stack).filter(Boolean),
+  ));
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
@@ -67,6 +75,7 @@ export class StackList {
 
   constructor() {
     reloadEvery(STACKS_REFRESH_MS, this.list);
+    reloadEvery(UPDATES_REFRESH_MS, this.updates);
     const state = inject(Router).currentNavigation()?.extras.state;
     if (state?.['secretFolders'] === true) {
       // Erst mit geladener Liste (oder Ladefehler): sonst schiebt der Inhalt darüber den Abschnitt weg.
