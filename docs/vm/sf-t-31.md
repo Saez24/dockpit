@@ -12,8 +12,11 @@ Zwei Durchläufe: `default_sockets` (`/run/dockpit/helper.sock`, `/run/docker.so
 
 Debian installiert `sudo` nicht immer mit (etwa wenn bei der Installation ein root-Passwort gesetzt wurde). Dann zuerst als root (`su -`) `apt update && apt install -y sudo && usermod -aG sudo <name>` und neu anmelden.
 
+Ist Docker schon vorhanden (z. B. `docker-ce`), **kein** `apt install docker.io`; der Block installiert es nur, wenn `docker` fehlt.
+
 ```sh
-sudo apt update && sudo apt install -y docker.io dbus
+sudo apt update && sudo apt install -y dbus
+command -v docker >/dev/null || sudo apt install -y docker.io
 sudo usermod -aG docker "$USER"   # der Admin; Home muss /home/<name> sein, UID >= 1000
 ```
 
@@ -80,6 +83,8 @@ sudo journalctl -u dockpit-folder.service -n 50 --no-pager
 
 Ein Fehlschlag mit `precondition:` sagt, was auf der VM fehlt. Ist sonst ein Zugriff schon ohne Sandbox gesperrt (z. B. `kernel.io_uring_disabled` ungleich 0), ist die Zeile nicht aussagekräftig und deshalb `FAIL`.
 
+Ist auf der VM für [sf-t-16-24.md](sf-t-16-24.md) eine Abbilddatei auf `/home` eingehängt, die Ergebnisdateien vor einem Neustart sichern (dort „Ergebnisse sichern“).
+
 ## Spuren und Aufräumen
 
 Der Test ändert nichts Bestehendes. Er legt eigene Verzeichnisse `dockpit-sft31*` unter `/usr/local/lib`, `/home`, im Admin-Home, unter `/run` und `/tmp` an, dazu `/tmp/TestVMSandbox*`, und entfernt sie. Eine Datei `/etc/dockpit-sft31-*` entsteht nur, wenn die Sandbox versagt, und wird ebenfalls entfernt. Nach einem Abbruch (Strg-C) Reste so suchen:
@@ -93,6 +98,6 @@ sudo find /usr/local/lib /home /run /tmp /etc -maxdepth 2 \( -name 'dockpit-sft3
 ## Was dieser Test nicht belegt (Verdrahtung der Socket-Flags)
 
 - Belegt: Werte in `secretfolder.Config` gelangen über `New` in die argv und in die laufende Unit (VM: `other_sockets`; Unit-Test `TestConfigSocketsReachUnit`).
-- Nicht belegt: dass der installierte Helper `--socket` und `--docker-socket` in `Config` einsetzt. Das ist eine Zeile in `backend/cmd/dockpit-helper/main.go` (`HelperSocket: *sock, DockerSocket: *dockerSocket`), geprüft nur durch Review. Bis Schritt 9 sind `create`/`fix` gesperrt, der Helper startet die Unit nie, also ist es auf der VM nicht beobachtbar.
-- Mit Schritt 9 nachholen: Helper mit abweichenden Sockets starten, `sudo busctl monitor org.freedesktop.systemd1 > bus.log` mitlaufen lassen, einmal einen Ordner anlegen und in `bus.log` die `InaccessiblePaths` des Aufrufs `StartTransientUnit` prüfen.
+- Nicht belegt: dass der installierte Helper `--socket` und `--docker-socket` in `Config` einsetzt. Das ist eine Zeile in `backend/cmd/dockpit-helper/main.go` (`HelperSocket: *sock, DockerSocket: *dockerSocket`), geprüft nur durch Review. Vor Schritt 9 waren `create`/`fix` gesperrt und der Helper startete die Unit nie; mit einem Stand ab Schritt 9 ist es auf der VM beobachtbar.
+- Noch offen (Teil von SF-T-16): Helper mit abweichenden Sockets starten, `sudo busctl monitor org.freedesktop.systemd1 > bus.log` mitlaufen lassen, einmal einen Ordner anlegen und in `bus.log` die `InaccessiblePaths` des Aufrufs `StartTransientUnit` prüfen.
 - Ebenfalls nicht Teil: Aufruf aus der gehärteten Helper-Unit und `openat2` (SF-T-16), Abbruchwege (SF-T-24), Debian 12.
