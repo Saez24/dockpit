@@ -16,6 +16,8 @@ describe('secret-folder', () => {
       path: 'a', changesUnavailable: true, findings: [], changes: [], commands: [], warnings: [], releasable: true,
       confirmNonce: 'n', expiresAt: '2026-12-18T10:00:00Z',
     };
+    expect(() => parseSecretFolderPreview({ ...preview, changes: [{ op: 'chown', entry: 'a', to: '0700' }] }, 'a'))
+      .toThrow(StackResponseError);
     expect(parseSecretFolderPreview(preview, 'a').releasable).toBe(true);
     expect(() => parseSecretFolderPreview(preview, 'b')).toThrow(StackResponseError);
     expect(() => parseSecretFolderPreview({ ...preview, confirmNonce: undefined }, 'a')).toThrow(StackResponseError);

@@ -2,7 +2,7 @@
 
 Status: **von Elena am 2026-12-18 mit Bedingungen freigegeben; B1–B3, M1–M7 eingearbeitet. Nachprüfung: freigegeben mit Restbedingungen (R1, R2, niedrige Punkte), diese sind eingearbeitet.** Verfasst von Lars. Umsetzung: Gregor (Go), Kilian (Angular), Gestaltung Isabel, Texte Jelena, Doku Lukas, Paketierung Lars. Die Entscheidungen des Nutzers (N-1 bis N-5, 2026-12-18) stehen in §16.
 
-**P4-Nachtrag (2026-12-18, Lars): vom Nutzer freigegeben (N-6, §16), von Elena mit Bedingungen freigegeben; H1, M1–M4 und N1–N7 sind eingearbeitet.** Er betrifft Anlegen und Korrigieren (§4.1, §5 bis §15). Die Sperre für `create` und `fix` ist mit Schritt 9 (§15) im Backend entfernt (`22907a3`); Elenas P4-Freigabe steht noch aus. Die Release-Sperre (§14) gilt unverändert.
+**P4-Nachtrag (2026-12-18, Lars): vom Nutzer freigegeben (N-6, §16), von Elena mit Bedingungen freigegeben; H1, M1–M4 und N1–N7 sind eingearbeitet.** Er betrifft Anlegen und Korrigieren (§4.1, §5 bis §15). Die Sperre für `create` und `fix` ist mit Schritt 9 (§15) entfernt (`22907a3`, gemergt mit PR #53); Elenas P4-Freigabe ist erteilt. Noch kein Release, die Release-Sperre (§14) gilt unverändert.
 
 Bezug: [stack-apply.md](stack-apply.md) §7.5.1 (Host-`env_file`, `secretRoots`, `secretRootOwners`), [container-edit.md](container-edit.md) §5.2 (Vertrauensregel) und §9 (Nonce), `docs/INSTALL.md` „Import mit `env_file` und `secretRoots`“, `docs/ROADMAP.md` „Verzeichnis-Assistent“, `linux-standards` §1, §4, §9, `security-standards` §14.
 
@@ -36,7 +36,7 @@ env_file:
     format: raw
 ```
 
-Die String-Form ergibt weiter `invalid_value`. Ein absoluter Pfad ergibt heute auch nach der Freigabe `env_file_outside_project`; das ändert sich mit SF-20 (Phase P1b).
+Die String-Form ergibt weiter `invalid_value`. Absolute Pfade wirken seit P1b (SF-20) beim Import, wenn sie im Projektordner oder in einer wirksamen Freigabe liegen; sonst ergeben sie `env_file_outside_project`.
 
 **Absolute Pfade (SF-20, N-1).**
 
@@ -245,7 +245,7 @@ Ein `setuid`-Kindprozess des Helpers scheidet aus: Er erbt dessen Sandbox mit nu
 - **`RestrictAddressFamilies=` (leerer Wert) sperrt alle Socket-Familien.** `none` gilt nur in Unit-Dateien; `systemd-run -p` lehnt den Wert mit `Invalid argument` ab (Vorprobe Debian 13, systemd 257). In Unit-Dateien hebt der leere Wert die Einschränkung dagegen auf; dort `none` verwenden.
 - **`RestrictSUIDSGID=` wird bewusst nicht gesetzt.** Sein Filter sperrt `openat2` vollständig mit `ENOSYS`, und der Worker hat dafür keinen Ersatz (SF-14). Gemessen auf Debian 13; im Quelltext von systemd 252 steht dieselbe Sperre. Verzicht: siehe §13.
 - Vorprobe des Nutzers am 2026-12-18: Debian 13 bestanden. **Debian 12 (systemd 252) ist ungeprüft** (keine VM vorhanden, für P4 vorerst ausgenommen, §14), das gilt auch für den leeren Wert oben. Fedora/Arch: gleiche Aufrufe, VM nicht geprüft.
-- Debian 13 (Vorprobe): `systemd-run --wait --pipe` gelingt aus der gehärteten Helper-Unit ohne Änderung; `dbus` war installiert. Ob das Paket davon abhängen muss, klärt P5.
+- Debian 13 (Vorprobe): `systemd-run --wait --pipe` gelingt aus der gehärteten Helper-Unit ohne Änderung; `dbus` war installiert. Entscheidung (P5): `Recommends: default-dbus-system-bus | dbus-system-bus`, kein `Depends`. Ohne System-D-Bus bleiben Prüfen und Freigeben nutzbar, Anlegen und Korrigieren nicht (§5).
 - Verhalten von `systemd-run` und `systemctl` (Debian 13): Ein fehlendes Programm endet mit Exit 1, nicht 203. Ein zweiter Start desselben Unit-Namens wird abgelehnt. Bei einer nicht geladenen Unit meldet `show` `ActiveState=inactive` (Exit 0), `stop` endet mit Exit 5; dieser Exit 5 ist kein Fehler, solange `show` die Inaktivität bestätigt und stdout EOF hat (§7.6).
 
 **Worker-Protokoll (SF-16).** Der Worker meldet zuerst eine Zeile `ready` auf stdout. **Erst danach** schickt der Helper den Plan als JSON über stdin (höchstens 64 KiB; Felder `user`, `uid`, `path`, `rollback`, `changes`) und schließt stdin; das Ergebnis kommt über stdout und ist genau eine von drei festen Zeilen: `{"result":"ok"}`, `{"result":"changed"}` oder `{"result":"failed"}`, ohne Namen. Nie über Argumente oder Umgebung. Kommt `ready` nicht oder bricht der Lauf vorher ab, wird kein Plan gesendet; ein Worker ohne vollständigen Plan ändert nichts. Das schließt den Start-Wettlauf, bei dem ein `stop` eine noch nicht angelegte Unit trifft. Namen im Plan sind Base64 der rohen Bytes (Dateinamen müssen kein UTF-8 sein). `folder-worker` wird in `main` **vor** der bestehenden `euid == 0`-Prüfung der Unterbefehle (`cli`) verzweigt, sonst ließe er sich nicht als Admin starten. Er bricht seinerseits ab, wenn `euid == 0` oder die UID nicht zum Plan passt, und läuft mit `GOMAXPROCS=1`. **Seine Ausgabe gilt als nicht vertrauenswürdig** (andere Prozesse des Admins können ihn beeinflussen): begrenzt und nur bytegenau mit den festen Zeilen verglichen, nie in Logs durchgereicht, und der Helper prüft den Endzustand selbst (§7.4).
@@ -412,7 +412,7 @@ Ereignisse `docker_stack_folder_{preview,apply_start,apply,revoke_preview,revoke
 - **Abgelehnte Antwort des Helpers:** Kann `dockpitd` eine Antwort einer Ordner-Route nicht lesen oder besteht sie die Projektion nicht (Erfolg oder Fehler), ist das Ereignis `outcome: failed` mit Grund `answer_rejected`; die Operation kann trotzdem gewirkt haben. Verworfene `undoCommands[]` tragen denselben Grund. Bei `list` entsteht dafür `docker_stack_folder_denied`, weil `list` kein eigenes Ereignis hat. Der Text der Antwort, insbesondere ein Befehl, wird nicht protokolliert. Bei `apply` nennt das `dockpitd`-Ereignis dann als Pfad das `confirmName` der Anfrage (nur die Form geprüft, vom Helper nicht bestätigt). Ausnahme `revoke`: Ist nur die Owner-Angabe zu einem gelungenen Widerruf ungültig oder fehlt sie, bleibt es bei `204` und `outcome: success`; das Ereignis trägt `answer_rejected` ohne `owner` und `owner_uid`, und `dockpitd` warnt im Log ohne den Wert. Den Pfad nennt ein gelungener Widerruf immer aus `confirmName`, wenn die Form gültig ist; das `204` belegt, dass es zum gespeicherten Pfad passt.
 - Eigene Ereignisse `apply_interrupted` (bei jeder Überführung nach `interrupted`) und `store_rejected` (beim Start; Gründe `pending_invalid`, `interrupted_invalid` für §7.5).
 - `release_inactive` (Freigabe zur Laufzeit unwirksam): `id`, `owner`, `owner_uid`, fester Grund (`switch_off`, `account`, `uid_changed`, `policy_overlap`, `untrusted_owner`, `untrusted_mode`, `acl`, `mount_boundary`, `missing`, `timeout`). Ausgelöst, wenn ein Import oder der Start einen gespeicherten Eintrag verwirft, höchstens einmal je Eintrag und Import; `list`-Polling erzeugt keines.
-- `stack_import`: Anzahl der aus Oberflächen-Freigaben gelesenen Dateien und deren Ordner-`id`, kein Dateipfad darüber hinaus. `env_files_ui` und `env_folder_ids` stehen nur im Helper-Audit.
+- `stack_import`: Anzahl der aus Oberflächen-Freigaben gelesenen Dateien und deren Ordner-`id`, kein Dateipfad darüber hinaus. `env_files_ui` und `env_folder_ids` stehen nur im Helper-Audit. Maßgeblich ist die Quelle: Über den Projektordner gelesene Dateien erscheinen in `env_files` mit relativem Namen, auch wenn sie in einem freigegebenen Ordner liegen.
 - **Einheitliches Ereignisschema:** Nicht zutreffende Felder bleiben leer. `rolled_back`, `create`, `fix` und die Zähler sind nur bei `apply` aussagekräftig (`rolled_back: false` bei `denied` oder `preview` heißt nicht „Rückbau gescheitert“).
 - `apply_start` in `dockpitd` trägt keinen Pfad (`confirmName` ist dort ungeprüft; Zuordnung über `request_id`).
 - `apply_interrupted` trägt kein `request_id`, `create` und `fix` (die Pending-Datei speichert sie nicht). `id` stammt aus der Ablage, falls ein Eintrag passt; `nameRelease` vergleicht Name und Pfad, nicht die UID.
@@ -530,7 +530,7 @@ Je PR ein Bereich. Jede neue privilegierte Operation reviewt Elena. **P1, P4 und
 | P6 | Frontend | Anlegen und Korrigieren |
 | P7 | Doku | `INSTALL.md`, `FRONTEND.md`, `ABNAHME.md`, ROADMAP; **`stack-apply.md` §7.5.1 anpassen** (Oberflächen-Freigaben, Akteur-Bindung, Leser-Signatur, „nie über die API“) |
 
-**P4 in Schritten**, je ein PR mit Elenas Review. `create`/`fix` blieben bis Schritt 9 im Code gesperrt; Elenas P4-Freigabe erfolgt mit Schritt 9. Stand 2026-12-19: Schritt 9 ist im Backend umgesetzt (`22907a3`), die Freigabe und der Merge stehen aus.
+**P4 in Schritten**, je ein PR mit Elenas Review. `create`/`fix` blieben bis Schritt 9 im Code gesperrt; Elenas P4-Freigabe erfolgt mit Schritt 9. Stand 2026-12-19: Schritt 9 ist gemergt (PR #53, `22907a3`), Elenas P4-Freigabe ist erteilt, noch kein Release.
 
 1. Prüf-Slot von `preview`/`apply` je Admin.
 2. Änderungsplaner, unverdrahtet.
