@@ -50,7 +50,22 @@ type Policy struct {
 	// the web UI (stack folders spec §4.3). Missing or false: the feature is
 	// off and stored releases have no effect. Read at start only.
 	AllowUISecretRoots bool `json:"allowUiSecretRoots"`
+	// UpdateCheck switches on the image update check (container-update spec
+	// §6.1). Missing: the check is off, there is no compiled-in default.
+	UpdateCheck *UpdateCheckPolicy `json:"updateCheck"`
 }
+
+// UpdateCheckPolicy is the updateCheck key of the policy.
+type UpdateCheckPolicy struct {
+	// IntervalHours is the distance of scheduled checks, 6 to 168.
+	IntervalHours int `json:"intervalHours"`
+}
+
+// Bounds of updateCheck.intervalHours.
+const (
+	minCheckInterval = 6
+	maxCheckInterval = 168
+)
 
 // maxSecretRootOwners bounds secretRootOwners in the policy.
 const maxSecretRootOwners = 4
@@ -273,6 +288,9 @@ func (p *Policy) validate() error {
 		if !slices.Contains(PrivilegedLabelPrefixes, l) || slices.Contains(p.AllowLabelPrefixes[:i], l) {
 			return fmt.Errorf("allowLabelPrefixes[%d] invalid", i)
 		}
+	}
+	if u := p.UpdateCheck; u != nil && (u.IntervalHours < minCheckInterval || u.IntervalHours > maxCheckInterval) {
+		return errors.New("updateCheck.intervalHours out of range")
 	}
 	if p.BackupRetentionDays < 1 || p.BackupRetentionDays > 90 {
 		return errors.New("backupRetentionDays out of range")

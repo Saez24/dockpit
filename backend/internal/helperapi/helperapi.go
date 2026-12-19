@@ -25,6 +25,7 @@ import (
 	"github.com/Saez24/dockpit/internal/rapl"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/secretfolder"
+	"github.com/Saez24/dockpit/internal/updatecheck"
 )
 
 var ErrInvalidCredentials = errors.New("ungültige Anmeldedaten")
@@ -286,6 +287,12 @@ type Server struct {
 	// PullAudit receives the audit events of the pull routes that the
 	// service does not record itself (denied, invalid body).
 	PullAudit func(imagepull.AuditEvent)
+	// Updates implements the image update check (optional; nil keeps the
+	// update routes off).
+	Updates *updatecheck.Service
+	// UpdateAudit receives the audit events of the update routes that the
+	// service does not record itself (denied, invalid body).
+	UpdateAudit func(updatecheck.AuditEvent)
 	// ClientUID: nur dieser Unix-Benutzer darf den Helper ansprechen.
 	ClientUID uint32
 	// FailDelay bremst fehlgeschlagene Versuche (Brute-Force).
@@ -351,6 +358,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Pull != nil {
 		s.registerPullRoutes(mux)
+	}
+	if s.Updates != nil {
+		s.registerUpdateRoutes(mux)
 	}
 	if s.Folders != nil {
 		s.registerFolderRoutes(mux)

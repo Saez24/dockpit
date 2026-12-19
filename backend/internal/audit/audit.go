@@ -14,6 +14,7 @@ import (
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/secretfolder"
+	"github.com/Saez24/dockpit/internal/updatecheck"
 )
 
 // Logger writes audit events. It is safe for concurrent use.
@@ -236,4 +237,19 @@ func pullAttrs(ev imagepull.AuditEvent) []any {
 	return []any{"outcome", ev.Outcome, "code", ev.Code, "job", ev.JobID, "ref", ev.Ref, "registry", ev.Registry,
 		"pinned_by_digest", ev.PinnedByDigest, "tag", ev.Tag, "digest", ev.Digest, "image_id", ev.ImageID,
 		"repo_digest", ev.RepoDigest, "bytes_total", ev.BytesTotal, "layers", ev.Layers, "duration_ms", ev.DurationMS}
+}
+
+// HelperUpdate records an update check event of the root helper as
+// helper_docker_<operation> (container-update spec §11). A run record carries
+// numbers only, never image names.
+func (a *Logger) HelperUpdate(ev updatecheck.AuditEvent) {
+	attrs := []any{"outcome", ev.Outcome}
+	switch ev.Operation {
+	case updatecheck.OpOriginSet:
+		attrs = append(attrs, "refs", ev.Refs, "allowed", ev.Allowed)
+	case updatecheck.OpCheckRun:
+		attrs = append(attrs, "checked", ev.Checked, "available", ev.Available, "errors", ev.Errors,
+			"skipped", ev.Skipped, "duration_ms", ev.DurationMS)
+	}
+	a.Attrs(ev.User, "helper_docker_"+ev.Operation, attrs...)
 }

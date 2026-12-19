@@ -41,6 +41,7 @@ import (
 	"github.com/Saez24/dockpit/internal/setup"
 	"github.com/Saez24/dockpit/internal/stackspec"
 	"github.com/Saez24/dockpit/internal/sysmon"
+	"github.com/Saez24/dockpit/internal/updatecheck"
 )
 
 const (
@@ -143,6 +144,13 @@ func main() {
 	})
 	srv.Folders.Start()
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
+	// Built before the pull service starts: its jobs record the origin proof.
+	updates := updatecheck.New(updatecheck.Config{
+		Engine: updatecheck.NewHTTPEngine(*dockerSocket), Policy: pol, StateDir: *stateDir, Log: editLog,
+		Audit: journalAudit.HelperUpdate,
+	})
+	srv.Updates, srv.UpdateAudit = updates, journalAudit.HelperUpdate
+	pull.Pulled = updates.RecordPull
 	pull.Start(ctx)
 	srv.Pull, srv.PullAudit = pull, journalAudit.HelperPull
 	if edit := editService(*dockerSocket, pol, polErr, *reservedPorts, editLog); edit != nil {
@@ -153,6 +161,7 @@ func main() {
 			editLog.Error("container edit disabled: state directory unusable", "error", err)
 		}
 		srv.Edit = edit
+		updates.Stacks = edit.ManagedStackNames
 		gate := stackspec.NewGate(editLog)
 		srv.StackParse, edit.StackParse, edit.StackAcquire = gate.Findings, gate.Definition, gate.Acquire
 		srv.StackPrepare = stackspec.Prepare
@@ -167,6 +176,9 @@ func main() {
 			edit.Interrupt()
 		}()
 	}
+
+	// After Stacks is set; ends with SIGTERM, also in the middle of a run.
+	updates.Start(ctx)
 
 	if err := prepareSocket(*sock, gid); err != nil {
 		log.Fatal(err)
@@ -224,6 +236,7 @@ func main() {
 		cancel()
 	}
 	pull.Wait()
+	updates.Wait()
 	log.Print("dockpit-helper beendet")
 }
 
