@@ -410,6 +410,7 @@ Gleichzeitige Updates gibt es nicht (`jobs.run`). Der Pull läuft unter eigener 
 
 ### 8.6 Restrisiken
 
+- Nur Stack (§9): Scheitert `check_old` dauerhaft (alter Container fehlt), bricht die Dienstschleife des Rollbacks ab. Die in der Reihenfolge früheren Dienste werden auch von der Recovery nie zurückgesetzt und laufen auf dem neuen Image weiter; ihre Tags zeigen trotzdem wieder auf `T`, außer die Referenz ist die des Dienstes mit dem fehlenden Container. Der Job bleibt `rollback_failed`.
 - Setzt oder löscht jemand den Tag außerhalb des Jobs bewusst so, wie der Job ihn hinterlassen könnte (auf `N`, oder gelöscht), ist das nicht unterscheidbar. Nach `tagWriteAttempted` setzt der Rollback den Tag dann auf `T`.
 - Zwischen Lesen und Setzen in 3a gibt es kein atomares Vergleichen-und-Setzen (§8.2).
 - Bearbeiten, Anlegen und „Stack neu bereitstellen“ prüfen die Labels eines Images weiterhin nicht (bestehendes Verhalten); §7.4 gilt nur für Updates von Containern und Stacks. Wurde der Tag auf der Konsole neu geladen, ersetzt das Neubereitstellen den Dienst deshalb ohne diese Prüfung durch das neue Image.
@@ -447,7 +448,7 @@ Gleichzeitige Updates gibt es nicht (`jobs.run`). Der Pull läuft unter eigener 
 - `services` wie Stack-Spec §11.3, nur `replace`.
 - Das Journal führt **alle** Dienste des Plans (auch `unchanged`, mit bisheriger `imageId` und `configHash`), `profiles` und `inactiveServices`, weil der Commit `deployedServices` daraus neu aufbaut.
 - Commit: keine Datei umbenennen (es gibt kein `applying.yaml`, auch nicht in der Recovery); Verzeichnis-Identität prüfen (ST-39), `deployed.yaml` gegen die Revision prüfen, dann Read-Modify-Write von `stack.json` (`deployedServices[].imageId`/`configHash`, `lastJobId`, `lastOutcome`).
-- **Rollback ganz oder gar nicht:** alle Dienste nach Stack-Spec §11.4 (gestartet wird nur, was vorher lief), danach `restore_tag` je Referenz mit `tagWriteAttempted` nach §8.3. `restore_tag` läuft auch, wenn die Dienstschleife an `restore_restart` oder `start_old` abgebrochen ist; nach einem Fehler in `check_old` bleibt der Tag der Referenz dieses Dienstes unangetastet. Das Budget (ST-34) erhält 30 s je Referenz; `restore_tag` hat ein eigenes Zeitlimit, damit ein verbrauchtes Budget es nicht überspringt.
+- **Rollback ganz oder gar nicht:** alle Dienste nach Stack-Spec §11.4 (gestartet wird nur, was vorher lief), danach `restore_tag` je Referenz mit `tagWriteAttempted` nach §8.3. `restore_tag` läuft auch, wenn die Dienstschleife an `restore_restart` oder `start_old` abgebrochen ist; nach einem Fehler in `check_old` bleibt der Tag der Referenz dieses Dienstes unangetastet (Restrisiko für die übrigen Dienste: §8.6). Das Budget (ST-34) erhält 30 s je Referenz; `restore_tag` hat ein eigenes Zeitlimit, damit ein verbrauchtes Budget es nicht überspringt.
 - Journal `stack-<jobId>.json`, **Version 5, `kind="stack_update"`**, zusätzlich `tags[{ref, oldId, newId, intent, tagWriteAttempted}]` (≤ 16). `tagWriteAttempted` je Tag, nie zurückgesetzt. Älterer Helper → `busy`.
 - Shutdown wie Stack-Spec §11.8.
 
@@ -481,7 +482,7 @@ Stack: `update_available`, wenn mindestens ein Dienst das hat. Benachrichtigung 
 | `update_check_run` | `system` | nur Zahlen: geprüft, verfügbar, Fehler, ausgelassen, Dauer. Keine Image-Namen |
 | `update_preview` / `apply_start` / `apply_end` / `recover` | Nutzer / `system` | Felder aus Edit-Spec §7 bzw. Stack-Spec §16 plus `ref`, `remoteDigest`, alte, Tag- und neue Image-ID, Dienste, `rollback_data_compat`, Hinweise |
 
-Ausnahme `recover`: Das Ereignis trägt weder `remoteDigest` noch die alte Container-Image-ID, weil das Journal sie nicht führt (§8.5). Beide stehen im `apply_start` desselben Jobs.
+Ausnahme `recover`: Das Ereignis trägt weder `remoteDigest` noch die alte Container-Image-ID, weil das Journal sie nicht führt (§8.5, beim Stack §9). Beide stehen im `apply_start` desselben Jobs.
 
 Jedes Setzen und Zurücksetzen eines Tags steht im Audit des Jobs. `tag_restore_failed` und `tag_moved_externally` tragen `Severity=warn` (bestehendes Feld, Log auf Warn-Stufe). Bei Vorschau und Job zusätzlich die Angaben aus §7.4. Keine Env-Werte, Token, Nonces oder Registry-Rohtexte.
 
