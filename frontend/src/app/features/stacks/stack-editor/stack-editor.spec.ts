@@ -40,6 +40,10 @@ describe('StackEditor', () => {
     for (let i = 0; i < 3; i++) {
       await new Promise((r) => setTimeout(r, 0));
       fixture.detectChanges();
+      // Update-Status bereitgestellter Stacks: sofort beantworten, sonst wird die App nie stabil.
+      for (const r of http.match('/api/docker/updates')) {
+        r.flush({ enabled: false, reason: 'not_configured', running: false, containers: [] });
+      }
     }
     await fixture.whenStable();
     fixture.detectChanges();
@@ -122,6 +126,7 @@ describe('StackEditor', () => {
   afterEach(() => {
     vi.useRealTimers();
     fixture?.destroy();
+    http.match('/api/docker/updates');
     http.verify();
   });
 

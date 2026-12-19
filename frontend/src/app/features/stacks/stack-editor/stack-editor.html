@@ -40,6 +40,10 @@
       </p>
     }
   }
+  @if (phase() === 'ready' && meta()?.deployed && !meta()?.broken) {
+    <app-stack-update-entry [name]="stackName()" [draftDiffers]="dirty() || meta()!.draftDiffersFromDeployed"
+      [disabled]="actionsBlocked()" (started)="onUpdateStarted($event)" />
+  }
 </header>
 
 <div class="visually-hidden" aria-live="polite">{{ live.message() }}</div>

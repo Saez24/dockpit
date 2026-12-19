@@ -8,6 +8,9 @@ import {
   StackDetail, StackDiscardPreview, StackImportResult, StackInputError, StackJobStatus, StackList, StackPreview, StackPreviewRequest, StackPreparedCompose, StackPrepareRequest,
   StackSaveResult, StackSummary, StackValidateResult,
 } from './stack';
+import { parseStackUpdatePreview, StackUpdatePreview, StackUpdatePreviewRequest, stackUpdateTargets, StackUpdateTarget } from './stack-update';
+import { UPDATES_URL } from './update.service';
+import { parseUpdateList } from './updates';
 
 const BASE = '/api/docker/stacks';
 
@@ -72,6 +75,30 @@ export class StackService {
   async apply(name: string, confirm: StackConfirm): Promise<{ jobId: string }> {
     const body = { confirmNonce: confirm.confirmNonce, confirmName: confirm.confirmName };
     return parseApplyStarted(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/apply`, body)));
+  }
+
+  /** `POST …/{name}/update/preview`: fragt die Registry neu ab, kann bis 90 s dauern (kein Client-Timeout). */
+  async updatePreview(name: string, request: StackUpdatePreviewRequest): Promise<StackUpdatePreview> {
+    const body = {
+      updates: request.updates.map(({ ref, remoteDigest }) => ({ ref, remoteDigest })),
+      waitSeconds: request.waitSeconds, keepBackup: request.keepBackup,
+    };
+    return parseStackUpdatePreview(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/update/preview`, body)), name);
+  }
+
+  /**
+   * `POST …/{name}/update/apply` → `202 {jobId}`. Nie automatisch wiederholen: auch kein
+   * Passwort-Dialog mit erneutem Senden (die Nonce gehört zum alten Verwaltungszugriff).
+   */
+  async updateApply(name: string, confirm: StackConfirm): Promise<{ jobId: string }> {
+    const body = { confirmNonce: confirm.confirmNonce, confirmName: confirm.confirmName };
+    return parseApplyStarted(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/update/apply`, body,
+      { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) })));
+  }
+
+  /** Aktueller Prüfstand: Referenzen des Stacks mit verfügbarem Update. */
+  async updateTargets(name: string): Promise<StackUpdateTarget[]> {
+    return stackUpdateTargets(parseUpdateList(await firstValueFrom(this.http.get<unknown>(UPDATES_URL))), name);
   }
 
   /** `POST …/{name}/discard/preview` ohne Body (ein Body ergäbe `400`). */

@@ -2,10 +2,13 @@ import { computed, inject, Service, signal } from '@angular/core';
 import { AuthService } from '../../../core/auth/auth.service';
 
 /**
- * Hinweise zu Updates, je Container einer. Sie überdauern das Schließen des Dialogs, den Ablauf des
+ * Hinweise zu Updates, je Ziel einer (Container-ID bzw. [[stackNoticeId]]). Sie überdauern das Schließen des Dialogs, den Ablauf des
  * Verwaltungszugriffs und einen Seitenwechsel (kein Neuladen des Browsers). Nur für den Benutzer,
  * der das Update gestartet hat.
  */
+/** Schlüssel eines Stacks; kollidiert nicht mit Container-IDs (Hex). */
+export const stackNoticeId = (name: string) => `stack:${name}`;
+
 @Service()
 export class UpdateNotice {
   private readonly auth = inject(AuthService);

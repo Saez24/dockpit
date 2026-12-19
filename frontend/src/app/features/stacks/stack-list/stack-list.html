@@ -35,6 +35,8 @@
   @if (initialLoading()) { <p class="muted">{{ locale.t('stacks.list.loading') }}</p> }
 </div>
 
+<app-stack-update-notices />
+
 @if (dockerUnavailable()) {
   <p class="banner" data-docker-unavailable>
     {{ locale.t('stacks.list.dockerUnavailable') }} {{ locale.t('stacks.list.dockerUnavailableHint') }}
@@ -50,7 +52,7 @@
           <div class="stack-head">
             <h3 [id]="titleId"><a class="stack-link" [routerLink]="['/stacks', stack.name]">{{ stack.name }}</a></h3>
             <div class="marks">
-              @if (stacksWithUpdate().has(stack.name)) {
+              @if (updateTargets().has(stack.name)) {
                 <span class="mark" data-mark="update"><span aria-hidden="true">↑ </span>{{ locale.t('updates.status.update_available') }}</span>
               }
               @if (stack.state === 'broken') { <span class="mark mark-bad">{{ locale.t('stacks.state.broken') }}</span> }
@@ -64,6 +66,12 @@
               }
             </div>
           </div>
+          @if (canElevate() && stack.deployed && stack.state === 'ok' && !stack.applying && !dockerUnavailable()) {
+            @if (updateTargets().get(stack.name); as targets) {
+              <app-stack-update-button [name]="stack.name" [targets]="targets" [draftDiffers]="stack.draftDiffersFromDeployed"
+                (started)="onUpdateStarted(stack.name, $event)" />
+            }
+          }
           @if (stack.deployed && stack.draftDiffersFromDeployed) {
             <p class="note muted" data-note="draft">{{ locale.t('stacks.list.draftChanged') }}</p>
           }

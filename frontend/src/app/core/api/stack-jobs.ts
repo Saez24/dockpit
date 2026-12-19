@@ -11,6 +11,9 @@ import { isStackName, STACK_JOB_ID } from './stack';
 export class StackJobs {
   private readonly jobs = signal<ReadonlyMap<string, string>>(new Map());
 
+  /** Jobs, die ein Stack-Update sind. */
+  private readonly updates = new Set<string>();
+
   constructor() {
     const auth = inject(AuthService);
     let previous: string | null | undefined;
@@ -25,8 +28,13 @@ export class StackJobs {
     return this.jobs().get(stack) ?? null;
   }
 
-  set(stack: string, jobId: string): void {
+  isUpdate(jobId: string): boolean {
+    return this.updates.has(jobId);
+  }
+
+  set(stack: string, jobId: string, update = false): void {
     if (!isStackName(stack) || !STACK_JOB_ID.test(jobId)) return;
+    if (update) this.updates.add(jobId);
     this.jobs.update((m) => new Map(m).set(stack, jobId));
   }
 

@@ -4,12 +4,16 @@ import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
 import { Router, RouterLink } from '@angular/router';
 import { reloadEvery, stacksResource, updatesResource } from '../../../core/api/resources';
-import { availableUpdates } from '../../../core/api/updates';
+import { StackJobs } from '../../../core/api/stack-jobs';
+import { stackUpdateTargets, StackUpdateTarget } from '../../../core/api/stack-update';
 import { isStackName, StackList as StackListData, StackServiceStatus, StackSummary } from '../../../core/api/stack';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { ContainerStatus } from '../../../shared/container-status/container-status';
 import { SecretFolders } from '../secret-folders/secret-folders';
+import { StackUpdateButton } from '../stack-update/stack-update-button';
+import type { StackUpdateStarted } from '../stack-update/stack-update-dialog';
+import { StackUpdateNotices } from '../stack-update/stack-update-notices';
 
 /** Stack-Liste alle 5 s, nur bei sichtbarem Tab (wie die Container-Liste). */
 export const STACKS_REFRESH_MS = 5000;
@@ -24,7 +28,7 @@ const EMPTY: StackListData = { stacks: [], unmanagedProjects: [] };
  * sichtbar; enthält nur E7-Daten (keine Geheimnisse).
  */
 @Component({
-  imports: [ContainerStatus, MatButton, RouterLink, SecretFolders],
+  imports: [ContainerStatus, MatButton, RouterLink, SecretFolders, StackUpdateButton, StackUpdateNotices],
   templateUrl: './stack-list.html',
   styleUrl: './stack-list.scss',
 })
@@ -32,10 +36,15 @@ export class StackList {
   protected readonly locale = inject(LocaleService);
   private readonly list = stacksResource();
   private readonly updates = updatesResource();
-  /** Stacks mit mindestens einem verfügbaren Update (container-update.md §10). */
-  protected readonly stacksWithUpdate = computed(() => new Set(
-    availableUpdates(this.updates.hasValue() ? this.updates.value() : undefined).map((c) => c.stack).filter(Boolean),
-  ));
+  /** Referenzen mit verfügbarem Update je Stack (container-update.md §10). */
+  protected readonly updateTargets = computed(() => {
+    const list = this.updates.hasValue() ? this.updates.value() : undefined;
+    const names = new Set((list?.containers ?? []).map((c) => c.stack).filter(Boolean));
+    return new Map<string, StackUpdateTarget[]>([...names]
+      .map((name) => [name, stackUpdateTargets(list, name)] as const).filter(([, targets]) => targets.length));
+  });
+  private readonly jobs = inject(StackJobs);
+  private readonly router = inject(Router);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
@@ -76,7 +85,7 @@ export class StackList {
   constructor() {
     reloadEvery(STACKS_REFRESH_MS, this.list);
     reloadEvery(UPDATES_REFRESH_MS, this.updates);
-    const state = inject(Router).currentNavigation()?.extras.state;
+    const state = this.router.currentNavigation()?.extras.state;
     if (state?.['secretFolders'] === true) {
       // Erst mit geladener Liste (oder Ladefehler): sonst schiebt der Inhalt darüber den Abschnitt weg.
       const waiting = effect(() => {
@@ -104,6 +113,12 @@ export class StackList {
     const previous = title.getTitle();
     effect(() => title.setTitle(this.locale.format('stacks.docTitle', { title: this.locale.t('stacks.title') })));
     this.destroyRef.onDestroy(() => title.setTitle(previous));
+  }
+
+  /** Den Fortschritt zeigt die Stack-Seite (sie findet den Job in `StackJobs`). */
+  protected onUpdateStarted(name: string, started: StackUpdateStarted) {
+    this.jobs.set(name, started.jobId, true);
+    void this.router.navigate(['/stacks', name]);
   }
 
   protected retry() {
