@@ -12,7 +12,7 @@ import { secretFolderPlace } from './secret-folder-place';
   imports: [DatePipe, MatButton, SecretFolderCommand],
   template: `
     <div class="box" data-interrupted>
-      <p><strong><span aria-hidden="true">⚠</span> {{ locale.format('secretFolders.interrupted.title', { n: entries().length }) }}</strong></p>
+      <p><strong><span aria-hidden="true">⚠</span> {{ locale.format(entries().length === 1 ? 'secretFolders.interrupted.title.one' : 'secretFolders.interrupted.title.other', { n: entries().length }) }}</strong></p>
       <p>{{ locale.t('secretFolders.interrupted.intro') }}</p>
       @for (entry of entries(); track entry.path) {
         <section [attr.data-path]="entry.path">
