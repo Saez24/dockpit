@@ -413,15 +413,16 @@ nicht eindeutig. Jede dieser Abweichungen ergibt `stack_state_ambiguous`
 Bind-Policy (Edit-Spec §5.2) prüft das Ergebnis danach unverändert.
 
 **`env_file`.** Nur die Langform mit `path`, `format: raw` und optional
-`required`, mit relativem Pfad:
+`required`, mit relativem oder absolutem Pfad. „Freigabe“ meint eine für den
+handelnden Admin wirksame Freigabe aus der Oberfläche (unten):
 
 | Form | Ergebnis |
 |---|---|
 | String-Form (`env_file: .env` oder Liste von Strings) | `invalid_value` |
-| absoluter Pfad | `env_file_outside_project` |
-| relativ, Ziel im Projektordner | wird gelesen |
-| relativ mit `../`, Ziel unter einer `secretRoots`-Wurzel | wird gelesen |
-| relativ mit `../`, Ziel außerhalb beider | `env_file_outside_project` |
+| absoluter Pfad, nicht sauber (`path.Clean` ändert ihn) | `invalid_value` |
+| Ziel im Projektordner | wird gelesen |
+| Ziel außerhalb davon, unter einer `secretRoots`-Wurzel oder Freigabe | wird gelesen |
+| Ziel außerhalb aller, oder die Wurzel selbst | `env_file_outside_project` |
 | Datei fehlt oder ist für den Helper unsichtbar | `required_missing` |
 
 Dienste mit Live-Container behalten die Werte aus Docker-Inspect. Gelesen
@@ -429,8 +430,26 @@ wird nur für Dienste ohne Live-Container. Die gelesenen Werte werden im
 Entwurf eingefroren. Spätere Änderungen an der Datei auf dem Host wirken
 nicht mehr. Neue Werte trägt der Admin im Entwurf ein.
 
-**`secretRoots`** in `/etc/dockpit/container-policy.json` (vom Admin, nie
-über die API):
+**Oberflächen-Freigaben** ([stack-folders.md](stack-folders.md), SF-11,
+SF-12). Neben den `secretRoots` der Policy kann ein Admin über die API
+(`stack-folders`-Routen, Verwaltungszugriff) Ordner im eigenen Home freigeben.
+Sie liegen getrennt in `/var/lib/dockpit-helper/secret-roots.json`, die Policy
+wird nie beschrieben. Schalter: `allowUiSecretRoots`.
+
+- **Akteur-Bindung:** Eine Freigabe gilt nur für Importe des Admins, der sie
+  erteilt hat (Name und UID). Der Akteur stammt aus der Erhöhung; ein leerer
+  Akteur sieht keine Freigabe. Ab `/home/<name>` gehören alle Verzeichnisse und
+  Dateien ihm (keine root-Alternative), ohne Mountgrenze (`openat2`).
+  Policy-Owner und Freigaben werden nie vermischt.
+- **Leser-Signatur** (`dockeredit`):
+  `HostEnvReader func(ctx context.Context, actor, projectDir, rel string) (HostEnvFile, error)`.
+  Der Parser erhält die an den Akteur gebundene Form `ProjectEnvReader
+  func(ctx, projectDir, rel)`.
+- **Reihenfolge:** Projektordner, sonst wirksame Freigabe des Akteurs, sonst
+  Policy-Wurzel. Freigabe und Widerruf wirken ab dem nächsten Lesevorgang.
+
+**`secretRoots`** in `/etc/dockpit/container-policy.json` (vom Admin; die
+Policy ist nie über die API änderbar):
 
 - höchstens 8 Einträge, jeweils absolut und sauber, nicht in der Denylist,
   keine Verschachtelung untereinander,
@@ -509,10 +528,11 @@ von Elena freigegeben am 2026-12-04), etwa `"secretRootOwners": ["saez"]`:
 - Der Inhalt wird nur von `parseRawEnv` ausgewertet. Pfade und Inhalte
   erscheinen nie in Befunden, Logs oder Audit.
 
-**Audit `stack_import`:** zusätzlich `env_files` (relative Namen, wie im
-YAML), `env_files_secret` (Anzahl der aus einer `secretRoot` gelesenen
-Dateien, kein Pfad), `env_files_dropped` und `env_files_rejected` (jeweils
-Anzahl).
+**Audit `stack_import`:** zusätzlich `env_files` (Namen relativ zum
+Projektordner bzw. zur `secretRoot`, ohne Dateien aus Freigaben), `env_files_secret` (Anzahl der aus einer `secretRoot` oder
+Freigabe gelesenen Dateien, kein Pfad), `env_files_dropped` und
+`env_files_rejected` (jeweils Anzahl), bei Freigaben zusätzlich `env_files_ui`
+und `env_folder_ids` (nur Helper-Audit, stack-folders §11).
 
 **Grenzen der Sichtbarkeit:**
 
