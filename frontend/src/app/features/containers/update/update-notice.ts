@@ -2,24 +2,29 @@ import { computed, inject, Service, signal } from '@angular/core';
 import { AuthService } from '../../../core/auth/auth.service';
 
 /**
- * Hinweis zu einem Update, der das Schließen des Dialogs, den Ablauf des Verwaltungszugriffs und
- * einen Seitenwechsel überdauert. Nur für den Benutzer, der das Update gestartet hat.
+ * Hinweise zu Updates, je Container einer. Sie überdauern das Schließen des Dialogs, den Ablauf des
+ * Verwaltungszugriffs und einen Seitenwechsel (kein Neuladen des Browsers). Nur für den Benutzer,
+ * der das Update gestartet hat.
  */
 @Service()
 export class UpdateNotice {
   private readonly auth = inject(AuthService);
-  private readonly entry = signal<{ text: string; user: string | null | undefined } | null>(null);
+  private readonly byId = signal<ReadonlyMap<string, { text: string; user: string | null | undefined }>>(new Map());
 
-  readonly text = computed(() => {
-    const entry = this.entry();
-    return entry && entry.user === this.auth.user?.() ? entry.text : '';
+  readonly entries = computed(() => {
+    const user = this.auth.user?.();
+    return [...this.byId()].filter(([, e]) => e.user === user).map(([id, e]) => ({ id, text: e.text }));
   });
 
-  set(text: string): void {
-    this.entry.set({ text, user: this.auth.user?.() });
+  set(id: string, text: string): void {
+    this.byId.update((map) => new Map(map).set(id, { text, user: this.auth.user?.() }));
   }
 
-  clear(): void {
-    this.entry.set(null);
+  clear(id: string): void {
+    this.byId.update((map) => {
+      const next = new Map(map);
+      next.delete(id);
+      return next;
+    });
   }
 }

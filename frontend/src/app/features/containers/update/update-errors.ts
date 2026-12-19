@@ -27,12 +27,14 @@ const VIOLATION_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
 const RETRY = new Set(['busy', 'port_in_use', 'helper_unavailable', 'docker_error', 'docker_unavailable', 'denied']);
 
-export function updateErrorInfo(error: unknown, op: 'preview' | 'apply', locale: LocaleService): UpdateErrorInfo {
+export function updateErrorInfo(
+  error: unknown, op: 'preview' | 'apply', locale: LocaleService, digest: string,
+): UpdateErrorInfo {
   const info = (text: string, action: UpdateErrorAction = 'none', extra: Partial<UpdateErrorInfo> = {}): UpdateErrorInfo =>
     ({ text, action, details: [], retryAfter: 0, pullRef: '', ...extra });
   const response = error instanceof HttpErrorResponse ? error : null;
   // Nach dem Senden kann der Job laufen: ohne klare Ablehnung nie „nicht ausgeführt“.
-  if (op === 'apply' && (!response || response.status === 0 || response.status >= 500)) {
+  if (op === 'apply' && (!response || response.status < 400 || response.status >= 500)) {
     return info(locale.t('update.error.uncertain'), 'uncertain');
   }
   if (!response) return info(locale.t('errors.unknown'), 'retry');
@@ -45,9 +47,11 @@ export function updateErrorInfo(error: unknown, op: 'preview' | 'apply', locale:
       return info(locale.t('update.upToDate'), 'upToDate');
     case 'image_missing': {
       const pullRef = body['pullRef'];
-      return typeof pullRef === 'string' && PULL_REF.test(pullRef)
+      if (typeof pullRef !== 'string') return info(locale.t('update.error.tag_missing'));
+      // Nur das erwartete Image laden; alles andere heißt, der Stand hat sich geändert.
+      return PULL_REF.test(pullRef) && pullRef.endsWith(`@${digest}`)
         ? info(locale.t('update.pull.intro'), 'pull', { pullRef })
-        : info(locale.t('update.error.tag_missing'));
+        : info(locale.t('update.error.conflict'), 'conflict');
     }
     case 'check_stale':
       return info(`${locale.t('errors.check_stale')} ${known(`updates.code.${String(body['code'])}`, 'updates.code.check_failed')}`, 'retry');

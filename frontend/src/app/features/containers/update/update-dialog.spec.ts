@@ -60,6 +60,7 @@ describe('Update-Dialog', () => {
     ctrl = TestBed.inject(HttpTestingController);
   });
 
+  const notices = () => TestBed.inject(UpdateNotice).entries().map((e) => e.text).join(' ');
   const el = (f: ComponentFixture<unknown>) => f.nativeElement as HTMLElement;
   const text = (f: ComponentFixture<unknown>) => el(f).textContent!.replace(/\s+/g, ' ');
   const q = <T extends Element = HTMLButtonElement>(f: ComponentFixture<unknown>, selector: string) =>
@@ -122,7 +123,7 @@ describe('Update-Dialog', () => {
     await settle(f);
     expect(text(f)).toContain('Der alte Container wurde wiederhergestellt.');
     expect(text(f)).toContain('Der Tag zeigt noch auf das neue Image');
-    expect(TestBed.inject(UpdateNotice).text()).toContain('web:');
+    expect(notices()).toContain('web:');
   });
 
   it('meldet 502 nach apply als unklar und wiederholt nicht', async () => {
@@ -132,7 +133,38 @@ describe('Update-Dialog', () => {
     expect(text(f)).toContain('ist unklar');
     expect(q(f, '[data-action="reload"]')).toBeNull();
     expect(q(f, '[data-action="apply"]')).toBeNull();
-    expect(TestBed.inject(UpdateNotice).text()).toContain('unklar');
+    expect(notices()).toContain('unklar');
+  });
+
+  it('meldet image_missing bei apply und bietet nur eine neue Vorschau an', async () => {
+    const f = await open();
+    (await confirm(f)).flush({ error: 'image_missing', pullRef: `docker.io/library/nginx@${DIGEST}` },
+      { status: 422, statusText: 'Unprocessable' });
+    await settle(f);
+    expect(q(f, '[data-error]')!.textContent).toContain(de['errors.image_missing']);
+    expect(q(f, '[data-action="reload"]')!.textContent).toContain('Vorschau neu erstellen');
+    expect(q(f, '[data-action="apply"]')).toBeNull();
+    ctrl.expectNone(APPLY_URL);
+  });
+
+  it('lädt kein Image mit fremdem Digest', async () => {
+    const f = TestBed.createComponent(UpdateDialog);
+    f.detectChanges();
+    ctrl.expectOne(PREVIEW_URL).flush({ error: 'image_missing', pullRef: `docker.io/library/nginx@sha256:${'f'.repeat(64)}` },
+      { status: 422, statusText: 'Unprocessable' });
+    await settle(f);
+    expect(q(f, 'app-image-pull')).toBeNull();
+    expect(q(f, '[data-action="reload"]')).not.toBeNull();
+  });
+
+  it('behält den Hinweis zu einem anderen Container', async () => {
+    TestBed.inject(UpdateNotice).set('b'.repeat(64), 'A ist unklar');
+    const f = await open();
+    (await confirm(f)).flush({ jobId: JOB }, { status: 202, statusText: 'Accepted' });
+    await new Promise((r) => setTimeout(r, 10));
+    ctrl.expectOne(`/api/docker/edit-jobs/${JOB}`).flush({ jobId: JOB, outcome: 'applied', message: '', steps: [] });
+    await settle(f);
+    expect(notices()).toBe('A ist unklar');
   });
 
   it('öffnet bei 403 auf apply keinen Dialog und wiederholt nicht', async () => {
@@ -157,7 +189,7 @@ describe('Update-Dialog', () => {
     ctrl.expectOne(`/api/docker/edit-jobs/${JOB}`).flush({ jobId: JOB, outcome: 'applied', message: '', steps: [] });
     await settle(f);
     expect(text(f)).toContain('Container wurde aktualisiert.');
-    expect(TestBed.inject(UpdateNotice).text()).toBe('');
+    expect(notices()).toBe('');
   });
 
   it('lädt bei image_missing mit pullRef zuerst das Image; image_present zählt als Erfolg', async () => {

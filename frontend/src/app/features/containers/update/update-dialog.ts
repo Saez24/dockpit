@@ -289,7 +289,7 @@ export class UpdateDialog {
     // Dialog weg (z. B. Zurück-Taste), bevor das Ergebnis da war: Hinweis bleibt auf der Seite.
     this.destroyRef.onDestroy(() => {
       if (this.sent() && !this.job()?.outcome && this.error()?.action !== 'uncertain') {
-        this.notice.set(this.locale.format('update.notice.running', { name: this.data.name }));
+        this.notice.set(this.data.id, this.locale.format('update.notice.running', { name: this.data.name }));
       }
     });
     void this.preview();
@@ -335,13 +335,15 @@ export class UpdateDialog {
       this.poll();
     } catch (error) {
       this.busy(false);
-      const info = updateErrorInfo(error, 'apply', this.locale);
+      let info = updateErrorInfo(error, 'apply', this.locale, this.digest);
+      // Image inzwischen weg (z. B. `prune`): geladen wird erst über eine neue Vorschau.
+      if (info.action === 'pull') info = { ...info, text: this.locale.t('errors.image_missing'), action: 'retry' };
       if (info.action === 'uncertain') {
-        this.notice.set(this.locale.format('update.notice.uncertain', { name: this.data.name }));
+        this.notice.set(this.data.id, this.locale.format('update.notice.uncertain', { name: this.data.name }));
       } else {
         // Klare Ablehnung: nichts wurde verändert, die Nonce ist aber verbraucht.
         this.sent.set(false);
-        if (this.destroyRef.destroyed) this.notice.clear();
+        if (this.destroyRef.destroyed) this.notice.clear(this.data.id);
       }
       // Ein `error` bei `none` lässt keine weitere Vorschau zu; nach `404` ist das richtig.
       this.fail(info);
@@ -362,7 +364,7 @@ export class UpdateDialog {
         this.pollElevation.set(elevation);
         this.pollError.set(elevation ? this.locale.t('update.poll.elevation')
           : status === 404 ? this.locale.t('edit.jobMissing') : this.locale.t('update.poll.failed'));
-        this.notice.set(this.locale.format('update.notice.running', { name: this.data.name }));
+        this.notice.set(this.data.id, this.locale.format('update.notice.running', { name: this.data.name }));
       },
     });
   }
@@ -375,8 +377,8 @@ export class UpdateDialog {
   private finished(job: EditJobStatus): void {
     const texts = (job.hints ?? []).map((h) => `update.hint.${h}`).filter((k) => this.locale.has(k)).map((k) => this.locale.t(k));
     if (job.outcome === 'rollback_failed') texts.unshift(this.locale.t('update.outcome.rollback_failed'));
-    if (texts.length) this.notice.set(`${this.data.name}: ${texts.join(' ')}`);
-    else this.notice.clear();
+    if (texts.length) this.notice.set(this.data.id, `${this.data.name}: ${texts.join(' ')}`);
+    else this.notice.clear(this.data.id);
     this.focus('#ud-title');
   }
 
@@ -397,7 +399,7 @@ export class UpdateDialog {
     } catch (error) {
       this.busy(false);
       if (this.destroyRef.destroyed) return;
-      const info = updateErrorInfo(error, 'preview', this.locale);
+      const info = updateErrorInfo(error, 'preview', this.locale, this.digest);
       // Nach erfolgreichem Laden kein zweiter automatischer Pull.
       if (info.action === 'pull' && this.pulled) {
         this.pulled = false;

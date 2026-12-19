@@ -150,9 +150,9 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
         <p class="alert" data-removed>{{ locale.format('containers.removedNotice', { name: removedName() }) }}
           <button type="button" (click)="removedName.set('')">{{ locale.t('containers.dismissError') }}</button></p>
       }
-      @if (updateNotice.text()) {
-        <p class="alert" data-update-notice><span class="warn">{{ updateNotice.text() }}</span>
-          <button type="button" (click)="updateNotice.clear()">{{ locale.t('containers.dismissError') }}</button></p>
+      @for (entry of updateNotice.entries(); track entry.id) {
+        <p class="alert" data-update-notice><span class="warn">{{ entry.text }}</span>
+          <button type="button" (click)="updateNotice.clear(entry.id)">{{ locale.t('containers.dismissError') }}</button></p>
       }
       @if (actionWarning()) {
         <p class="alert" data-unverified><span class="warn">{{ actionWarning() }}</span>
