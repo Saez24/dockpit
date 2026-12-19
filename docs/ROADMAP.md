@@ -460,9 +460,11 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - ⏳ Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick. Eingeplant (Nutzerentscheidung 2026-12-18) direkt nach dem Secrets-Ordner unter „Stacks“ (Verzeichnis-Assistent, Schritt 3 oben).
   - ✅ S0 Spec (Stand 2026-12-19, mit PR #51 in `main`, `7afa4e3`): [specs/container-update.md](specs/container-update.md), Lars nach Entwurf von Max, von Elena freigegeben (Stand `4a97f07`). Nur Doku, nichts implementiert.
   - Entschieden (2026-12-19): O-1 dockerd; O-2 Check vorerst aus (an erst nach bestandenem CU-VM-9); O-10 Option C.
-  - Reihenfolge (Spec §15): S1 erst nach dem Secrets-Ordner, fertig erst mit CU-VM-9. S4a ist ein eigener Fix (Polling von `edit-jobs` verlängert die Erhöhung), eigener PR vor oder in S5.
+  - Reihenfolge (Spec §15): S1 erst nach dem Secrets-Ordner, fertig erst mit CU-VM-9.
+  - ⏳ S4a (eigener Fix): Heute verlängert das Polling von `edit-jobs` die Erhöhung; eigener PR vor oder in S5.
+  - Release-Sperren (Spec §15): kein Release mit S1 ohne CU-VM-9; kein Release mit S5 oder S7 ohne CU-VM-3, 6, 7, 8, 10, Elenas Freigabe und die zugehörige Oberfläche.
   - ⏳ Offen: O-9 (vor S5) und die übrigen offenen Punkte in Spec §14.
-  - ⏳ Offen: Images aus `docker compose build` tragen das Compose-Projekt-Label; laut Spec §7.4 folgt daraus `unmanaged_compose` bzw. `label_reserved`. Nach CU-VM-11 entscheiden, ob das so bleibt.
+  - ⏳ Offen: Einzelcontainer aus `docker compose build`-Images tragen das Compose-Projekt-Label; laut Spec §7.4 dann `unmanaged_compose` bzw. `label_reserved`, ohne Bearbeiten und Entfernen in Dockpit (`compose_managed`). Nach CU-VM-11 entscheiden, ob das so bleibt.
   - Optional: Audit-Hinweis bei übersprungener Wartezeit.
 
 ## 0.6 – System (entfällt, übernimmt Cockpit)
