@@ -20,6 +20,10 @@ import { LocaleService } from '../../../core/i18n/locale.service';
       @if (status() === 'update_available') { <span aria-hidden="true">↑ </span> }{{ locale.t(labelKey()) }}
     </p>
     @for (key of hintKeys(); track key) { <p class="muted">{{ locale.t(key) }}</p> }
+    @if (canUpdate() && status() === 'update_available' && !update().stack) {
+      <button type="button" data-action="update" [disabled]="busy()" (click)="updateRequested.emit()"
+        [attr.aria-label]="locale.format('updates.updateFor', { name: update().name })">{{ locale.t('updates.update') }}</button>
+    }
     @if (canAllow() && update().code === 'origin_unconfirmed' && update().ref) {
       <button type="button" data-action="allow" (click)="allow.emit()"
         [attr.aria-label]="locale.format('updates.allowFor', { name: update().name })">{{ locale.t('updates.allow') }}</button>
@@ -31,6 +35,10 @@ export class UpdateStatusView {
   readonly update = input.required<ContainerUpdate>();
   readonly canAllow = input(false);
   readonly allow = output<void>();
+  /** „Aktualisieren“ anbieten (Verwaltungszugriff möglich, kein Compose-Container). */
+  readonly canUpdate = input(false);
+  readonly busy = input(false);
+  readonly updateRequested = output<void>();
 
   protected readonly status = computed(() => this.update().status);
   protected readonly hintKeys = computed(() => this.update().hints.map((h) => `updates.hint.${h}`).filter((k) => this.locale.has(k)));

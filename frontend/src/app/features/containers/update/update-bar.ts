@@ -23,6 +23,8 @@ import { LocaleService } from '../../../core/i18n/locale.service';
     @media (pointer: fine) and (not (any-pointer: coarse)) { button { min-block-size: 32px; } }
   `,
   template: `
+    <!-- Alter Stand bleibt stehen, der Ladefehler wird trotzdem genannt. -->
+    <div role="status">@if (failed() && data()) { <p class="muted row" data-load-failed>{{ locale.t('updates.loadFailed') }}</p> }</div>
     @if (data(); as list) {
       @if (!list.enabled) {
         <p class="muted row" data-updates-off>{{ locale.t(offKey()) }}</p>

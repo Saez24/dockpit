@@ -40,6 +40,7 @@ import { EditPorts } from './edit/edit-ports/edit-ports';
 import { PullHost } from './pull/pull-host';
 import { RemoveLauncher } from './remove/remove-launcher';
 import { EditSectionHead } from './edit/edit-section-head';
+import { WARNING_LABELS } from './edit/edit-warnings';
 import { type EditIssue, issueTarget, validateEditSpec, violationMessage } from './edit/edit-spec.validators';
 
 /**
@@ -66,15 +67,6 @@ const LAST_STATE_LABELS: Readonly<Record<EditJobLastState, string>> = {
   exited: 'create.lastState.exited',
   restarting: 'create.lastState.restarting',
   unhealthy: 'create.lastState.unhealthy',
-};
-
-const WARNING_LABELS: Readonly<Partial<Record<string, string>>> = {
-  host_network: 'edit.host_network',
-  writable_home_bind: 'edit.writable_home_bind',
-  writable_bind_setuid: 'edit.writable_bind_setuid',
-  entrypoint_drops_image_cmd: 'edit.entrypoint_drops_image_cmd',
-  shared_named_volume: 'create.shared_named_volume',
-  binds_unverified_until_start: 'create.binds_unverified_until_start',
 };
 
 interface SummaryEntry {

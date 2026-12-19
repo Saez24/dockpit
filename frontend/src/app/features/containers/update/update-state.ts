@@ -13,6 +13,11 @@ export function injectUpdates() {
     source: () => (list.hasValue() ? list.value() : undefined),
     computation: (value, prev) => value ?? prev?.value,
   });
+  // Während eines Nachladens bleibt der Fehler stehen (keine neue Ansage alle 30 s).
+  const failed = linkedSignal<string, boolean>({
+    source: () => list.status(),
+    computation: (status, prev) => (status === 'loading' || status === 'reloading' ? prev?.value ?? false : status === 'error'),
+  });
   reloadEvery(UPDATES_REFRESH_MS, list);
   effect((onCleanup) => {
     if (!data()?.running || list.isLoading()) return;
@@ -21,7 +26,7 @@ export function injectUpdates() {
   });
   return {
     data: data.asReadonly(),
-    failed: computed(() => list.status() === 'error'),
+    failed: failed.asReadonly(),
     byId: computed(() => new Map((data()?.containers ?? []).map((c) => [c.id, c]))),
     reload: () => void list.reload(),
     /** Nach `202`: gilt sofort als laufend und verwirft eine ältere, noch offene Antwort. */

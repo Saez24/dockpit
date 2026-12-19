@@ -16,6 +16,7 @@ import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { EditAvailability } from './edit-availability';
 import { UpdateBar } from './update/update-bar';
+import { UpdateNotice } from './update/update-notice';
 import { injectUpdates } from './update/update-state';
 import { UpdateStatusView } from './update/update-status';
 import { RemoveLauncher, RemoveOutcome } from './remove/remove-launcher';
@@ -148,6 +149,10 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
       @if (removedName()) {
         <p class="alert" data-removed>{{ locale.format('containers.removedNotice', { name: removedName() }) }}
           <button type="button" (click)="removedName.set('')">{{ locale.t('containers.dismissError') }}</button></p>
+      }
+      @if (updateNotice.text()) {
+        <p class="alert" data-update-notice><span class="warn">{{ updateNotice.text() }}</span>
+          <button type="button" (click)="updateNotice.clear()">{{ locale.t('containers.dismissError') }}</button></p>
       }
       @if (actionWarning()) {
         <p class="alert" data-unverified><span class="warn">{{ actionWarning() }}</span>
@@ -289,7 +294,8 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
               <td>
                 <div class="image">{{ imageVersion(c.image) }}</div>
                 @if (update) {
-                  <app-update-status [update]="update" [canAllow]="canElevate()" (allow)="allowChecks(update.ref)" />
+                  <app-update-status [update]="update" [canAllow]="canElevate()" (allow)="allowChecks(update.ref)"
+                    [canUpdate]="canElevate() && !c.composeProject" [busy]="busy()" (updateRequested)="updateContainer(update)" />
                 }
               </td>
               <td class="stack">
@@ -374,7 +380,9 @@ export class Containers {
 
   protected readonly stats = signal<Record<string, ContainerStats>>({});
   protected readonly updates = injectUpdates();
-  protected readonly canElevate = inject(AuthService).canElevate;
+  private readonly auth = inject(AuthService);
+  protected readonly canElevate = this.auth.canElevate;
+  protected readonly updateNotice = inject(UpdateNotice);
 
   /**
    * Fehler beim (periodischen) Laden der Liste: spiegelt den aktuellen Zustand und
@@ -467,6 +475,30 @@ export class Containers {
     }
     // Auch nach Abbruch oder Fehler im Dialog: Der Stand kann veraltet sein.
     if (!this.destroyRef.destroyed) this.updates.reload();
+  }
+
+  /** „Aktualisieren“ (container-update.md §8.1): Erhöhung, dann Dialog (lazy). */
+  protected async updateContainer(update: ContainerUpdate) {
+    if (this.busy() || update.status !== 'update_available') return;
+    this.busy.set(true);
+    let sent = false;
+    try {
+      if (!(await this.auth.requestElevation())) return;
+      const { openUpdateDialog } = await import('./update/update-dialog');
+      if (this.destroyRef.destroyed) return;
+      sent = await openUpdateDialog(this.injector, { id: update.id, name: update.name, remoteDigest: update.remoteDigest });
+    } catch (error) {
+      // Dialog-Chunk nicht ladbar (Netz, neue Version).
+      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
+      return;
+    } finally {
+      this.busy.set(false);
+    }
+    if (this.destroyRef.destroyed) return;
+    this.list.reload();
+    this.updates.reload();
+    // Zeile und Knopf werden ersetzt: Fokus nicht im Dokument verlieren.
+    if (sent) this.focusTitle();
   }
 
   protected managedStack(c: ContainerInfo): string | null {
