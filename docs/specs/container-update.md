@@ -1,6 +1,6 @@
 # Spezifikation: Container-Update-Check und Update per Klick
 
-Status: **Entwurf. Erstes Review durch Elena: nicht freigegeben. Die Befunde H1 bis H4, M1 bis M6 und N1 bis N4 sind eingearbeitet (2026-12-19), die erneute Prüfung steht aus. Umsetzung erst nach dem Secrets-Ordner.** Verfasst von Lars nach einem Architekturentwurf von Max, Stand 2026-12-18. Umsetzung: Gregor (Go), Kilian (Angular). Offene Nutzerentscheidungen stehen in §14, ungeprüfte Engine-Annahmen sind mit **[A-n]** markiert und in §13 einem VM-Nachweis zugeordnet.
+Status: **Entwurf. Erstes Review durch Elena: nicht freigegeben; die Befunde H1 bis H4, M1 bis M6 und N1 bis N4 sind eingearbeitet. Die Befunde N-1 bis N-8 aus Elenas Nachprüfung sind ebenfalls eingearbeitet (2026-12-19). Elenas Nachprüfung (Stand 7fa2456): freigegeben mit Auflagen; die danach eingetragenen Auflagen sind noch nicht geprüft. Umsetzung erst nach dem Secrets-Ordner.** Verfasst von Lars nach einem Architekturentwurf von Max, Stand 2026-12-18. Umsetzung: Gregor (Go), Kilian (Angular). Entschiedene und offene Nutzerentscheidungen stehen in §14, ungeprüfte Engine-Annahmen sind mit **[A-n]** markiert und in §13 einem VM-Nachweis zugeordnet.
 
 Die Spezifikation löst F-7 aus [image-pull.md](image-pull.md) §16 ein: Der Update-Check bekommt eine eigene Spezifikation **mit** Vorschau und Nonce. Was nicht ausdrücklich abweicht, gilt aus [container-edit.md](container-edit.md) („Edit-Spec“), [image-pull.md](image-pull.md) („Pull-Spec“) und [stack-apply.md](stack-apply.md) („Stack-Spec“): Peer-Prüfung, Bearer-Token, Verwaltungszugriff, `Cache-Control: no-store`, „Bodies nie protokollieren“, generische Fehler an Clients.
 
@@ -50,7 +50,7 @@ Bezug: `docs/ROADMAP.md` („Container-Update-Check“), `linux-standards` §1, 
 | CU-10 | Die Tag-Operation ist keine eigene öffentliche Route. Sie läuft nur innerhalb eines Update-Jobs bzw. seiner Recovery. Ziel ist immer eine normalisierte Referenz mit Tag, Quelle immer eine volle Image-ID. |
 | CU-11 | Status lesen und Polling verlängern die Erhöhung nicht (IP-1). |
 | CU-12 | Destruktiv im Sinne `linux-standards` §9: Vorschau mit Aufrufliste, Namenseingabe, Rollback, Audit. |
-| CU-13 | Steht für Docker Hub in `/info` `RegistryConfig.Mirrors` ein Mirror mit `http://`, mit einem Host, der in `IndexConfigs` `Secure == false` ist, oder mit `localhost` bzw. einer IP aus `InsecureRegistryCIDRs`, gibt es für `docker.io` weder Check noch Update (`registry_insecure`). |
+| CU-13 | Steht für Docker Hub in `/info` `RegistryConfig.Mirrors` ein Mirror mit `http://`, mit einem Host, der in `IndexConfigs` `Secure == false` ist, oder mit `localhost` bzw. einer IP-Adresse aus `InsecureRegistryCIDRs`, gibt es für `docker.io` weder Check noch Update (`registry_insecure`). Hostnamen löst der Helper **nicht** auf (Restrisiko §8.6). |
 | CU-14 | Ein neues Image darf keine reservierten oder privilegierten Labels unbemerkt einbringen; sicherheitsrelevante Änderungen der Image-Config stehen in der Vorschau (§7.4). |
 
 ## 4. Docker Engine API und Befunde zum Bestand
@@ -150,16 +150,18 @@ Fällt [A-6] in einem der beiden Stores, meldet der Check dauerhaft „Update“
 - Klassischer Store (overlay2): `update_available`; der Pull von `repo@D` ergibt dieselbe Image-ID `C` und ergänzt `D` in `RepoDigests`. Die Vorschau antwortet `422 no_update`, der Status ist danach `current`. Kein Container wird ersetzt **[A-7]**.
 - containerd-Store: Die Image-ID ist der Ziel-Digest und damit neu. Das Update ersetzt den Container mit inhaltsgleichem Image. Akzeptiert, Hinweis in `INSTALL.md` **[A-7]**.
 
-### 5.5 Herkunftsnachweis (vorbehaltlich O-10)
+### 5.5 Herkunftsnachweis (O-10: Option C)
 
 `RepoDigests` ist im containerd-Store **kein** Herkunftsnachweis (§4.2, am Quelltext belegt, VM-Nachweis **[A-9]**): Ein nie gepushtes Image trägt dort für jeden Tag einen Eintrag. Ohne weiteren Nachweis ginge der Name eines lokalen Images an die Registry, und ein fremdes gleichnamiges Image würde als Update angeboten (Dependency Confusion). Die Regel gilt für beide Stores; der Helper unterscheidet sie nicht.
 
-Nachweis je `canonical` (Empfehlung O-10), geführt in `/var/lib/dockpit-helper/update-origins.json`:
+Nachweis je `canonical`, geführt in `/var/lib/dockpit-helper/update-origins.json`:
 
-1. **Selbst geladen:** Der Helper trägt jede Referenz mit Tag ein, die sein eigener Pull-Job erfolgreich geladen hat (`source: "pulled"`). Pulls vor Einführung der Funktion und Pulls auf der Konsole zählen nicht.
-2. **Ausdrückliche Zustimmung** (`source: "consent"`): Der Nutzer erlaubt die Prüfung einer Referenz. Die Oberfläche zeigt vorher den vollen Namen und die Registry und sagt, dass der Name dorthin gesendet wird und dass ein lokal gebautes Image so durch ein fremdes ersetzt werden könnte.
+1. **Selbst geladen:** Der Helper trägt jede Referenz ein, die sein eigener Pull-Job erfolgreich geladen hat **und** bei der `PinnedByDigest == false` ist (`source: "pulled"`); gespeichert wird `canonical` ohne Digest. Ein Pull von `name:tag@digest` setzt den Tag nicht und belegt deshalb nichts über `name:tag`. `409 image_present` ist kein Pull (das Image kann lokal gebaut sein) und trägt nichts ein. Pulls vor Einführung der Funktion und Pulls auf der Konsole zählen nicht.
+2. **Ausdrückliche Zustimmung** (`source: "consent"`): Der Nutzer erlaubt die Prüfung einer Referenz. Die Oberfläche zeigt vorher den vollen Namen und die Registry und sagt, dass der Name dorthin gesendet wird und dass ein lokal gebautes Image so durch ein fremdes ersetzt werden könnte. Im Dialog ist **nichts vorausgewählt**, und es gibt **kein** „Alle erlauben“: Jede Referenz wird einzeln angehakt.
 
-Datei: `0600`, atomar geschrieben und mit fsync, `version: 1`, ≤ 512 Einträge, ≤ 64 KiB; Felder `canonical`, `source`, `user`, `at`; beim Laden jeder Wert streng geprüft (`canonical` = Ergebnis von `NormalizePullRef`, keine Dubletten, keine unbekannten Felder). Unlesbar oder ungültig → keine Referenz hat einen Nachweis, Log. Voll → kein neuer Eintrag, Log. Sie ist kein Cache: Ein Verlust kostet Zustimmungen, öffnet aber nichts.
+Datei: `0600`, atomar geschrieben und mit fsync, `version: 1`, ≤ 512 Einträge, ≤ 64 KiB; Felder `canonical`, `source`, `user`, `at`. Beim Laden jeder Wert streng, aber nur **syntaktisch** geprüft: `ParsePullRef(canonical)` gelingt, ergibt wieder `canonical`, mit Tag und ohne Digest; keine Dubletten, keine unbekannten Felder. `policy.registries` wird erst bei der **Nutzung** geprüft (CU-1), damit das Entfernen einer Registry nicht die ganze Liste ungültig macht. Unlesbar oder ungültig → keine Referenz hat einen Nachweis, Log. Voll → kein neuer Eintrag, Log. Sie ist kein Cache: Ein Verlust kostet Zustimmungen, öffnet aber nichts.
+
+Schreiber sind der Pull-Job und `origins.set`. Beide nutzen **eine gemeinsame Sperre** um Lesen, Ändern und Schreiben, damit keiner den Eintrag oder die Rücknahme des anderen überschreibt.
 
 Restrisiko: Der Nachweis gilt für den **Namen**. Baut jemand später lokal unter einem Namen mit Nachweis, wird dieser Name weiter abgefragt. Im klassischen Store greift dann Regel 4, im containerd-Store nicht.
 
@@ -192,7 +194,7 @@ Neuer Schlüssel in `/etc/dockpit/container-policy.json`:
 
 ### 6.3 Cache
 
-`/var/lib/dockpit-helper/update-check.json`, `0600`, atomar geschrieben wie `backups.json`, ≤ 256 KiB, `version: 1`. Einträge: `canonical`, `remoteDigest`, `checkedAt`, `attemptedAt`, `code`. Beim Laden wird jeder Eintrag streng geprüft: `canonical` = Ergebnis von `NormalizePullRef` mit den aktuellen `registries`, `remoteDigest` leer oder `^sha256:[a-f0-9]{64}$`, Zeiten gültig und nicht in der Zukunft, `code` aus der festen Liste, ≤ 256 Einträge, keine Dubletten, keine unbekannten Felder. Die Datei ist nur ein Cache: unlesbar, zu groß oder ungültig → ganz verwerfen, Log, neu aufbauen. Sie blockiert keine Jobs. Nicht mehr benutzte Referenzen werden beim Lauf entfernt. Ist das Zustandsverzeichnis unbrauchbar, ist der Check aus.
+`/var/lib/dockpit-helper/update-check.json`, `0600`, atomar geschrieben wie `backups.json`, ≤ 256 KiB, `version: 1`. Einträge: `canonical`, `remoteDigest`, `checkedAt`, `attemptedAt`, `code`. Beim Laden wird jeder Eintrag streng geprüft: `canonical` = Ergebnis von `NormalizePullRef` mit den aktuellen `registries`, `remoteDigest` leer oder `^sha256:[a-f0-9]{64}$`, Zeiten gültig und nicht in der Zukunft, `code` aus der festen Liste, ≤ 256 Einträge, keine Dubletten, keine unbekannten Felder. Die Datei ist nur ein Cache: unlesbar, zu groß oder ungültig → ganz verwerfen, Log, neu aufbauen. Schreiber sind der Check-Lauf und die Update-Vorschau (frische Abfrage). Beide nutzen **eine gemeinsame Sperre** um Lesen, Ändern und Schreiben je Eintrag; sie wird nie während einer Registry-Abfrage gehalten. Sie blockiert keine Jobs. Nicht mehr benutzte Referenzen werden beim Lauf entfernt. Ist das Zustandsverzeichnis unbrauchbar, ist der Check aus.
 
 ### 6.4 Ressourcen und Unit
 
@@ -310,15 +312,17 @@ Bewertet wird, was im neuen Container **wirkt**: Ein Wert, den der Spec selbst s
 
 | Fall | Folge |
 |---|---|
-| Label mit reserviertem Präfix (`com.docker.`, `io.dockpit.`, darunter `com.docker.compose.*` und `io.dockpit.stack`) neu, geändert oder entfernt | `422 policy_violation` (`label_reserved`, Pfad `labels.<key>`) |
+| Label mit reserviertem Präfix (`com.docker.`, `io.dockpit.`, darunter `com.docker.compose.*` und `io.dockpit.stack`) neu, geändert oder entfernt, **außer** genau dem Schlüssel `com.docker.compose.version` | `422 policy_violation` (`label_reserved`, Pfad `labels.<key>`) |
 | Label mit privilegiertem Präfix (`ofelia.`, `traefik.`, … wie `PrivilegedLabelPrefixes`) neu, geändert oder entfernt, Präfix nicht in `allowLabelPrefixes` | `422 policy_violation` (`label_privileged`) |
-| Wirksamer Benutzer wird root (vorher nicht leer, nicht `0`/`root`; nachher leer, `0` oder `root`) | Warnung `image_user_root` |
+| Wirksamer Benutzer wird root. Von `Config.User` zählt nur der Teil vor `:`, alt und neu; root ist leer, `root` oder numerisch 0 (`0:0`, `root:root`, `0:1000`). Vorher nicht root, nachher root | Warnung `image_user_root` |
 | `publishAllPorts` und neues `EXPOSE` | Warnung `image_new_published_ports` mit den Ports |
 | Übrige Änderungen | Anzeige in `imageChanges`; neue `VOLUME` zusätzlich in `impact` |
 
 `apply` rechnet die Prüfung mit dem Plan neu. Audit: geänderte Feldnamen, Label-Schlüssel, Env-Namen, Warnungen; bei Ablehnung die Codes. Keine Werte.
 
-Ein reserviertes Label kann auch harmlos sein: Mit `docker compose build` erzeugte Images tragen `com.docker.compose.*`-Labels, deren Wert sich je Release ändern kann. Solche Images sind dann nicht per Klick aktualisierbar **[A-10]**; Ausweg ist „Bearbeiten“ nach einem Pull.
+Ausgenommen ist nur der exakte Schlüssel `com.docker.compose.version` (keine Präfix-Ausnahme): Mit `docker compose build` erzeugte Images tragen ihn, sein Wert folgt der Compose-Version des Bauenden, und Dockpit wertet ihn nicht aus. Er steht weiter in `imageChanges` und im Audit. Andere reservierte Labels führen auch bei harmloser Änderung zur Ablehnung **[A-10]**.
+
+Aus Dockpit heraus gibt es dann keinen direkten Ausweg: Ein Pull des vorhandenen Tags antwortet `409 image_present`, „Bearbeiten“ ohne Änderung `no_changes`. Wer das Image trotzdem will, muss den Tag auf der Konsole laden (`docker pull`) und den Container bzw. Stack danach neu erzeugen (Bearbeiten mit einer echten Änderung, Stack neu bereitstellen oder Konsole). Diese Wege prüfen die Image-Labels nicht (§8.6).
 
 ## 8. Update eines Einzelcontainers
 
@@ -400,6 +404,7 @@ Gleichzeitige Updates gibt es nicht (`jobs.run`). Der Pull läuft unter eigener 
 - Zwischen Lesen und Setzen in 3a gibt es kein atomares Vergleichen-und-Setzen (§8.2).
 - Bearbeiten und Anlegen prüfen die Labels eines Images weiterhin nicht (bestehendes Verhalten); §7.4 gilt nur für Updates.
 - Herkunftsnachweis gilt je Name (§5.5).
+- `moby` löst Hostnamen auf und vergleicht sie mit `InsecureRegistryCIDRs` (`registry/config.go`, `isCIDRMatch`, v28.0.0). Ein `https`-Mirror oder eine Registry, deren **Name** in ein solches Netz zeigt (`127.0.0.0/8` und `::1` gehören immer dazu), wird ohne Zertifikatsprüfung angesprochen; CU-13 und IP-12 erkennen das nicht. Akzeptiert statt Auflösung im Helper: Die Helper-Unit erlaubt nur `AF_UNIX AF_NETLINK`, DNS-Abfragen wären eine neue Lockerung und eine neue Netzverbindung (§2), und die Antwort, die der Helper bekäme, müsste nicht die von dockerd sein. Voraussetzung ist zudem Kontrolle über `daemon.json` oder die Namensauflösung des Hosts. `INSTALL.md` weist darauf hin. Ob Engine 29 (containerd-Store, `daemon/hosts.go`) sich gleich verhält, ist ungeprüft (CU-VM-1).
 
 ## 9. Update eines Dockpit-Stacks
 
@@ -411,8 +416,14 @@ Gleichzeitige Updates gibt es nicht (`jobs.run`). Der Pull läuft unter eigener 
 
 **Zweistufige Planung:**
 
-1. **Basisplan:** Jede Image-Referenz wird je Dienst als `deployedServices[].imageId` aufgelöst. Alle Dienste müssen `unchanged` oder `start` sein, sonst `409 stack_out_of_sync` („zuerst bereitstellen“). Damit kann ein Update nie nebenbei eine geänderte `.env`, `env_file`, Policy oder Host-Variable ausrollen.
+1. **Basisplan:** Jede Image-Referenz wird je Dienst als `deployedServices[].imageId` aufgelöst. Alle Dienste müssen `unchanged` oder `start` sein, und kein Netzwerk oder Volume darf anzulegen sein, sonst `409 stack_out_of_sync` („zuerst bereitstellen“). Damit kann ein Update nie nebenbei eine geänderte `.env`, `env_file`, Policy oder Host-Variable ausrollen. `buildStackPlan` meldet `no_changes`, wenn alles `unchanged` ist. Das ist hier der Normalfall und darf den Basisplan nicht scheitern lassen: Die `no_changes`-Regel gilt für den Basisplan nicht; ersetzt der **Zielplan** keinen Dienst, folgt `422 no_update`.
 2. **Zielplan:** Je ausgewählter Referenz wird die Auflösung durch `N` ersetzt. Der Override ist über `canonical` (§5.2) geschlüsselt, nicht über den Rohtext: `nginx`, `nginx:latest` und `docker.io/library/nginx:latest` sind dieselbe Referenz. Sonst bliebe ein Dienst mit anderer Schreibweise still auf dem alten Image. Ergebnis je Dienst: `replace` oder `unchanged`; die Aktion `start` gibt es im Update nicht. Ein gestoppter Dienst, der nicht ersetzt wird, wird **nicht** gestartet. Ein ersetzter gestoppter Dienst wird neu angelegt und **nicht** gestartet: `stackService` überspringt dafür Start und Laufprüfung (heute startet es immer), die Bind-Prüfung bleibt.
+
+**Abhängigkeiten (`service_healthy`):** Heute wartet `stackWaitDeps` auf jedes unveränderte Ziel und scheitert, wenn es nicht läuft. Im Apply kommt das nicht vor (ein gestoppter Dienst ist dort `start`), im Update schon. Für `stack_update` gilt:
+
+- Wird der abhängige Dienst nicht gestartet (er war gestoppt), wird auf keine Abhängigkeit gewartet.
+- Ist das Ziel `unchanged` und lief es laut Plan nicht (`oldWasRunning == false`, absichtlich gestoppt), wird nicht gewartet. Der abhängige Dienst wird wie zuvor gestartet, das Ziel bleibt gestoppt, und es gibt keinen Rollback.
+- Lief das Ziel laut Plan, bleibt die Wartezeit mit Rollback unverändert.
 
 **Auswahl:** je Referenz, nicht je Dienst. Alle Dienste eines Stacks mit derselben Referenz werden gemeinsam aktualisiert, weil der Tag nur auf ein Image zeigen kann. Request (≤ 4 KiB): `{"updates":[{"ref":"…","remoteDigest":"sha256:…"}], "waitSeconds":30, "keepBackup":false}`, höchstens 16 Einträge, keine Dubletten.
 
@@ -474,17 +485,17 @@ Unit-Tests mit Fake-Engine und Fake-Uhr, ohne Docker und ohne root.
 | CU-T-6 | Policy ohne Schlüssel, `intervalHours` 5/169/Text, unbekanntes Feld | aus bzw. Policy ungültig |
 | CU-T-7 | Cache kaputt, Zustand unbrauchbar, SIGTERM im Lauf | verworfen bzw. aus; keine Job-Blockade |
 | CU-T-8 | Vorschau: alle Codes aus §7.3, `remoteDigest` abweichend (CU-6), falsche Plattform, `repo@D` fehlt | kein Docker-Schreibaufruf |
-| CU-T-9 | `KindUpdate`: neue Image-Defaults greifen, eigene Env bleibt, `Config.Image` unverändert, anonyme Volumes erhalten. §7.4: neue/geänderte/entfernte `ofelia.*`, `traefik.*`, `com.docker.compose.*`, `io.dockpit.stack`; Freigabe über `allowLabelPrefixes`; vom Spec überdecktes Label; USER wird root; neues `EXPOSE` mit `publishAllPorts`; Entrypoint/Cmd/VOLUME/Healthcheck | Create-Body geprüft; `policy_violation` ohne Docker-Schreibaufruf; `imageChanges`, Warnungen und Audit ohne Werte |
+| CU-T-9 | `KindUpdate`: neue Image-Defaults greifen, eigene Env bleibt, `Config.Image` unverändert, anonyme Volumes erhalten. §7.4: neue/geänderte/entfernte `ofelia.*`, `traefik.*`, `com.docker.compose.*`, `io.dockpit.stack`; nur `com.docker.compose.version` geändert (erlaubt), ähnlicher Schlüssel wie `com.docker.compose.version.x` (abgelehnt); Freigabe über `allowLabelPrefixes`; vom Spec überdecktes Label; USER wird root, auch `0:0`, `root:root`, `0:1000`, und `0:0` → `root` ohne Warnung; neues `EXPOSE` mit `publishAllPorts`; Entrypoint/Cmd/VOLUME/Healthcheck | Create-Body geprüft; `policy_violation` ohne Docker-Schreibaufruf; `imageChanges`, Warnungen und Audit ohne Werte |
 | CU-T-10 | Erfolg mit und ohne `keepBackup`, gestoppter Container | Aufrufreihenfolge §8.2, Tag = `N`, Status `current` |
 | CU-T-11 | Fehler in jedem Schritt, inklusive Tag-Aufruf | Rollback; Tag = `T` |
 | CU-T-12 | Tag extern verschoben: vor `apply`, vor 3a (auch auf genau `N`), zwischen 3a und `create`, während Rollback | `409` bzw. `image_changed`; fremder Stand bleibt (CU-9); bei `N` vor 3a ist `tagWriteAttempted=false` und der Tag bleibt `N` |
 | CU-T-13 | Absturzpunkte vor und nach jedem Intent und Aufruf, **Absturz im Rollback nach `create`** (Intent schon `rollback`), Journalschreiben vor dem Tag-POST scheitert, Tag fehlt, `T` gelöscht, Fehler in `restore_restart`/`start_old`/`check_old` | Recovery nach §8.5; Tag = `T` auch nach Absturz im Rollback; kein POST ohne Journal; `restore_tag` nach Fehler, nicht nach `check_old`; `tag_restore_failed` ohne hängendes Journal, `Severity=warn` |
 | CU-T-14 | Zwei Container mit demselben Tag | `shared_tag` in Vorschau; zweiter `update_available` mit `tag_moved`, Update ohne Pull |
 | CU-T-15 | Journal v4/v5 Parser, Kreuzkombinationen, fremde Datei | fail closed |
-| CU-T-16 | Stack: `stack_out_of_sync` bei geänderter `.env`; zwei Dienste mit gleichem Tag; `nginx` und `nginx:latest`; Fehler im zweiten Dienst; Absturz in `retag`, `committing` und im Rollback; Entwurf abweichend; gestoppter ersetzter und gestoppter unveränderter Dienst; Profile und inaktive Dienste; `deployedRevision` zwischen Vorschau und `apply` geändert; Prüfungen aus §9 je Referenz | ganz oder gar nicht, Tags zurück, YAML byte-gleich, gestoppt bleibt gestoppt, `deployedServices` vollständig |
+| CU-T-16 | Stack: `stack_out_of_sync` bei geänderter `.env`; zwei Dienste mit gleichem Tag; `nginx` und `nginx:latest`; Fehler im zweiten Dienst; Absturz in `retag`, `committing` und im Rollback; Entwurf abweichend; gestoppter ersetzter und gestoppter unveränderter Dienst; Profile und inaktive Dienste; `deployedRevision` zwischen Vorschau und `apply` geändert; Prüfungen aus §9 je Referenz; `service_healthy` auf ein unverändertes, gestopptes Ziel (abhängiger Dienst läuft bzw. ist gestoppt) und auf ein laufendes, nicht gesundes Ziel; Basisplan mit ausschließlich `unchanged`; fehlendes Volume oder Netzwerk; Zielplan ohne Ersetzung | ganz oder gar nicht, Tags zurück, YAML byte-gleich, gestoppt bleibt gestoppt, `deployedServices` vollständig; kein Rollback wegen gestoppter Abhängigkeit; Basisplan ohne `no_changes`, `422 no_update` bzw. `stack_out_of_sync` |
 | CU-T-17 | Erhöhung: `apply` ohne, Polling beider Job-Routen über 16 min, falscher Name; Kreuz-Nonce zwischen Edit, Update, Stack-Apply und Stack-Update in alle Richtungen | `403` bzw. `409`, keine Verlängerung |
 | CU-T-18 | `dockpitd`: CSRF, Origin, Projektion, Limits; nicht registrierte apply-Routen vor S5/S7 | wie bestehende Routen; `404` |
-| CU-T-19 | Herkunft: Eintrag durch Pull-Job, Zustimmung geben/zurücknehmen, freier oder unbekannter Name, 33 Einträge, Datei kaputt oder voll | nur mit Nachweis Registry-Aufrufe; sonst fail closed |
+| CU-T-19 | Herkunft: Eintrag durch Pull-Job nur bei `PinnedByDigest == false`; `name@digest`, `name:tag@digest`, gescheiterter Pull und `image_present` tragen nichts ein; Zustimmung geben/zurücknehmen, freier oder unbekannter Name, 33 Einträge, Datei kaputt oder voll; Registry aus der Policy entfernt; Pull-Job und `origins.set` gleichzeitig (mit `-race`) | nur mit Nachweis Registry-Aufrufe; sonst fail closed; übrige Einträge bleiben; kein Eintrag geht verloren |
 | CU-T-20 | Frische Abfrage in der Vorschau: `D` geändert, zurück auf alt, `image_not_found`, `429`, Timeout; `T ∉ {C,N}`; `previewGate` | `409 conflict` bzw. `check_stale`, `D` verworfen, `tag_points_elsewhere`, `429` |
 | CU-T-21 | Mirrors: `https`, `http`, unsicherer Host, `localhost`; andere Domain | CU-13; nur `docker.io` betroffen |
 | CU-T-22 | Manipulierter Cache: fremde Domain, falscher Digest, unbekanntes Feld, Zukunftszeit; Cache-Digest, der nicht zur Registry passt | Datei verworfen; Vorschau richtet sich nach der frischen Abfrage |
@@ -492,7 +503,7 @@ Unit-Tests mit Fake-Engine und Fake-Uhr, ohne Docker und ohne root.
 
 Fuzz: Normalisierung im Check, Parser für Distribution-Antwort, Cache, Herkunftsliste und Journal.
 
-Frontend (Vitest): Statusanzeige, Zähler, Ablauf Pull → Vorschau → Bestätigung, `image_present` und `no_update` als Erfolg, `elevation_required`, Zustimmungsdialog mit Name und Registry, Anzeige von `imageChanges` und Warnungen.
+Frontend (Vitest): Statusanzeige, Zähler, Ablauf Pull → Vorschau → Bestätigung, `image_present` und `no_update` als Erfolg, `elevation_required`, Zustimmungsdialog mit Name und Registry, ohne Vorauswahl und ohne „Alle erlauben“, Anzeige von `imageChanges` und Warnungen.
 
 ## 13. VM-Nachweise
 
@@ -500,7 +511,7 @@ Wegwerf-VM **Debian 13** mit zwei Engine-Ständen: Debian `docker.io` 26.1 (klas
 
 | ID | Nachweis | Annahme |
 |---|---|---|
-| CU-VM-1 | `/v1.44/distribution/…` mitschneiden: Antwortform, Fehlerformen für fehlend, privat, Limit, nicht erreichbar, mit `registry-mirrors` (`https` und `http`), Form von `/info` `Mirrors`; Netzmitschnitt, welche Hosts dockerd kontaktiert | A-1 |
+| CU-VM-1 | `/v1.44/distribution/…` mitschneiden: Antwortform, Fehlerformen für fehlend, privat, Limit, nicht erreichbar, mit `registry-mirrors` (`https` und `http`), Form von `/info` `Mirrors`; Netzmitschnitt, welche Hosts dockerd kontaktiert. Auch auf Engine 29 (`daemon/hosts.go` ungeprüft), dort zusätzlich `https`-Mirror mit einem Namen, der in `InsecureRegistryCIDRs` zeigt | A-1 |
 | CU-VM-2 | Kontingent-Header vor und nach 10 Prüfungen (Docker Hub) | A-2 |
 | CU-VM-3 | **Freigabebedingung:** Pull `repo@D` → Tag → Container ersetzen: `RepoDigests`, Status `current`, auch nach `systemctl restart docker` | A-6 |
 | CU-VM-4 | `Descriptor.Digest` eines Multi-Arch-Images gegen `RepoDigests` nach Pull per Tag und per Digest | A-4 |
@@ -510,18 +521,18 @@ Wegwerf-VM **Debian 13** mit zwei Engine-Ständen: Debian `docker.io` 26.1 (klas
 | CU-VM-8 | `systemd-analyze security dockpit-helper` vorher/nachher, RSS und CPU nach einem Lauf; `.deb`-Upgrade mit unveränderter und geänderter Policy | – |
 | CU-VM-9 | **Bedingung für S1:** lokal gebautes Image, auch neu gebaut bei altem Container, klassischer und containerd-Store: `RepoDigests` festhalten, Lauf und „Jetzt prüfen“ erzeugen **null** Registry-Aufrufe (Mitschnitt am Docker-Socket und im Netz) | A-9 |
 | CU-VM-10 | Echter Reboot der VM mitten im Job, Einzelcontainer und (ab S7) Stack | – |
-| CU-VM-11 | Image, mit `docker compose build` erzeugt und veröffentlicht: welche Labels ändern sich je Build | A-10 |
+| CU-VM-11 | Image, mit `docker compose build` erzeugt und veröffentlicht: welche `com.docker.compose.*`-Labels es trägt und welche außer `com.docker.compose.version` sich je Build ändern | A-10 |
 
 Die Mitschnitte werden als Fixtures für die Fake-Engine übernommen.
 
-## 14. Offene Nutzerentscheidungen
+## 14. Nutzerentscheidungen
 
-Alle **offen**. Die Spezifikation setzt die Empfehlung um; wählt der Nutzer anders, werden die genannten Abschnitte angepasst.
+O-1, O-2 und O-10 sind **entschieden (2026-12-19)**. Alle anderen Punkte sind **offen**; für sie setzt die Spezifikation die Empfehlung um, wählt der Nutzer anders, werden die genannten Abschnitte angepasst.
 
-| # | Frage | Empfehlung |
+| # | Frage | Entscheidung bzw. Empfehlung |
 |---|---|---|
-| O-1 | Prüfweg über dockerd oder eigener Registry-Client in `dockpitd` | dockerd (gleiche Vertrauens- und Proxy-Konfiguration wie Pull), **mit Auflage** CU-13 und CU-1: Mirrors, Token- und CDN-Hosts werden mitkontaktiert, `INSTALL.md` sagt das. Preis: Manifest-`GET` statt `HEAD` (§4.1) |
-| O-2 | Check in der ausgelieferten Policy eingeschaltet | **aus**, bis H1 behoben und auf der VM nachgewiesen ist (CU-VM-9), danach **an**; ohne Schlüssel aus. Mit „an“ sagen `INSTALL.md` und Release-Notes, dass ohne Zutun Image-Namen nach außen gehen |
+| O-1 | Prüfweg über dockerd oder eigener Registry-Client in `dockpitd` | **Entschieden (2026-12-19): dockerd** (gleiche Vertrauens- und Proxy-Konfiguration wie Pull), mit Auflage CU-13 und CU-1: Mirrors, Token- und CDN-Hosts werden mitkontaktiert, `INSTALL.md` sagt das. Preis: Manifest-`GET` statt `HEAD` (§4.1) |
+| O-2 | Check in der ausgelieferten Policy eingeschaltet | **Entschieden (2026-12-19): vorerst „aus“**, „an“ erst nach bestandenem CU-VM-9; ohne Schlüssel aus. Mit „an“ sagen `INSTALL.md` und Release-Notes, dass ohne Zutun Image-Namen nach außen gehen |
 | O-3 | Intervall einstellbar, Untergrenze 6 h | ja, Standard 24 h |
 | O-4 | „Jetzt prüfen“ nur mit Verwaltungszugriff | ja |
 | O-5 | Tag im Job verschieben (`Config.Image` bleibt `repo:tag`) | ja. Verworfen: Pull von `repo:tag` (Tag verschöbe sich außerhalb von Bestätigung und Journal) |
@@ -529,7 +540,7 @@ Alle **offen**. Die Spezifikation setzt die Empfehlung um; wählt der Nutzer and
 | O-7 | Fremde Compose-Projekte | nur Hinweis |
 | O-8 | Altes Image nach Erfolg | liegen lassen |
 | O-9 | `keepBackup` beim Update standardmäßig an? | **aus** wie bei Edit und Stack; bei `rollback_data_compat` in der Oberfläche sichtbar anbieten. Die Oberfläche sagt klar: Die Sicherung ist der alte Container samt Image, **kein Datenbackup**; Volumes und Binds werden nicht gesichert |
-| O-10 | Womit wird die Herkunft einer Referenz nachgewiesen (§5.5)? Optionen unten | **C** |
+| O-10 | Womit wird die Herkunft einer Referenz nachgewiesen (§5.5)? Optionen unten | **Entschieden (2026-12-19): C** |
 
 **O-10, Optionen:**
 
@@ -540,7 +551,7 @@ Alle **offen**. Die Spezifikation setzt die Empfehlung um; wählt der Nutzer and
 | C | A und B zusammen | Geringster Aufwand für den Nutzer bei vollem Bestand. Gleicher Bau- und Prüfaufwand wie B plus Eintrag im Pull-Job; Restrisiko der Fehlbestätigung wie B |
 | D | Zusätzlich zu C: im klassischen Store genügt `RepoDigests` | Kaum Klicks bei klassischem Store (dort entstehen Einträge nur durch Pull oder Push). Hängt an der Store-Erkennung über `/info`, zwei Verhaltensweisen, Stand nach einem Store-Wechsel anders. Von Elena nicht bewertet |
 
-Ohne Entscheidung für einen Nachweis bleibt der Check aus.
+Gewählt ist C; A, B und D sind nicht umzusetzen.
 
 ## 15. Schritte
 
@@ -552,7 +563,7 @@ Je Schritt ein eigener PR von `main`, ein Bereich, Review durch Elena.
 | S1 | Backend (Helper) | Policy `updateCheck`, `DistributionInspect`, Check, Cache, Herkunftsnachweis (§5.5, Eintrag im Pull-Job), CU-13, `update.list`/`check`/`origins.set`, CU-T-1 bis 7, 19, 21, 22. **Fertig erst mit CU-VM-9.** Danach CU-VM-1, 2, 4, 5 |
 | S2 | Backend (`dockpitd`) | Routen `updates`, `updates/check`, `updates/origins`, Projektion, CU-T-18. Keine preview-/apply-Routen. `API.md` **noch nicht**: der Frontend-Test prüft dessen Fehlercodes gegen `de.json` |
 | S3 | Frontend | Anzeige, „Jetzt prüfen“, Zustimmungsdialog, `de.json`, `API.md` für die Check-Codes |
-| S4 | Packaging | Conffile-Schlüssel nach O-2, `INSTALL.md` (Kontingent, Mirrors/Token/CDN, ausgehende Namen, Downgrade, containerd-Verhalten, Recovery inklusive Tag-Befehl), CU-VM-8 |
+| S4 | Packaging | Conffile-Schlüssel nach O-2, `INSTALL.md` (Kontingent, Mirrors/Token/CDN, ausgehende Namen, Downgrade, containerd-Verhalten, Recovery inklusive Tag-Befehl, Namen in `InsecureRegistryCIDRs` nach §8.6), CU-VM-8 |
 | S4a | Backend (Helper) | Eigener Fix: `handleEditStatus` liest die Erhöhung mit `peek()` (CU-11), vor oder in S5, eigener PR. Vorher prüfen, wie die Oberfläche beim Bearbeiten und Anlegen auf `403` während des Pollings reagiert; eine nötige Anpassung ist ein eigener Frontend-PR |
 | S5 | Backend (Helper und `dockpitd`) | `KindUpdate`, Tag-Operation, Journal v4, §7.4, frische Abfrage, `previewGate`, `image_tag_moved`, Container-`preview`/`apply` in beiden Diensten, CU-T-8 bis 15, 17, 18, 20, 23. Danach CU-VM-3, 6, 7, 8, 10, 11 |
 | S6 | Frontend | Update-Dialog Einzelcontainer, `de.json`, `API.md` |
@@ -562,14 +573,15 @@ Je Schritt ein eigener PR von `main`, ein Bereich, Review durch Elena.
 
 Release-Sperren:
 
-- Kein Release mit S4 (eingeschalteter Check) ohne den Nachweis zu H1 (CU-VM-9).
-- Kein Release mit S5 oder S7 ohne CU-VM-3, 6, 7, 8 und Elenas Freigabe.
+- Kein Release mit S1 ohne CU-VM-9 (Nachweis zu H1).
+- Kein Release mit S5 oder S7 ohne CU-VM-3, 6, 7, 8, 10 und Elenas Freigabe.
 - Kein Release mit S5 oder S7 ohne die zugehörige Oberfläche.
 
 ## Quellen
 
 - `moby/moby` v26.1.0: `api/server/router/distribution/distribution_routes.go`, `daemon/containerd/image_tag.go`, `distribution/repository.go` (als Zusammenfassung abgerufen)
 - `moby/moby` v26.1.0: `daemon/containerd/image.go`, `registry/service_v2.go`; v28.0.0: `daemon/containerd/image_inspect.go` (Quelltext gelesen)
+- `moby/moby` v28.0.0: `registry/config.go` (`isSecureIndex`, `isCIDRMatch`; Quelltext gelesen)
 - `docs.docker.com/engine/storage/containerd/` (containerd-Store als Standard ab Engine 29 bei Neuinstallation)
 - Engine-API-Definition v1.33 (Context7)
 - `docker/docs`, `content/manuals/docker-hub/usage/pulls.md` (Context7)
