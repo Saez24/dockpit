@@ -22,6 +22,7 @@ func newFolderServer(t *testing.T, policy *dockeredit.Policy) (*Server, *[]secre
 	t.Helper()
 	events := &[]secretfolder.AuditEvent{}
 	admin := func(name string) bool { return name == "alex" }
+	// Without socket paths changes are unavailable on every host.
 	folders := secretfolder.New(secretfolder.Config{StateDir: t.TempDir() + "/absent", Policy: policy, IsAdmin: admin,
 		Lookup: func(string) (uint32, string, error) { return 0, "", errors.New("unknown") }})
 	folders.Start()

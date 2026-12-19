@@ -11,7 +11,6 @@ package secretfolder
 // dockpit-helper.service. The folder unit is started by the production argv;
 // only the worker behind "--" is a copy of this binary that runs the
 // production worker code and, for the abort cases, stops in the middle of it.
-// The lock on changes ([Service.changesEnabled]) is opened in the test binary.
 
 import (
 	"bytes"
@@ -236,7 +235,6 @@ func vmService(t *testing.T) (*Service, *unitControl) {
 		Log:   slog.New(slog.NewTextHandler(os.Stdout, nil)),
 		Audit: func(e AuditEvent) { t.Logf("info audit %+v", e) },
 	})
-	s.changesEnabled = true // test binary only; the service stays locked
 	unit, ok := s.unit.(*unitControl)
 	if !ok {
 		t.Fatal("New did not build a unitControl")

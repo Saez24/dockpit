@@ -40,10 +40,8 @@ type testEnv struct {
 	uids   map[string]uint32
 	admins map[string]bool
 	events []AuditEvent
-	// unit stands for the folder unit; changes opens the lock on create and
-	// fix for the services of start.
-	unit    *fakeUnit
-	changes bool
+	// unit stands for the folder unit.
+	unit *fakeUnit
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -86,7 +84,7 @@ func (e *testEnv) start() {
 	}
 	e.s.hardlinksPath = sysctl
 	e.s.fs = hostFS{base: e.base, uidOf: e.uidOf}
-	e.s.unit, e.s.changesEnabled = e.unit, e.changes
+	e.s.unit = e.unit
 	e.s.Start()
 	e.s.startup.Wait()
 }

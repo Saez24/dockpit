@@ -17,7 +17,6 @@ func entryOf(ev *AuditEvent, f Folder) bool {
 func TestAuditNamesCorrectedRelease(t *testing.T) {
 	setup := func(t *testing.T) (*testEnv, Folder) {
 		e := newEnv(t)
-		e.changes, e.s.changesEnabled = true, true
 		f := e.release("alice", rel)
 		e.chmod(secretFile, 0o660)
 		return e, f
