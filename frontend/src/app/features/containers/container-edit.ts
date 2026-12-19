@@ -899,7 +899,7 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
   protected async retryStatus() {
     const id = this.jobId();
     if (this.pollElevation) {
-      const elevated = await this.auth.requestElevation({ forcePrompt: true });
+      const elevated = await this.auth.requestElevation();
       if (!elevated || this.destroyRef.destroyed || this.auth.user() !== this.user || id !== this.jobId()) return;
     }
     await this.poll();

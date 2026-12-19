@@ -369,7 +369,7 @@ export class UpdateDialog {
   }
 
   protected async elevate(): Promise<void> {
-    if (await this.auth.requestElevation({ forcePrompt: true }) && !this.destroyRef.destroyed) this.poll();
+    if (await this.auth.requestElevation() && !this.destroyRef.destroyed) this.poll();
   }
 
   /** Rollback-Probleme und Hinweise bleiben auch nach dem Schließen sichtbar; sonst alten Hinweis löschen. */

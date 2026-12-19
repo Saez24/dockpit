@@ -157,7 +157,7 @@ export class StackJob {
   protected async requestElevation() {
     const poller = this.poller();
     const user = this.auth.user();
-    const elevated = await this.auth.requestElevation({ forcePrompt: true });
+    const elevated = await this.auth.requestElevation();
     if (elevated && !this.destroyRef.destroyed && user === this.auth.user() && poller === this.poller()) {
       poller.resume();
     }

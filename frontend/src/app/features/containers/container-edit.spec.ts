@@ -1247,7 +1247,7 @@ describe('ContainerEdit', () => {
       // Abgebrochener Dialog: keine weitere Abfrage.
       button(de['edit.retryStatus']).click();
       await render();
-      expect(requestElevation).toHaveBeenLastCalledWith({ forcePrompt: true });
+      expect(requestElevation).toHaveBeenLastCalledWith();
       http.expectNone(jobUrl);
 
       requestElevation.mockResolvedValue(true);

@@ -90,7 +90,9 @@ describe('ElevateDialog (MatDialog)', () => {
     await expect(auth.requestElevation()).resolves.toBe(true);
     expect(loader).toHaveBeenCalledOnce();
 
-    const renewed = auth.requestElevation({ forcePrompt: true });
+    auth.rejectElevation();
+    expect(auth.elevated()).toBe(true);
+    const renewed = auth.requestElevation();
     await opened();
     expect(loader).toHaveBeenCalledTimes(2);
     auth.closeDialog(false);

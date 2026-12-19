@@ -3,9 +3,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, Subject } from 'rxjs';
 import { authInterceptor, isOwnApi, isPublicApi, NO_ELEVATION_PROMPT } from './auth.interceptor';
 import { AuthService } from './auth.service';
+import { ELEVATE_DIALOG_LOADER } from './elevate-dialog-loader';
 
 /** Nur die Teile von AuthService, die der Interceptor benutzt. */
 class FakeAuth {
@@ -15,7 +16,9 @@ class FakeAuth {
   readonly elevated = () => this.isElevated();
   readonly refresh = vi.fn(async () => undefined);
   readonly expire = vi.fn();
-  readonly requestElevation = vi.fn(async () => true);
+  readonly elevationRound = () => 0;
+  readonly rejectElevation = vi.fn();
+  readonly renewElevation = vi.fn(async () => true);
 }
 
 describe('authInterceptor', () => {
@@ -129,8 +132,8 @@ describe('authInterceptor', () => {
     it('fordert Verwaltungszugriff an und wiederholt die Anfrage mit Token', async () => {
       const res = firstValueFrom(http.post<{ ok: boolean }>(url, null));
       ctrl.expectOne(url).flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
-      expect(auth.requestElevation).toHaveBeenCalledOnce();
-      await Promise.resolve(); // Promise aus requestElevation auflösen lassen
+      expect(auth.renewElevation).toHaveBeenCalledOnce();
+      await Promise.resolve(); // Promise aus renewElevation auflösen lassen
       const retry = ctrl.expectOne(url);
       expect(retry.request.headers.get('X-CSRF-Token')).toBe('tok-123');
       retry.flush({ ok: true });
@@ -138,7 +141,7 @@ describe('authInterceptor', () => {
     });
 
     it('gibt den Fehler weiter, wenn der Dialog abgebrochen wird', async () => {
-      auth.requestElevation.mockResolvedValueOnce(false);
+      auth.renewElevation.mockResolvedValueOnce(false);
       const res = firstValueFrom(http.post(url, null));
       ctrl.expectOne(url).flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
       await expect(res).rejects.toMatchObject({ status: 403 });
@@ -150,7 +153,8 @@ describe('authInterceptor', () => {
       const res = firstValueFrom(http.get(job, { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) }));
       ctrl.expectOne(job).flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
       await expect(res).rejects.toMatchObject({ status: 403, error: { error: 'elevation_required' } });
-      expect(auth.requestElevation).not.toHaveBeenCalled();
+      expect(auth.renewElevation).not.toHaveBeenCalled();
+      expect(auth.rejectElevation).toHaveBeenCalledOnce();
       ctrl.expectNone(job);
     });
 
@@ -158,7 +162,7 @@ describe('authInterceptor', () => {
       const res = firstValueFrom(http.post(url, null));
       ctrl.expectOne(url).flush({ error: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
       await expect(res).rejects.toMatchObject({ status: 403 });
-      expect(auth.requestElevation).not.toHaveBeenCalled();
+      expect(auth.renewElevation).not.toHaveBeenCalled();
     });
   });
 
@@ -167,6 +171,182 @@ describe('authInterceptor', () => {
     http.post('/api/docker/containers/abc/start', null).subscribe();
     ctrl.expectOne('/api/docker/containers/abc/start').flush(null);
     expect(auth.refresh).toHaveBeenCalledOnce();
+  });
+});
+
+/** Zusammenspiel mit dem echten AuthService; nur der Passwort-Dialog ist nachgestellt. */
+describe('authInterceptor mit AuthService: abgelehnte Erhöhung', () => {
+  let http: HttpClient;
+  let ctrl: HttpTestingController;
+  let auth: AuthService;
+  let router: { navigate: ReturnType<typeof vi.fn> };
+  let dialogs: Subject<boolean | undefined>[];
+
+  const url = '/api/docker/containers/abc/edit/preview';
+  const denied = { status: 403, statusText: 'Forbidden' };
+  const me = () => ({ user: 'admin', csrfToken: 'tok', canElevate: true, elevated: true, elevatedUntil: Date.now() + 600_000 });
+  const tick = () => new Promise<void>((r) => setTimeout(r));
+  const reject = (request = ctrl.expectOne(url)) => request.flush({ error: 'elevation_required' }, denied);
+  const post = () => {
+    const result = firstValueFrom(http.post(url, { n: 1 }));
+    result.catch(() => undefined);
+    return result;
+  };
+  const enterPassword = async () => {
+    const done = auth.elevate('geheim');
+    ctrl.expectOne('/api/auth/elevate').flush(me());
+    await done;
+    ctrl.match('/api/auth/me').forEach((r) => r.flush(me())); // Refresh nach dem POST
+    await tick();
+  };
+
+  beforeEach(async () => {
+    dialogs = [];
+    router = { navigate: vi.fn() };
+    const open = () => {
+      const closed = new Subject<boolean | undefined>();
+      dialogs.push(closed);
+      return { close: () => undefined, afterClosed: () => closed };
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting(),
+        { provide: Router, useValue: router },
+        { provide: ELEVATE_DIALOG_LOADER, useValue: async () => open },
+      ],
+    });
+    http = TestBed.inject(HttpClient);
+    ctrl = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    // Client hält die Erhöhung für gültig.
+    const login = auth.login('admin', 'geheim');
+    ctrl.expectOne('/api/auth/login').flush(me());
+    await login;
+  });
+
+  afterEach(() => ctrl.verify());
+
+  it('fragt trotz lokaler Restlaufzeit nach dem Passwort und wiederholt danach', async () => {
+    const result = post();
+    reject();
+    await tick();
+    expect(dialogs).toHaveLength(1);
+    ctrl.expectNone(url);
+    expect(auth.elevated()).toBe(true); // Entwurf bleibt, solange der Dialog offen ist
+    await enterPassword();
+    const retry = ctrl.expectOne(url);
+    expect(retry.request.body).toEqual({ n: 1 });
+    retry.flush({ ok: true });
+    ctrl.expectOne('/api/auth/me').flush(me()); // Refresh nach erfolgreicher Aktion
+    await expect(result).resolves.toEqual({ ok: true });
+  });
+
+  it('verwirft die Erhöhung bei Abbruch und wiederholt nicht', async () => {
+    const result = post();
+    reject();
+    await tick();
+    dialogs[0].next(false);
+    await expect(result).rejects.toMatchObject({ status: 403 });
+    expect(auth.elevated()).toBe(false);
+    ctrl.expectNone(url);
+  });
+
+  it('wiederholt höchstens einmal', async () => {
+    const result = post();
+    reject();
+    await tick();
+    await enterPassword();
+    reject();
+    await expect(result).rejects.toMatchObject({ status: 403 });
+    await tick();
+    expect(dialogs).toHaveLength(1);
+    ctrl.expectNone(url);
+    // Die nächste Anforderung fragt trotz Restlaufzeit erneut.
+    void auth.requestElevation();
+    await tick();
+    expect(dialogs).toHaveLength(2);
+    dialogs[1].next(false);
+  });
+
+  it('leitet bei 401 der Wiederholung zum Login', async () => {
+    const result = post();
+    reject();
+    await tick();
+    await enterPassword();
+    ctrl.expectOne(url).flush({ error: 'unauthorized' }, { status: 401, statusText: 'Unauthorized' });
+    await expect(result).rejects.toMatchObject({ status: 401 });
+    expect(router.navigate).toHaveBeenCalledWith(['/login']);
+    expect(auth.user()).toBeNull();
+  });
+
+  it('öffnet für parallele Anfragen nur einen Dialog', async () => {
+    const results = [post(), post()];
+    const [first, second] = ctrl.match(url);
+    reject(first);
+    reject(second);
+    await tick();
+    expect(dialogs).toHaveLength(1);
+    await enterPassword();
+    const retries = ctrl.match(url);
+    expect(retries).toHaveLength(2);
+    retries.forEach((r) => r.flush({}));
+    ctrl.match('/api/auth/me').forEach((r) => r.flush(me()));
+    await Promise.all(results);
+  });
+
+  it.each([true, false])('späte Antwort nach entschiedenem Dialog (bestätigt: %s) öffnet keinen zweiten', async (ok) => {
+    const early = post();
+    const late = post();
+    const [first, second] = ctrl.match(url);
+    reject(first);
+    await tick();
+    if (ok) {
+      await enterPassword();
+      ctrl.expectOne(url).flush({});
+      ctrl.expectOne('/api/auth/me').flush(me());
+      await early;
+    } else {
+      dialogs[0].next(false);
+      await expect(early).rejects.toMatchObject({ status: 403 });
+    }
+    reject(second);
+    await tick();
+    expect(dialogs).toHaveLength(1);
+    if (ok) {
+      ctrl.expectOne(url).flush({ done: true });
+      ctrl.expectOne('/api/auth/me').flush(me());
+      await expect(late).resolves.toEqual({ done: true });
+    } else {
+      await expect(late).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
+  it('NO_ELEVATION_PROMPT: kein Dialog, Seite bleibt erhöht, die nächste Anforderung fragt', async () => {
+    const job = '/api/docker/edit-jobs/abc';
+    const result = firstValueFrom(http.get(job, { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) }));
+    ctrl.expectOne(job).flush({ error: 'elevation_required' }, denied);
+    await expect(result).rejects.toMatchObject({ status: 403 });
+    expect(dialogs).toHaveLength(0);
+    expect(auth.elevated()).toBe(true);
+    const asked = auth.requestElevation();
+    await tick();
+    expect(dialogs).toHaveLength(1);
+    dialogs[0].next(false);
+    await expect(asked).resolves.toBe(false);
+    expect(auth.elevated()).toBe(true); // Abbruch eines eigenen Knopfdrucks verwirft nichts
+  });
+
+  it.each(['forbidden', 'denied', 'secret_folder_account'])('403 %s: kein Dialog, keine Wiederholung', async (error) => {
+    const result = post();
+    ctrl.expectOne(url).flush({ error }, denied);
+    await expect(result).rejects.toMatchObject({ status: 403 });
+    await tick();
+    expect(dialogs).toHaveLength(0);
+    expect(auth.elevated()).toBe(true);
+    await expect(auth.requestElevation()).resolves.toBe(true);
+    ctrl.expectNone(url);
   });
 });
 

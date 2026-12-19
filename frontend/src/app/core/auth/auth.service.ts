@@ -24,6 +24,12 @@ export class AuthService {
   private dialogRef?: ElevateDialogHandle;
   /** Zählt Öffnungsversuche; ein überholter Lazy-Load (z. B. nach `expire()`) öffnet nichts mehr. */
   private openSeq = 0;
+  /** Der Server hat die Erhöhung abgelehnt: die lokale Restlaufzeit gilt nicht mehr. */
+  private rejected = false;
+  /** Eine abgelehnte Anfrage wartet auf den Dialog; Abbruch verwirft die Erhöhung. */
+  private renewing = false;
+  /** Zählt beendete Erhöhungsentscheidungen (Dialog, Abmeldung), siehe `elevationRound()`. */
+  private round = 0;
 
   readonly user = computed(() => this.state()?.user ?? null);
   readonly csrf = computed(() => this.state()?.csrfToken ?? '');
@@ -75,6 +81,7 @@ export class AuthService {
 
   async login(username: string, password: string) {
     this.state.set(await firstValueFrom(this.http.post<Me>('/api/auth/login', { username, password })));
+    this.rejected = false;
     this.checked = true;
   }
 
@@ -82,17 +89,17 @@ export class AuthService {
     try { await firstValueFrom(this.http.post('/api/auth/logout', null)); } finally { this.state.set(null); }
   }
 
-  expire() { this.state.set(null); this.closeDialog(false); }
+  expire() { this.state.set(null); this.rejected = false; this.closeDialog(false); }
 
   // ---- Verwaltungszugriff ----
 
   /**
    * Öffnet den Passwort-Dialog (lazy geladen); Promise liefert true, wenn freigeschaltet wurde.
    * Mehrfache Aufrufe teilen sich einen Dialog und dasselbe Ergebnis. Nach einer serverseitigen
-   * Ablehnung kann der Aufrufer bei ausdrücklicher Nutzeraktion die lokale Restlaufzeit übergehen.
+   * Ablehnung (`rejectElevation`) fragt er auch bei lokal noch gültiger Restlaufzeit.
    */
-  requestElevation({ forcePrompt = false }: { forcePrompt?: boolean } = {}): Promise<boolean> {
-    if (!forcePrompt && this.elevated()) return Promise.resolve(true);
+  requestElevation(): Promise<boolean> {
+    if (!this.rejected && this.elevated()) return Promise.resolve(true);
     const result = new Promise<boolean>((res) => this.waiting.push(res));
     if (!this.dialogOpen()) {
       this.dialogOpen.set(true);
@@ -101,14 +108,42 @@ export class AuthService {
     return result;
   }
 
+  /** Vor dem Absenden merken: ordnet eine spätere Ablehnung der Anfrage zeitlich ein. */
+  elevationRound(): number {
+    return this.round;
+  }
+
+  /**
+   * Der Server meldet `elevation_required` für eine Anfrage aus Runde `sentIn`. `elevated()` bleibt
+   * vorerst stehen, damit Seiten ihren Entwurf nicht schon vor einem Dialog verwerfen.
+   * Antworten auf Anfragen von vor der letzten Entscheidung zählen nicht.
+   */
+  rejectElevation(sentIn = this.round) {
+    if (sentIn === this.round) this.rejected = true;
+  }
+
+  /**
+   * Wie `rejectElevation`, fragt aber sofort neu nach dem Passwort. Liefert `true`, wenn die
+   * Anfrage wiederholt werden soll; bei Abbruch gilt die Erhöhung als beendet.
+   * Wurde seit dem Absenden schon entschieden, gilt dieses Ergebnis ohne zweiten Dialog.
+   */
+  renewElevation(sentIn: number): Promise<boolean> {
+    if (sentIn !== this.round) return Promise.resolve(this.elevated());
+    this.rejected = true;
+    this.renewing = true;
+    return this.requestElevation();
+  }
+
   async elevate(password: string) {
     this.state.set(await firstValueFrom(this.http.post<Me>('/api/auth/elevate', { password })));
     this.now.set(Date.now());
+    this.rejected = false;
     this.closeDialog(true);
   }
 
   async dropElevation() {
     this.state.set(await firstValueFrom(this.http.post<Me>('/api/auth/drop-elevation', null)));
+    this.rejected = false;
   }
 
   /** Schließt den Dialog (falls offen) und löst alle wartenden Anfragen mit `ok` auf. */
@@ -142,6 +177,9 @@ export class AuthService {
 
   private settle(ok: boolean) {
     this.openSeq++; // laufende Lazy-Loads verwerfen
+    this.round++;
+    if (!ok && this.renewing) this.state.update((s) => s && { ...s, elevated: false, elevatedUntil: 0 });
+    this.renewing = false;
     this.dialogOpen.set(false);
     this.waiting.splice(0).forEach((r) => r(ok));
   }

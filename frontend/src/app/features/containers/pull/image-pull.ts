@@ -322,7 +322,7 @@ export class ImagePull {
   /** Ausdrückliche Nutzeraktion: nach abgelaufener Erhöhung zuerst neu freischalten. */
   protected async resume(): Promise<void> {
     if (this.pull.stream() === 'elevation') {
-      const elevated = await this.auth.requestElevation({ forcePrompt: true });
+      const elevated = await this.auth.requestElevation();
       if (!elevated || this.destroyRef.destroyed) return;
     }
     await this.pull.resume();
