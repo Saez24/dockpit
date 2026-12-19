@@ -243,6 +243,22 @@ func pullAttrs(ev imagepull.AuditEvent) []any {
 // helper_docker_<operation> (container-update spec §11). A run record carries
 // numbers only, never image names.
 func (a *Logger) HelperUpdate(ev updatecheck.AuditEvent) {
+	a.Attrs(ev.User, "helper_docker_"+ev.Operation, updateAttrs(ev)...)
+}
+
+// Update records an update check event of dockpitd as docker_<operation> with
+// request correlation.
+func (a *Logger) Update(r *http.Request, ev updatecheck.AuditEvent) {
+	ip := ""
+	if addr := reqinfo.ClientIP(r); addr.IsValid() {
+		ip = addr.String()
+	}
+	a.Attrs(ev.User, "docker_"+ev.Operation,
+		append([]any{"request_id", reqinfo.ID(r.Context()), "ip", ip}, updateAttrs(ev)...)...)
+}
+
+// updateAttrs are the whitelisted attributes of an update check event.
+func updateAttrs(ev updatecheck.AuditEvent) []any {
 	attrs := []any{"outcome", ev.Outcome}
 	switch ev.Operation {
 	case updatecheck.OpOriginSet:
@@ -251,5 +267,5 @@ func (a *Logger) HelperUpdate(ev updatecheck.AuditEvent) {
 		attrs = append(attrs, "checked", ev.Checked, "available", ev.Available, "errors", ev.Errors,
 			"skipped", ev.Skipped, "duration_ms", ev.DurationMS)
 	}
-	a.Attrs(ev.User, "helper_docker_"+ev.Operation, attrs...)
+	return attrs
 }
