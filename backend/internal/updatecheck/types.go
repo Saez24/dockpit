@@ -36,6 +36,11 @@ const (
 	CodeRateLimited       = "rate_limited"
 	CodeInvalidInput      = dockeredit.ErrCodeInvalid
 	CodeDockerUnavailable = "docker_unavailable"
+	// The origin list is full (withdrawing entries helps) or unreadable,
+	// invalid or not writable (the administrator has to look at it). Neither
+	// means that the check is off.
+	CodeOriginListFull        = "origin_list_full"
+	CodeOriginListUnavailable = "origin_list_unavailable"
 )
 
 // Hints of a container status.

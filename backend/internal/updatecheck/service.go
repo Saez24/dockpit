@@ -518,8 +518,11 @@ func (s *Service) setOrigins(ctx context.Context, user string, req OriginsReques
 		return nil
 	})
 	var e *Error
-	if err == nil || errors.As(err, &e) {
+	switch {
+	case err == nil || errors.As(err, &e):
 		return err
+	case errors.Is(err, errOriginsFull):
+		return &Error{Status: http.StatusConflict, Code: CodeOriginListFull, Err: err}
 	}
-	return disabled(err) // unusable or full list
+	return &Error{Status: http.StatusServiceUnavailable, Code: CodeOriginListUnavailable, Err: err}
 }
