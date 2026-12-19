@@ -55,6 +55,13 @@ func (s *Service) QueryDigest(ctx context.Context, canonical string) (digest, co
 	if s.isPaused(p.Domain) {
 		return "", CodeRegistryRateLimited
 	}
+	// The caller's time may be up before the query starts, for example after
+	// earlier references of a stack: nothing was asked, nothing to remember.
+	if err := ctx.Err(); errors.Is(err, context.DeadlineExceeded) {
+		return "", CodeTimeout
+	} else if err != nil {
+		return "", CodeCheckFailed
+	}
 	digest, code = s.query(ctx, canonical)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "", CodeCheckFailed // the caller gave up: nothing to remember

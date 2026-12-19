@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 )
 
 // CU-T-10, CU-T-14: the candidate is judged fresh; after the tag has moved to
@@ -51,6 +52,21 @@ func TestQueryDigest(t *testing.T) {
 	}
 	if got := v.engine.asked(); !slices.Equal(got, []string{nginx}) {
 		t.Fatalf("asked %v", got)
+	}
+
+	// A deadline that passed before the query starts stores nothing.
+	before, asked := v.cache[nginx], len(v.engine.asked())
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	done, stopDone := context.WithCancel(t.Context())
+	stopDone()
+	for _, tt := range []struct {
+		ctx  context.Context
+		code string
+	}{{expired, CodeTimeout}, {done, CodeCheckFailed}} {
+		if _, code := v.QueryDigest(tt.ctx, nginx); code != tt.code || v.cache[nginx] != before || len(v.engine.asked()) != asked {
+			t.Errorf("caller done: %q, cache %+v", code, v.cache[nginx])
+		}
 	}
 
 	canceled, cancel := context.WithCancel(t.Context())
