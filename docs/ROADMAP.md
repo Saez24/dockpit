@@ -485,6 +485,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ✅ S2 Backend (`dockpitd`) Routen `updates`, `updates/check`, `updates/origins` (Stand 2026-12-19, Branch `feature/container-update-s2-api`; Elena: freigegeben), dazu die Codes `origin_list_full`/`origin_list_unavailable`. `API.md` folgt mit S3; Spec §7.3/§11 um die neuen Codes und das Audit-Ergebnis `accepted` ergänzen.
   - Entschieden (2026-12-19): O-1 dockerd; O-2 Check vorerst aus (an erst nach bestandenem CU-VM-9); O-10 Option C.
   - Reihenfolge (Spec §15): S1 erst nach dem Secrets-Ordner, fertig erst mit CU-VM-9.
+  - ⏳ S4 Paketierung (Stand 2026-12-19, Branch `feature/container-update-s4-packaging`; Lars, Elena: freigegeben): `updateCheck` nur in der Beispielpolicy (ausgeliefert erst nach CU-VM-9, Spec §6.1), Paket-Changelog, Manpage, `INSTALL.md`. Offen: CU-VM-8, `lintian`, Manpage-Ansicht.
   - ⏳ S4a (eigener Fix): Heute verlängert das Polling von `edit-jobs` die Erhöhung; eigener PR vor oder in S5.
   - Release-Sperren (Spec §15): kein Release mit S1 ohne CU-VM-9; kein Release mit S5 oder S7 ohne CU-VM-3, 6, 7, 8, 10, Elenas Freigabe und die zugehörige Oberfläche.
   - ⏳ Offen: O-9 (vor S5) und die übrigen offenen Punkte in Spec §14.
