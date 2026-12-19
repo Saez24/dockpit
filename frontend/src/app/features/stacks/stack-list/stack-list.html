@@ -50,6 +50,9 @@
           <div class="stack-head">
             <h3 [id]="titleId"><a class="stack-link" [routerLink]="['/stacks', stack.name]">{{ stack.name }}</a></h3>
             <div class="marks">
+              @if (stacksWithUpdate().has(stack.name)) {
+                <span class="mark" data-mark="update"><span aria-hidden="true">↑ </span>{{ locale.t('updates.status.update_available') }}</span>
+              }
               @if (stack.state === 'broken') { <span class="mark mark-bad">{{ locale.t('stacks.state.broken') }}</span> }
               @if (stack.applying) { <span class="mark">{{ locale.t('stacks.job.title') }}</span> }
               @if (!stack.deployed) {

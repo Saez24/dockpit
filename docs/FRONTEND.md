@@ -351,3 +351,14 @@ Verträge: `docs/specs/stack-ui.md` (Design, Isabel), `docs/specs/stack-ui-copy.
   - Eingabefehler im Import-Dialog stehen am Feld (`aria-invalid`, `aria-describedby`, Fokus aufs Feld). Die Alert-Region sagt denselben Text an, dann nur für Screenreader sichtbar; Env-Zeilen nennen ihre Nummer.
   - Wartezeit: Der gesperrte Button zeigt daneben `common.retryIn` (Secrets-Ordner nach `busy`, `rate_limited`, `too_many_confirmations`; „Erneut versuchen“ im Editor nach `busy`, `rate_limited`).
   - Sprung zu den Secrets-Ordnern: Der Import-Dialog schließt mit `'folders'`. Aus der Liste heraus fokussiert und scrollt sie den Abschnitt direkt (`focusTitle()`). Aus dem Editor navigiert er mit `secretFolders` im Router-State, die Liste springt dann erst, wenn sie geladen ist oder einen Ladefehler zeigt.
+
+## 16. Update-Check (container-update.md §15, Schritt S3)
+
+Backend-Vertrag: `API.md` „Update-Check“. Nur Anzeige, „Jetzt prüfen“ und Zustimmung; Update-Dialoge folgen mit S6 und S8.
+
+- **Daten:** `updatesResource` (`core/api/resources.ts`, Antwortprüfung `parseUpdateList` in `core/api/updates.ts`), Schreibzugriffe über `UpdateService`. `injectUpdates()` lädt alle 30 s, während eines Laufs alle 2 s; der letzte gute Stand bleibt bei Fehlern stehen.
+- **Ausgeschaltet (Auslieferungszustand):** `enabled` wird zuerst ausgewertet. Dann nur ein dezenter Hinweis über der Liste, keine Zeile je Container, Spaltenkopf „Version“, keine Zähler.
+- **Liste:** Status als Text unter der Version (nie nur Farbe), Hinweise `tag_moved` und `tag_ignored`. „Jetzt prüfen“ und „Prüfen erlauben …“ nur für Konten mit Recht auf Verwaltungszugriff (O-4); den Passwort-Dialog öffnet der Auth-Interceptor. „Update-Prüfung nicht mehr erlauben …“ steht im Aktionsmenü der Zeile.
+- **Zustimmungsdialog** (`features/containers/update/origins-dialog.ts`, lazy): volle Referenz und Registry, Hinweis auf das Senden des Namens und auf lokal gebaute Images, nichts vorausgewählt, kein „Alle erlauben“, höchstens 32 je Anfrage.
+- **Zähler:** Container-Kachel des Dashboards und Marke je Stack in der Stack-Liste, jeweils nur bei `update_available`.
+- **Offen:** Sichtprüfung im Browser.

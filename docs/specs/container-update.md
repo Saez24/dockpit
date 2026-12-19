@@ -113,7 +113,7 @@ Die Referenz kommt aus `Config.Image` des **Inspect**, nicht aus der Containerli
 ### 5.2 Normalisierung im Check
 
 1. `Config.Image` ist eine Image-ID (`sha256:…`) → `local`.
-2. Mit `@sha256:` → `pinned` (bei `tag@digest` mit Hinweis, dass der Tag nicht verfolgt wird). Kein Registry-Aufruf.
+2. Mit `@sha256:` → `pinned` (bei `tag@digest` mit Hinweis `tag_ignored`: Der Tag wird nicht verfolgt). Kein Registry-Aufruf.
 3. Ohne Tag → `:latest` ergänzen.
 4. `NormalizePullRef`: `registry_not_allowed` → `not_allowed`, `ref_invalid` → `unsupported_ref`.
 
@@ -185,7 +185,7 @@ Neuer Schlüssel in `/etc/dockpit/container-policy.json`:
 - Goroutine im Helper, kein Timer-Unit. Erster Lauf 10 Minuten nach Start, danach alle `intervalHours` mit ±1 h Zufall.
 - Ein geplanter Lauf überspringt Referenzen, deren letzter Versuch jünger als `intervalHours` minus 1 h ist. So löst ein Helper-Neustart keinen Volllauf aus. „Jetzt prüfen“ überspringt nur Referenzen jünger als 1 h.
 - Referenzen: alle Container inklusive gestoppter, ohne Sicherungscontainer aus `backups.json`, nur solche nach §5.2 (Regeln 1 bis 5 aus §5.3 passiert), dedupliziert nach `canonical`, älteste Prüfung zuerst.
-- Die Grenzen aus CU-5 gelten. Referenzen über 256 bleiben `unknown`, im Log mit Anzahl.
+- Die Grenzen aus CU-5 gelten. Referenzen über 256 bleiben `unknown`, im Log mit Anzahl. Der Cache hält höchstens 256 Einträge: Bei mehr Referenzen verdrängt er die am längsten nicht versuchten, sie stehen dann wieder auf `unknown`.
 - `toomanyrequests`/`rate limit` → diese Registry bis zum nächsten geplanten Lauf auslassen, auch bei „Jetzt prüfen“.
 - Fehlerklassen über die bestehende Klassifizierung (Pull-Spec §6.4) plus `401` → `image_not_found` („fehlt“ und „braucht Anmeldung“ sind nicht unterscheidbar). Codes im Cache: `image_not_found`, `registry_rate_limited`, `registry_unreachable`, `registry_insecure`, `timeout`, `check_failed`.
 - Ein Fehler löscht ein früher ermitteltes `D` nicht, **außer** `image_not_found`: Dann wird `D` verworfen (zurückgezogenes Image). `checkedAt` des letzten Erfolgs wird mitgeliefert; ein `D` älter als 7 Tage gilt für die Anzeige als `error`.
@@ -301,6 +301,9 @@ Die Routen entstehen erst im jeweiligen Schritt (§15), in Helper und `dockpitd`
 | `no_update` | 422 | Ziel-Image ist das laufende Image |
 | `check_stale` | 409 | Die frische Abfrage der Vorschau ist gescheitert (mit `code`) |
 | `stack_out_of_sync` | 409 | Stack weicht vom bereitgestellten Stand ab (§9) |
+| `origin_list_full` | 409 | Herkunftsliste voll (§5.5); Zurücknehmen kann helfen, reicht aber nicht immer |
+| `origin_list_unavailable` | 503 | Herkunftsliste unlesbar, ungültig oder nicht speicherbar; heißt nicht, dass der Check aus ist |
+| `docker_unavailable` | 503 | Docker nicht erreichbar (`list`, `origins.set`) |
 
 Weiterverwendet: `image_missing`, `conflict`, `busy`, `rate_limited`, `denied`/`elevation_required`, `not_found`, `policy_violation`, `edit_unsupported`, `port_in_use`, `invalid_input`, `registry_insecure`, die Stack-Codes aus Stack-Spec §14. Job-Hinweise neu: `tag_restore_failed`, `tag_moved_externally`. Warnungen neu: `tag_points_elsewhere`, `image_user_root`, `image_new_published_ports`.
 
@@ -473,7 +476,7 @@ Stack: `update_available`, wenn mindestens ein Dienst das hat. Benachrichtigung 
 
 | Ereignis | Benutzer | Felder |
 |---|---|---|
-| `update_check_start` | Nutzer | Ergebnis (`started`, `already_running`, `rate_limited`, `denied`) |
+| `update_check_start` | Nutzer | Ergebnis (`started`, `already_running`, `rate_limited`, `denied`; in `dockpitd` `accepted`, weil der Helper neuen und laufenden Lauf nicht unterscheidbar meldet) |
 | `update_origin_set` | Nutzer | `ref`, `allowed`, Ergebnis |
 | `update_check_run` | `system` | nur Zahlen: geprüft, verfügbar, Fehler, ausgelassen, Dauer. Keine Image-Namen |
 | `update_preview` / `apply_start` / `apply_end` / `recover` | Nutzer / `system` | Felder aus Edit-Spec §7 bzw. Stack-Spec §16 plus `ref`, `remoteDigest`, alte, Tag- und neue Image-ID, Dienste, `rollback_data_compat`, Hinweise |

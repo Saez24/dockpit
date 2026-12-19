@@ -60,6 +60,7 @@ describe('Dashboard', () => {
   afterEach(() => {
     vi.useRealTimers();
     localStorage.removeItem(ORDER_STORAGE);
+    ctrl.match('/api/docker/updates'); // Update-Check: eigene Tests in update.spec.ts
     ctrl.verify();
   });
 

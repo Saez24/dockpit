@@ -1,6 +1,7 @@
 import { isPlatformBrowser } from '@angular/common';
 import { Component, DestroyRef, ElementRef, Injector, PLATFORM_ID, afterNextRender, computed, effect, inject, signal } from '@angular/core';
-import { containersResource, drivesResource, reloadEvery } from '../../core/api/resources';
+import { containersResource, drivesResource, reloadEvery, updatesResource } from '../../core/api/resources';
+import { availableUpdates } from '../../core/api/updates';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { DashboardLayout } from '../../core/layout/dashboard-layout';
 import { MonitorService } from '../../core/monitor/monitor.service';
@@ -109,7 +110,8 @@ export const DASHBOARD_REFRESH_MS = 30_000;
                   @case ('ram') { @if (f) { <app-ram-tile [mem]="f.mem" /> } }
                   @case ('net') { @if (f) { <app-net-tile [net]="f.net" /> } }
                   @case ('containers') {
-                    <app-containers-tile [containers]="containers.hasValue() ? containers.value() || [] : null" [unavailable]="!!containers.error()" />
+                    <app-containers-tile [containers]="containers.hasValue() ? containers.value() || [] : null" [unavailable]="!!containers.error()"
+                      [updates]="updateCount()" />
                   }
                   @case ('disks') { <app-disks-tile [drives]="drives.hasValue() ? drives.value() || [] : null" [error]="drives.error()" /> }
                   @case ('motherboard') {
@@ -131,6 +133,8 @@ export class Dashboard {
   private readonly layout = inject(DashboardLayout);
   protected readonly drives = drivesResource();
   protected readonly containers = containersResource();
+  private readonly updates = updatesResource();
+  protected readonly updateCount = computed(() => availableUpdates(this.updates.hasValue() ? this.updates.value() : undefined).length);
   protected readonly frame = this.monitor.frame;
   /** Eigene Referenz nur bei neuem `static` – die Gruppierung in der CPU-Kachel rechnet nicht pro Frame. */
   protected readonly topology = computed(() => this.monitor.staticInfo()?.topology ?? null);
@@ -155,7 +159,7 @@ export class Dashboard {
       lease.stop();
       this.layout.unmount();
     });
-    reloadEvery(DASHBOARD_REFRESH_MS, this.drives, this.containers);
+    reloadEvery(DASHBOARD_REFRESH_MS, this.drives, this.containers, this.updates);
     this.observeWidth();
     effect(() => {
       if (!this.editing()) {
