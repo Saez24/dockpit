@@ -61,8 +61,9 @@ dockpit ($VERSION) unstable; urgency=medium
     "systemctl restart dockpit-helper".
   * Before downgrading, remove the key: versions that do not know it reject
     the whole policy, which disables container editing, stacks and image pulls.
-  * Released secret folders can now be created and their permissions corrected,
-    in a transient unit (dockpit-folder.service) running as the administrator.
+  * When releasing secret folders, missing folders can now be created and
+    permissions corrected, in a transient unit (dockpit-folder.service) running
+    as the administrator.
     This is active but untested on Debian 12 (systemd 252); tests ran on
     Debian 13 only.
   * Recommend the system message bus, which creating and correcting secret
