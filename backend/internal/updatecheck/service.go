@@ -75,8 +75,9 @@ type Service struct {
 	manual     chan struct{}
 	wg         sync.WaitGroup
 	// paused holds registry domains skipped after a rate limit until the
-	// next scheduled run. Only the runner goroutine uses it.
-	paused map[string]bool
+	// next scheduled run; pauseMu guards it (runner and update preview).
+	pauseMu sync.Mutex
+	paused  map[string]bool
 
 	observeMu sync.Mutex
 	observeAt time.Time

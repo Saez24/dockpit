@@ -34,6 +34,8 @@ type editEngine struct {
 	others sync.Map
 }
 
+func (e *editEngine) ImageTag(ctx context.Context, _, _ string) error { return e.write(ctx) }
+
 func (e *editEngine) write(ctx context.Context) error {
 	if e.gate != nil {
 		select {
@@ -347,4 +349,55 @@ func (p engineProbe) ContainerLabels(ctx context.Context, id string) (map[string
 		return nil, err
 	}
 	return doc.Config.Labels, nil
+}
+
+// CU-T-17, CU-T-18: the update routes need the grant and pass the codes of
+// the update check through the client.
+func TestContainerUpdateRoutes(t *testing.T) {
+	edit := &dockeredit.Service{
+		Engine: &editEngine{container: readEditFixture(t, "inspect_jellyfin.json"), image: readEditFixture(t, "image_jellyfin.json")},
+		Policy: dockeredit.DefaultPolicy(),
+	}
+	audit := make(chan dockeredit.AuditEvent, 16)
+	s := &Server{
+		ClientUID:        uint32(os.Getuid()),
+		Auth:             func(u, p string) error { return nil },
+		Authorize:        func(string) ([]string, bool) { return nil, true },
+		ElevateAuthorize: func(u string) bool { return u == "admin" },
+		Edit:             edit,
+		EditAudit:        func(ev dockeredit.AuditEvent) { audit <- ev },
+	}
+	helper := NewClient(startServer(t, s))
+	token, err := helper.Elevate(t.Context(), "admin", "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := &dockeredit.UpdatePreviewRequest{RemoteDigest: "sha256:" + strings.Repeat("d", 64), WaitSeconds: 30}
+	apply := &dockeredit.ApplyRequest{ConfirmNonce: "abcdefghijklmnopqrstuv", ConfirmName: "jellyfin"}
+	failure := func(err error, status int, code string) {
+		t.Helper()
+		var f *EditFailure
+		if !errors.As(err, &f) || f.Status != status || f.Code != code {
+			t.Errorf("err = %v %+v, want %d %s", err, f, status, code)
+		}
+	}
+
+	var res dockeredit.UpdatePreviewResult
+	var job EditJob
+	_, err = helper.PreviewUpdate(t.Context(), jfID, "", preview, &res)
+	failure(err, 403, "elevation_required")
+	_, err = helper.ApplyUpdate(t.Context(), jfID, "", apply, &job)
+	failure(err, 403, "elevation_required")
+	for range 2 {
+		if ev := <-audit; ev.Outcome != "denied" {
+			t.Errorf("audit = %+v", ev)
+		}
+	}
+	_, err = helper.PreviewUpdate(t.Context(), jfID, token, preview, &res)
+	failure(err, 422, dockeredit.ErrCodeCheckDisabled)
+	if ev := <-audit; ev.Kind != dockeredit.KindUpdate || ev.Operation != "update_preview" {
+		t.Errorf("audit = %+v", ev)
+	}
+	_, err = helper.ApplyUpdate(t.Context(), jfID, token, apply, &job)
+	failure(err, 403, dockeredit.ErrCodeDenied)
 }

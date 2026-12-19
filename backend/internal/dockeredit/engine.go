@@ -38,6 +38,9 @@ var (
 type VersionInfo struct {
 	APIVersion    string `json:"ApiVersion"`
 	MinAPIVersion string `json:"MinAPIVersion"`
+	// OS and Arch are the platform of the daemon.
+	OS   string `json:"Os"`
+	Arch string `json:"Arch"`
 }
 
 // EngineInfo is the subset of GET /info.
@@ -96,6 +99,10 @@ type Engine interface {
 	// stopped container is no error.
 	ContainerStop(ctx context.Context, id string, t int) error
 	ContainerRename(ctx context.Context, id, name string) error
+	// ImageTag sets the tag of the canonical reference ref to the image
+	// imageID: POST /images/{imageId}/tag. It runs only inside an update job
+	// or its recovery (container-update spec CU-10).
+	ImageTag(ctx context.Context, imageID, ref string) error
 	// ContainerCreate creates a container from a built create body and
 	// returns its ID.
 	ContainerCreate(ctx context.Context, name string, body []byte) (string, error)

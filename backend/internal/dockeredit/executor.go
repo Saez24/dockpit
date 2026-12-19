@@ -45,6 +45,13 @@ const (
 	msgImageChanged     = "Image hat sich geändert. Der alte Container wurde wiederhergestellt."
 )
 
+// Fixed audit notes and job hints of update jobs (container-update spec
+// §7.3, §8.3).
+const (
+	hintTagRestoreFailed   = "tag_restore_failed"
+	hintTagMovedExternally = "tag_moved_externally"
+)
+
 // noteImageChanged is the audit note of a job that stopped because the
 // image reference no longer resolved to the planned image ID (M-4).
 const noteImageChanged = "image_changed"
@@ -109,6 +116,8 @@ type JobStatus struct {
 	// omitted otherwise. ExitCode is omitted when unknown (O2).
 	ExitCode  *int   `json:"exitCode,omitempty"`
 	LastState string `json:"lastState,omitempty"`
+	// Hints of an update job: tag_restore_failed or tag_moved_externally.
+	Hints []string `json:"hints,omitempty"`
 
 	user string
 	done time.Time
@@ -488,6 +497,13 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 		ImageID: plan.ImageID, NetworkIDs: plan.NetworkIDs, PlanHash: hex.EncodeToString(plan.PlanHash[:]),
 		KeepBackup: plan.KeepBackup, StartedAt: s.now().UTC(),
 	}
+	return s.startReplaceJob(user, KindEdit, rec, plan, cur.env.DockerRootDir)
+}
+
+// startReplaceJob locks the container, writes the prepared journal entry and
+// registers the job status of an edit or update job. The job lock is held.
+func (s *Service) startReplaceJob(user, kind string, rec *JournalRecord, plan *Plan, dockerRoot string) (*job, *Error) {
+	id := rec.OldID
 	s.lockIDs(id)
 	s.lockJob(plan.JobID)
 	if err := s.store().putJournal(rec); err != nil {
@@ -502,11 +518,11 @@ func (s *Service) prepareJob(ctx context.Context, user, id string, plan *Plan, e
 	}
 	s.pruneJobs(s.now())
 	s.jobs.status[plan.JobID] = &JobStatus{
-		JobID: plan.JobID, Kind: KindEdit, ContainerID: id, Name: plan.Name, Phase: PhasePrepared,
+		JobID: plan.JobID, Kind: kind, ContainerID: id, Name: plan.Name, Phase: PhasePrepared,
 		Steps: []JobStep{}, Message: msgRunning, user: user,
 	}
 	s.jobs.mu.Unlock()
-	return &job{rec: rec, plan: plan, dockerRoot: cur.env.DockerRootDir, started: time.Now()}, nil
+	return &job{rec: rec, plan: plan, dockerRoot: dockerRoot, started: time.Now()}, nil
 }
 
 // Status returns the job status for the user who started the job (spec
@@ -524,6 +540,7 @@ func (s *Service) Status(user, jobID string) (*JobStatus, error) {
 	}
 	out := *st
 	out.Steps = slices.Clone(st.Steps)
+	out.Hints = slices.Clone(st.Hints)
 	if st.ExitCode != nil {
 		c := *st.ExitCode
 		out.ExitCode = &c
@@ -653,6 +670,15 @@ func (s *Service) forward(ctx context.Context, j *job) error {
 	}); err != nil {
 		return err
 	}
+	// container-update spec §8.2, 3a: the tag moves only after the rename,
+	// right before create.
+	if r.Kind == KindUpdate {
+		if err := s.step(ctx, j, intentRetag, PhaseOldRenamed, 10*time.Second, msgDocker, func(c context.Context) error {
+			return s.retag(c, r)
+		}); err != nil {
+			return err
+		}
+	}
 	if err := s.recheckBinds(ctx, j); err != nil {
 		return err
 	}
@@ -660,6 +686,11 @@ func (s *Service) forward(ctx context.Context, j *job) error {
 		// M-4: the tag must still name the planned image right before create.
 		if err := s.checkImageRef(c, j.plan.Spec.Image, j.plan.ImageID, msgImageChanged); err != nil {
 			return err
+		}
+		if r.Kind == KindUpdate {
+			if err := s.checkImageRef(c, r.TagRef, j.plan.ImageID, msgImageChanged); err != nil {
+				return err
+			}
 		}
 		id, err := e.ContainerCreate(c, j.plan.Spec.Name, j.plan.CreateBody)
 		if err != nil {
@@ -882,6 +913,7 @@ func (s *Service) runJob(j *job) {
 		return // simulated process death: lock and journal stay as they are
 	}
 	var outcome, msg, note, step string
+	var tag tagResult
 	if err == nil {
 		note, err = s.commit(ctx, j.rec)
 		if errors.Is(err, errCrash) {
@@ -899,6 +931,10 @@ func (s *Service) runJob(j *job) {
 		if errors.Is(rbErr, errCrash) {
 			return
 		}
+		tag, rbErr = s.restoreTag(ctx, j.rec, rbErr)
+		if errors.Is(rbErr, errCrash) {
+			return
+		}
 		outcome = OutcomeRolledBack
 		if rbErr != nil {
 			s.log().Error("edit rollback failed", "job", j.rec.JobID, "error", rbErr)
@@ -911,9 +947,20 @@ func (s *Service) runJob(j *job) {
 	}
 	s.settle(j.rec, outcome)
 	ev := AuditEvent{
-		Operation: "apply_end", Outcome: outcome, User: j.rec.User, ContainerID: j.rec.OldID, NewID: j.rec.NewID,
+		Operation: "apply_end", Kind: j.rec.Kind, Outcome: outcome, User: j.rec.User, ContainerID: j.rec.OldID, NewID: j.rec.NewID,
 		JobID: j.rec.JobID, Name: j.rec.OldName, BackupName: j.rec.BackupName, Step: step, Note: note,
 		ImageIDNew: j.rec.ImageID, DurationMS: time.Since(j.started).Milliseconds(),
+	}
+	if j.rec.Kind == KindUpdate {
+		tag.audit(&ev, j.rec)
+		ev.ImageIDOld, ev.ImageOld, ev.ImageNew = j.plan.Update.OldImageID, j.plan.Spec.Image, j.plan.Spec.Image
+		ev.RemoteDigest, ev.Warnings = j.plan.Update.RemoteDigest, j.plan.Update.Warnings
+	}
+	if tag.hint == hintTagRestoreFailed && outcome == OutcomeRolledBack {
+		msg = msgTagNotRestored
+		if !j.rec.OldWasRunning {
+			msg = msgTagNotRestoredStopped
+		}
 	}
 	s.audit(ev)
 	now := s.now()
@@ -922,6 +969,9 @@ func (s *Service) runJob(j *job) {
 		st.Outcome, st.Message, st.Phase, st.done = &o, msg, j.rec.Phase, now
 		if outcome == OutcomeRolledBack {
 			st.NewID = nil // removed again
+		}
+		if tag.hint != "" {
+			st.Hints = []string{tag.hint}
 		}
 	})
 	if outcome == OutcomeApplied {
@@ -1274,6 +1324,7 @@ func (s *Service) recoverOne(ctx context.Context, r *JournalRecord) bool {
 	start := time.Now()
 	wasFailed := r.Outcome == OutcomeRollbackFailed
 	outcome, note := "", ""
+	var tag tagResult
 	switch r.Phase {
 	case PhaseCommitted:
 		outcome = OutcomeApplied
@@ -1299,6 +1350,10 @@ func (s *Service) recoverOne(ctx context.Context, r *JournalRecord) bool {
 		if errors.Is(err, errCrash) {
 			return false
 		}
+		tag, err = s.restoreTag(ctx, r, err)
+		if errors.Is(err, errCrash) {
+			return false
+		}
 		outcome = OutcomeRolledBack
 		if err != nil {
 			s.log().Error("edit recovery: rollback failed", "job", r.JobID, "error", err)
@@ -1306,13 +1361,18 @@ func (s *Service) recoverOne(ctx context.Context, r *JournalRecord) bool {
 		}
 	}
 	s.settle(r, outcome)
-	if outcome == OutcomeRollbackFailed && wasFailed {
+	if outcome == OutcomeRollbackFailed && wasFailed && !tag.restored {
 		return false // already audited; the entry stays and is retried later
 	}
-	s.audit(AuditEvent{
+	ev := AuditEvent{
 		Operation: "recover", Outcome: outcome, User: "system", TriggerUser: r.User,
 		ContainerID: r.OldID, NewID: r.NewID, JobID: r.JobID, Name: r.OldName, BackupName: r.BackupName,
 		Note: note, DurationMS: time.Since(start).Milliseconds(),
-	})
+	}
+	if r.Kind == KindUpdate {
+		ev.Kind = KindUpdate
+		tag.audit(&ev, r)
+	}
+	s.audit(ev)
 	return false
 }

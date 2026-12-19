@@ -214,6 +214,29 @@ func (e *HTTPEngine) ContainerRename(ctx context.Context, id, name string) error
 	return err
 }
 
+// ImageTag implements Engine. imageID must be a full image ID and ref a
+// canonical reference with a tag and without digest; repo and tag come from
+// ref, so the call can never name anything else.
+func (e *HTTPEngine) ImageTag(ctx context.Context, imageID, ref string) error {
+	p, ok := parseTagRef(ref)
+	if !ok || !reImageID.MatchString(imageID) ||
+		!SafeDockerParam(imageID) || !SafeDockerParam(p.FromImage) || !SafeDockerParam(p.Tag) {
+		return fmt.Errorf("%w: invalid tag request", ErrEngine)
+	}
+	_, err := e.send(ctx, http.MethodPost, "/images/"+url.PathEscape(imageID)+"/tag", tagQuery(p), nil, http.StatusCreated)
+	return err
+}
+
+// parseTagRef parses a canonical reference of the form repo:tag.
+func parseTagRef(ref string) (PullRef, bool) {
+	p, code := ParsePullRef(ref)
+	return p, code == "" && p.Canonical == ref && !p.PinnedByDigest && p.Tag != ""
+}
+
+func tagQuery(p PullRef) url.Values {
+	return url.Values{"repo": {p.FromImage}, "tag": {p.Tag}}
+}
+
 // ContainerCreate implements Engine. body must come from [Build].
 func (e *HTTPEngine) ContainerCreate(ctx context.Context, name string, body []byte) (string, error) {
 	if !reName.MatchString(name) || ReservedName(name) {

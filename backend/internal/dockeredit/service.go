@@ -61,6 +61,12 @@ type Error struct {
 	// State is the blocking container state of container_not_stopped
 	// (running, paused, restarting, removing); empty otherwise.
 	State string
+	// Status, CheckCode and PullRef detail update_unsupported (status of
+	// spec §5.3), check_stale (code of spec §6.2) and image_missing of an
+	// update preview.
+	Status    string
+	CheckCode string
+	PullRef   string
 	// Stack carries the structured details of a stack validate or preview
 	// failure (stack spec §14); nil for every other operation.
 	Stack *StackFailure
@@ -110,9 +116,16 @@ type Service struct {
 	// answers stack_unavailable on apply.
 	StackAcquire StackParseAcquirer
 
+	// Updates is the update check (container-update spec §7.1). Nil answers
+	// update_check_disabled.
+	Updates UpdateSource
+
 	Nonces NonceStore
 	gate   previewGate
-	jobs   jobManager
+	// updateGate bounds update previews, which ask the registry, apart from
+	// edit previews (container-update spec §7.1).
+	updateGate previewGate
+	jobs       jobManager
 	// removeGate bounds remove previews like gate bounds edit previews
 	// (container-remove spec §4); sizeSkip suspends the size query after a
 	// timeout (RM-15).
@@ -517,6 +530,21 @@ type AuditEvent struct {
 	// [MaxAuditEventBytes] (A3). Once set it stays set, also across the
 	// helper-to-dockpitd hop.
 	Truncated bool
+	// The fields below belong to container updates (container-update spec
+	// §11) and are omitted when empty. Ref is the canonical repo:tag,
+	// ImageIDTag the image the tag named before; ImageIDOld is the image of
+	// the container and ImageIDNew the new one. ImageFields, LabelKeys and
+	// EnvNames name what the new image changes, never values.
+	Ref               string   `json:",omitempty"`
+	RemoteDigest      string   `json:",omitempty"`
+	ImageIDTag        string   `json:",omitempty"`
+	TagWriteAttempted bool     `json:",omitempty"`
+	TagRestored       bool     `json:",omitempty"`
+	Warnings          []string `json:",omitempty"`
+	Hints             []string `json:",omitempty"`
+	ImageFields       []string `json:",omitempty"`
+	LabelKeys         []string `json:",omitempty"`
+	EnvNames          []string `json:",omitempty"`
 }
 
 // Preview validates a new spec against the existing container, computes
@@ -628,7 +656,7 @@ func (s *Service) Preview(ctx context.Context, user string, grantHash [sha256.Si
 	return &PreviewResult{
 		ConfirmNonce: nonce, ExpiresAt: exp, ConfirmName: old.Name, Changes: changes,
 		Adjustments: adjustments,
-		Impact:      impact, Warnings: warnings(spec, env), Calls: calls(id, backup, cur.in, spec, running, req),
+		Impact:      impact, Warnings: append(warnings(spec, env), imageTagMoved(old.Image, spec.Image, cur.in.ImageID, chk.imageID)...), Calls: calls(id, backup, cur.in, spec, running, req),
 		CreateBody: masked,
 	}, ev, nil
 }
@@ -722,7 +750,7 @@ func (s *Service) checkSpecIn(ctx context.Context, user string, b *baseline, spe
 		if len(chk.changes) == 0 {
 			return chk, editErr(ErrCodeNoChanges, nil)
 		}
-	case KindCreate, KindStack:
+	case KindCreate, KindStack, KindUpdate:
 	default:
 		return chk, editErr(ErrCodeInvalid, fmt.Errorf("unknown baseline kind %q", b.Kind))
 	}
@@ -741,7 +769,11 @@ func (s *Service) checkSpecIn(ctx context.Context, user string, b *baseline, spe
 	}
 
 	chk.imageRef = spec.Image
-	newImg, imageFailure := s.inspectLocalImage(ctx, spec.Image)
+	lookup := spec.Image
+	if b.ImageOverride != "" {
+		lookup = b.ImageOverride
+	}
+	newImg, imageFailure := s.inspectLocalImage(ctx, lookup)
 	if imageFailure != nil {
 		return chk, imageFailure
 	}
@@ -847,6 +879,16 @@ func warnings(spec *EditSpec, env *BindEnv) []string {
 	}
 	_ = env // reserved for identity-based warnings
 	return out
+}
+
+// imageTagMoved warns that an unchanged reference names another image than
+// the one the container runs, so recreating it replaces the image
+// (container-update spec §4.2).
+func imageTagMoved(oldRef, newRef, runningID, resolvedID string) []string {
+	if oldRef != newRef || reImageID.MatchString(newRef) || runningID == resolvedID {
+		return nil
+	}
+	return []string{WarnImageTagMoved}
 }
 
 // calls lists the Docker calls apply will make (spec §3.2).

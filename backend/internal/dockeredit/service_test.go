@@ -58,6 +58,8 @@ type fakeEngine struct {
 	sizeCalls  int
 	rawRemoves []string
 	listErr    error
+	// onTag runs before ImageTag changes anything (update test seam).
+	onTag func(imageID, ref string) error
 }
 
 func (e *fakeEngine) Version(context.Context) (VersionInfo, error) {
@@ -98,7 +100,7 @@ func (e *fakeEngine) ContainerInspect(ctx context.Context, id string, size bool)
 func (e *fakeEngine) ImageInspect(_ context.Context, ref string) ([]byte, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if b, ok := e.images[ref]; ok {
+	if b, ok := e.lookup(ref); ok {
 		return b, nil
 	}
 	return nil, ErrNotFound
@@ -577,13 +579,13 @@ func TestAPISupported(t *testing.T) {
 		v    VersionInfo
 		want bool
 	}{
-		{VersionInfo{"1.44", "1.24"}, true},
-		{VersionInfo{"1.57", "1.40"}, true},
-		{VersionInfo{"1.45", ""}, true},
-		{VersionInfo{"1.41", "1.12"}, false},
-		{VersionInfo{"1.57", "1.45"}, false},
-		{VersionInfo{"garbage", "1.12"}, false},
-		{VersionInfo{"2.0", "1.44"}, true},
+		{VersionInfo{APIVersion: "1.44", MinAPIVersion: "1.24"}, true},
+		{VersionInfo{APIVersion: "1.57", MinAPIVersion: "1.40"}, true},
+		{VersionInfo{APIVersion: "1.45", MinAPIVersion: ""}, true},
+		{VersionInfo{APIVersion: "1.41", MinAPIVersion: "1.12"}, false},
+		{VersionInfo{APIVersion: "1.57", MinAPIVersion: "1.45"}, false},
+		{VersionInfo{APIVersion: "garbage", MinAPIVersion: "1.12"}, false},
+		{VersionInfo{APIVersion: "2.0", MinAPIVersion: "1.44"}, true},
 	}
 	for _, tc := range tests {
 		if got := apiSupported(tc.v); got != tc.want {

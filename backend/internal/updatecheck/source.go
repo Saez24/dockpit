@@ -1,0 +1,113 @@
+package updatecheck
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/Saez24/dockpit/internal/dockeredit"
+)
+
+// The three methods of this file are the [dockeredit.UpdateSource] of the
+// update operations (spec §7.1).
+
+var _ dockeredit.UpdateSource = (*Service)(nil)
+
+// UpdateCandidate judges one container as Docker shows it now, not from the
+// cached snapshot of the list: a pull may just have changed it. No registry
+// is asked.
+func (s *Service) UpdateCandidate(ctx context.Context, containerID string) (dockeredit.UpdateCandidate, error) {
+	if !s.enabled() {
+		return dockeredit.UpdateCandidate{}, nil
+	}
+	var stacks map[string]bool
+	if s.Stacks != nil {
+		stacks = s.Stacks()
+	}
+	o, err := s.observeOne(ctx, containerID, stacks, map[string]*image{})
+	if err != nil {
+		return dockeredit.UpdateCandidate{}, err
+	}
+	c := s.statuses(&snapshot{containers: []observed{o}})[0]
+	return dockeredit.UpdateCandidate{Enabled: true, Status: c.Status, Canonical: o.ref.canonical}, nil
+}
+
+// QueryDigest asks the registry for canonical now and stores the outcome in
+// the cache. It keeps every guard of a run: a reference without a proof of
+// origin is never sent out (CU-3) and a registry paused by a rate limit is
+// not asked.
+func (s *Service) QueryDigest(ctx context.Context, canonical string) (digest, code string) {
+	if !s.enabled() {
+		return "", CodeCheckFailed
+	}
+	p, vs := dockeredit.NormalizePullRef(canonical, s.registries)
+	if len(vs) > 0 {
+		return "", CodeCheckFailed
+	}
+	origins, err := s.origins.load()
+	if err != nil {
+		s.log.Warn("update preview: origins unusable", "error", err)
+		return "", CodeCheckFailed
+	}
+	if _, ok := origins[canonical]; !ok {
+		return "", CodeCheckFailed
+	}
+	if s.isPaused(p.Domain) {
+		return "", CodeRegistryRateLimited
+	}
+	digest, code = s.query(ctx, canonical)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return "", CodeCheckFailed // the caller gave up: nothing to remember
+	}
+	if code == CodeRegistryRateLimited {
+		s.pause(p.Domain)
+	}
+	// A cache that cannot be written is logged; the answer is still fresh.
+	s.store(canonical, digest, code)
+	return digest, code
+}
+
+// SharedRef names the other containers and Dockpit stacks whose reference is
+// canonical, foreign Compose containers included (spec §8.4).
+func (s *Service) SharedRef(ctx context.Context, canonical, exceptID string) (containers, stacks []string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, observeBudget)
+	defer cancel()
+	snap, err := s.observe(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, o := range snap.containers {
+		switch {
+		case o.id == exceptID || o.ref.canonical != canonical:
+		case o.stack != "":
+			if !slices.Contains(stacks, o.stack) && len(stacks) < maxShared {
+				stacks = append(stacks, o.stack)
+			}
+		case len(containers) < maxShared:
+			containers = append(containers, o.name)
+		}
+	}
+	return containers, stacks, nil
+}
+
+// maxShared bounds each list of a shared tag.
+const maxShared = 64
+
+func (s *Service) isPaused(domain string) bool {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	return s.paused[domain]
+}
+
+func (s *Service) pause(domain string) {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	s.paused[domain] = true
+}
+
+// resume ends every pause; the next scheduled run starts.
+func (s *Service) resume() {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	clear(s.paused)
+}
