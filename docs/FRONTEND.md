@@ -354,11 +354,23 @@ Verträge: `docs/specs/stack-ui.md` (Design, Isabel), `docs/specs/stack-ui-copy.
 
 ## 16. Update-Check (container-update.md §15, Schritt S3)
 
-Backend-Vertrag: `API.md` „Update-Check“. Nur Anzeige, „Jetzt prüfen“ und Zustimmung; Update-Dialoge folgen mit S6 und S8.
+Backend-Vertrag: `API.md` „Update-Check“. Nur Anzeige, „Jetzt prüfen“ und Zustimmung; Der Dialog für Einzelcontainer steht in Abschnitt 17, der für Stacks folgt mit S8.
 
 - **Daten:** `updatesResource` (`core/api/resources.ts`, Antwortprüfung `parseUpdateList` in `core/api/updates.ts`), Schreibzugriffe über `UpdateService`. `injectUpdates()` lädt alle 30 s, während eines Laufs alle 2 s; der letzte gute Stand bleibt bei Fehlern stehen.
 - **Ausgeschaltet (Auslieferungszustand):** `enabled` wird zuerst ausgewertet. Dann nur ein dezenter Hinweis über der Liste, keine Zeile je Container, Spaltenkopf „Version“, keine Zähler.
 - **Liste:** Status als Text unter der Version (nie nur Farbe), Hinweise `tag_moved` und `tag_ignored`. „Jetzt prüfen“ und „Prüfen erlauben …“ nur für Konten mit Recht auf Verwaltungszugriff (O-4); den Passwort-Dialog öffnet der Auth-Interceptor. „Update-Prüfung nicht mehr erlauben …“ steht im Aktionsmenü der Zeile.
 - **Zustimmungsdialog** (`features/containers/update/origins-dialog.ts`, lazy): volle Referenz und Registry, Hinweis auf das Senden des Namens und auf lokal gebaute Images, nichts vorausgewählt, kein „Alle erlauben“, höchstens 32 je Anfrage.
 - **Zähler:** Container-Kachel des Dashboards und Marke je Stack in der Stack-Liste, jeweils nur bei `update_available`.
+- **Offen:** Sichtprüfung im Browser.
+
+## 17. Einzelcontainer aktualisieren (container-update.md §15, Schritt S6)
+
+Backend-Vertrag: `API.md` „Einzelcontainer aktualisieren“.
+
+- **Einstieg:** „Aktualisieren …“ unter dem Status, nur bei `update_available`, mit Recht auf Verwaltungszugriff und nicht für Compose- oder Stack-Container.
+- **Ablauf** (`features/containers/update/update-dialog.ts`, lazy): Vorschau. Bei `image_missing` mit `pullRef` lädt die Pull-Komponente das Image (`image_present` zählt als Erfolg), danach erneut Vorschau. Dann Name eintippen, `apply`, Job-Status.
+- **Optionen:** `keepBackup` ist aus, Wartezeit 30 s. Eine Änderung verlangt eine neue Vorschau. Der Dialog sagt, dass die Sicherung kein Datenbackup ist.
+- **Kein Wiederholen von `apply`:** `apply` läuft mit `NO_ELEVATION_PROMPT`. Netzfehler oder Status ab 500 gelten als unklarer Ausgang („Container prüfen“).
+- **Polling:** `403` öffnet keinen Dialog, sondern zeigt „Verwaltungszugriff anfordern“.
+- **Bleibender Hinweis:** `UpdateNotice` hält unklare Ausgänge, offene Jobs, `rollback_failed` und `hints` über Dialog, Ablauf des Verwaltungszugriffs und Seitenwechsel hinweg (nur für denselben Benutzer).
 - **Offen:** Sichtprüfung im Browser.
