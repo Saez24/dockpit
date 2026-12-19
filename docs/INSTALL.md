@@ -233,7 +233,7 @@ Die Oberfläche und das Audit-Log melden `rollback_failed`. Der Helper hat dann 
 
 ### (b) Alle Bearbeitungen melden „busy“ (blockiertes Journalverzeichnis)
 
-Liegt in `/var/lib/dockpit-helper/edit-journal/` eine Datei, die der Helper nicht lesen kann oder nicht kennt, sperrt er aus Vorsicht **alle** Bearbeitungen (`busy`). Gültig sind nur Dateien mit dem Namen `<64 Hex-Zeichen>.json` oder `create-<jobId>.json`, die der Helper selbst geschrieben hat und deren Inhalt zum Namen passt. Die Ursache steht im Log des Helpers.
+Liegt in `/var/lib/dockpit-helper/edit-journal/` eine Datei, die der Helper nicht lesen kann oder nicht kennt, sperrt er aus Vorsicht **alle** Bearbeitungen (`busy`). Gültig sind nur Dateien mit dem Namen `<64 Hex-Zeichen>.json`, `create-<jobId>.json`, `update-<jobId>.json` oder `stack-<jobId>.json`, die der Helper selbst geschrieben hat und deren Inhalt zum Namen passt. Die Ursache steht im Log des Helpers.
 
 ```bash
 journalctl -u dockpit-helper | grep -i journal
@@ -593,7 +593,7 @@ Der Helper kann prüfen, ob es in der Registry zum **selben Tag** eines Containe
 
 > **Ausgeliefert ist der Check aus.** Die Policy des Pakets hat keinen Schlüssel `updateCheck`. Ein Upgrade ändert daran nichts und löst dafür keine Rückfrage von dpkg aus.
 
-> **Aktualisieren per Klick:** für Einzelcontainer enthalten. Stacks folgen noch.
+> **Aktualisieren per Klick:** für Einzelcontainer und Dockpit-Stacks enthalten. Bei Stacks werden alle Dienste eines Images gemeinsam ersetzt; scheitert einer, wird der ganze Stack samt Tags zurückgesetzt. Grundlage ist der bereitgestellte Stand, nicht der Entwurf.
 
 > **Noch ungeprüft:** Der Check ist bisher nur mit Unit-Tests und Testdoppeln geprüft. Auf einer VM fehlt unter anderem der Nachweis, dass für lokal gebaute Images keine Registry angesprochen wird (CU-VM-9), sowie Ressourcenverbrauch, `systemd-analyze security` und Upgrade (CU-VM-8).
 
@@ -752,9 +752,11 @@ Er ist bei Neuinstallationen ab Docker Engine 29 Standard.
 
 ### Handreparatur nach einem Update: Tag zurücksetzen
 
-Dieser Abschnitt gehört zum Aktualisieren per Klick (Einzelcontainer; Stacks folgen noch).
+Dieser Abschnitt gehört zum Aktualisieren per Klick. Ein Update verschiebt den Tag auf das neue Image. Scheitert auch das Zurücksetzen (`rollback_failed`), bleibt das Journal unter `/var/lib/dockpit-helper/edit-journal/` liegen, und der Helper versucht es nach 6 Stunden oder beim nächsten Neustart erneut. **Pflichtschritt, bevor du ein Journal löschst:** den Tag prüfen, sonst kann er auf dem neuen Image bleiben.
 
-Ein Update verschiebt den Tag auf das neue Image. Scheitert auch das Zurücksetzen (`rollback_failed`), bleibt das Journal liegen: `/var/lib/dockpit-helper/edit-journal/update-<jobId>.json`, bei Stacks `stack-<jobId>.json`. Gehe wie unter [(a)](#a-ersetzen-und-rückgängigmachen-sind-fehlgeschlagen-rollback_failed) vor. **Pflichtschritt, bevor du das Journal löschst:** den Tag prüfen, sonst kann er auf dem neuen Image bleiben.
+#### Einzelcontainer (`update-<jobId>.json`)
+
+Den Container wie unter [(a)](#a-ersetzen-und-rückgängigmachen-sind-fehlgeschlagen-rollback_failed) in Ordnung bringen. Dann den Tag prüfen:
 
 ```bash
 sudo cat /var/lib/dockpit-helper/edit-journal/update-<jobId>.json    # tagRef, tagOldId, tagNewId, tagWriteAttempted
@@ -767,9 +769,42 @@ Ist `tagWriteAttempted` `true`, bleibt der alte Container, und zeigt der Tag auf
 sudo docker tag <tagOldId> <tagRef>
 ```
 
-Erst danach `sudo rm /var/lib/dockpit-helper/edit-journal/update-<jobId>.json` (bei Stacks `stack-<jobId>.json`) und `sudo systemctl restart dockpit-helper`.
+Erst danach `sudo rm /var/lib/dockpit-helper/edit-journal/update-<jobId>.json` und `sudo systemctl restart dockpit-helper`.
 
-Zeigt der Tag auf ein drittes Image, hat ihn jemand anderes gesetzt; prüfe das, bevor du ihn änderst. Bei Stacks gilt das für jede Referenz unter `tags` (`ref`, `oldId`, `newId`). Meldet Dockpit nur, dass der Tag nicht zurückgesetzt werden konnte, existiert das alte Image nicht mehr; der alte Container läuft, der Tag zeigt auf das neue Image.
+#### Stacks (`stack-<jobId>.json`)
+
+Ein Stack-Journal beschreibt **mehrere** Dienste und Tags. Der Ablauf unter (a) gilt hier nur sinngemäß je Dienst.
+
+```bash
+sudo python3 -I -m json.tool /var/lib/dockpit-helper/edit-journal/stack-<jobId>.json
+sudo docker ps -a --no-trunc --filter "label=com.docker.compose.project=<stack>"
+```
+
+`services[]` nennt je Dienst `action`, `oldId`, `oldName`, `backupName`, `oldWasRunning`, `oldRestartPolicy` und `newId`. Dienste mit `action` `unchanged` bleiben unberührt. Für jeden Dienst mit `replace`, dessen `phase` nicht `rolled_back` ist:
+
+1. Gibt es den alten Container (`oldId`) noch? Wenn nein, bleibt der neue. Seine Referenz unten **nicht** zurücktaggen.
+2. Wenn ja: den neuen Container stoppen und entfernen (`docker stop <newId>`, `docker rm <newId>`, nie mit `-v`). Ist `newId` leer, findest du ihn mit `docker ps -a --filter "label=io.dockpit.edit.job=<jobId>"`.
+3. Den alten Container zurückbenennen, falls er `backupName` trägt (`docker rename <oldId> <oldName>`), die Neustartrichtlinie wiederherstellen (`docker update --restart <richtlinie> <oldId>`) und nur starten, wenn `oldWasRunning` `true` ist.
+
+Danach jede Referenz unter `tags` (`ref`, `oldId`, `newId`) mit `tagWriteAttempted` `true` prüfen. Zeigt sie auf `newId` oder fehlt sie, und laufen ihre Dienste wieder mit dem alten Container:
+
+```bash
+sudo docker image inspect -f '{{.Id}}' <ref>
+sudo docker tag <oldId> <ref>
+```
+
+Erst wenn jeder Dienst genau einen Container mit seinem Originalnamen hat und die Tags geprüft sind:
+
+```bash
+sudo rm /var/lib/dockpit-helper/edit-journal/stack-<jobId>.json
+sudo systemctl restart dockpit-helper
+```
+
+Prüfe danach den Stack in Dockpit. Sind neue Container geblieben, meldet er eine Abweichung (`drift`); stelle ihn dann neu bereit.
+
+#### Tag auf einem dritten Image oder altes Image fehlt
+
+Zeigt ein Tag auf ein drittes Image, hat ihn jemand anderes gesetzt; prüfe das, bevor du ihn änderst. Meldet Dockpit nur, dass ein Tag nicht zurückgesetzt werden konnte, existiert das alte Image nicht mehr; der alte Container läuft, der Tag zeigt auf das neue Image.
 
 Ein **Downgrade bei offenem Update-Journal** vermeiden: Eine ältere Version kennt die Datei nicht und meldet für alle Bearbeitungen `busy`.
 

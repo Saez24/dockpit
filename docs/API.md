@@ -114,6 +114,8 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/stacks/{name}/apply` | Verwaltungszugriff | Stacks: Bereitstellung als Job starten |
 | `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | Stacks: Verwerfen eines nie bereitgestellten Entwurfs prüfen, Nonce |
 | `POST /api/docker/stacks/{name}/discard` | Verwaltungszugriff | Stacks: nie bereitgestellten Entwurf verwerfen |
+| `POST /api/docker/stacks/{name}/update/preview` | Verwaltungszugriff | Stack-Update: Vorschau mit Nonce ([Abschnitt](#stack-aktualisieren)) |
+| `POST /api/docker/stacks/{name}/update/apply` | Verwaltungszugriff | Stack-Update: Job starten |
 | `GET /api/docker/stack-jobs/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Stacks: Jobstatus |
 | `GET /api/docker/stack-folders` | Verwaltungszugriff (ohne Verlängerung) | Secrets-Ordner: Liste der Freigaben ([Abschnitt](#secrets-ordner)) |
 | `POST /api/docker/stack-folders/preview` | Verwaltungszugriff | Secrets-Ordner: Ordner prüfen, Nonce |
@@ -678,7 +680,8 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 }
 ```
 
-- `phase` ∈ `prepared`, `networks`, `volumes`, `services`, `committing`, `committed`, `rolling_back`. `outcome` ∈ `null`, `applied`, `rolled_back`, `rollback_failed`, `interrupted`. Dienst-`phase` wie beim Bearbeiten, zusätzlich `rolled_back`.
+- `kind` ∈ `stack` (Bereitstellen), `stack_update` ([Stack aktualisieren](#stack-aktualisieren)).
+- `phase` ∈ `prepared`, `networks`, `volumes`, `retag` (nur Update), `services`, `committing`, `committed`, `rolling_back`. `outcome` ∈ `null`, `applied`, `rolled_back`, `rollback_failed`, `interrupted`. Dienst-`phase` wie beim Bearbeiten, zusätzlich `rolled_back`.
 - `step` (fehlgeschlagener Schritt, sonst leer oder fehlend) aus festem Katalog: `network_create`, `volume_create`, `service`, `commit_backups`, `commit_deployed`, `commit_metadata`, `commit`, `rollback`, `disable_restart`, `stop_old`, `rename_old`, `create_new`, `start_new`, `start_existing`, `verify_new`, `network_check`, `network_verify`, `check_binds`, `unknown`, außerdem `networks`, `volumes`, `services` (Journal beim Phasenwechsel nicht schreibbar). `code` ∈ leer, `stack_storage_invalid`, `timeout`, `network_subnet_overlap`, `network_subnet_host_overlap`, `network_subnet_not_private`, `network_ipv6_requires_subnet`, `network_config_changed`, `invalid_value`. `notes` ⊂ `backup_not_removed`, `backup_not_listed`, `network_kept`, `volumes_created_kept`, `image_changed`. `message` ist ein fester deutscher Text. Bei Laufzeitfehlern zusätzlich `exitCode` und `lastState` (`created`, `exited`, `restarting`, `unhealthy`).
 - **Polling:** Die Oberfläche fragt jede Sekunde ab. Die Abfrage **verlängert den Verwaltungszugriff nicht** (IP-1). Läuft er ab (15 min ohne ändernde Aktion), antwortet die Route `403 elevation_required`, ohne den Helper zu fragen; lehnt der Helper die Freigabe ab, verwirft `dockpitd` sie lokal und antwortet ebenso. Die Oberfläche **beendet dann das Polling** und zeigt „Verwaltungszugriff abgelaufen“ (D4-3). Der Job läuft im Helper weiter; nach erneuter Erhöhung kann der Status wieder abgefragt werden, solange der Helper ihn aufbewahrt (16 Jobs, 1 h).
 - Ein unbekannter Job und der Job eines anderen Benutzers ergeben dasselbe `404 not_found`.
@@ -931,6 +934,52 @@ Den Status liefert `GET /api/docker/edit-jobs/{jobId}` (`kind: "update"`). Schei
 | 429 | `rate_limited`, `too_many_confirmations` | Mit `Retry-After` |
 | 502 | `helper_unavailable`, `docker_error` | Helper oder Docker fehlerhaft |
 | 503 | `edit_unsupported` | Modul im Helper nicht verfügbar |
+
+---
+
+### Stack aktualisieren
+
+Aktualisiert Dienste eines bereitgestellten Dockpit-Stacks auf das neue Image ihres Tags. Grundlage ist der **bereitgestellte** Stand, nie der Entwurf. Beide Routen verlangen Verwaltungszugriff, `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`.
+
+#### `POST /api/docker/stacks/{name}/update/preview`
+
+Max. 4 KiB, unbekannte Felder sind ein Fehler:
+
+```json
+{ "updates": [{ "ref": "docker.io/library/nginx:latest", "remoteDigest": "sha256:<64>" }], "waitSeconds": 30, "keepBackup": false }
+```
+
+1 bis 16 verschiedene kanonische Referenzen mit Tag; `remoteDigest` aus `GET /api/docker/updates` ist nur eine Erwartung. Die Vorschau fragt die Registry neu ab und **kann bis zu 90 Sekunden dauern**. Sie lädt nichts und verändert nichts.
+
+Antwort `200`: die Stack-Vorschau wie beim Bereitstellen ([Stacks](#stacks)) mit folgenden Abweichungen:
+
+| Feld | Inhalt |
+|---|---|
+| `services[]` | `action` nur `replace` oder `unchanged`; bei `replace` zusätzlich `imageChanges` wie beim [Einzelcontainer](#einzelcontainer-aktualisieren); Warnungen zusätzlich `image_user_root`, `image_new_published_ports` |
+| `warnings` | `orphaned_services`, `shared_tag`, `tag_points_elsewhere` |
+| `updates[]` | je verschobenem Tag `ref`, `tagImageId`, `newImageId`, `remoteDigest`, `sharedTag{containers,stacks}` |
+| `networksCreated`, `volumesCreated` | leer (ein Update legt nichts an) |
+
+#### `POST /api/docker/stacks/{name}/update/apply`
+
+`{confirmNonce, confirmName}` (`confirmName` = Stack-Name), max. 1 KiB. Antwort `202 {"jobId":"…"}`. Die Registry wird nicht erneut gefragt. Bei `500`, `502`, `503` oder abgebrochener Verbindung ist offen, ob der Job läuft: nicht wiederholen, sondern den Stack prüfen. Die Nonce eines Bereitstellens gilt hier nicht und umgekehrt.
+
+Den Status liefert `GET /api/docker/stack-jobs/{jobId}` mit `kind: "stack_update"`, der zusätzlichen Phase `retag` und dem Schritt `retag`. Zurückgesetzt wird ganz oder gar nicht, einschließlich der Tags. `notes` kann `image_changed` enthalten. `hints` (nur beim Update, sonst fehlend): `tag_restore_failed`, `tag_moved_externally`.
+
+#### Fehler
+
+Zusätzlich bzw. abweichend zu den Fehlern der [Stacks](#stacks):
+
+| HTTP | Fehlercode | Bedeutung |
+|---|---|---|
+| 409 | `stack_out_of_sync` | Der Stack weicht vom bereitgestellten Stand ab (z. B. geänderte `.env`, fehlendes Netzwerk): zuerst bereitstellen |
+| 409 | `check_stale` | Die Registry-Abfrage ist gescheitert; `code` wie bei `GET /api/docker/updates` |
+| 409 | `conflict`, `stack_revision_conflict` | Zustand oder Digest weicht von der Erwartung bzw. Vorschau ab |
+| 422 | `update_check_disabled` | Update-Check ausgeschaltet |
+| 422 | `update_unsupported` | Nicht aktualisierbar; `status` nennt den Update-Status (fehlt bei falscher Plattform) |
+| 422 | `no_update` | Bereits aktuell |
+| 422 | `image_missing` | `missingImages[{service, ref}]`: `ref` als `name@sha256:…` über [Image laden](#image-laden) holen, dann erneut Vorschau; ohne Digest fehlt der Tag selbst |
+| 422 | `policy_violation` | Mit `findings`; aus dem neuen Image `label_reserved`, `label_privileged` |
 
 ---
 

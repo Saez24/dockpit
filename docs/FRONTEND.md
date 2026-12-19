@@ -374,3 +374,16 @@ Backend-Vertrag: `API.md` „Einzelcontainer aktualisieren“.
 - **Polling:** `403` öffnet keinen Dialog, sondern zeigt „Verwaltungszugriff anfordern“.
 - **Bleibender Hinweis:** `UpdateNotice` hält unklare Ausgänge, offene Jobs, `rollback_failed` und `hints` je Container über Dialog, Ablauf des Verwaltungszugriffs und Seitenwechsel hinweg (nur für denselben Benutzer). Ein Neuladen des Browsers übersteht er nicht.
 - **Offen:** Sichtprüfung im Browser.
+
+## 18. Stack aktualisieren (container-update.md §15, Schritt S8)
+
+Backend-Vertrag: `API.md` „Stack aktualisieren“.
+
+- **Einstieg:** „Aktualisieren …“ in der Stack-Liste und auf der Stack-Seite, nur wenn `GET /api/docker/updates` für den Stack `update_available` meldet und Verwaltungszugriff möglich ist.
+- **Dialog** (`features/stacks/stack-update/stack-update-dialog.ts`, lazy): Auswahl je Image-Referenz (vorausgewählt), Vorschau, fehlende Images über die Stack-Pull-Kette (nur mit dem erwarteten Digest, ein fehlender Tag wird nicht geladen), Stack-Name eintippen, `apply`. Hinweis, dass ein abweichender Entwurf nicht bereitgestellt wird.
+- **Vorschau-Dauer:** Die Registry-Abfrage kann bis 90 s dauern. Das Frontend setzt kein eigenes Zeitlimit; ein vorgeschalteter Reverse-Proxy braucht eines über 90 s.
+- **Kein Wiederholen von `apply`:** wie beim Einzelcontainer (`NO_ELEVATION_PROMPT`, unklarer Ausgang „Stack prüfen“).
+- **Fortschritt:** Nach `202` zeigt die Stack-Seite den Job mit `app-stack-job` (Texte je `kind`, Phase `retag`, `hints`). Aus der Liste führt der Dialog dorthin.
+- **Bleibender Hinweis:** `UpdateNotice` mit dem Schlüssel `stack:<name>`; gesetzt beim Senden, gelöscht bzw. ersetzt, wenn die Stack-Seite das Ergebnis hat. Sichtbar in Stack-Liste und Stack-Seite (und in der Container-Ansicht).
+- **Offen:** Sichtprüfung im Browser.
+
