@@ -1560,7 +1560,7 @@
   "stacks.job.update.applied": "Stack aktualisiert.",
   "stacks.job.update.rolledBack": "Der Stack wurde nicht aktualisiert. Alle Dienste sind zurückgesetzt.",
   "stacks.job.update.rollbackFailed": "Update und Zurücksetzen fehlgeschlagen. Prüfe die Dienste, die Image-Tags und das Helper-Journal auf dem Server (INSTALL.md, Handreparatur).",
-  "stacks.job.update.rollbackFailedNext": "Dockpit wiederholt das Zurücksetzen beim nächsten Start.",
+  "stacks.job.update.rollbackFailedNext": "Dockpit versucht es später und beim nächsten Neustart des Helpers erneut.",
   "stacks.job.update.interrupted": "Das Update wurde unterbrochen. Dockpit stellt den Stand beim nächsten Start wieder her.",
   "stacks.job.update.failed": "Aktualisieren fehlgeschlagen.",
   "stacks.job.update.elevationExpired": "Der Verwaltungszugriff ist abgelaufen. Das Update läuft auf dem Server weiter.",
