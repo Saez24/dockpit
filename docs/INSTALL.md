@@ -486,7 +486,7 @@ Unter **Stacks** gibt es dafür den Bereich „Secrets-Ordner“ (nur mit Verwal
 
 > **Debian 12 (systemd 252):** Anlegen und Korrigieren sind aktiv, aber **ungeprüft**. Getestet wurde nur Debian 13.
 
-> **System-D-Bus:** Anlegen und Korrigieren brauchen ihn. Das Paket empfiehlt ihn nur (`Recommends`). Bei `apt install --no-install-recommends` oder `dpkg -i` fehlt er gegebenenfalls, dann: `sudo apt install dbus` (fehlen die Optionen danach noch, `sudo systemctl restart dockpit-helper`). Ohne D-Bus bleiben Prüfen und Freigeben nutzbar, Anlegen und Korrigieren nicht.
+> **System-D-Bus:** Anlegen und Korrigieren brauchen ihn. Das Paket empfiehlt ihn nur (`Recommends`). Bei `apt install --no-install-recommends` oder `dpkg -i` fehlt er gegebenenfalls, dann: `sudo apt install dbus` (danach die Seite neu laden; fehlen die Optionen weiterhin, `sudo systemctl restart dockpit-helper`). Ohne D-Bus bleiben Prüfen und Freigeben nutzbar, Anlegen und Korrigieren nicht.
 
 #### Prüfen und freigeben
 
@@ -518,11 +518,28 @@ Scheitert ein Lauf und lässt sich der alte Zustand nicht sicher herstellen, ode
 
 **Nur wenn sich der Pfad nicht mehr freigeben lässt** (dauerhaft blockiert, Konto gelöscht), entfernt root **genau diesen einen Eintrag** von Hand. Nie die ganze Datei löschen: Sie enthält auch die Rechte-Stände anderer Admins.
 
+Der Stopp des Helpers stoppt auch `dockpitd`; die Oberfläche ist bis zum letzten Schritt nicht erreichbar.
+
 ```bash
 sudo systemctl stop dockpit-helper
 systemctl is-active dockpit-folder.service       # erwartet: inactive; sonst warten
-sudo ls /var/lib/dockpit-helper/secret-folder-pending.json
-# Gibt es diese Datei, den Helper einmal starten (er übernimmt sie in die Liste) und wieder stoppen.
+sudo ls /var/lib/dockpit-helper/secret-folder-pending.json   # erwartet: „No such file or directory“
+```
+
+**Nur wenn die Pending-Datei existiert**, lässt du den Helper sie zuerst in die Liste übernehmen:
+
+```bash
+sudo systemctl start dockpit-helper
+sleep 10
+sudo ls /var/lib/dockpit-helper/secret-folder-pending.json   # erwartet: „No such file or directory“
+sudo systemctl stop dockpit-helper
+```
+
+Ist die Datei danach noch da, brich hier ab, starte mit `sudo systemctl start dockpit-helper dockpitd` und prüfe `journalctl -u dockpit-helper -b`.
+
+Liste sichern und anzeigen:
+
+```bash
 F=/var/lib/dockpit-helper/secret-folder-interrupted.json
 sudo cp -a "$F" "$F.bak"
 sudo python3 -I -c 'import json,sys
@@ -533,16 +550,26 @@ for i, r in enumerate(json.load(open(sys.argv[1]))["records"]):
 Die Nummer des betroffenen Eintrags notieren und in `NUMMER` einsetzen:
 
 ```bash
-sudo python3 -I -c 'import json,sys
-d = json.load(open(sys.argv[1]))
+sudo python3 -I -c 'import json,os,sys,tempfile
+p = sys.argv[1]
+with open(p) as f:
+    d = json.load(f)
 del d["records"][int(sys.argv[2])]
-json.dump(d, open(sys.argv[1], "w"), separators=(",", ":"))' "$F" NUMMER
+fd, t = tempfile.mkstemp(prefix=".edit.", dir=os.path.dirname(p))
+with os.fdopen(fd, "w") as f:
+    json.dump(d, f, separators=(",", ":"))
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(t, p)
+os.fsync(os.open(os.path.dirname(p), os.O_RDONLY))' "$F" NUMMER
 sudo stat -c '%U:%G %a' "$F"                     # erwartet: root:root 600
-sudo systemctl start dockpit-helper
-journalctl -u dockpit-helper -b | grep store_rejected   # erwartet: keine Zeile
+sudo systemctl start dockpit-helper dockpitd
+sleep 5
+systemctl is-active dockpit-helper dockpitd      # erwartet: zweimal active
+journalctl -u dockpit-helper --since "-1 min" | grep store_rejected   # erwartet: keine Zeile
 ```
 
-Meldet der Helper `store_rejected`, stelle die Sicherung wieder her (`sudo cp -a "$F.bak" "$F"`) und starte ihn neu. Fehlt `python3`: `sudo apt install python3`.
+Meldet der Helper `store_rejected`, stelle die Sicherung wieder her (`sudo cp -a "$F.bak" "$F"`) und führe `sudo systemctl restart dockpit-helper` aus. Die Sicherung enthält die alten Rechte-Stände, auch die des entfernten Eintrags; lösche sie erst, wenn du sie nicht mehr brauchst. Fehlt `python3`: `sudo apt install python3`.
 
 #### Upgrade, Abschalten, Downgrade
 

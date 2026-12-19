@@ -528,8 +528,8 @@ von Elena freigegeben am 2026-12-04), etwa `"secretRootOwners": ["saez"]`:
 - Der Inhalt wird nur von `parseRawEnv` ausgewertet. Pfade und Inhalte
   erscheinen nie in Befunden, Logs oder Audit.
 
-**Audit `stack_import`:** zusätzlich `env_files` (relative Namen, ohne Dateien
-aus Freigaben), `env_files_secret` (Anzahl der aus einer `secretRoot` oder
+**Audit `stack_import`:** zusätzlich `env_files` (Namen relativ zum
+Projektordner bzw. zur `secretRoot`, ohne Dateien aus Freigaben), `env_files_secret` (Anzahl der aus einer `secretRoot` oder
 Freigabe gelesenen Dateien, kein Pfad), `env_files_dropped` und
 `env_files_rejected` (jeweils Anzahl), bei Freigaben zusätzlich `env_files_ui`
 und `env_folder_ids` (nur Helper-Audit, stack-folders §11).

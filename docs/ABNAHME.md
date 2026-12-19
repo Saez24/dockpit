@@ -1218,15 +1218,22 @@ Debian 12 ist ungeprüft und für P4 vorerst ausgenommen. Bereits bestandene Nac
 ### 8.1 SF-T-16 mit installiertem Helper
 
 Anleitung: [vm/sf-t-16-24.md](vm/sf-t-16-24.md). Zusätzlich in der Oberfläche mit installiertem Paket Ordner anlegen
-und Rechte korrigieren, mit `/home` als eigenem Dateisystem; danach keine Unit-Reste. Per `busctl` die
-`InaccessiblePaths` der laufenden `dockpit-folder.service` prüfen: Die Werte von `--socket` und `--docker-socket`
-des Helpers müssen darin stehen. Die Unit lebt nur kurz, die Abfrage muss während eines Laufs erfolgen.
+und Rechte korrigieren, mit `/home` als eigenem Dateisystem. Danach keine Unit-Reste. Zusätzlich die
+`InaccessiblePaths` mit abweichenden Sockets prüfen. Die Unit lebt zu kurz für eine Abfrage, deshalb wird der
+Aufruf `StartTransientUnit` mitgeschnitten.
+
+1. `sudo ln -s /run/docker.sock /run/docker-alt.sock`
+2. In `/etc/default/dockpit` an `DOCKPIT_HELPER_ARGS` anhängen: `--socket /run/dockpit/alt.sock --docker-socket /run/docker-alt.sock`,
+   an `DOCKPIT_ARGS`: `-helper-socket /run/dockpit/alt.sock`. Dann `sudo systemctl restart dockpit-helper dockpitd`.
+3. Mitschnitt starten, in der Oberfläche einen Ordner anlegen, mit Strg-C beenden:
 
 ```bash
-busctl get-property org.freedesktop.systemd1 \
-  /org/freedesktop/systemd1/unit/dockpit_2dfolder_2eservice \
-  org.freedesktop.systemd1.Service InaccessiblePaths
+sudo sh -c 'umask 077; busctl monitor org.freedesktop.systemd1 > /root/dockpit-bus.log'
+sudo grep -A8 '"InaccessiblePaths"' /root/dockpit-bus.log
 ```
+
+Erwartet: `-/run/docker.sock`, `-/run/dockpit`, `-/run/docker-alt.sock` und `-/run/dockpit/alt.sock`.
+Danach `/etc/default/dockpit` zurücksetzen, beide Dienste neu starten, `sudo rm /run/docker-alt.sock /root/dockpit-bus.log`.
 
 - [ ] Debian 13 – Ergebnis: offen · Messwert (`InaccessiblePaths`): · Bemerkung:
 
