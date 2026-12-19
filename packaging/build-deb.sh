@@ -61,6 +61,12 @@ dockpit ($VERSION) unstable; urgency=medium
     "systemctl restart dockpit-helper".
   * Before downgrading, remove the key: versions that do not know it reject
     the whole policy, which disables container editing, stacks and image pulls.
+  * Released secret folders can now be created and their permissions corrected,
+    in a transient unit (dockpit-folder.service) running as the administrator.
+    This is active but untested on Debian 12 (systemd 252); tests ran on
+    Debian 13 only.
+  * Recommend the system message bus, which creating and correcting secret
+    folders needs. Without it these two actions are unavailable.
 
  -- $MAINTAINER  $changelog_date
 CHANGELOG
@@ -77,7 +83,7 @@ Installed-Size: $SIZE
 Section: admin
 Priority: optional
 Depends: libc6 (>= 2.34), libpam0g, docker.io | docker-ce, docker-compose | docker-compose-v2 | docker-compose-plugin, passwd, adduser
-Recommends: smartmontools
+Recommends: default-dbus-system-bus | dbus-system-bus, smartmontools
 Homepage: https://github.com/Saez24/dockpit
 Description: Web-Oberfläche für Docker und Systemauslastung
  Ergänzung zu Cockpit für Debian-Server: verwaltet Docker-Container und

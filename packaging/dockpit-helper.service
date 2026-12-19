@@ -27,6 +27,14 @@ PrivateTmp=yes
 # ProcSubset=pid würde zusätzlich /proc/net verdecken (Prüfung reservierter Ports).
 # Nur /home für die Metadatenprüfung von Bind-Quellen lesbar machen.
 # /root und /run/user bleiben durch leere tmpfs verdeckt.
+# Lockerung außerhalb dieser Unit (docs/specs/stack-folders.md, SF-17, §7.2):
+# Für "Ordner anlegen" und "Rechte korrigieren" (Secrets-Ordner) startet der Helper
+# per systemd-run die transiente dockpit-folder.service als angemeldeter Admin
+# (User=, eigene Sandbox). Nur /home/<admin> ist dort schreibbar eingebunden, /home
+# bleibt für den Helper selbst nur lesbar. Ihr Elternprozess ist der Dienstmanager,
+# sie erbt NICHTS von hier: Diese Sandbox begrenzt den Helper damit nicht.
+# Sicherheitsgrenze sind Operationskatalog und Parameterprüfung im Helper.
+# systemd-run --wait --pipe braucht den System-D-Bus (Paket: Recommends).
 ProtectHome=tmpfs
 BindReadOnlyPaths=-/home
 ProtectSystem=strict
