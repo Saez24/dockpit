@@ -370,7 +370,7 @@ Backend-Vertrag: `API.md` „Einzelcontainer aktualisieren“.
 - **Einstieg:** „Aktualisieren …“ unter dem Status, nur bei `update_available`, mit Recht auf Verwaltungszugriff und nicht für Compose- oder Stack-Container.
 - **Ablauf** (`features/containers/update/update-dialog.ts`, lazy): Vorschau. Bei `image_missing` mit `pullRef` lädt die Pull-Komponente das Image (`image_present` zählt als Erfolg), danach erneut Vorschau. Dann Name eintippen, `apply`, Job-Status.
 - **Optionen:** `keepBackup` ist aus, Wartezeit 30 s. Eine Änderung verlangt eine neue Vorschau. Der Dialog sagt, dass die Sicherung kein Datenbackup ist.
-- **Kein Wiederholen von `apply`:** `apply` läuft mit `NO_ELEVATION_PROMPT`. Netzfehler oder Status ab 500 gelten als unklarer Ausgang („Container prüfen“).
+- **Kein Wiederholen von `apply`:** `apply` läuft mit `NO_ELEVATION_PROMPT`. Netzfehler, Status unter 400 oder ab 500 gelten als unklarer Ausgang („Container prüfen“).
 - **Polling:** `403` öffnet keinen Dialog, sondern zeigt „Verwaltungszugriff anfordern“.
-- **Bleibender Hinweis:** `UpdateNotice` hält unklare Ausgänge, offene Jobs, `rollback_failed` und `hints` über Dialog, Ablauf des Verwaltungszugriffs und Seitenwechsel hinweg (nur für denselben Benutzer).
+- **Bleibender Hinweis:** `UpdateNotice` hält unklare Ausgänge, offene Jobs, `rollback_failed` und `hints` je Container über Dialog, Ablauf des Verwaltungszugriffs und Seitenwechsel hinweg (nur für denselben Benutzer). Ein Neuladen des Browsers übersteht er nicht.
 - **Offen:** Sichtprüfung im Browser.
