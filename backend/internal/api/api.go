@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 
 	s.registerEditRoutes(protected)
 	s.registerPullRoutes(protected)
+	s.registerUpdateRoutes(protected)
 	s.registerStackRoutes(protected)
 	s.registerFolderRoutes(protected)
 

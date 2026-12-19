@@ -93,6 +93,12 @@ func (s *Service) runJob(j *job) {
 	close(monitorDone)
 	wg.Wait()
 
+	// Proof of origin for the update check (container-update spec §5.5): only
+	// a pull that set the tag counts. Recorded before the outcome is visible.
+	if res.code == CodePulled && !j.ref.PinnedByDigest && s.Pulled != nil {
+		s.Pulled(j.ref.Canonical, j.user)
+	}
+
 	outcome := OutcomeFailed
 	switch res.code {
 	case CodePulled:
@@ -284,6 +290,10 @@ func (s *Service) verify(j *job) result {
 	}
 	return result{code: CodePulled, imageID: img.ID, repoDigest: repoDigest}
 }
+
+// Classify maps a registry or daemon error text to a job code (spec §6.4).
+// The text itself must not leave the helper log.
+func Classify(msg string) string { return classify(msg) }
 
 // classify maps a registry or daemon error text to a code (spec §6.4). It
 // is only used when no own cancellation cause exists (IP-10).

@@ -452,10 +452,10 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
             - ✅ SF-T-24 muss nach Elenas Entscheidung nicht wiederholt werden (`apply.go`: nur die Sperre entfernt).
             - Unverändert: kein Release mit Schritt 9 ohne P6.
           - ⏳ Debian 12 (systemd 252) für P4 vorerst ausgenommen (Entscheidung des Nutzers, 2026-12-18; keine VM): Die Release-Sperre (Spec §14, M7) gilt nur für Debian 13. Nachholen, sobald eine VM da ist. **Das Release mit Schritt 9** nennt Anlegen/Korrigieren auf Debian 12 in `INSTALL.md` und Changelog als aktiv, aber ungeprüft.
-          - ⏳ Vor Release außerdem in `INSTALL.md`: D-Bus-Hinweis für Installationen mit `--no-install-recommends` oder `dpkg -i` (`apt install dbus`).
+          - ✅ Mit P7 erledigt: D-Bus-Hinweis in `INSTALL.md` für Installationen mit `--no-install-recommends` oder `dpkg -i` (`apt install dbus`), dazu der Debian-12-Hinweis (aktiv, aber ungeprüft).
           - ✅ (b) Mit P6 erledigt: bei `strict` der feste Container-Hinweis, Listen ohne `releasable` als nicht ausführbar gekennzeichnet, Hinweistext für fehlendes `u+w` am Elternordner; `helper_unavailable` (502) nach `apply` heißt wie `rolledBack: false` immer „Ordner prüfen“, nie „nicht ausgeführt“.
           - ⏳ Offen: (c) nach P4 eigener kleiner Backend-PR: Env-Leser-Slot in `dockeredit/stack_hostenv.go` je Akteur mit Gesamtgrenze (heute sperrt ein hängendes Home die Env-Importe aller; niedrig, kein Release-Blocker).
-        - ⏳ P5 Paketierung (eigene Freigabe Elenas) · P6 Frontend Anlegen und Korrigieren · P7 Doku.
+        - P5 Paketierung (eigene Freigabe Elenas, VM-Nachweise offen) · ✅ P6 Frontend Anlegen und Korrigieren (PR #55) · ✅ P7 Doku (PR folgt).
           - ⏳ P5 (Stand 2026-12-19, Lars; `6da5d2e`, `46487b6`; mit PR #54 in `main`, `a9842dc`; VM-Nachweise offen): `Recommends: default-dbus-system-bus | dbus-system-bus` (kein `Depends`), Manpage, Unit-Kommentar, Paket-Changelog. Elena: nach Fix von M-1 und N-1–N-4 für Code und Merge freigegeben, **kein Release**.
             - ⏳ Offen: Lintian und Ansicht der Manpage mit `man` (mandoc).
             - ⏳ VM-Nachweise auf Debian 13 vor Release: `lintian`, `apt install` mit Auflösung der Empfehlung, `man 8 dockpit-helper`, Upgrade/Purge (SF-T-17), Verhalten ohne D-Bus.
@@ -463,10 +463,11 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
           - ✅ P6 Frontend Anlegen und Korrigieren (Stand 2026-12-19, gemergt mit PR #55): Elenas Auflagen erfüllt, Review Elena/Isabel/Jelena, `ng test` 1061 grün, `ng build` ohne Warnung.
             - ⏳ Nicht geprüft: Sichttest im Browser, Screenreader, Lauf gegen ein echtes Backend.
             - ⏳ Niedrig (Review): Wird die Seite während `apply` verlassen, geht das Ergebnis in der Oberfläche verloren (`interrupted[]` und Audit bleiben).
-          - ⏳ Nächste Schritte (Stand 2026-12-19): P7 → Container-Update S1–S8 inkl. S4a → `.deb` bauen → gebündelte VM-Tests durch den Nutzer (u. a. SF-T-16 samt `busctl`).
+          - ⏳ Nächste Schritte (Stand 2026-12-19): PR für P7 → Container-Update S1–S8 inkl. S4a → `.deb` bauen → gebündelte VM-Tests durch den Nutzer (u. a. SF-T-16 samt `busctl`).
             - Entscheidung 2026-12-19: VM-Tests blockieren die Umsetzung nicht, bleiben aber offen. Release-Sperren gelten weiter.
-          - ⏳ P7: in [specs/stack-folders.md](specs/stack-folders.md) Zeile 5 und 533 nachziehen und in §7.2 (um Zeile 248) „klärt P5“ durch die Entscheidung `Recommends` ersetzen.
-          - ⏳ Mit P7 in Spec §11 klarstellen: Maßgeblich ist die Quelle. Über den Projektordner gelesene Dateien erscheinen im Audit mit relativem Namen, auch wenn sie in einem freigegebenen Ordner liegen (Elena, Info).
+          - ✅ P7 Doku (Stand 2026-12-19): umgesetzt auf Branch `feature/stack-folders-p7-docs`, PR folgt. `INSTALL.md` (Secrets-Ordner vollständig, Debian-12- und D-Bus-Hinweis), `ABNAHME.md` §8 (offene VM-Prüfungen), [specs/stack-apply.md](specs/stack-apply.md) §7.5.1 (Oberflächen-Freigaben, Akteur-Bindung, Leser-Signatur).
+            - ✅ [specs/stack-folders.md](specs/stack-folders.md): Stand (Zeile 5, §15), §1 absolute Pfade, §7.2 Entscheidung `Recommends`.
+            - ✅ Spec §11: Maßgeblich ist die Quelle. Über den Projektordner gelesene Dateien erscheinen im Audit mit relativem Namen, auch wenn sie in einem freigegebenen Ordner liegen (Elena, Info).
     - YAML-Anker, Aliase und Merge-Schlüssel sowie Top-Level-Erweiterungen `x-*` unterstützt. Zyklenerkennung und feste Expansionsgrenzen, Schema- und Policy-Prüfung nach der Auflösung.
     - Kompakte Stack-Buttons mit 32 px am Desktop und 44 px auf Touch-Geräten. 981 Frontend-Tests, Produktionsbuild und Chromium-Importprüfung grün. Sicherheitsreview des Imports einschließlich Host-Dateizugriff ohne offene blockierende Befunde (Elena, 2026-12-04). Zielserver-Abnahme des Imports offen.
   - **F später:** Netzwerke verwalten, Registry-Auth, CodeMirror als Editor.
@@ -479,6 +480,9 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
 - ⏳ Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick. Eingeplant (Nutzerentscheidung 2026-12-18) direkt nach dem Secrets-Ordner unter „Stacks“ (Verzeichnis-Assistent, Schritt 3 oben).
   - ✅ S0 Spec (Stand 2026-12-19, mit PR #51 in `main`, `7afa4e3`): [specs/container-update.md](specs/container-update.md), Lars nach Entwurf von Max, von Elena freigegeben (Stand `4a97f07`). Nur Doku, nichts implementiert.
+  - ⏳ S1 Backend (Helper) Update-Check (Stand 2026-12-19, gemergt mit PR #57; Gregor, Elena: freigegeben): Policy `updateCheck` (ausgeliefert ohne Schlüssel = aus, O-2), Check, Cache, Herkunftsnachweis (O-10 = C), CU-13, `update.list`/`check`/`origins.set`, CU-T-1–7, 19, 21, 22. **Fertig erst mit CU-VM-9** (Release-Sperre); danach CU-VM-1, 2, 4, 5 offen. Die Umsetzung läuft laut Nutzerentscheidung 2026-12-19 weiter.
+  - ⏳ Aus Elenas S1-Review (niedrig): verwaiste `pulled`-Einträge werden nie entfernt (Liste kann volllaufen, Meldung dazu in S3, Behebung in `INSTALL.md` mit S4); Spec §6.2 (Cache rotiert über 256 Referenzen), §5.2/§7 (`tag_ignored`) und §7.3 (`docker_unavailable`) nachziehen.
+  - ✅ S2 Backend (`dockpitd`) Routen `updates`, `updates/check`, `updates/origins` (Stand 2026-12-19, Branch `feature/container-update-s2-api`; Elena: freigegeben), dazu die Codes `origin_list_full`/`origin_list_unavailable`. `API.md` folgt mit S3; Spec §7.3/§11 um die neuen Codes und das Audit-Ergebnis `accepted` ergänzen.
   - Entschieden (2026-12-19): O-1 dockerd; O-2 Check vorerst aus (an erst nach bestandenem CU-VM-9); O-10 Option C.
   - Reihenfolge (Spec §15): S1 erst nach dem Secrets-Ordner, fertig erst mit CU-VM-9.
   - ⏳ S4a (eigener Fix): Heute verlängert das Polling von `edit-jobs` die Erhöhung; eigener PR vor oder in S5.

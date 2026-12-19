@@ -68,6 +68,9 @@ type Service struct {
 	// Audit receives every audit event of the pull operations.
 	Audit func(AuditEvent)
 	Now   func() time.Time // nil = time.Now
+	// Pulled, if set, is told every successful pull of a tag reference
+	// without digest (never a pinned one, never image_present).
+	Pulled func(canonical, user string)
 
 	// run is the helper-wide pull lock (pulls.run, spec §6.1). Pull takes
 	// it with TryLock; the job releases it in its end state. It is
