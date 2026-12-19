@@ -19,5 +19,93 @@ The default state directory is
 Use
 .B dockpit-helper \-help
 for the service command-line options and their defaults.
+.SH COMMANDS
+.TP
+.B setup\-info
+Print the setup code and certificate fingerprint while no administrator exists.
+Requires root.
+.TP
+.BR add\-admin " [" \-\-sudo "] " \fIname\fR
+Create a new administrator account without a home directory or login shell and
+set its password interactively.
+.B \-\-sudo
+additionally allows administrative access.
+Requires root.
+.TP
+.B folder\-worker
+Internal. The helper starts it as the unprivileged administrator inside
+.B dockpit-folder.service
+to create folders and remove permission bits, and to roll such a change back
+if it does not complete.
+It takes no arguments, reads its plan from the helper on standard input and
+refuses to run as root.
+It is not meant to be run by hand.
+.SH SECRET FOLDERS
+Administrators with administrative access can check folders below their own home
+directory and release them as sources of environment files for stack imports.
+On request, missing folders are created and permissions are tightened.
+Owners are never changed.
+Permissions are only tightened; the sole exception is the rollback of a failed
+change, which restores the previous permissions.
+A release is only effective for the administrator who granted it; every
+administrator can see and revoke it.
+.PP
+The administrator needs a user ID from 1000 to 65533 and the home directory
+.IR /home/ name,
+owned by that account, and the sysctl
+.B fs.protected_hardlinks
+must be 1.
+Each administrator can hold 4 releases, all together 16.
+A folder more than 4 levels deep or with more than 200 entries is not changed;
+it can still be released without changes.
+.PP
+The helper itself has read-only access to
+.IR /home .
+Changes run in the transient unit
+.BR dockpit-folder.service ,
+started with
+.BR systemd-run (1)
+with that administrator as
+.BR User= .
+Creating and correcting is unavailable, while checking, releasing and revoking
+keep working, unless all of the following hold:
+.IP \(bu 2
+systemd is the init system and
+.BR systemd-run " and " systemctl
+are present.
+.IP \(bu 2
+The D\-Bus system message bus is reachable.
+.IP \(bu 2
+The values of
+.BR \-socket " and " \-docker\-socket
+are absolute, clean paths using only letters, digits and
+.BR . " " _ " " / " " \- ,
+and the directory of the helper socket is neither
+.IR / ,
+nor
+.I /usr
+or the home directory or a parent of either.
+.IP \(bu 2
+The records of pending and interrupted changes, if present, are valid.
+.PP
+Checking and releasing are off, and existing releases have no effect, unless the
+container policy
+.I /etc/dockpit/container\-policy.json
+sets
+.B allowUiSecretRoots
+to true.
+Releases can still be revoked.
+The policy is read when the helper starts.
+.SH FILES
+.TP
+.I /var/lib/dockpit\-helper/secret\-roots.json
+Released secret folders.
+.TP
+.I /var/lib/dockpit\-helper/secret\-folder\-pending.json
+Plan of a change that is in progress.
+.TP
+.I /var/lib/dockpit\-helper/secret\-folder\-interrupted.json
+Previous permissions of changes that did not complete.
 .SH SEE ALSO
-.BR dockpitd (8)
+.BR dockpitd (8),
+.BR systemd-run (1)
