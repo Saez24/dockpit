@@ -124,7 +124,7 @@
   "edit.invalid": "Prüfe die JSON-Konfiguration und die Prüfdauer.",
   "edit.expired": "Die Vorschau ist abgelaufen. Erstelle eine neue Vorschau.",
   "edit.applyUncertain": "Ob der Vorgang gestartet wurde, ist unklar. Prüfe den Zustand des Containers in der Liste.",
-  "edit.poll.elevation": "Der Verwaltungszugriff ist abgelaufen. Der Vorgang läuft auf dem Server weiter. Fordere ihn erneut an, um das Ergebnis zu sehen.",
+  "edit.poll.elevation": "Der Verwaltungszugriff ist abgelaufen. Der Vorgang läuft auf dem Server weiter. Rufe den Status erneut ab, Dockpit fragt dann nach dem Passwort.",
   "edit.jobMissing": "Zu diesem Vorgang gibt es keinen Status mehr. Ruf ihn erneut ab oder prüfe den Container in der Liste.",
   "edit.host_network": "Der Container verwendet das Netzwerk des Hosts.",
   "edit.writable_home_bind": "Der Bind-Mount im Heimatverzeichnis ist beschreibbar.",
