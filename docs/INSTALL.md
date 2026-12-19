@@ -593,7 +593,7 @@ Der Helper kann prüfen, ob es in der Registry zum **selben Tag** eines Containe
 
 > **Ausgeliefert ist der Check aus.** Die Policy des Pakets hat keinen Schlüssel `updateCheck`. Ein Upgrade ändert daran nichts und löst dafür keine Rückfrage von dpkg aus.
 
-> **Noch nicht enthalten:** das Aktualisieren von Containern und Stacks per Klick.
+> **Aktualisieren per Klick:** für Einzelcontainer enthalten. Stacks folgen noch.
 
 > **Noch ungeprüft:** Der Check ist bisher nur mit Unit-Tests und Testdoppeln geprüft. Auf einer VM fehlt unter anderem der Nachweis, dass für lokal gebaute Images keine Registry angesprochen wird (CU-VM-9), sowie Ressourcenverbrauch, `systemd-analyze security` und Upgrade (CU-VM-8).
 
@@ -752,7 +752,7 @@ Er ist bei Neuinstallationen ab Docker Engine 29 Standard.
 
 ### Handreparatur nach einem Update: Tag zurücksetzen
 
-Dieser Abschnitt gehört zum Aktualisieren per Klick, das noch nicht enthalten ist.
+Dieser Abschnitt gehört zum Aktualisieren per Klick (Einzelcontainer; Stacks folgen noch).
 
 Ein Update verschiebt den Tag auf das neue Image. Scheitert auch das Zurücksetzen (`rollback_failed`), bleibt das Journal liegen: `/var/lib/dockpit-helper/edit-journal/update-<jobId>.json`, bei Stacks `stack-<jobId>.json`. Gehe wie unter [(a)](#a-ersetzen-und-rückgängigmachen-sind-fehlgeschlagen-rollback_failed) vor. **Pflichtschritt, bevor du das Journal löschst:** den Tag prüfen, sonst kann er auf dem neuen Image bleiben.
 

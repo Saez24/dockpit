@@ -56,6 +56,8 @@ describe('Containers', () => {
     await settle();
     ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
     ctrl.expectOne('/api/docker/stacks').flush(LIST);
+    // Offene Anfragen zählen für `whenStable()`; ohne Stand keine Update-Zeilen.
+    ctrl.expectOne('/api/docker/updates').flush({ enabled: false, reason: 'not_configured', running: false, containers: [] });
     await settle();
     ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1048576, memLimitBytes: 0 });
     await settle();
@@ -65,6 +67,7 @@ describe('Containers', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     fixture.destroy(); // stoppt das Refresh-Intervall
+    ctrl.match('/api/docker/updates'); // Update-Check: eigene Tests in update.spec.ts
     ctrl.verify();
   });
 
@@ -224,6 +227,34 @@ describe('Containers', () => {
     });
   });
 
+  it('zeigt den Update-Status je Zeile, bei ausgeschaltetem Check nur den Hinweis', async () => {
+    const updates = (enabled: boolean) => ({
+      enabled, reason: enabled ? '' : 'not_configured', running: false,
+      containers: [{
+        id: 'abc123', name: 'web', stack: '', service: '', ref: 'docker.io/library/nginx:1.27', status: 'update_available',
+        code: '', origin: 'consent', hints: [], remoteDigest: '',
+      }],
+    });
+    const view = fixture.componentInstance as unknown as { updates: { reload(): void }; canElevate: () => boolean };
+    view.canElevate = () => true;
+    view.updates.reload();
+    await settle();
+    ctrl.expectOne('/api/docker/updates').flush(updates(true));
+    await settle();
+    expect(el.querySelectorAll('app-update-status')).toHaveLength(1);
+    expect(el.querySelector('tbody td:nth-child(2)')?.textContent).toContain(de['updates.status.update_available']);
+    menuTrigger('web').click();
+    fixture.detectChanges();
+    expect(document.querySelector('[data-action="revoke"]')?.textContent).toContain(de['updates.revoke']);
+
+    view.updates.reload();
+    await settle();
+    ctrl.expectOne('/api/docker/updates').flush(updates(false));
+    await settle();
+    expect(el.querySelector('app-update-status')).toBeNull();
+    expect(el.querySelector('[data-updates-off]')?.textContent).toContain(de['updates.off.not_configured']);
+  });
+
   it('zeigt einen laufenden Container mit null für Namen und Ports und verwendet seine ID für Aktionen', async () => {
     fixture.destroy();
     fixture = TestBed.createComponent(Containers);
@@ -242,7 +273,7 @@ describe('Containers', () => {
     expect(cells[0].textContent).toContain(running.id);
     expect(cells[0].querySelector('.image')?.textContent).toBe(running.image);
     expect(cells[1].textContent).toContain('1.27');
-    expect(cells[1].textContent).toContain(de['containers.updateUnknown']);
+    expect(cells[1].textContent?.trim()).toBe('1.27'); // ohne Update-Stand keine Zeile
     expect(cells[2].textContent?.trim()).toBe('proxy');
     expect(cells[0].textContent).toContain(de['containers.started']);
     expect(cells[0].querySelector('[role="img"]')?.getAttribute('title')).toBe(de['containers.healthy']);

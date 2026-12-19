@@ -10,9 +10,15 @@ import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../.
 import { REMOVABLE_STATES } from '../../core/api/container-remove';
 import { containersResource, reloadEvery, stacksResource } from '../../core/api/resources';
 import { isStackName } from '../../core/api/stack';
+import { ContainerUpdate } from '../../core/api/updates';
+import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
 import { EditAvailability } from './edit-availability';
+import { UpdateBar } from './update/update-bar';
+import { UpdateNotice } from './update/update-notice';
+import { injectUpdates } from './update/update-state';
+import { UpdateStatusView } from './update/update-status';
 import { RemoveLauncher, RemoveOutcome } from './remove/remove-launcher';
 import { Bar } from '../../shared/bar/bar';
 import { ContainerStatus } from '../../shared/container-status/container-status';
@@ -40,7 +46,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 }
 
 @Component({
-  imports: [Bar, BytesPipe, ContainerStatus, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink],
+  imports: [Bar, BytesPipe, ContainerStatus, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink, UpdateBar, UpdateStatusView],
   styles: `
     .stack a { color: var(--text); text-decoration: underline; }
     .scroll-x { overflow-x: auto; padding: 0; }
@@ -144,11 +150,17 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
         <p class="alert" data-removed>{{ locale.format('containers.removedNotice', { name: removedName() }) }}
           <button type="button" (click)="removedName.set('')">{{ locale.t('containers.dismissError') }}</button></p>
       }
+      @for (entry of updateNotice.entries(); track entry.id) {
+        <p class="alert" data-update-notice><span class="warn">{{ entry.text }}</span>
+          <button type="button" (click)="updateNotice.clear(entry.id)">{{ locale.t('containers.dismissError') }}</button></p>
+      }
       @if (actionWarning()) {
         <p class="alert" data-unverified><span class="warn">{{ actionWarning() }}</span>
           <button type="button" (click)="actionWarning.set('')">{{ locale.t('containers.dismissError') }}</button></p>
       }
     </div>
+    <app-update-bar [data]="updates.data()" [failed]="updates.failed()" (started)="updates.markRunning()"
+      (consent)="allowChecks()" />
     <div class="card scroll-x" tabindex="0" role="region" [attr.aria-label]="locale.t('containers.title')">
       <table>
         <colgroup>
@@ -161,7 +173,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
           <col class="col-metrics" />
         </colgroup>
         <thead><tr>
-          <th>{{ locale.t('containers.colName') }}</th><th>{{ locale.t('containers.colVersion') }}</th>
+          <th>{{ locale.t('containers.colName') }}</th><th>{{ locale.t(updates.data()?.enabled ? 'containers.colVersionUpdate' : 'containers.colVersion') }}</th>
           <th>{{ locale.t('containers.colComposeProject') }}</th><th>{{ locale.t('containers.colNetworks') }}</th>
           <th>{{ locale.t('containers.colAddresses') }}</th><th>{{ locale.t('containers.colPorts') }}</th>
           <th>{{ locale.t('containers.colMetrics') }}</th>
@@ -171,6 +183,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
             @let running = c.state === 'running';
             @let s = running ? stats()[c.id] : undefined;
             @let name = containerName(c);
+            @let update = updates.data()?.enabled ? updates.byId().get(c.id) : undefined;
             <tr>
               <td class="identity">
                 <div class="container-heading">
@@ -261,6 +274,11 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                       {{ locale.t(c.composeProject ? 'containers.duplicateCompose' : editBlocked(c) ? 'containers.duplicateUnavailable' : 'containers.duplicate') }}
                     </button>
                     <!-- Nur gestoppte Container ohne Stack; Swarm und alles Weitere prüft der Helper (remove_refused). -->
+                    @if (update?.origin && update?.ref && canElevate()) {
+                      <button type="button" mat-menu-item data-action="revoke" (click)="revokeChecks(update!)">
+                        {{ locale.t('updates.revoke') }}
+                      </button>
+                    }
                     <div class="menu-divider" role="separator"></div>
                     <button type="button" mat-menu-item class="remove-item" data-action="remove" disabledInteractive
                       [disabled]="busy() || !!c.composeProject || !removable(c)" (click)="remove(c)">
@@ -275,7 +293,10 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
               </td>
               <td>
                 <div class="image">{{ imageVersion(c.image) }}</div>
-                <div class="muted">{{ locale.t('containers.updateUnknown') }}</div>
+                @if (update) {
+                  <app-update-status [update]="update" [canAllow]="canElevate()" (allow)="allowChecks(update.ref)"
+                    [canUpdate]="canElevate() && !c.composeProject" [busy]="busy()" (updateRequested)="updateContainer(update)" />
+                }
               </td>
               <td class="stack">
                 @if (managedStack(c); as project) {
@@ -358,6 +379,10 @@ export class Containers {
   );
 
   protected readonly stats = signal<Record<string, ContainerStats>>({});
+  protected readonly updates = injectUpdates();
+  private readonly auth = inject(AuthService);
+  protected readonly canElevate = this.auth.canElevate;
+  protected readonly updateNotice = inject(UpdateNotice);
 
   /**
    * Fehler beim (periodischen) Laden der Liste: spiegelt den aktuellen Zustand und
@@ -422,6 +447,58 @@ export class Containers {
       }),
       takeUntilDestroyed(),
     ).subscribe(([id, sample]) => this.stats.update((current) => ({ ...current, [id]: sample })));
+  }
+
+  /** Zustimmung für eine Referenz oder, ohne Angabe, Auswahl aus allen unbestätigten. */
+  protected allowChecks(ref?: string) {
+    const refs = ref ? [ref] : [...new Set((this.updates.data()?.containers ?? [])
+      .filter((u) => u.code === 'origin_unconfirmed' && u.ref).map((u) => u.ref))];
+    return this.openOrigins(true, refs);
+  }
+
+  protected revokeChecks(update: ContainerUpdate) {
+    return this.openOrigins(false, [update.ref]);
+  }
+
+  private async openOrigins(allowed: boolean, refs: string[]) {
+    if (!refs.length) return;
+    try {
+      const { openOriginsDialog } = await import('./update/origins-dialog');
+      if (this.destroyRef.destroyed) return;
+      const saved = await openOriginsDialog(this.injector, { allowed, refs });
+      // Der Auslöser „Prüfen erlauben“ verschwindet danach: Fokus auf die Seitenüberschrift.
+      if (saved && allowed && !this.destroyRef.destroyed) this.focusTitle();
+    } catch (error) {
+      // Dialog-Chunk nicht ladbar (Netz, neue Version).
+      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
+      return;
+    }
+    // Auch nach Abbruch oder Fehler im Dialog: Der Stand kann veraltet sein.
+    if (!this.destroyRef.destroyed) this.updates.reload();
+  }
+
+  /** „Aktualisieren“ (container-update.md §8.1): Erhöhung, dann Dialog (lazy). */
+  protected async updateContainer(update: ContainerUpdate) {
+    if (this.busy() || update.status !== 'update_available') return;
+    this.busy.set(true);
+    let sent = false;
+    try {
+      if (!(await this.auth.requestElevation())) return;
+      const { openUpdateDialog } = await import('./update/update-dialog');
+      if (this.destroyRef.destroyed) return;
+      sent = await openUpdateDialog(this.injector, { id: update.id, name: update.name, remoteDigest: update.remoteDigest });
+    } catch (error) {
+      // Dialog-Chunk nicht ladbar (Netz, neue Version).
+      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
+      return;
+    } finally {
+      this.busy.set(false);
+    }
+    if (this.destroyRef.destroyed) return;
+    this.list.reload();
+    this.updates.reload();
+    // Zeile und Knopf werden ersetzt: Fokus nicht im Dokument verlieren.
+    if (sent) this.focusTitle();
   }
 
   protected managedStack(c: ContainerInfo): string | null {

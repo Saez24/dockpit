@@ -194,7 +194,7 @@ export interface CreatePreviewOptions {
 export interface CreateApplyRequest extends EditApplyRequest { duplicateOf?: string }
 
 /** Job-Art im Status (container-create.md §5.4). */
-export type EditJobKind = 'edit' | 'create';
+export type EditJobKind = 'edit' | 'create' | 'update';
 
 /** Letzter Zustand eines entfernten neuen Containers (create, Laufzeitfehler). */
 export type EditJobLastState = 'created' | 'exited' | 'restarting' | 'unhealthy';
@@ -220,4 +220,6 @@ export interface EditJobStatus {
   /** Nur create nach einem Laufzeitfehler; fehlt bzw. `null` = unbekannt. */
   exitCode?: number | null;
   lastState?: EditJobLastState | null;
+  /** Nur update: `tag_restore_failed`, `tag_moved_externally`. */
+  hints?: string[];
 }
