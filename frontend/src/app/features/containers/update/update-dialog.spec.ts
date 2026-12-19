@@ -40,7 +40,8 @@ describe('Update-Dialog', () => {
   let ctrl: HttpTestingController;
   let close: ReturnType<typeof vi.fn>;
   const auth = { user: signal('admin'), csrf: () => 't', elevated: () => true, canElevate: signal(true),
-    refresh: async () => undefined, expire: () => undefined, requestElevation: vi.fn(async () => true) };
+    refresh: async () => undefined, expire: () => undefined, requestElevation: vi.fn(async () => true),
+    elevationRound: () => 0, rejectElevation: () => undefined, renewElevation: (): Promise<boolean> => auth.requestElevation() };
 
   beforeEach(async () => {
     close = vi.fn();

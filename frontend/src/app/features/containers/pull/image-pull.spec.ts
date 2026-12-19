@@ -30,7 +30,7 @@ describe('ImagePull', () => {
       providers: [
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: LOCALE_LOADER, useValue: async () => de },
-        { provide: AuthService, useValue: { user: signal('admin'), elevated: signal(true), expire: vi.fn() } },
+        { provide: AuthService, useValue: { user: signal('admin'), elevated: signal(true), expire: vi.fn(), rejectElevation: vi.fn() } },
         { provide: PULL_EVENT_SOURCE, useValue: (url: string) => { const s = new FakePullSource(url); sources.push(s); return s; } },
         { provide: PullHost, useFactory: () => Object.assign(new PullHost(), { retryPreview }) },
       ],
@@ -120,7 +120,7 @@ describe('ImagePull', () => {
 
     button('pull-resume')!.click();
     await settle();
-    expect(requestElevation).toHaveBeenLastCalledWith({ forcePrompt: true });
+    expect(requestElevation).toHaveBeenLastCalledWith();
     ctrl.expectNone(`/api/docker/images/pull/${JOB}`);
 
     requestElevation.mockResolvedValue(true);

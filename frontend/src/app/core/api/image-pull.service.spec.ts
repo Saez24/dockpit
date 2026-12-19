@@ -15,6 +15,7 @@ describe('ImagePullService', () => {
   const user = signal<string | null>('admin');
   const elevated = signal(true);
   const expire = vi.fn();
+  const rejectElevation = vi.fn();
   const last = () => sources[sources.length - 1];
 
   beforeEach(() => {
@@ -22,10 +23,11 @@ describe('ImagePullService', () => {
     user.set('admin');
     elevated.set(true);
     expire.mockReset();
+    rejectElevation.mockReset();
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
-        { provide: AuthService, useValue: { user, elevated, expire } },
+        { provide: AuthService, useValue: { user, elevated, expire, rejectElevation } },
         { provide: PULL_EVENT_SOURCE, useValue: (url: string) => { const s = new FakePullSource(url); sources.push(s); return s; } },
       ],
     });
@@ -100,6 +102,7 @@ describe('ImagePullService', () => {
     await startJob();
     last().emit('error', { error: 'elevation_required' });
     expect(last().closed).toBe(true);
+    expect(rejectElevation).toHaveBeenCalledOnce(); // EventSource läuft nicht über den Interceptor
     expect(service.stream()).toBe('elevation');
     expect(service.running()).toBe(true);
 

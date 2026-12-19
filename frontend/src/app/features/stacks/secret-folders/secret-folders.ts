@@ -174,9 +174,8 @@ export class SecretFolders {
   }
 
   protected async unlock() {
-    // Lehnt der Server ab, gilt die lokale Restlaufzeit nicht mehr.
     const denied = this.denied();
-    if (!(await this.auth.requestElevation({ forcePrompt: denied })) || this.destroyRef.destroyed) return;
+    if (!(await this.auth.requestElevation()) || this.destroyRef.destroyed) return;
     if (denied) this.list.reload();
     // Der Button verschwindet mit dem Freischalten.
     this.focusAfterRender('#secret-folders-title');

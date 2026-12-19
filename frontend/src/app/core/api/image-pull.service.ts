@@ -211,6 +211,8 @@ export class ImagePullService {
       const value: unknown = JSON.parse(data);
       if (typeof value === 'object' && value !== null) code = String((value as Record<string, unknown>)['error'] ?? '');
     } catch { /* unbekannt */ }
+    // Kommt nicht über den Interceptor: Ablehnung selbst melden.
+    if (code === 'elevation_required') this.auth.rejectElevation();
     this.stream.set(code === 'elevation_required' ? 'elevation' : code === 'not_found' ? 'lost' : 'unavailable');
   }
 
