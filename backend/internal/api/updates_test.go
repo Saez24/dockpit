@@ -116,7 +116,6 @@ func TestUpdateRouteGates(t *testing.T) {
 	}
 
 	for _, path := range []string{
-		"/api/docker/containers/" + updateID + "/update/preview", "/api/docker/containers/" + updateID + "/update/apply",
 		"/api/docker/stacks/media/update/preview", "/api/docker/stacks/media/update/apply",
 	} {
 		check("POST", path, "{}", nil, s, 404, "not_found")
@@ -232,5 +231,84 @@ func TestUpdateHelperErrors(t *testing.T) {
 	e.srv.edit = helperapi.NewClient("/nonexistent/h.sock")
 	if w := e.do("GET", updatesPath, "", nil, s); w.Code != 502 || errCode(t, w) != "helper_unavailable" {
 		t.Errorf("helper down: %d %s", w.Code, w.Body)
+	}
+}
+
+// CU-T-18: the container update routes keep the gates of the edit routes and
+// forward only the typed projection and a fixed error vocabulary.
+func TestContainerUpdateRoutes(t *testing.T) {
+	id := "sha256:" + updateID
+	preview200 := `{"confirmNonce":"` + testNonce + `","expiresAt":"2026-12-19T10:00:00Z","confirmName":"web","secret":"x",
+"update":{"ref":"docker.io/library/nginx:latest","oldImageId":"` + id + `","tagImageId":"` + id + `","newImageId":"` + id + `",
+"remoteDigest":"` + id + `","extra":"<script>"}}`
+	h := &updateHelper{status: 200, body: preview200}
+	e := newPullEnv(t, h.ServeHTTP)
+	base := "/api/docker/containers/" + web1ID + "/update/"
+	preview := `{"remoteDigest":"sha256:` + updateID + `","waitSeconds":30,"keepBackup":false}`
+	apply := `{"confirmNonce":"abcdefghijklmnopqrstuv","confirmName":"web"}`
+	do := func(path, body string, hdr map[string]string, s *session, want int, code string) string {
+		t.Helper()
+		w := e.do("POST", path, body, hdr, s)
+		if w.Code != want || (code != "" && errCode(t, w) != code) {
+			t.Errorf("%s: %d %s, want %d %s", path, w.Code, w.Body, want, code)
+		}
+		return w.Body.String()
+	}
+	plain := e.login(t)
+	for path, body := range map[string]string{base + "preview": preview, base + "apply": apply} {
+		do(path, body, nil, nil, 401, "unauthorized")
+		do(path, body, nil, plain, 403, "elevation_required")
+	}
+	s := e.loginAs(t, "alex")
+	for path, body := range map[string]string{base + "preview": preview, base + "apply": apply} {
+		do(path, body, map[string]string{"X-CSRF-Token": ""}, s, 403, "forbidden")
+		do(path, body, map[string]string{"Origin": "https://evil.example"}, s, 403, "forbidden")
+		do(path, body, map[string]string{"Sec-Fetch-Site": "cross-site"}, s, 403, "forbidden")
+		do(path, body, map[string]string{"Content-Type": "text/plain"}, s, 415, "unsupported_media_type")
+		do(path, `{"x":1}`, nil, s, 400, "invalid_input")
+		do(path, strings.Repeat(" ", 9000)+body, nil, s, 400, "invalid_input")
+	}
+	do("/api/docker/containers/no%20id/update/preview", preview, nil, s, 400, "")
+	if got := h.got(); len(got) != 0 {
+		t.Fatalf("rejected requests reached the helper: %v", got)
+	}
+
+	out := do(base+"preview", preview, nil, s, 200, "")
+	if strings.Contains(out, "secret") || strings.Contains(out, "<script>") || !strings.Contains(out, `"ref":"docker.io/library/nginx:latest"`) {
+		t.Errorf("projection: %s", out)
+	}
+	h.set(200, strings.Replace(preview200, `"confirmName":"web"`, `"confirmName":"<b>"`, 1))
+	do(base+"preview", preview, nil, s, 502, "docker_error")
+	h.set(202, `{"jobId":"abcdefghijklmnopqrstuv"}`)
+	do(base+"apply", apply, nil, s, 202, "")
+	if got := h.got(); len(got) != 1 || got[0] != "POST /v1/docker/containers/"+web1ID+"/update/apply Bearer grant-alex "+apply {
+		t.Errorf("helper calls = %v", got)
+	}
+
+	for _, tc := range []struct {
+		status     int
+		body, want string
+		code       string
+		absent     string
+	}{
+		{422, `{"error":"update_check_disabled"}`, `"error":"update_check_disabled"`, "update_check_disabled", ""},
+		{422, `{"error":"update_unsupported","status":"pinned"}`, `"status":"pinned"`, "update_unsupported", ""},
+		{422, `{"error":"update_unsupported","status":"<b>"}`, "", "update_unsupported", "<b>"},
+		{422, `{"error":"no_update"}`, "", "no_update", ""},
+		{409, `{"error":"check_stale","code":"timeout"}`, `"code":"timeout"`, "check_stale", ""},
+		{409, `{"error":"check_stale","code":"leak"}`, "", "check_stale", "leak"},
+		{422, `{"error":"image_missing","pullRef":"docker.io/library/nginx@sha256:` + updateID + `"}`, `"pullRef":"docker.io/library/nginx@`, "image_missing", ""},
+		{422, `{"error":"image_missing","pullRef":"a b;rm"}`, "", "image_missing", "pullRef"},
+		{500, `{"error":"update_unsupported","message":"internal detail"}`, "", "", "internal detail"},
+	} {
+		h.set(tc.status, tc.body)
+		want := tc.status
+		if tc.code == "" {
+			want = 502
+		}
+		out := do(base+"preview", preview, nil, s, want, tc.code)
+		if !strings.Contains(out, tc.want) || tc.absent != "" && strings.Contains(out, tc.absent) {
+			t.Errorf("%s -> %s", tc.body, out)
+		}
 	}
 }

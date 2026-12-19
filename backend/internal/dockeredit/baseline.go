@@ -11,6 +11,9 @@ import (
 const (
 	KindEdit   = "edit"
 	KindCreate = "create"
+	// KindUpdate is the image update of one container
+	// (container-update spec §8): the unchanged spec against a new image.
+	KindUpdate = "update"
 )
 
 // baseline is what a spec is checked against (container-create spec §4.2).
@@ -30,6 +33,9 @@ type baseline struct {
 	OldLabels map[string]string
 	// DockerRootDir comes from GET /info.
 	DockerRootDir string
+	// ImageOverride is the image ID the spec's reference stands for although
+	// the tag does not name it yet (update only, container-update spec §7.1).
+	ImageOverride string
 }
 
 // hostState is everything the forbidden checks may know about the host

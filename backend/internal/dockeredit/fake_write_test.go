@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // Write side of fakeEngine: every call is recorded; failN injects errors.
@@ -37,6 +38,47 @@ func (e *fakeEngine) doc(id string) (map[string]any, error) {
 		}
 	}
 	return m, nil
+}
+
+// lookup resolves a reference like dockerd: as stored, or by its canonical
+// form ("nginx" and "docker.io/library/nginx:latest" are one tag). e.mu is
+// held.
+func (e *fakeEngine) lookup(ref string) ([]byte, bool) {
+	if b, ok := e.images[ref]; ok {
+		return b, true
+	}
+	full := ref
+	if i := strings.LastIndexByte(full, '/'); !strings.Contains(full[i+1:], ":") && !strings.Contains(full, "@") {
+		full += ":latest"
+	}
+	p, code := ParsePullRef(full)
+	if code != "" {
+		return nil, false
+	}
+	b, ok := e.images[p.Canonical]
+	return b, ok
+}
+
+func (e *fakeEngine) ImageTag(_ context.Context, imageID, ref string) error {
+	e.mu.Lock()
+	hook := e.onTag
+	e.mu.Unlock()
+	if hook != nil {
+		if err := hook(imageID, ref); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.hit("tag", "tag "+imageID+" "+ref); err != nil {
+		return err
+	}
+	raw, ok := e.images[imageID]
+	if !ok {
+		return ErrNotFound
+	}
+	e.images[ref] = raw
+	return nil
 }
 
 func (e *fakeEngine) put(id string, m map[string]any) {
@@ -140,7 +182,7 @@ func (e *fakeEngine) ContainerCreate(_ context.Context, name string, body []byte
 	id := fmt.Sprintf("%064x", 0xc0ffee00+e.created)
 	// Docker resolves the reference at create time (M-4).
 	imageID := ""
-	if raw, ok := e.images[b.Image]; ok {
+	if raw, ok := e.lookup(b.Image); ok {
 		if img, err := ParseImage(raw); err == nil {
 			imageID = img.ID
 		}

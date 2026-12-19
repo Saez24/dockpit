@@ -67,6 +67,8 @@ type stackOld struct {
 	adjustments     []Adjustment
 	diffUnavailable bool
 	adopted         bool
+	// imageRef and imageID are Config.Image and the image of the container.
+	imageRef, imageID string
 }
 
 // stackServiceCheck is one service after step 11.
@@ -373,6 +375,7 @@ func (s *Service) stackBaseline(ctx context.Context, stack, service string, row 
 		return nil, nil, editErr(ErrCodeStackAmbiguous, errors.New("stack container labels changed"))
 	}
 	old.revision, old.state, old.running = in.Revision, in.State.Status, in.State.Running
+	old.imageRef, old.imageID = in.Config.Image, in.ImageID
 	imgRaw, err := s.Engine.ImageInspect(ctx, in.ImageID)
 	if errors.Is(err, ErrNotFound) {
 		return old.withoutDiff(create)

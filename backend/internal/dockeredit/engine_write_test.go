@@ -25,6 +25,8 @@ func TestHTTPEngineWrites(t *testing.T) {
 		got = append(got, r.Method+" "+r.URL.RequestURI()+" "+string(b))
 		mu.Unlock()
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/tag"):
+			w.WriteHeader(http.StatusCreated)
 		case strings.HasSuffix(r.URL.Path, "/create"):
 			w.WriteHeader(http.StatusCreated)
 			io.WriteString(w, `{"Id":"`+strings.Repeat("c", 64)+`"}`)
@@ -64,6 +66,9 @@ func TestHTTPEngineWrites(t *testing.T) {
 	if _, err := e.ContainersByJob(ctx, "AAAAAAAAAAAAAAAAAAAAAA"); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.ImageTag(ctx, updImgNew, updRef); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		"POST /v1.44/containers/" + jfID + `/update {"RestartPolicy":{"Name":"no","MaximumRetryCount":0}}`,
 		"POST /v1.44/containers/" + jfID + "/stop?t=10 ",
@@ -73,6 +78,7 @@ func TestHTTPEngineWrites(t *testing.T) {
 		"DELETE /v1.44/containers/" + jfID + "?force=false&v=false ",
 		"DELETE /v1.44/containers/" + jfID + "?force=true&v=false ",
 		"GET /v1.44/containers/json?all=true&filters=%7B%22label%22%3A%5B%22io.dockpit.edit.job%3DAAAAAAAAAAAAAAAAAAAAAA%22%5D%7D ",
+		"POST /v1.44/images/" + updImgNew + "/tag?repo=docker.io%2Fjellyfin%2Fjellyfin&tag=10.10 ",
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -88,6 +94,10 @@ func TestHTTPEngineWrites(t *testing.T) {
 	// Invalid input never reaches Docker.
 	for name, err := range map[string]error{
 		"name id":       e.ContainerStart(ctx, "jellyfin"),
+		"tag image ref": e.ImageTag(ctx, "nginx:latest", updRef),
+		"tag untagged":  e.ImageTag(ctx, updImgNew, "docker.io/library/nginx"),
+		"tag digest":    e.ImageTag(ctx, updImgNew, updPullRef),
+		"tag traversal": e.ImageTag(ctx, updImgNew, "docker.io/../x:1"),
 		"rename target": e.ContainerRename(ctx, jfID, "../x"),
 		"create backup": func() error { _, err := e.ContainerCreate(ctx, "x-dockpit-bak-0123abcd", nil); return err }(),
 		"stop timeout":  e.ContainerStop(ctx, jfID, 301),

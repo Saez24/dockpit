@@ -170,6 +170,11 @@ func FuzzParseJournal(f *testing.F) {
 	f.Add(create)
 	f.Add([]byte(`{"version":2,"kind":"create","jobId":"AAAAAAAAAAAAAAAAAAAAAA","oldId":"` + jfID + `"}`))
 	f.Add([]byte(`{"version":1,"kind":"edit"}`))
+	update := validRecord()
+	update.Version, update.Kind, update.Phase = journalVersionUpdate, KindUpdate, PhaseOldRenamed
+	update.TagRef, update.TagOldID, update.TagNewID = "docker.io/library/nginx:latest", update.ImageID, update.ImageID
+	v4, _ := json.Marshal(update)
+	f.Add(v4)
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := ParseJournal(data)
 		if err != nil {
@@ -193,6 +198,10 @@ func FuzzParseJournal(f *testing.F) {
 		case r.Kind == KindCreate:
 			if r.Version != journalVersionCreate || !reCreateJournalFile.MatchString(name) || r.OldID != "" || ReservedName(r.Name) {
 				t.Fatalf("create record %+v under %q", r, name)
+			}
+		case r.Kind == KindUpdate:
+			if r.Version != journalVersionUpdate || !reUpdateJournalFile.MatchString(name) || strings.ContainsAny(r.OldID, "./") {
+				t.Fatalf("update record %+v under %q", r, name)
 			}
 		case r.Kind == "":
 			if r.Version != journalVersion || !reJournalFile.MatchString(name) || strings.ContainsAny(r.OldID, "./") {

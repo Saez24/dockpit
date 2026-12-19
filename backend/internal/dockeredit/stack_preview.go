@@ -401,6 +401,9 @@ func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, 
 			}
 			sv.Networks = append(sv.Networks, StackServiceNetwork{Name: a.Name, Project: project[a.Name], Aliases: aliases})
 		}
+		if sp.Action == StackActionReplace && sp.old != nil && sp.old.imageID != "" {
+			sv.Warnings = append(sv.Warnings, imageTagMoved(sp.old.imageRef, sp.Image, sp.old.imageID, sp.ImageID)...)
+		}
 		if sp.Action == StackActionCreate || sp.Action == StackActionReplace {
 			sv.Adjustments = markSensitive(slices.Clone(sp.chk.devAdj))
 			if sp.old != nil && sp.old.diffUnavailable {
