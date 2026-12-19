@@ -460,7 +460,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
             - ⏳ Offen: Lintian und Ansicht der Manpage mit `man` (mandoc).
             - ⏳ VM-Nachweise auf Debian 13 vor Release: `lintian`, `apt install` mit Auflösung der Empfehlung, `man 8 dockpit-helper`, Upgrade/Purge (SF-T-17), Verhalten ohne D-Bus.
             - Kosmetik (Elena), bei nächster Änderung: in `dockpit-helper.8` `.RI /home/ name ,` statt `.IR /home/ name,`.
-          - ✅ P6 Frontend Anlegen und Korrigieren (Stand 2026-12-19, Branch `feature/stack-folders-p6-frontend`, noch nicht in `main`): Elenas Auflagen erfüllt, Review Elena/Isabel/Jelena, `ng test` 1061 grün, `ng build` ohne Warnung.
+          - ✅ P6 Frontend Anlegen und Korrigieren (Stand 2026-12-19, gemergt mit PR #55): Elenas Auflagen erfüllt, Review Elena/Isabel/Jelena, `ng test` 1061 grün, `ng build` ohne Warnung.
             - ⏳ Nicht geprüft: Sichttest im Browser, Screenreader, Lauf gegen ein echtes Backend.
             - ⏳ Niedrig (Review): Wird die Seite während `apply` verlassen, geht das Ergebnis in der Oberfläche verloren (`interrupted[]` und Audit bleiben).
           - ⏳ Nächste Schritte (Stand 2026-12-19): P7 → Container-Update S1–S8 inkl. S4a → `.deb` bauen → gebündelte VM-Tests durch den Nutzer (u. a. SF-T-16 samt `busctl`).
