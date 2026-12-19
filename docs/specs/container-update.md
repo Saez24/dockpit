@@ -482,7 +482,7 @@ Stack: `update_available`, wenn mindestens ein Dienst das hat. Benachrichtigung 
 | `update_check_run` | `system` | nur Zahlen: geprüft, verfügbar, Fehler, ausgelassen, Dauer. Keine Image-Namen |
 | `update_preview` / `apply_start` / `apply_end` / `recover` | Nutzer / `system` | Felder aus Edit-Spec §7 bzw. Stack-Spec §16 plus `ref`, `remoteDigest`, alte, Tag- und neue Image-ID, Dienste, `rollback_data_compat`, Hinweise |
 
-Ausnahme `recover`: Das Ereignis trägt weder `remoteDigest` noch die alte Container-Image-ID, weil das Journal sie nicht führt (§8.5, beim Stack §9). Beide stehen im `apply_start` desselben Jobs.
+Ausnahme `recover`: Das Ereignis trägt weder `remoteDigest` noch die alte Container-Image-ID, weil das Journal sie nicht führt (§8.5, beim Stack §9). Der `remoteDigest` steht im `apply_start` desselben Jobs, beim Einzelcontainer auch die alte Container-Image-ID. Beim Stack führt `apply_start` je Dienst die alte Container-ID, aber nicht deren Image-ID.
 
 Jedes Setzen und Zurücksetzen eines Tags steht im Audit des Jobs. `tag_restore_failed` und `tag_moved_externally` tragen `Severity=warn` (bestehendes Feld, Log auf Warn-Stufe). Bei Vorschau und Job zusätzlich die Angaben aus §7.4. Keine Env-Werte, Token, Nonces oder Registry-Rohtexte.
 
