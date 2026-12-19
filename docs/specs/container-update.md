@@ -1,6 +1,6 @@
 # Spezifikation: Container-Update-Check und Update per Klick
 
-Status: **Entwurf. Erstes Review durch Elena: nicht freigegeben; die Befunde H1 bis H4, M1 bis M6 und N1 bis N4 sind eingearbeitet. Die Befunde N-1 bis N-8 aus Elenas Nachprüfung sind ebenfalls eingearbeitet (2026-12-19). Elenas Nachprüfung (Stand 7fa2456): freigegeben mit Auflagen; die danach eingetragenen Auflagen sind noch nicht geprüft. Umsetzung erst nach dem Secrets-Ordner.** Verfasst von Lars nach einem Architekturentwurf von Max, Stand 2026-12-18. Umsetzung: Gregor (Go), Kilian (Angular). Entschiedene und offene Nutzerentscheidungen stehen in §14, ungeprüfte Engine-Annahmen sind mit **[A-n]** markiert und in §13 einem VM-Nachweis zugeordnet.
+Status: **freigegeben (Elena, Stand 92ed5d8; Nachtrag zu §7.4, §8.6, §9 am 2026-12-19 geprüft, ihre drei Niedrig-Punkte daraus sind danach eingearbeitet). Umsetzung erst nach dem Secrets-Ordner.** Verfasst von Lars nach einem Architekturentwurf von Max, Stand 2026-12-18. Umsetzung: Gregor (Go), Kilian (Angular). Entschiedene und offene Nutzerentscheidungen stehen in §14, ungeprüfte Engine-Annahmen sind mit **[A-n]** markiert und in §13 einem VM-Nachweis zugeordnet.
 
 Die Spezifikation löst F-7 aus [image-pull.md](image-pull.md) §16 ein: Der Update-Check bekommt eine eigene Spezifikation **mit** Vorschau und Nonce. Was nicht ausdrücklich abweicht, gilt aus [container-edit.md](container-edit.md) („Edit-Spec“), [image-pull.md](image-pull.md) („Pull-Spec“) und [stack-apply.md](stack-apply.md) („Stack-Spec“): Peer-Prüfung, Bearer-Token, Verwaltungszugriff, `Cache-Control: no-store`, „Bodies nie protokollieren“, generische Fehler an Clients.
 
@@ -322,6 +322,13 @@ Bewertet wird, was im neuen Container **wirkt**: Ein Wert, den der Spec selbst s
 
 Ausgenommen ist nur der exakte Schlüssel `com.docker.compose.version` (keine Präfix-Ausnahme): Mit `docker compose build` erzeugte Images tragen ihn, sein Wert folgt der Compose-Version des Bauenden, und Dockpit wertet ihn nicht aus. Er steht weiter in `imageChanges` und im Audit. Andere reservierte Labels führen auch bei harmloser Änderung zur Ablehnung **[A-10]**.
 
+**`com.docker.compose.project` aus dem Image:** Ein Image kann dieses Label selbst setzen. `docker compose build` setzt neben der Version auch `com.docker.compose.project` und `com.docker.compose.service` (`docker/compose` v2.32.0). dockerd übernimmt Image-Labels in den Container, wenn der Aufrufer den Schlüssel nicht selbst setzt (`moby` v28.0.0; für 26.1 und 29 nicht geprüft **[A-10]**). Folgen:
+
+- Ein Einzelcontainer aus einem solchen Image trägt das Label, auch nach `docker run`. Dockpit entscheidet allein nach dem Schlüssel (`stackLabel`): Ohne passenden Dockpit-Stack zeigt er `unmanaged_compose` (§5.3 Regel 1), wird nicht geprüft und nicht aktualisiert, obwohl kein Compose-Projekt ihn verwaltet.
+- Bringt erst das neue Image das Label mit, lehnt das Update mit `label_reserved` ab (Tabelle oben). Das gilt ebenso für `com.docker.compose.service`.
+- Dockpit kann einen solchen Einzelcontainer auch weder bearbeiten noch entfernen (`compose_managed`). Das gilt auch, wenn er nach `label_reserved` per „Bearbeiten“ mit dem neuen Image neu erzeugt wird: Danach ist er nur noch über die Konsole zu ändern.
+- Bei Stack-Diensten setzt Dockpit Projekt und Dienst selbst; diese Werte überdecken das Image.
+
 Aus Dockpit heraus gibt es dann keinen direkten Ausweg: Ein Pull des vorhandenen Tags antwortet `409 image_present`, „Bearbeiten“ ohne Änderung `no_changes`. Wer das Image trotzdem will, muss den Tag auf der Konsole laden (`docker pull`) und den Container bzw. Stack danach neu erzeugen (Bearbeiten mit einer echten Änderung, Stack neu bereitstellen oder Konsole). Diese Wege prüfen die Image-Labels nicht (§8.6).
 
 ## 8. Update eines Einzelcontainers
@@ -402,7 +409,7 @@ Gleichzeitige Updates gibt es nicht (`jobs.run`). Der Pull läuft unter eigener 
 
 - Setzt oder löscht jemand den Tag außerhalb des Jobs bewusst so, wie der Job ihn hinterlassen könnte (auf `N`, oder gelöscht), ist das nicht unterscheidbar. Nach `tagWriteAttempted` setzt der Rollback den Tag dann auf `T`.
 - Zwischen Lesen und Setzen in 3a gibt es kein atomares Vergleichen-und-Setzen (§8.2).
-- Bearbeiten und Anlegen prüfen die Labels eines Images weiterhin nicht (bestehendes Verhalten); §7.4 gilt nur für Updates.
+- Bearbeiten, Anlegen und „Stack neu bereitstellen“ prüfen die Labels eines Images weiterhin nicht (bestehendes Verhalten); §7.4 gilt nur für Updates von Containern und Stacks. Wurde der Tag auf der Konsole neu geladen, ersetzt das Neubereitstellen den Dienst deshalb ohne diese Prüfung durch das neue Image.
 - Herkunftsnachweis gilt je Name (§5.5).
 - `moby` löst Hostnamen auf und vergleicht sie mit `InsecureRegistryCIDRs` (`registry/config.go`, `isCIDRMatch`, v28.0.0). Ein `https`-Mirror oder eine Registry, deren **Name** in ein solches Netz zeigt (`127.0.0.0/8` und `::1` gehören immer dazu), wird ohne Zertifikatsprüfung angesprochen; CU-13 und IP-12 erkennen das nicht. Akzeptiert statt Auflösung im Helper: Die Helper-Unit erlaubt nur `AF_UNIX AF_NETLINK`, DNS-Abfragen wären eine neue Lockerung und eine neue Netzverbindung (§2), und die Antwort, die der Helper bekäme, müsste nicht die von dockerd sein. Voraussetzung ist zudem Kontrolle über `daemon.json` oder die Namensauflösung des Hosts. `INSTALL.md` weist darauf hin. Ob Engine 29 (containerd-Store, `daemon/hosts.go`) sich gleich verhält, ist ungeprüft (CU-VM-1).
 
@@ -424,6 +431,8 @@ Gleichzeitige Updates gibt es nicht (`jobs.run`). Der Pull läuft unter eigener 
 - Wird der abhängige Dienst nicht gestartet (er war gestoppt), wird auf keine Abhängigkeit gewartet.
 - Ist das Ziel `unchanged` und lief es laut Plan nicht (`oldWasRunning == false`, absichtlich gestoppt), wird nicht gewartet. Der abhängige Dienst wird wie zuvor gestartet, das Ziel bleibt gestoppt, und es gibt keinen Rollback.
 - Lief das Ziel laut Plan, bleibt die Wartezeit mit Rollback unverändert.
+
+**Quelle von „lief vorher“ bei unveränderten Diensten** ist `oldWasRunning` im Job-Journal. `apply` füllt das Feld aus dem Plan, den es selbst neu baut (eigener Inspect, `State.Running`; ist der Inspect nicht auswertbar, der Zustand `running` der Containerliste), und schreibt es vor dem ersten Schritt. Für unveränderte Dienste wird es danach nicht geändert. Die Angaben der Vorschau und eine neue Abfrage während des Wartens zählen nicht. Der Laufzustand geht weder in die Revision noch in den Plan-Hash ein: Wird das Ziel zwischen Vorschau und `apply` gestoppt, gilt es als nicht gelaufen, ohne `409 conflict`. Wird es erst nach der Prüfung in `apply` gestoppt, gilt es als gelaufen; die Wartezeit läuft ab und der Stack wird zurückgesetzt.
 
 **Auswahl:** je Referenz, nicht je Dienst. Alle Dienste eines Stacks mit derselben Referenz werden gemeinsam aktualisiert, weil der Tag nur auf ein Image zeigen kann. Request (≤ 4 KiB): `{"updates":[{"ref":"…","remoteDigest":"sha256:…"}], "waitSeconds":30, "keepBackup":false}`, höchstens 16 Einträge, keine Dubletten.
 
@@ -492,7 +501,7 @@ Unit-Tests mit Fake-Engine und Fake-Uhr, ohne Docker und ohne root.
 | CU-T-13 | Absturzpunkte vor und nach jedem Intent und Aufruf, **Absturz im Rollback nach `create`** (Intent schon `rollback`), Journalschreiben vor dem Tag-POST scheitert, Tag fehlt, `T` gelöscht, Fehler in `restore_restart`/`start_old`/`check_old` | Recovery nach §8.5; Tag = `T` auch nach Absturz im Rollback; kein POST ohne Journal; `restore_tag` nach Fehler, nicht nach `check_old`; `tag_restore_failed` ohne hängendes Journal, `Severity=warn` |
 | CU-T-14 | Zwei Container mit demselben Tag | `shared_tag` in Vorschau; zweiter `update_available` mit `tag_moved`, Update ohne Pull |
 | CU-T-15 | Journal v4/v5 Parser, Kreuzkombinationen, fremde Datei | fail closed |
-| CU-T-16 | Stack: `stack_out_of_sync` bei geänderter `.env`; zwei Dienste mit gleichem Tag; `nginx` und `nginx:latest`; Fehler im zweiten Dienst; Absturz in `retag`, `committing` und im Rollback; Entwurf abweichend; gestoppter ersetzter und gestoppter unveränderter Dienst; Profile und inaktive Dienste; `deployedRevision` zwischen Vorschau und `apply` geändert; Prüfungen aus §9 je Referenz; `service_healthy` auf ein unverändertes, gestopptes Ziel (abhängiger Dienst läuft bzw. ist gestoppt) und auf ein laufendes, nicht gesundes Ziel; Basisplan mit ausschließlich `unchanged`; fehlendes Volume oder Netzwerk; Zielplan ohne Ersetzung | ganz oder gar nicht, Tags zurück, YAML byte-gleich, gestoppt bleibt gestoppt, `deployedServices` vollständig; kein Rollback wegen gestoppter Abhängigkeit; Basisplan ohne `no_changes`, `422 no_update` bzw. `stack_out_of_sync` |
+| CU-T-16 | Stack: `stack_out_of_sync` bei geänderter `.env`; zwei Dienste mit gleichem Tag; `nginx` und `nginx:latest`; Fehler im zweiten Dienst; Absturz in `retag`, `committing` und im Rollback; Entwurf abweichend; gestoppter ersetzter und gestoppter unveränderter Dienst; Profile und inaktive Dienste; `deployedRevision` zwischen Vorschau und `apply` geändert; Prüfungen aus §9 je Referenz; `service_healthy` auf ein unverändertes, gestopptes Ziel (abhängiger Dienst läuft bzw. ist gestoppt) und auf ein laufendes, nicht gesundes Ziel; Basisplan mit ausschließlich `unchanged`; fehlendes Volume oder Netzwerk; Zielplan ohne Ersetzung; unverändertes Ziel zwischen Vorschau und `apply` gestoppt | ganz oder gar nicht, Tags zurück, YAML byte-gleich, gestoppt bleibt gestoppt (auch bei Stopp nach der Vorschau: kein `409`, kein Rollback), `deployedServices` vollständig; kein Rollback wegen gestoppter Abhängigkeit; Basisplan ohne `no_changes`, `422 no_update` bzw. `stack_out_of_sync` |
 | CU-T-17 | Erhöhung: `apply` ohne, Polling beider Job-Routen über 16 min, falscher Name; Kreuz-Nonce zwischen Edit, Update, Stack-Apply und Stack-Update in alle Richtungen | `403` bzw. `409`, keine Verlängerung |
 | CU-T-18 | `dockpitd`: CSRF, Origin, Projektion, Limits; nicht registrierte apply-Routen vor S5/S7 | wie bestehende Routen; `404` |
 | CU-T-19 | Herkunft: Eintrag durch Pull-Job nur bei `PinnedByDigest == false`; `name@digest`, `name:tag@digest`, gescheiterter Pull und `image_present` tragen nichts ein; Zustimmung geben/zurücknehmen, freier oder unbekannter Name, 33 Einträge, Datei kaputt oder voll; Registry aus der Policy entfernt; Pull-Job und `origins.set` gleichzeitig (mit `-race`) | nur mit Nachweis Registry-Aufrufe; sonst fail closed; übrige Einträge bleiben; kein Eintrag geht verloren |
@@ -573,7 +582,7 @@ Je Schritt ein eigener PR von `main`, ein Bereich, Review durch Elena.
 
 Release-Sperren:
 
-- Kein Release mit S1 ohne CU-VM-9 (Nachweis zu H1).
+- Kein Release mit S1 ohne CU-VM-9 (Nachweis, dass Check und „Jetzt prüfen“ für lokal gebaute Images keine Registry ansprechen).
 - Kein Release mit S5 oder S7 ohne CU-VM-3, 6, 7, 8, 10 und Elenas Freigabe.
 - Kein Release mit S5 oder S7 ohne die zugehörige Oberfläche.
 
@@ -582,6 +591,7 @@ Release-Sperren:
 - `moby/moby` v26.1.0: `api/server/router/distribution/distribution_routes.go`, `daemon/containerd/image_tag.go`, `distribution/repository.go` (als Zusammenfassung abgerufen)
 - `moby/moby` v26.1.0: `daemon/containerd/image.go`, `registry/service_v2.go`; v28.0.0: `daemon/containerd/image_inspect.go` (Quelltext gelesen)
 - `moby/moby` v28.0.0: `registry/config.go` (`isSecureIndex`, `isCIDRMatch`; Quelltext gelesen)
+- `moby/moby` v28.0.0: `daemon/create.go`, `daemon/commit.go` (`merge`, Image-Labels); `docker/compose` v2.32.0: `pkg/compose/build.go` (`getImageBuildLabels`), `pkg/api/labels.go` (als Zusammenfassung abgerufen)
 - `docs.docker.com/engine/storage/containerd/` (containerd-Store als Standard ab Engine 29 bei Neuinstallation)
 - Engine-API-Definition v1.33 (Context7)
 - `docker/docs`, `content/manuals/docker-hub/usage/pulls.md` (Context7)
