@@ -334,8 +334,14 @@ Verträge: `docs/specs/stack-ui.md` (Design, Isabel), `docs/specs/stack-ui-copy.
   - Nach gespeichertem Import meldet `openStackImport` bei jedem Schließweg (auch Escape und Backdrop) den Erfolg. Ein erneutes Absenden gibt es nicht.
   - Endet im Ergebnisschritt der Verwaltungszugriff oder wechselt der Benutzer gegenüber dem Import, werden die Namen verworfen und der Dialog schließt mit Erfolg. Nur der Übergang zählt, weil `elevated` nach einem langen Import bis zum `refresh()` veraltet sein kann.
   - Dateinamen erscheinen nur per Interpolation und werden weder in URL noch Browser-Storage abgelegt. Texte unter `stacks.import.read.*`.
-- **Secrets-Ordner** (Phase P3, `docs/specs/stack-folders.md` §12, `features/stacks/secret-folders/`): Bereich `app-secret-folders` auf `/stacks` mit Liste, Prüfen, Freigeben und Widerrufen. Anlegen und Korrigieren kommen mit P6.
+- **Secrets-Ordner** (Phase P3, `docs/specs/stack-folders.md` §12, `features/stacks/secret-folders/`): Bereich `app-secret-folders` auf `/stacks` mit Liste, Prüfen, Freigeben und Widerrufen; seit P6 auch Anlegen fehlender Ordner und Korrigieren der Rechte.
   - `SecretFolderService` (`core/api/secret-folder.service.ts`, Typen und Parser in `core/api/secret-folder.ts`), Liste über `secretFoldersResource` nur mit Verwaltungszugriff und nur auf Anlass, kein Polling.
+  - Anlegen und Korrigieren (P6): Checkbox „Fehlende Ordner anlegen“ und Radiogruppe `none`/`minimal`/`strict` (Vorgabe `minimal`), beide direkt sichtbar. Bei `changesUnavailable` fehlen sie, gesendet wird `create: false`, `fix: "none"`. Eine Vorschau gilt nur, solange Pfad und Optionen unverändert sind.
+  - Vorschau, Bestätigung und Ergebnis zeigen die Änderungen alt → neu (`secret-folder-changes.ts`). Ohne `releasable` sind `changes` und `commands` als nicht ausführbar gekennzeichnet. Bei `strict` steht immer der Container-Hinweis, bei `interrupted_cleared` nennt die Bestätigung, dass der Eintrag entfällt.
+  - Befehle zum Kopieren (`secret-folder-command.ts`) leiten den `sudo`- bzw. `mv`-Hinweis aus dem Befehl selbst ab.
+  - Ausgang von `apply`: „Ordner prüfen“ (mit `undoCommands`, falls vorhanden) bei allem, was nicht belegt, dass nichts geändert blieb: `rolledBack` ungleich `true`, `502`, `500 internal`, Netzwerkfehler, Abbruch, unlesbare Antwort. Nie „nicht ausgeführt“.
+  - `interrupted[]` (`secret-folder-interrupted.ts`): Pfad, Zeitpunkt, Änderungen, Befehle, Hinweis bei `truncated`, „Erneut prüfen“, kein Verwerfen.
+  - Nach einem Fehler der Liste gibt es keine automatische Wiederholung, nur „Erneut versuchen“.
   - Freigeben und Widerrufen laufen über eine Vorschau mit Nonce und einen lazy Bestätigungsdialog. Pfade liegen nur in der Komponente; bei Ablauf des Verwaltungszugriffs oder Benutzerwechsel werden Liste, Eingabe und Vorschau verworfen.
   - Texte unter `secretFolders.*`. Unbekannte Befundcodes erscheinen als `secretFolders.code.unknown`, unklare Ausgänge als `secretFolders.error.uncertain`.
   - Offen: Screenreader-Prüfung, Lauf gegen ein echtes Backend; weitere Punkte in der [ROADMAP](ROADMAP.md) beim a11y-Durchgang.
