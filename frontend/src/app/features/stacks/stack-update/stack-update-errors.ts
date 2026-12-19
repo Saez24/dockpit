@@ -33,13 +33,14 @@ export function stackUpdateErrorInfo(error: unknown, op: 'preview' | 'apply', lo
       return info(locale.t('update.stack.upToDate'), 'upToDate');
     case 'image_missing': {
       const missing = parseMissingImages(body['missingImages'] ?? []) ?? [];
-      return info(locale.t('errors.image_missing'), missing.length ? 'pull' : 'retry', { missing });
+      return info(locale.t('update.stack.error.image_missing'), missing.length ? 'pull' : 'retry', { missing });
     }
     case 'check_stale':
       return info(`${locale.t('errors.check_stale')} ${known(`updates.code.${String(body['code'])}`, 'updates.code.check_failed')}`, 'conflict');
     case 'update_unsupported': {
       const key = `updates.status.${String(body['status'])}`;
-      return info(locale.has(key) ? `${locale.t('errors.update_unsupported')} ${locale.t(key)}.` : locale.t('errors.update_unsupported'));
+      const text = locale.t('update.stack.error.update_unsupported');
+      return info(locale.has(key) ? `${text} ${locale.t(key)}.` : text);
     }
     case 'conflict':
     case 'stack_revision_conflict':
@@ -56,7 +57,7 @@ export function stackUpdateErrorInfo(error: unknown, op: 'preview' | 'apply', lo
     }
     case 'stack_budget_exceeded': {
       const minutes = (v: unknown) => Math.ceil((Number(v) || 0) / 60);
-      return info(`${locale.t('errors.stack_budget_exceeded')} ${locale.format('stacks.budget.duration',
+      return info(`${locale.t('update.stack.error.stack_budget_exceeded')} ${locale.format('stacks.budget.duration',
         { estimated: minutes(body['estimatedSeconds']), allowed: minutes(body['budgetSeconds']) })}`, 'retry');
     }
     case 'policy_violation':
@@ -66,7 +67,9 @@ export function stackUpdateErrorInfo(error: unknown, op: 'preview' | 'apply', lo
       return info(known(`update.stack.error.${code}`, `errors.${code}`), 'none',
         { details: (parseFindings(body['findings'] ?? []) ?? []).slice(0, 20).map((f) => findingText(f, locale)) });
   }
-  return info(locale.errorText(response), RETRY.has(code) ? 'retry' : 'none');
+  const own = `update.stack.error.${code}`;
+  const text = locale.has(own) ? locale.t(own) : locale.errorText(response);
+  return info(text, RETRY.has(code) ? 'retry' : 'none');
 }
 
 /** Label-Befunde kommen vom neuen Image (§7.4) und brauchen eigene Texte; nie der rohe Code. */

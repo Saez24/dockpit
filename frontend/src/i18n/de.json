@@ -124,6 +124,7 @@
   "edit.invalid": "Prüfe die JSON-Konfiguration und die Prüfdauer.",
   "edit.expired": "Die Vorschau ist abgelaufen. Erstelle eine neue Vorschau.",
   "edit.applyUncertain": "Ob der Vorgang gestartet wurde, ist unklar. Prüfe den Zustand des Containers in der Liste.",
+  "edit.poll.elevation": "Der Verwaltungszugriff ist abgelaufen. Der Vorgang läuft auf dem Server weiter. Rufe den Status erneut ab, Dockpit fragt dann nach dem Passwort.",
   "edit.jobMissing": "Zu diesem Vorgang gibt es keinen Status mehr. Ruf ihn erneut ab oder prüfe den Container in der Liste.",
   "edit.host_network": "Der Container verwendet das Netzwerk des Hosts.",
   "edit.writable_home_bind": "Der Bind-Mount im Heimatverzeichnis ist beschreibbar.",
@@ -1552,6 +1553,12 @@
   "update.stack.error.conflict": "Stack, Image oder Prüfstand haben sich geändert. Erstelle die Vorschau neu.",
   "update.stack.error.tagMissing": "Ein Image-Tag des Stacks ist lokal nicht vorhanden. Lade das Image und versuche es erneut.",
   "update.stack.error.policy_violation": "Das Update verstößt gegen die Container-Richtlinie.",
+  "update.stack.error.stack_invalid": "Der bereitgestellte Stand verstößt gegen die Stack-Regeln. Die Befunde zeigen, wo.",
+  "update.stack.error.stack_storage_invalid": "Die Ablage des Stacks ist beschädigt. Dockpit kann ihn nicht aktualisieren.",
+  "update.stack.error.stack_budget_exceeded": "Das Update dauert voraussichtlich zu lange. Verringere die Wartezeit oder wähle weniger Images.",
+  "update.stack.error.image_missing": "Ein Image des Stacks fehlt lokal. Lade es und erstelle danach die Vorschau neu.",
+  "update.stack.error.update_unsupported": "Dieser Stack lässt sich nicht aktualisieren. Prüfe den Update-Status der Images.",
+  "update.stack.error.edit_in_progress": "Ein Container des Stacks wird gerade bearbeitet. Warte kurz und versuche es erneut.",
   "update.stack.notice.running": "Update des Stacks „{name}“: Das Ergebnis ist noch offen. Prüfe den Stack.",
   "update.stack.notice.uncertain": "Update des Stacks „{name}“: Der Ausgang ist unklar. Prüfe den Stack, bevor du es erneut versuchst.",
   "stacks.job.update.running": "{name} wird aktualisiert …",
@@ -1565,8 +1572,5 @@
   "stacks.job.update.failed": "Aktualisieren fehlgeschlagen.",
   "stacks.job.update.elevationExpired": "Der Verwaltungszugriff ist abgelaufen. Das Update läuft auf dem Server weiter.",
   "stacks.job.update.statusUnavailable": "Der Status ist gerade nicht abrufbar. Das Update läuft auf dem Server weiter.",
-  "stacks.job.step.retag": "Image-Tag setzen",
-  "stacks.job.step.check_old": "Alten Container prüfen",
-  "stacks.job.step.restore_restart": "Neustart-Richtlinie wiederherstellen",
-  "stacks.job.step.start_old": "Alten Container starten"
+  "stacks.job.step.retag": "Image-Tag setzen"
 }

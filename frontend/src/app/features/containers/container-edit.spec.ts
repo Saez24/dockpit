@@ -10,6 +10,7 @@ import { of } from 'rxjs';
 import de from '../../../i18n/de.json';
 import type { EditSpec } from '../../core/api/edit-spec';
 import { LIST } from '../../core/api/stack.fixtures';
+import { NO_ELEVATION_PROMPT } from '../../core/auth/auth.interceptor';
 import { AuthService } from '../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -1226,6 +1227,34 @@ describe('ContainerEdit', () => {
       await render();
       expect(element.textContent).toContain(de['edit.rollback_failed']);
       expect(button(de['edit.retryStatus'])).toBeUndefined();
+    });
+
+    it('Job-Status 403: kein Passwort-Dialog beim Polling, erst „Status erneut abrufen“ (D4-3)', async () => {
+      const requestElevation = vi.fn(async () => false);
+      Object.assign(TestBed.inject(AuthService), { requestElevation });
+      await toConfirm();
+      button(de['edit.apply']).click();
+      http.expectOne({ method: 'POST', url: url + '/apply' }).flush({ jobId: 'job' });
+      await vi.waitFor(() => {
+        const request = http.expectOne(jobUrl);
+        expect(request.request.context.get(NO_ELEVATION_PROMPT)).toBe(true);
+        request.flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
+      });
+      await render();
+      expect(element.textContent).toContain(de['edit.poll.elevation']);
+      expect(requestElevation).not.toHaveBeenCalled();
+
+      // Abgebrochener Dialog: keine weitere Abfrage.
+      button(de['edit.retryStatus']).click();
+      await render();
+      expect(requestElevation).toHaveBeenLastCalledWith({ forcePrompt: true });
+      http.expectNone(jobUrl);
+
+      requestElevation.mockResolvedValue(true);
+      button(de['edit.retryStatus']).click();
+      await vi.waitFor(() => http.expectOne(jobUrl).flush({ outcome: 'applied', message: '' }));
+      await render();
+      expect(element.textContent).toContain(de['edit.applied']);
     });
 
     it('Benutzerwechsel im Formular verwirft den Entwurf und verlässt die Seite ohne Rückfrage', () => {

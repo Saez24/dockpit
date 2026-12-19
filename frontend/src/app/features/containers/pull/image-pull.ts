@@ -4,6 +4,7 @@ import { afterNextRender, Component, computed, DestroyRef, effect, inject, Injec
 import { MatButton } from '@angular/material/button';
 import { PullConfig, PullStatus } from '../../../core/api/image-pull';
 import { ImagePullService } from '../../../core/api/image-pull.service';
+import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes, UnitContext } from '../../../shared/format/units';
 import { PullHost } from './pull-host';
@@ -120,6 +121,7 @@ const DISABLED_KEYS = {
 export class ImagePull {
   protected readonly locale = inject(LocaleService);
   protected readonly pull = inject(ImagePullService);
+  private readonly auth = inject(AuthService);
   private readonly host = inject(PullHost, { optional: true });
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
@@ -317,8 +319,13 @@ export class ImagePull {
     }
   }
 
-  protected resume(): void {
-    void this.pull.resume();
+  /** Ausdrückliche Nutzeraktion: nach abgelaufener Erhöhung zuerst neu freischalten. */
+  protected async resume(): Promise<void> {
+    if (this.pull.stream() === 'elevation') {
+      const elevated = await this.auth.requestElevation({ forcePrompt: true });
+      if (!elevated || this.destroyRef.destroyed) return;
+    }
+    await this.pull.resume();
   }
 
   private async loadConfig(): Promise<void> {

@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
+import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import { AuthService } from '../auth/auth.service';
 import { FakePullSource, JOB, pullStatus } from './image-pull.fixtures';
 import { ImagePullService, PULL_EVENT_SOURCE, PULL_MAX_RECONNECTS } from './image-pull.service';
@@ -104,7 +105,9 @@ describe('ImagePullService', () => {
 
     // Nach erneuter Erhöhung: Stand holen, dann neu verbinden.
     const resumed = service.resume();
-    ctrl.expectOne(`/api/docker/images/pull/${JOB}`).flush(pullStatus({ phase: 'extracting' }));
+    const status = ctrl.expectOne(`/api/docker/images/pull/${JOB}`);
+    expect(status.request.context.get(NO_ELEVATION_PROMPT)).toBe(true);
+    status.flush(pullStatus({ phase: 'extracting' }));
     await resumed;
     expect(sources).toHaveLength(2);
     expect(service.job()?.status?.phase).toBe('extracting');
