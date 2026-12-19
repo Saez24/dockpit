@@ -155,7 +155,7 @@ describe('SecretFolders', () => {
     expect(el.querySelector('#secret-folder-error')?.textContent).toContain(t['secretFolders.path.invalid']);
   });
 
-  it('prüft mit fix none, warnt bei loose_mode und gibt nach Namenseingabe frei', async () => {
+  it('prüft ohne Änderungsmöglichkeit mit fix none, warnt bei loose_mode und gibt nach Namenseingabe frei', async () => {
     await load();
     await check('compose/new');
     const request = ctrl.expectOne(`${URL}/preview`);
@@ -389,6 +389,272 @@ describe('SecretFolders', () => {
     await reloaded();
     expect(el.querySelector('[data-warnings-live]')).toBe(live);
     expect(live.textContent).toContain(t['secretFolders.warning.loose_mode']);
+  });
+
+  describe('Anlegen und Korrigieren (P6)', () => {
+    const WRITABLE = { ...LIST, changesUnavailable: false, folders: [] };
+    const undo = "chmod 0775 -- '/home/anna/compose'";
+    const fixable = (over: object = {}) => preview({
+      path: 'compose/secrets', changesUnavailable: false,
+      findings: [{ code: 'group_or_other_writable', entry: 'compose', mode: '0775' }],
+      changes: [{ op: 'chmod', entry: 'compose', from: '0775', to: '0755' }],
+      commands: ["chmod 0755 -- '/home/anna/compose'", '# secret-roots.json: /home/anna/compose/secrets'], ...over,
+    });
+    const applied = (over: object = {}) => ({
+      folder: folder({}), applied: [{ op: 'chmod', entry: 'compose', from: '0775', to: '0755' }], undoCommands: [undo],
+      warnings: [], create: false, fix: 'minimal', ...over,
+    });
+
+    const radio = (value: string) => el.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!;
+
+    async function checked(over: object = {}, path = 'compose/secrets') {
+      await check(path);
+      const request = ctrl.expectOne(`${URL}/preview`);
+      request.flush(fixable(over));
+      await settle();
+      return request;
+    }
+
+    async function submitApply() {
+      button('release').click();
+      await confirm('compose/secrets');
+      return ctrl.expectOne(`${URL}/apply`);
+    }
+
+    async function reloadedWritable() {
+      await vi.waitFor(() => {
+        TestBed.tick();
+        ctrl.expectOne(URL).flush(WRITABLE);
+      });
+      await settle();
+    }
+
+    it('gibt compose/secrets unter einem compose mit 0775 über „Korrigieren“ (Vorgabe minimal) frei', async () => {
+      await load(WRITABLE);
+      expect(radio('minimal').checked).toBe(true);
+      const request = await checked();
+      expect(request.request.body).toEqual({ path: 'compose/secrets', create: false, fix: 'minimal' });
+      expect(el.querySelector('.result [data-change]')?.textContent).toContain('/home/anna/compose');
+      expect(el.querySelector('.result [data-change]')?.textContent).toContain('0775 → 0755');
+      expect(el.querySelector('.result [data-resolved]')).not.toBeNull();
+      expect(el.querySelector('[data-not-executable]')).toBeNull();
+      expect(el.querySelector('.result')!.textContent).toContain(t['secretFolders.commands.changes']);
+
+      button('release').click();
+      await vi.waitFor(() => expect(overlay.querySelector('[data-change]')?.textContent).toContain('0775 → 0755'));
+      expect(overlay.textContent).not.toContain(t['secretFolders.release.effect']);
+      await confirm('compose/secrets');
+      ctrl.expectOne(`${URL}/apply`).flush(applied());
+      await reloadedWritable();
+      expect(el.querySelector('[data-applied] [data-change]')?.textContent).toContain('0775 → 0755');
+      expect(el.querySelector('[data-applied] code')?.textContent).toBe(undo);
+      expect(el.querySelector('[data-check]')).toBeNull();
+    });
+
+    it('sendet create und die gewählte Korrektur und verwirft die Vorschau bei geänderter Auswahl', async () => {
+      await load(WRITABLE);
+      el.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+      await settle();
+      const request = await checked();
+      expect(request.request.body).toEqual({ path: 'compose/secrets', create: true, fix: 'minimal' });
+      expect(el.querySelector('.result')).not.toBeNull();
+      radio('none').click();
+      await settle();
+      expect(el.querySelector('.result')).toBeNull();
+    });
+
+    it('zeigt ohne Änderungsmöglichkeit keine Optionen', async () => {
+      await load();
+      expect(el.querySelector('mat-radio-group')).toBeNull();
+      expect(el.querySelector('mat-checkbox')).toBeNull();
+    });
+
+    it('zeigt bei strict den festen Container-Hinweis im Formular, Ergebnis und Dialog ohne Warncode', async () => {
+      await load(WRITABLE);
+      radio('strict').click();
+      await settle();
+      expect(el.querySelector('form [data-strict-hint]')?.textContent).toContain(t['secretFolders.strictHint']);
+      const request = await checked({ warnings: [], findings: [{ code: 'loose_mode', entry: 'compose/secrets/a.env', mode: '0644' }] });
+      expect(request.request.body).toEqual({ path: 'compose/secrets', create: false, fix: 'strict' });
+      expect(el.querySelector('.result [data-strict-hint]')).not.toBeNull();
+      // strict entzieht die Leserechte: keine Warnung allein wegen des Befunds zum alten Stand.
+      expect(el.querySelector('.result [data-warning="loose_mode"]')).toBeNull();
+      button('release').click();
+      await vi.waitFor(() => expect(overlay.querySelector('[data-strict-hint]')).not.toBeNull());
+    });
+
+    it('kennzeichnet changes und commands ohne releasable als nicht ausführbar', async () => {
+      await load(WRITABLE);
+      await checked({ releasable: false, confirmNonce: undefined, expiresAt: undefined });
+      expect(el.querySelector('[data-not-executable]')?.textContent).toContain(t['secretFolders.notExecutable']);
+      expect(el.querySelector('.result')!.textContent).toContain(t['secretFolders.changes.info']);
+      expect(el.querySelector('.result')!.textContent).toContain(t['secretFolders.commands.info']);
+      expect(el.querySelector('[data-resolved]')).toBeNull();
+      expect(el.querySelector('[data-action="release"]')).toBeNull();
+    });
+
+    it('erklärt das fehlende Anlegen (u+w am Elternordner)', async () => {
+      await load(WRITABLE);
+      el.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+      await settle();
+      await checked({
+        releasable: false, confirmNonce: undefined, expiresAt: undefined, changes: [], commands: [],
+        findings: [{ code: 'missing', entry: 'compose/secrets' }],
+      });
+      expect(el.querySelector('[data-no-mkdir]')?.textContent).toContain('u+w');
+    });
+
+    it('nennt bei interrupted_cleared in der Bestätigung, dass der Eintrag entfällt', async () => {
+      await load(WRITABLE);
+      await checked({ warnings: ['interrupted_cleared'] });
+      expect(el.querySelector('.result [data-warning="interrupted_cleared"]')?.textContent)
+        .toContain(t['secretFolders.warning.interrupted_cleared']);
+      button('release').click();
+      await vi.waitFor(() => expect(overlay.querySelector('[data-warning="interrupted_cleared"]')?.textContent)
+        .toContain(t['secretFolders.warning.interrupted_cleared']));
+    });
+
+    for (const source of ['preview', 'apply'] as const) {
+      it(`leitet die sudo- und mv-Warnung je Befehl aus dem Befehl ab (${source}, ohne warnings)`, async () => {
+        await load(WRITABLE);
+        const findings = [
+          { code: 'foreign_owner', entry: 'compose/a.env', manualCommand: "sudo chown -h anna:anna -- '/home/anna/compose/a.env'" },
+          { code: 'foreign_owner', entry: 'compose/x', manualCommand: "mv -n -T -- '/home/anna/compose/x' '/home/anna/compose/x.alt'" },
+          { code: 'acl_present', entry: 'compose/y', manualCommand: "setfacl -P -b -- '/home/anna/compose/y'" },
+        ];
+        if (source === 'preview') {
+          await checked({ findings, warnings: [], releasable: false, confirmNonce: undefined, expiresAt: undefined });
+        } else {
+          await checked();
+          (await submitApply()).flush({ error: 'secret_folder_blocked', findings }, { status: 422, statusText: 'x' });
+          await reloadedWritable();
+          expect(el.querySelector('[data-check]')).toBeNull();
+        }
+        const items = el.querySelectorAll('[data-finding]');
+        expect(items[0].querySelectorAll('[data-warning]')).toHaveLength(1);
+        expect(items[0].querySelector('[data-warning="sudo_chown"]')).not.toBeNull();
+        expect(items[1].querySelectorAll('[data-warning]')).toHaveLength(1);
+        expect(items[1].querySelector('[data-warning="renamed_folder"]')).not.toBeNull();
+        expect(items[2].querySelector('[data-warning]')).toBeNull();
+      });
+    }
+
+    const unsure: [string, object | null, number][] = [
+      ['rolledBack false mit []', { error: 'secret_folder_apply_failed', rolledBack: false, undoCommands: [] }, 500],
+      ['rolledBack false ohne undoCommands', { error: 'secret_folder_apply_failed', rolledBack: false }, 500],
+      ['helper_unavailable', { error: 'helper_unavailable' }, 502],
+      ['docker_error', { error: 'docker_error' }, 502],
+      ['internal', { error: 'internal' }, 500],
+      ['Antwort ohne Code', null, 504],
+      ['Netzwerkfehler oder Abbruch', null, 0],
+      ['unlesbarer Erfolg', { folder: 1 }, 200],
+    ];
+    for (const [name, body, status] of unsure) {
+      it(`meldet nach apply „Ordner prüfen“: ${name}`, async () => {
+        await attached(WRITABLE);
+        await checked();
+        const request = await submitApply();
+        if (status === 0) request.error(new ProgressEvent('abort'));
+        else request.flush(body, { status, statusText: 'x' });
+        await reloadedWritable();
+        const notice = el.querySelector('[data-check]')!;
+        expect(notice.textContent).toContain(t['secretFolders.checkFolder.title']);
+        expect(notice.textContent).toContain('/home/anna/compose/secrets');
+        expect(el.textContent).not.toContain(t['secretFolders.error.rolledBack']);
+        expect(document.activeElement).toBe(notice);
+        expect(el.querySelector('.result')).toBeNull();
+        el.remove();
+      });
+    }
+
+    it('zeigt bei rolledBack false die undoCommands mit dem Hinweis, sie vorher zu prüfen', async () => {
+      await load(WRITABLE);
+      await checked();
+      (await submitApply()).flush(
+        { error: 'secret_folder_apply_failed', rolledBack: false, create: false, fix: 'minimal', undoCommands: [undo] },
+        { status: 500, statusText: 'x' });
+      await reloadedWritable();
+      expect(el.querySelector('[data-check]')!.textContent).toContain(t['secretFolders.checkFolder.notRolledBack']);
+      expect(el.querySelector('[data-undo-hint]')!.textContent).toContain('ausgetauscht');
+      expect(el.querySelector('app-secret-folder-command code')!.textContent).toBe(undo);
+    });
+
+    it('meldet bei rolledBack true keinen Prüfbedarf', async () => {
+      await load(WRITABLE);
+      await checked();
+      (await submitApply()).flush({ error: 'secret_folder_apply_failed', rolledBack: true }, { status: 500, statusText: 'x' });
+      await reloadedWritable();
+      expect(el.querySelector('[data-check]')).toBeNull();
+      expect(el.querySelector('[data-failure]')!.textContent).toContain(t['secretFolders.error.rolledBack']);
+    });
+
+    it('fragt nach 502 bei list nicht von selbst erneut ab', async () => {
+      await create();
+      ctrl.expectOne(URL).flush({ error: 'docker_error' }, { status: 502, statusText: 'x' });
+      vi.useFakeTimers();
+      try {
+        TestBed.tick();
+        await vi.advanceTimersByTimeAsync(120_000);
+        TestBed.tick();
+        ctrl.expectNone(URL);
+      } finally {
+        vi.useRealTimers();
+      }
+      await settle();
+      ctrl.expectNone(URL);
+      expect(button('retry')).not.toBeNull();
+    });
+
+    it('fragt nach dem Reload eines apply auch bei 502 nur einmal', async () => {
+      await load(WRITABLE);
+      await checked();
+      (await submitApply()).flush(applied());
+      await vi.waitFor(() => {
+        TestBed.tick();
+        ctrl.expectOne(URL).flush({ error: 'helper_unavailable' }, { status: 502, statusText: 'x' });
+      });
+      await settle();
+      await settle();
+      ctrl.expectNone(URL);
+    });
+
+    it('zeigt abgebrochene Läufe ohne Verwerfen, mit Kürzungshinweis und „Erneut prüfen“', async () => {
+      await load({
+        ...WRITABLE, interrupted: [{
+          path: 'compose/secrets', since: '2026-12-18T10:00:00Z', truncated: true,
+          changes: [
+            { op: 'chmod', entry: 'compose', from: '0775', to: '0755', command: undo },
+            { op: 'mkdir', entry: 'compose/a\\x20b', from: '', to: '0700', command: '' },
+          ],
+        }],
+      });
+      const box = el.querySelector('[data-interrupted]')!;
+      expect(box.textContent).toContain('/home/anna/compose/secrets');
+      expect(box.textContent).toContain('0775 → 0755');
+      expect(box.textContent).toContain(t['secretFolders.interrupted.noCommand']);
+      expect(box.querySelector('[data-truncated]')).not.toBeNull();
+      expect(box.querySelectorAll('[data-action="copy"]')).toHaveLength(1);
+      expect([...box.querySelectorAll('button')].map((b) => b.getAttribute('data-action'))).toEqual(['copy', 'recheck']);
+      button('recheck').click();
+      await settle();
+      const request = ctrl.expectOne(`${URL}/preview`);
+      expect(request.request.body).toEqual({ path: 'compose/secrets', create: false, fix: 'minimal' });
+      request.flush(fixable());
+      await settle();
+      expect(el.querySelector('.result')).not.toBeNull();
+    });
+
+    it('lädt die Liste neu, wenn Änderungen inzwischen nicht verfügbar sind', async () => {
+      await load(WRITABLE);
+      await check('compose/secrets');
+      ctrl.expectOne(`${URL}/preview`).flush(
+        { error: 'secret_folders_unavailable', changesUnavailable: true }, { status: 503, statusText: 'x' });
+      await settle();
+      ctrl.expectOne(URL).flush(LIST);
+      await settle();
+      expect(el.querySelector('[data-failure]')!.textContent).toContain(t['secretFolders.changesUnavailable']);
+      expect(el.querySelector('mat-radio-group')).toBeNull();
+    });
   });
 });
 
