@@ -21,9 +21,11 @@ var stackAllowed = map[int][]string{
 	http.StatusForbidden:  {"elevation_required", "denied"},
 	http.StatusNotFound:   {"stack_not_found", "not_found"},
 	http.StatusConflict: {"stack_exists", "stack_revision_conflict", "stack_name_foreign", "stack_state_ambiguous",
-		"stack_service_state", "stack_storage_invalid", "stack_deployed", "busy", "conflict", "port_in_use", "edit_in_progress"},
+		"stack_service_state", "stack_storage_invalid", "stack_deployed", "busy", "conflict", "port_in_use", "edit_in_progress",
+		dockeredit.ErrCodeCheckStale, dockeredit.ErrCodeStackOutOfSync},
 	http.StatusUnprocessableEntity: {"yaml_invalid", "stack_invalid", "stack_limit", "stack_unsupported",
-		"stack_budget_exceeded", "policy_violation", "invalid_input", "image_missing", "no_changes"},
+		"stack_budget_exceeded", "policy_violation", "invalid_input", "image_missing", "no_changes",
+		dockeredit.ErrCodeCheckDisabled, dockeredit.ErrCodeUpdateUnsupported, dockeredit.ErrCodeNoUpdate},
 	http.StatusTooManyRequests:     {"rate_limited", "too_many_confirmations"},
 	http.StatusInternalServerError: {"internal"},
 	http.StatusServiceUnavailable:  {"stack_unavailable", "docker_unavailable"},
@@ -41,6 +43,8 @@ var stackOutcomes = map[string]string{
 	"stack_unsupported": "unavailable", "stack_unavailable": "unavailable", "docker_unavailable": "unavailable",
 	"internal": "unavailable", "docker_error": "unavailable", "helper_unavailable": "unavailable",
 	"stack_budget_exceeded": "budget_exceeded",
+	"update_check_disabled": "invalid", "update_unsupported": "invalid", "no_update": "invalid",
+	"check_stale": "conflict", "stack_out_of_sync": "conflict",
 }
 
 // stackServiceBlockingStates are the states of stack_service_state (§10.1).
@@ -91,6 +95,21 @@ var stackServiceWarnings = setOf(
 	dockeredit.WarnRollbackDataCompat, dockeredit.WarnHealthStartPeriod, dockeredit.WarnImageTagMoved,
 )
 
+// stackUpdateServiceWarnings are the per-service warnings of the update
+// preview: the deployment ones plus those of a new image (§7.4).
+var stackUpdateServiceWarnings = setOf(
+	dockeredit.WarnHostNetwork, dockeredit.WarnWritableHome, dockeredit.WarnWritableBind, dockeredit.WarnEntrypointCmd,
+	dockeredit.WarnSharedVolume, dockeredit.WarnBindsUnchecked, dockeredit.WarnDiffUnavailable,
+	dockeredit.WarnRollbackDataCompat, dockeredit.WarnHealthStartPeriod,
+	dockeredit.WarnImageUserRoot, dockeredit.WarnImageNewPorts,
+)
+
+// stackUpdateWarnings are the stack-wide warnings of the update preview.
+var stackUpdateWarnings = setOf(dockeredit.WarnOrphanedServices, dockeredit.WarnSharedTag, dockeredit.WarnTagPointsElsewhere)
+
+// stackJobHints are the hints of a stack update job (§7.3).
+var stackJobHints = setOf("tag_restore_failed", "tag_moved_externally")
+
 // Catalogues of the job status (§11.6), taken from the helper's package
 // so both sides share one definition.
 var (
@@ -120,13 +139,16 @@ func setOf(values ...string) map[string]bool {
 // stackErrorBody is the client error body of the stack routes. Every
 // detail is checked and only set for the code it belongs to.
 type stackErrorBody struct {
-	Error            httpjson.Code                  `json:"error"`
-	Findings         []dockeredit.StackFinding      `json:"findings,omitempty"`
-	MissingImages    []dockeredit.StackMissingImage `json:"missingImages,omitempty"`
-	Service          string                         `json:"service,omitempty"`
-	State            string                         `json:"state,omitempty"`
-	EstimatedSeconds *int                           `json:"estimatedSeconds,omitempty"`
-	BudgetSeconds    *int                           `json:"budgetSeconds,omitempty"`
+	Error         httpjson.Code                  `json:"error"`
+	Findings      []dockeredit.StackFinding      `json:"findings,omitempty"`
+	MissingImages []dockeredit.StackMissingImage `json:"missingImages,omitempty"`
+	Service       string                         `json:"service,omitempty"`
+	// Status belongs to update_unsupported, Code to check_stale.
+	Status           string `json:"status,omitempty"`
+	Code             string `json:"code,omitempty"`
+	State            string `json:"state,omitempty"`
+	EstimatedSeconds *int   `json:"estimatedSeconds,omitempty"`
+	BudgetSeconds    *int   `json:"budgetSeconds,omitempty"`
 }
 
 var stackDockerError = stackErrorBody{Error: httpjson.CodeDockerError}
@@ -151,6 +173,15 @@ func publicStackError(f *helperapi.StackFailure) (int, stackErrorBody) {
 	}
 	body.Findings = d.Findings
 	switch f.Code {
+	case dockeredit.ErrCodeUpdateUnsupported:
+		// A platform mismatch has no status.
+		if slices.Contains(updateStatuses, d.Status) {
+			body.Status = d.Status
+		}
+	case dockeredit.ErrCodeCheckStale:
+		if slices.Contains(checkCodes, d.CheckCode) {
+			body.Code = d.CheckCode
+		}
 	case "image_missing":
 		if checkMissingImages(d.MissingImages) != nil {
 			return http.StatusBadGateway, stackDockerError

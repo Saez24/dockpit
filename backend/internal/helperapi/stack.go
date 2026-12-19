@@ -28,6 +28,8 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/discard/preview", s.stackElevated("stack_discard_preview", s.handleStackDiscardPreview))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/discard", s.stackElevated("stack_discard", s.handleStackDiscard))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/apply", s.stackElevated("stack_apply_start", s.handleStackApply))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/update/preview", s.stackElevated("stack_update_preview", s.handleStackUpdatePreview))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/update/apply", s.stackElevated("stack_update_apply_start", s.handleStackUpdateApply))
 	mux.HandleFunc("GET /v1/docker/stack-jobs/{jobId}", s.handleStackJob)
 }
 
@@ -47,6 +49,56 @@ func (s *Server) handleStackApply(w http.ResponseWriter, r *http.Request, audit 
 		return
 	}
 	jobID, err := s.Edit.ApplyStack(r.Context(), audit.User, grant, audit.Name, req, audit)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeEdit(w, http.StatusAccepted, struct {
+		JobID string `json:"jobId"`
+	}{JobID: jobID})
+}
+
+// stackUpdateWriteWindow is the write deadline of the update preview: its
+// budget, registry queries included, exceeds the server's WriteTimeout.
+const stackUpdateWriteWindow = dockeredit.StackUpdatePreviewBudget + 10*time.Second
+
+// handleStackUpdatePreview serves docker.stack.update.preview
+// (container-update spec §7.1, §9).
+func (s *Server) handleStackUpdatePreview(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, grant [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	req, err := dockeredit.DecodeStackUpdatePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackUpdatePreviewBody+1))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid, Err: err})
+		return
+	}
+	// An unsupported writer keeps the server deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(stackUpdateWriteWindow))
+	result, err := s.Edit.PreviewStackUpdate(r.Context(), audit.User, grant, audit.Name, req)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	audit.Outcome, audit.Revision = "success", result.Revision
+	AuditStackPreview(audit, result)
+	if !writeStackJSON(w, result, maxStackPreviewResponse) {
+		audit.Outcome = "invalid"
+	}
+}
+
+// handleStackUpdateApply serves docker.stack.update.apply.
+func (s *Server) handleStackUpdateApply(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, grant [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
+		return
+	}
+	jobID, err := s.Edit.ApplyStackUpdate(r.Context(), audit.User, grant, audit.Name, req, audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
@@ -97,6 +149,9 @@ func (s *Server) stackElevated(op string, handle elevatedStackHandler) http.Hand
 			return
 		}
 		audit := &dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindStack, Name: name, RequestID: reqinfo.ID(r.Context())}
+		if strings.HasPrefix(op, "stack_update_") {
+			audit.Kind = dockeredit.KindStackUpdate
+		}
 		defer func() { s.editAudit(*audit) }()
 		if !s.Edit.StackAvailable() {
 			stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeStackUnavailable})
@@ -358,6 +413,24 @@ func AuditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 			}
 		}
 	}
+	// Stack update: the moved tags and what the new images change.
+	for _, u := range result.Updates {
+		audit.Values["tags."+u.Ref] = [2]string{u.TagImageID, u.NewImageID}
+		audit.Values["tags."+u.Ref+".digest"] = [2]string{"", u.RemoteDigest}
+	}
+	for _, svc := range result.Services {
+		if svc.ImageChanges != nil {
+			dockeredit.AuditImageChanges(audit, svc.Service, *svc.ImageChanges)
+		}
+	}
+	if result.Updates != nil {
+		audit.Warnings = append(audit.Warnings, result.Warnings...)
+		for _, svc := range result.Services {
+			if len(svc.Warnings) > 0 {
+				audit.Values["services."+svc.Service+".warnings"] = [2]string{"", strings.Join(svc.Warnings, ",")}
+			}
+		}
+	}
 	for _, n := range result.NetworksCreated {
 		audit.Values["networks."+n.Name] = [2]string{"", strings.Join(n.Subnets, ",")}
 	}
@@ -469,7 +542,13 @@ var stackFailures = map[string]stackFailure{
 	// Apply and job status (stack spec §11.2, §11.6). edit_unsupported is
 	// mapped to stack_unsupported by the service.
 	dockeredit.ErrCodeEditInProgress: {http.StatusConflict, "conflict"},
-	dockeredit.ErrCodeNotFound:       {http.StatusNotFound, "invalid"},
+	// Stack update (container-update spec §7.3).
+	dockeredit.ErrCodeCheckDisabled:     {http.StatusUnprocessableEntity, "invalid"},
+	dockeredit.ErrCodeUpdateUnsupported: {http.StatusUnprocessableEntity, "invalid"},
+	dockeredit.ErrCodeNoUpdate:          {http.StatusUnprocessableEntity, "invalid"},
+	dockeredit.ErrCodeCheckStale:        {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodeStackOutOfSync:    {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodeNotFound:          {http.StatusNotFound, "invalid"},
 }
 
 // stackErrorBody is the error response of the stack routes. Only the

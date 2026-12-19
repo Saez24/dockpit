@@ -96,6 +96,7 @@ func TestStackRoutesUnavailableAndPeerBoundary(t *testing.T) {
 		{"GET", ""}, {"GET", "/media"}, {"GET", "/media/status"},
 		{"PUT", "/media"}, {"POST", "/media/discard/preview"}, {"POST", "/media/discard"},
 		{"POST", "/media/import"}, {"POST", "/media/validate"}, {"POST", "/media/preview"}, {"POST", "/media/apply"},
+		{"POST", "/media/update/preview"}, {"POST", "/media/update/apply"},
 		{"GET", "/../stack-jobs/" + strings.Repeat("A", 22)},
 	} {
 		path := stackRoute + route.suffix

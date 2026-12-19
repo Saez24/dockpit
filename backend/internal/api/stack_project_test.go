@@ -32,13 +32,13 @@ func TestCheckStackServicePreviewWarnings(t *testing.T) {
 	for _, w := range all {
 		p := decodePreview(t, validStackPreview())
 		p.Services[1].Warnings = []string{w}
-		if err := checkStackServicePreview(&p.Services[1]); err != nil {
+		if err := checkStackServicePreview(&p.Services[1], stackServiceWarnings); err != nil {
 			t.Errorf("%s: %v", w, err)
 		}
 	}
 	p := decodePreview(t, validStackPreview())
 	p.Services[1].Warnings = []string{"invented"}
-	if err := checkStackServicePreview(&p.Services[1]); err == nil {
+	if err := checkStackServicePreview(&p.Services[1], stackServiceWarnings); err == nil {
 		t.Error("unknown warning accepted")
 	}
 }

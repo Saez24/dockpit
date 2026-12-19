@@ -29,42 +29,54 @@ func (s *Service) tagTarget(ctx context.Context, ref string) (string, error) {
 	return img.ID, nil
 }
 
-// retag is step 3a of spec §8.2: the tag must still name the planned image,
-// the attempt is journalled and synced, then the tag moves and is read back.
-// Without the journal entry the tag is never set (CU-8).
+// retag is step 3a of spec §8.2 for the single container update.
 func (s *Service) retag(ctx context.Context, r *JournalRecord) error {
+	return s.moveTag(ctx, r.TagRef, r.TagOldID, r.TagNewID, intentRetag, func(attempted bool) error {
+		r.TagWriteAttempted = attempted
+		if !attempted {
+			return nil
+		}
+		return s.journal(r)
+	})
+}
+
+// moveTag moves ref from the image oldID to newID: the tag must still name
+// oldID, the attempt is journalled and synced by mark, then the tag moves
+// and is read back. Without the journal entry the tag is never set (CU-8);
+// mark(false) takes the flag back when no call was made. point names the
+// crash seams.
+func (s *Service) moveTag(ctx context.Context, ref, oldID, newID, point string, mark func(attempted bool) error) error {
 	changed := func(err error) error {
 		return &stepError{step: intentRetag, msg: msgImageChanged, note: noteImageChanged, err: err}
 	}
-	cur, err := s.tagTarget(ctx, r.TagRef)
+	cur, err := s.tagTarget(ctx, ref)
 	if err != nil {
 		return err
 	}
-	if cur != r.TagOldID {
+	if cur != oldID {
 		return changed(errors.New("tag was moved by someone else"))
 	}
-	r.TagWriteAttempted = true
-	if err := s.journal(r); err != nil {
-		r.TagWriteAttempted = false // no call was made
+	if err := mark(true); err != nil {
+		_ = mark(false) // no call was made
 		return err
 	}
-	if s.crashAt("attempted:" + intentRetag) {
+	if s.crashAt("attempted:" + point) {
 		return errCrash
 	}
-	err = s.Engine.ImageTag(ctx, r.TagNewID, r.TagRef)
+	err = s.Engine.ImageTag(ctx, newID, ref)
 	if errors.Is(err, ErrNotFound) {
 		return changed(err) // the new image is gone
 	}
 	if err != nil {
 		return err
 	}
-	if s.crashAt("tagged:" + intentRetag) {
+	if s.crashAt("tagged:" + point) {
 		return errCrash
 	}
-	if cur, err = s.tagTarget(ctx, r.TagRef); err != nil {
+	if cur, err = s.tagTarget(ctx, ref); err != nil {
 		return err
 	}
-	if cur != r.TagNewID {
+	if cur != newID {
 		return changed(errors.New("tag does not name the new image after tagging"))
 	}
 	return nil
@@ -107,26 +119,7 @@ func (s *Service) restoreTag(ctx context.Context, r *JournalRecord, rbErr error)
 	if s.crashAt("restore:before") {
 		return res, errCrash
 	}
-	err := s.retrySteps(ctx, r.JobID, []rollbackStep{{name: "restore_tag", fn: func(c context.Context) error {
-		cur, err := s.tagTarget(c, r.TagRef)
-		if err != nil {
-			return err
-		}
-		switch cur {
-		case r.TagOldID: // also when T is N
-			return nil
-		case r.TagNewID, "":
-			err := s.Engine.ImageTag(c, r.TagOldID, r.TagRef)
-			if errors.Is(err, ErrNotFound) {
-				res.hint = hintTagRestoreFailed // T was pruned
-				return nil
-			}
-			res.restored = err == nil
-			return err
-		}
-		res.hint = hintTagMovedExternally
-		return nil
-	}}})
+	res, err := s.resetTag(ctx, r.JobID, r.TagRef, r.TagOldID, r.TagNewID)
 	if s.crashAt("restore:after") {
 		return res, errCrash
 	}
@@ -137,4 +130,31 @@ func (s *Service) restoreTag(ctx context.Context, r *JournalRecord, rbErr error)
 		}
 	}
 	return res, rbErr
+}
+
+// resetTag sets ref back to oldID by the table of spec §8.3, with the
+// retries of a rollback step.
+func (s *Service) resetTag(ctx context.Context, jobID, ref, oldID, newID string) (tagResult, error) {
+	var res tagResult
+	err := s.retrySteps(ctx, jobID, []rollbackStep{{name: "restore_tag", fn: func(c context.Context) error {
+		cur, err := s.tagTarget(c, ref)
+		if err != nil {
+			return err
+		}
+		switch cur {
+		case oldID: // also when T is N
+			return nil
+		case newID, "":
+			err := s.Engine.ImageTag(c, oldID, ref)
+			if errors.Is(err, ErrNotFound) {
+				res.hint = hintTagRestoreFailed // T was pruned
+				return nil
+			}
+			res.restored = err == nil
+			return err
+		}
+		res.hint = hintTagMovedExternally
+		return nil
+	}}})
+	return res, err
 }

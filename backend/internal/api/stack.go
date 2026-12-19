@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -70,6 +71,8 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/docker/stacks/{name}/apply", s.stackRoute("apply_start", s.stackApply))
 	mux.Handle("POST /api/docker/stacks/{name}/discard/preview", s.stackRoute("discard_preview", s.stackDiscardPreview))
 	mux.Handle("POST /api/docker/stacks/{name}/discard", s.stackRoute("discard", s.stackDiscard))
+	mux.Handle("POST /api/docker/stacks/{name}/update/preview", s.stackRoute("update_preview", s.stackUpdatePreview))
+	mux.Handle("POST /api/docker/stacks/{name}/update/apply", s.stackRoute("update_apply_start", s.stackUpdateApply))
 	mux.Handle("GET /api/docker/stack-jobs/{jobId}", s.auth.RequireElevatedNoExtend(http.HandlerFunc(s.stackJob)))
 }
 
@@ -81,6 +84,9 @@ type stackHandler func(http.ResponseWriter, *http.Request, *dockeredit.AuditEven
 func (s *Server) stackRoute(op string, handle stackHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ev := dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindStack, User: auth.UserFrom(r.Context()), Outcome: "denied"}
+		if strings.HasPrefix(op, "update_") {
+			ev.Kind = dockeredit.KindStackUpdate
+		}
 		name := r.PathValue("name")
 		valid := dockeredit.ValidStackName(name)
 		if valid {
@@ -388,6 +394,55 @@ func (s *Server) stackApply(w http.ResponseWriter, r *http.Request, ev *dockered
 	return nil
 }
 
+// stackUpdatePreview serves POST /api/docker/stacks/{name}/update/preview
+// (container-update spec §9).
+func (s *Server) stackUpdatePreview(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeStackUpdatePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackUpdatePreviewBody+1))
+	if err != nil {
+		stackInvalidBody(w, ev)
+		return nil
+	}
+	// The preview asks the registry and outlasts the server's WriteTimeout;
+	// an unsupported writer keeps the server deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(helperapi.StackUpdatePreviewClientTimeout + 5*time.Second))
+	var out dockeredit.StackPreviewResult
+	if err := s.edit.StackUpdatePreview(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()), req, &out); err != nil {
+		return err
+	}
+	if err := checkStackUpdatePreview(&out, ev.Name, req); err != nil {
+		return err
+	}
+	ev.Revision = out.Revision
+	helperapi.AuditStackPreview(ev, &out)
+	httpjson.Write(w, http.StatusOK, out)
+	return nil
+}
+
+// stackUpdateApply serves POST /api/docker/stacks/{name}/update/apply.
+func (s *Server) stackUpdateApply(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		stackInvalidBody(w, ev)
+		return nil
+	}
+	var out helperapi.StackJob
+	if err := s.edit.StackUpdateApply(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()), req, &out); err != nil {
+		return err
+	}
+	if !editJobID.MatchString(out.JobID) {
+		return stackBad("jobId")
+	}
+	ev.JobID = out.JobID
+	httpjson.Write(w, http.StatusAccepted, out)
+	return nil
+}
+
 // stackDiscardPreview serves POST /api/docker/stacks/{name}/discard/preview
 // with an empty body.
 func (s *Server) stackDiscardPreview(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
@@ -460,8 +515,11 @@ func (s *Server) stackJob(w http.ResponseWriter, r *http.Request) {
 // by dockpitd: job, outcome, failed service and step, code and notes. The
 // container IDs, subnets and duration are in the helper's own apply_end.
 func (s *Server) auditStackEnd(r *http.Request, st *dockeredit.StackJobStatus) {
-	ev := dockeredit.AuditEvent{Operation: "apply_end", Kind: dockeredit.KindStack, User: auth.UserFrom(r.Context()),
+	ev := dockeredit.AuditEvent{Operation: "apply_end", Kind: st.Kind, User: auth.UserFrom(r.Context()),
 		Name: st.Stack, JobID: st.JobID, Outcome: *st.Outcome, Step: st.Step, Note: strings.Join(st.Notes, ",")}
+	if len(st.Hints) > 0 {
+		ev.Hints, ev.Severity = st.Hints, "warn"
+	}
 	if st.CurrentService != "" && st.Step != "" {
 		ev.Step = st.CurrentService + ":" + st.Step
 	}
