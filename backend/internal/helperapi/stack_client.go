@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -18,6 +19,10 @@ import (
 // StackClientTimeout bounds every stack request of dockpitd: the preview
 // budget of the helper is 25 s (stack spec §15).
 const StackClientTimeout = 30 * time.Second
+
+// StackUpdatePreviewClientTimeout bounds the update preview, which asks the
+// registry (container-update spec §9).
+const StackUpdatePreviewClientTimeout = dockeredit.StackUpdatePreviewBudget + 5*time.Second
 
 // Client-side response limits of the stack routes (stack spec §8,
 // ST-16); validate and preview share the helper's constants. Error bodies
@@ -124,6 +129,17 @@ func (c *Client) StackApply(ctx context.Context, name, token string, in *dockere
 	return c.stackNamed(ctx, http.MethodPost, name, "/apply", token, in, http.StatusAccepted, maxStackSmallResponse, out)
 }
 
+// StackUpdatePreview checks the selected references of a stack and stores
+// the update plan (docker.stack.update.preview).
+func (c *Client) StackUpdatePreview(ctx context.Context, name, token string, in *dockeredit.StackUpdatePreviewRequest, out *dockeredit.StackPreviewResult) error {
+	return c.stackNamed(ctx, http.MethodPost, name, "/update/preview", token, in, http.StatusOK, maxStackPreviewResponse, out)
+}
+
+// StackUpdateApply starts an update job (docker.stack.update.apply).
+func (c *Client) StackUpdateApply(ctx context.Context, name, token string, in *dockeredit.ApplyRequest, out *StackJob) error {
+	return c.stackNamed(ctx, http.MethodPost, name, "/update/apply", token, in, http.StatusAccepted, maxStackSmallResponse, out)
+}
+
 // StackDiscardPreview checks a draft for discarding (docker.stack.discard.preview).
 // The request has no body.
 func (c *Client) StackDiscardPreview(ctx context.Context, name, token string, out *dockeredit.StackDiscardPreview) error {
@@ -181,6 +197,9 @@ func (c *Client) stackRequest(ctx context.Context, method, path, token string, i
 	}
 	cl := *c.http
 	cl.Timeout = StackClientTimeout
+	if strings.HasSuffix(path, "/update/preview") {
+		cl.Timeout = StackUpdatePreviewClientTimeout
+	}
 	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := cl.Do(req)
 	if err != nil {
@@ -230,7 +249,7 @@ func decodeStack(resp *http.Response, expected int, limit int64, out any) error 
 	}
 	f := &StackFailure{Status: resp.StatusCode, Code: failure.Error}
 	if d := failure.StackFailure; len(d.Findings) > 0 || len(d.MissingImages) > 0 || d.Service != "" || d.State != "" ||
-		d.EstimatedSeconds != 0 || d.BudgetSeconds != 0 {
+		d.EstimatedSeconds != 0 || d.BudgetSeconds != 0 || d.Status != "" || d.CheckCode != "" {
 		f.Detail = &d
 	}
 	return f

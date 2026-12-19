@@ -57,7 +57,9 @@ func StackJobNotes() []string {
 // StackJobMessages returns the fixed messages of the status.
 func StackJobMessages() []string {
 	return []string{msgStackRunning, msgStackApplied, msgStackAppliedLeftover, msgStackRolledBack,
-		msgStackRolledBackData, msgStackRollbackFailed, msgStackInterrupted}
+		msgStackRolledBackData, msgStackRollbackFailed, msgStackInterrupted,
+		msgUpdateRunning, msgUpdateApplied, msgUpdateAppliedLeftover, msgUpdateRolledBack, msgUpdateRolledBackData,
+		msgUpdateTagNotRestored, msgUpdateInterrupted}
 }
 
 // StackJobLastStates returns the runtime states of a failed service,

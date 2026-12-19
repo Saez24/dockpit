@@ -34,6 +34,14 @@ const (
 	msgStackRolledBackData  = msgStackRolledBack + " Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste."
 	msgStackRollbackFailed  = "Zurücksetzen des Stacks fehlgeschlagen. Bitte die Dienste prüfen; weitere Vorgänge bleiben gesperrt."
 	msgStackInterrupted     = "Bereitstellung wurde durch das Beenden des Helpers unterbrochen. Sie wird beim nächsten Start abgeschlossen oder zurückgesetzt."
+	// Messages of a stack update (container-update spec §9).
+	msgUpdateRunning         = "Stack wird aktualisiert."
+	msgUpdateApplied         = "Stack wurde aktualisiert."
+	msgUpdateAppliedLeftover = "Stack wurde aktualisiert. Nicht entfernte Sicherungen werden beim nächsten Aufräumen entfernt."
+	msgUpdateRolledBack      = "Stack wurde nicht aktualisiert, alle Dienste wurden zurückgesetzt."
+	msgUpdateRolledBackData  = msgUpdateRolledBack + " Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste."
+	msgUpdateTagNotRestored  = msgUpdateRolledBack + " Mindestens ein Tag zeigt noch auf das neue Image."
+	msgUpdateInterrupted     = "Aktualisierung wurde durch das Beenden des Helpers unterbrochen. Sie wird beim nächsten Start abgeschlossen oder zurückgesetzt."
 )
 
 // Notes of a stack job (stack spec §11.6).
@@ -74,6 +82,8 @@ type StackJobStatus struct {
 	Notes          []string          `json:"notes"`
 	ExitCode       *int              `json:"exitCode,omitempty"`
 	LastState      string            `json:"lastState,omitempty"`
+	// Hints are tag_restore_failed and tag_moved_externally of an update.
+	Hints []string `json:"hints,omitempty"`
 
 	user string
 	done time.Time
@@ -185,7 +195,7 @@ func (s *Service) stackRollbackBudget(r *StackJournal) time.Duration {
 			secs += sv.StopTimeout + 15
 		}
 	}
-	secs += 20 * len(r.NetworksCreated)
+	secs += 20*len(r.NetworksCreated) + 30*len(r.Tags)
 	return time.Duration(min(secs, StackRollbackBudgetSeconds)) * time.Second
 }
 
@@ -198,7 +208,16 @@ func (s *Service) ApplyStack(ctx context.Context, user string, grant [sha256.Siz
 	return jobID, stackEditErr(err)
 }
 
+// stackPrepare is the part of an apply check that differs between
+// deployment and update.
+type stackPrepare func(ctx context.Context, user, name string, nonce *Plan, parse func([]byte, string) (*StackDefinition, []StackFinding), release func(), ev *AuditEvent) (*stackJob, error)
+
 func (s *Service) applyStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *ApplyRequest, ev *AuditEvent) (string, error) {
+	return s.applyStackJob(ctx, user, grant, name, req, ev, KindStack, s.prepareStackJob)
+}
+
+// applyStackJob consumes a nonce of kind and starts the job prepare builds.
+func (s *Service) applyStackJob(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *ApplyRequest, ev *AuditEvent, kind string, prepare stackPrepare) (string, error) {
 	if !s.StackAvailable() || s.StackAcquire == nil || s.store() == nil {
 		return "", editErr(ErrCodeStackUnavailable, nil)
 	}
@@ -231,7 +250,7 @@ func (s *Service) applyStack(ctx context.Context, user string, grant [sha256.Siz
 		}
 	}()
 	// 1: nonce first, then the byte-exact name.
-	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grant, KindStack, name, s.now())
+	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grant, kind, name, s.now())
 	if err != nil || plan.Stack == nil || plan.Name != name || req.ConfirmName != name {
 		return "", editErr(ErrCodeDenied, errors.Join(errors.New("stack confirmation invalid"), err))
 	}
@@ -240,7 +259,7 @@ func (s *Service) applyStack(ctx context.Context, user string, grant [sha256.Siz
 	if s.stateBroken() || !s.jobs.run.TryLock() {
 		return "", editErr(ErrCodeBusy, nil)
 	}
-	j, err := s.prepareStackJob(ctx, user, name, plan, parse, release, ev)
+	j, err := prepare(ctx, user, name, plan, parse, release, ev)
 	if err != nil {
 		s.jobs.run.Unlock()
 		return "", err
@@ -305,7 +324,7 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 		return nil, editErr(ErrCodeConflict, nil)
 	}
 	def = selected
-	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted)
+	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted, nil)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -335,6 +354,31 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	if err := ctx.Err(); err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
+	return s.startStackJob(ctx, &stackStart{
+		user: user, name: name, kind: KindStack, nonce: nonce, plan: fresh, checked: checked, def: def, info: info,
+		root: root, dev: dev, ino: ino, draft: draft, ev: ev,
+	})
+}
+
+// stackStart is what a passed apply check hands to [Service.startStackJob].
+type stackStart struct {
+	user, name, kind string
+	nonce            *Plan
+	plan             *stackPlan // rebuilt by this check
+	checked          *stackChecked
+	def              *StackDefinition
+	info             EngineInfo
+	root             *os.Root
+	dev, ino         uint64
+	draft            []byte // becomes applying.yaml; nil for an update
+	ev               *AuditEvent
+}
+
+// startStackJob locks the containers, writes applying.yaml and the journal
+// and registers the job (steps 4 and 5 of §11.2). The stack mutex is held.
+func (s *Service) startStackJob(ctx context.Context, p *stackStart) (*stackJob, error) {
+	user, name, nonce, fresh, checked, def, info := p.user, p.name, p.nonce, p.plan, p.checked, p.def, p.info
+	root, dev, ino, draft, ev := p.root, p.dev, p.ino, p.draft, p.ev
 	// 4: every container of the project is free and becomes locked.
 	ids := make([]string, 0, len(checked.inv.containers))
 	for _, row := range checked.inv.containers {
@@ -348,8 +392,8 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	}
 	jobID := randomToken(16)
 	rec := &StackJournal{
-		Version: journalVersionStack, Kind: KindStack, JobID: jobID, User: user, Stack: name,
-		Revision: nonce.Revision, PlanHash: hex.EncodeToString(digest[:]), KeepBackup: nonce.KeepBackup,
+		Version: journalVersionStack, Kind: p.kind, JobID: jobID, User: user, Stack: name,
+		Revision: nonce.Revision, PlanHash: hex.EncodeToString(nonce.PlanHash[:]), KeepBackup: nonce.KeepBackup,
 		Phase: PhasePrepared, StartedAt: s.now().UTC(), DirDev: dev, DirIno: ino,
 		NetworksCreated: []StackJournalNetwork{}, VolumesCreated: []string{},
 		Profiles: slices.Clone(fresh.Profiles), InactiveServices: slices.Clone(fresh.InactiveServices),
@@ -375,19 +419,28 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 		}
 		rec.Services = append(rec.Services, sv)
 	}
+	message := msgStackRunning
+	if p.kind == KindStackUpdate {
+		rec.Version, message = journalVersionStackUpdate, msgUpdateRunning
+		for _, t := range fresh.Tags {
+			rec.Tags = append(rec.Tags, StackJournalTag{Ref: t.Ref, OldID: t.OldID, NewID: t.NewID})
+		}
+	}
 	if err := rec.validate(); err != nil {
 		return nil, editErr(ErrCodeConflict, fmt.Errorf("stack journal: %w", err))
 	}
 	// 5: applying.yaml from the buffer, journal, audit.
-	if err := (&stateStore{root: root}).writeAtomic(".", stackApplyingFile, draft); err != nil {
-		return nil, editErr(ErrCodeStackStorage, err)
+	if draft != nil {
+		if err := (&stateStore{root: root}).writeAtomic(".", stackApplyingFile, draft); err != nil {
+			return nil, editErr(ErrCodeStackStorage, err)
+		}
 	}
 	s.lockIDs(ids...)
 	s.lockJob(jobID)
 	if err := s.store().putStackJournal(rec); err != nil {
 		s.unlockIDs(ids...)
 		s.unlockJob(jobID)
-		if rmErr := root.Remove(stackApplyingFile); rmErr != nil {
+		if rmErr := root.Remove(stackApplyingFile); draft != nil && rmErr != nil {
 			s.log().Error("stack apply: applying.yaml not removed", "stack", name, "error", rmErr)
 		}
 		return nil, editErr(ErrCodeStackUnavailable, fmt.Errorf("write stack journal: %w", err))
@@ -408,8 +461,8 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	}
 	s.pruneStackJobs(s.now())
 	s.jobs.stackStatus[jobID] = &StackJobStatus{
-		JobID: jobID, Kind: KindStack, Stack: name, Phase: PhasePrepared, Services: stackStatusServices(rec),
-		Message: msgStackRunning, Notes: []string{}, user: user,
+		JobID: jobID, Kind: p.kind, Stack: name, Phase: PhasePrepared, Services: stackStatusServices(rec),
+		Message: message, Notes: []string{}, user: user,
 	}
 	s.jobs.mu.Unlock()
 	return j, nil
@@ -482,9 +535,29 @@ func auditStackApply(ev *AuditEvent, r *StackJournal, p *stackPlan, keep bool) {
 			ev.Paths = append(ev.Paths, "volumes."+v.Name)
 		}
 	}
+	for _, t := range p.Tags {
+		ev.Values["tags."+t.Ref] = [2]string{t.OldID, t.NewID}
+		ev.Values["tags."+t.Ref+".digest"] = [2]string{"", t.RemoteDigest}
+	}
+	for _, service := range slices.Sorted(maps.Keys(p.images)) {
+		AuditImageChanges(ev, service, p.images[service].changes)
+		if w := p.images[service].warnings; len(w) > 0 {
+			ev.Values["services."+service+".warnings"] = [2]string{"", strings.Join(w, ",")}
+		}
+	}
 	ev.Values[WarnRollbackDataCompat] = [2]string{"", strings.Join(compat, ",")}
 	ev.Values["keepBackup"] = [2]string{"", fmt.Sprint(keep)}
 	StackAuditValuePaths(ev, changed...)
+}
+
+// AuditImageChanges records what the new image of a service changes: field
+// names, label keys and env names, never a value (container-update §7.4).
+func AuditImageChanges(ev *AuditEvent, service string, c ImageChanges) {
+	for what, names := range map[string][]string{"imageFields": c.Fields(), "labelKeys": c.LabelKeys.all(), "envNames": c.EnvNames.all()} {
+		if len(names) > 0 {
+			ev.Values["services."+service+"."+what] = [2]string{"", strings.Join(names, ",")}
+		}
+	}
 }
 
 // StackAuditValuePaths orders ev.Paths for [AuditEvent.Bound], which keeps
@@ -495,7 +568,7 @@ func auditStackApply(ev *AuditEvent, r *StackJournal, p *stackPlan, keep bool) {
 func StackAuditValuePaths(ev *AuditEvent, changed ...string) {
 	keys := slices.Sorted(maps.Keys(ev.Values))
 	summary := func(k string) bool {
-		return k == "keepBackup" || k == WarnRollbackDataCompat || strings.HasPrefix(k, "networks.") ||
+		return k == "keepBackup" || k == WarnRollbackDataCompat || strings.HasPrefix(k, "networks.") || strings.HasPrefix(k, "tags.") ||
 			strings.HasPrefix(k, "services.") && (strings.HasSuffix(k, ".container") || strings.HasSuffix(k, ".image"))
 	}
 	out := make([]string, 0, len(keys)+len(ev.Paths)+len(changed))
@@ -564,7 +637,7 @@ func (s *Service) StackJobStatus(user, jobID string) (*StackJobStatus, error) {
 		return nil, editErr(ErrCodeNotFound, nil)
 	}
 	out := *st
-	out.Services, out.Notes = slices.Clone(st.Services), slices.Clone(st.Notes)
+	out.Services, out.Notes, out.Hints = slices.Clone(st.Services), slices.Clone(st.Notes), slices.Clone(st.Hints)
 	if st.ExitCode != nil {
 		c := *st.ExitCode
 		out.ExitCode = &c
@@ -621,8 +694,9 @@ func (s *Service) runStackJob(j *stackJob) {
 	if errors.Is(err, errCrash) {
 		return // simulated process death
 	}
+	msgs := stackMessages(j.rec.Kind)
 	if errors.Is(err, errInterrupted) {
-		s.endStack(j, OutcomeInterrupted, msgStackInterrupted, stackFailure{service: j.current}, nil)
+		s.endStack(j, OutcomeInterrupted, msgs.interrupted, stackFailure{service: j.current}, nil)
 		return
 	}
 	var notes []string
@@ -634,12 +708,12 @@ func (s *Service) runStackJob(j *stackJob) {
 		case errors.Is(commitErr, errCrash):
 			return
 		case errors.Is(commitErr, errInterrupted):
-			s.endStack(j, OutcomeInterrupted, msgStackInterrupted, stackFailure{}, notes)
+			s.endStack(j, OutcomeInterrupted, msgs.interrupted, stackFailure{}, notes)
 			return
 		case commitErr == nil:
-			msg := msgStackApplied
+			msg := msgs.applied
 			if slices.Contains(notes, noteNotRemoved) || slices.Contains(notes, noteNotListed) {
-				msg = msgStackAppliedLeftover
+				msg = msgs.appliedLeftover
 			}
 			s.endStack(j, OutcomeApplied, msg, stackFailure{}, notes)
 			return
@@ -661,9 +735,9 @@ func (s *Service) runStackJob(j *stackJob) {
 	}
 	s.log().Warn("stack job failed; rolling back", "job", j.rec.JobID, "service", fail.service, "step", fail.step, "error", err)
 	j.rec.Code = fail.code
-	msg := msgStackRolledBack
+	msg := msgs.rolledBack
 	if s.stackStartedCompat(j) {
-		msg = msgStackRolledBackData
+		msg = msgs.rolledBackData
 	}
 	var exitCode *int
 	var lastState string
@@ -683,7 +757,7 @@ func (s *Service) runStackJob(j *stackJob) {
 	case errors.Is(rbErr, errCrash):
 		return
 	case errors.Is(rbErr, errInterrupted):
-		s.endStack(j, OutcomeInterrupted, msgStackInterrupted, fail, notes)
+		s.endStack(j, OutcomeInterrupted, msgs.interrupted, fail, notes)
 		return
 	case rbErr != nil:
 		s.log().Error("stack rollback failed", "job", j.rec.JobID, "error", rbErr)
@@ -699,8 +773,23 @@ func (s *Service) runStackJob(j *stackJob) {
 		s.endStack(j, OutcomeRollbackFailed, msgStackRollbackFailed, fail, notes)
 		return
 	}
+	if slices.ContainsFunc(j.rec.tagResults, func(t stackTagResult) bool { return t.hint == hintTagRestoreFailed }) {
+		msg = msgUpdateTagNotRestored
+	}
 	s.updateStackExit(j.rec.JobID, exitCode, lastState)
 	s.endStack(j, OutcomeRolledBack, msg, fail, notes)
+}
+
+// stackMessageSet are the status messages of one job kind.
+type stackMessageSet struct {
+	applied, appliedLeftover, rolledBack, rolledBackData, interrupted string
+}
+
+func stackMessages(kind string) stackMessageSet {
+	if kind == KindStackUpdate {
+		return stackMessageSet{msgUpdateApplied, msgUpdateAppliedLeftover, msgUpdateRolledBack, msgUpdateRolledBackData, msgUpdateInterrupted}
+	}
+	return stackMessageSet{msgStackApplied, msgStackAppliedLeftover, msgStackRolledBack, msgStackRolledBackData, msgStackInterrupted}
 }
 
 func (j *stackJob) service(name string) *StackJournalService {
@@ -754,12 +843,17 @@ func (s *Service) endStack(j *stackJob, outcome, msg string, fail stackFailure, 
 	if fail.service != "" && step != "" {
 		step = fail.service + ":" + step
 	}
+	operation := "stack_apply_end"
+	if r.Kind == KindStackUpdate {
+		operation = "stack_update_apply_end"
+	}
 	end := AuditEvent{
-		Operation: "stack_apply_end", Kind: KindStack, Outcome: outcome, User: r.User, JobID: r.JobID, Name: r.Stack,
+		Operation: operation, Kind: r.Kind, Outcome: outcome, User: r.User, JobID: r.JobID, Name: r.Stack,
 		RequestID: j.requestID, Revision: r.Revision, Step: step, Note: joinNotes(append([]string{r.Code}, notes...)...),
 		DurationMS: time.Since(j.started).Milliseconds(),
 	}
 	auditStackEnd(&end, j)
+	hints := auditStackTags(&end, r)
 	s.audit(end)
 	now := s.now()
 	s.jobs.mu.Lock()
@@ -770,7 +864,7 @@ func (s *Service) endStack(j *stackJob, outcome, msg string, fail stackFailure, 
 		if st.Notes == nil {
 			st.Notes = []string{}
 		}
-		st.CurrentService, st.Step = fail.service, fail.step
+		st.CurrentService, st.Step, st.Hints = fail.service, fail.step, hints
 	}
 	s.jobs.mu.Unlock()
 	s.stackList.invalidate()
@@ -805,6 +899,16 @@ func (s *Service) settleStack(r *StackJournal, outcome string) {
 // stackForward runs phases networks, volumes and services (§11.3 1-3).
 func (s *Service) stackForward(ctx context.Context, j *stackJob) error {
 	r := j.rec
+	if r.Kind == KindStackUpdate {
+		// An update creates neither networks nor volumes.
+		for _, n := range j.plan.Networks {
+			j.netIDs[n.Name] = n.ID
+		}
+		if err := s.stackRetag(ctx, j); err != nil {
+			return err
+		}
+		return s.stackServices(ctx, j)
+	}
 	r.Phase = StackPhaseNetworks
 	if err := s.stackJournal(r); err != nil {
 		return &stepError{step: StackPhaseNetworks, msg: msgDocker, err: err}
@@ -845,6 +949,12 @@ func (s *Service) stackForward(ctx context.Context, j *stackJob) error {
 			return err
 		}
 	}
+	return s.stackServices(ctx, j)
+}
+
+// stackServices is phase services (§11.3 3).
+func (s *Service) stackServices(ctx context.Context, j *stackJob) error {
+	r := j.rec
 	r.Phase, r.Intent = StackPhaseServices, stackIntentService
 	if err := s.stackJournal(r); err != nil {
 		return &stepError{step: StackPhaseServices, msg: msgDocker, err: err}
@@ -1136,12 +1246,18 @@ func (s *Service) createStackVolume(ctx context.Context, j *stackJob, v *stackVo
 // (healthy when they have a health check) before their dependents run.
 // The wait is at most waitSeconds (SA-10.2).
 func (s *Service) stackWaitDeps(ctx context.Context, j *stackJob, service string) error {
+	update := j.rec.Kind == KindStackUpdate
+	// An update does not start a stopped service, so it waits for nothing.
+	if self := j.service(service); update && self != nil && !self.OldWasRunning {
+		return nil
+	}
 	for _, target := range slices.Sorted(maps.Keys(j.deps[service])) {
 		if j.deps[service][target] != "service_healthy" {
 			continue
 		}
 		sv := j.service(target)
-		if sv == nil || sv.Action != StackActionUnchanged {
+		// A target the user stopped stays stopped and is not waited for.
+		if sv == nil || sv.Action != StackActionUnchanged || update && !sv.OldWasRunning {
 			continue
 		}
 		ictx, cancel := s.interruptible(ctx)
@@ -1309,6 +1425,10 @@ func (s *Service) stackService(ctx context.Context, j *stackJob, sp *stackServic
 	}
 	if err := s.stackRecheckBinds(ctx, j, sp); err != nil {
 		return err
+	}
+	// An update leaves a stopped service stopped (container-update §9).
+	if j.rec.Kind == KindStackUpdate && !sv.OldWasRunning {
+		return nil
 	}
 	if err := s.stackStep(ctx, j, sv, intentStart, PhaseNewStarted, 30*time.Second, msgDocker, func(c context.Context) error {
 		return e.ContainerStart(c, sv.NewID)
@@ -1525,7 +1645,11 @@ func (s *Service) stackCommitFiles(r *StackJournal) error {
 	}
 	r.Intent = stackIntentDeployed
 	_ = s.stackJournal(r) // logged; the phase decides recovery
-	if _, err := stackFileInfo(root, stackApplyingFile); err == nil {
+	update := r.Kind == KindStackUpdate
+	// An update has no applying.yaml and renames nothing.
+	if _, err := stackFileInfo(root, stackApplyingFile); update {
+		// keep
+	} else if err == nil {
 		err = root.Rename(stackApplyingFile, stackDeployedFile)
 		if err == nil {
 			err = (&stateStore{root: root}).syncDir(".")
@@ -1558,9 +1682,11 @@ func (s *Service) stackCommitFiles(r *StackJournal) error {
 		return fail(err)
 	}
 	now := s.now().UTC()
-	meta.DeployedRevision, meta.DeployedAt, meta.DeployedBy = r.Revision, &now, r.User
 	meta.LastJobID, meta.LastOutcome = r.JobID, OutcomeApplied
-	meta.DeployedProfiles = slices.Clone(r.Profiles)
+	if !update {
+		meta.DeployedRevision, meta.DeployedAt, meta.DeployedBy = r.Revision, &now, r.User
+		meta.DeployedProfiles = slices.Clone(r.Profiles)
+	}
 	meta.DeployedServices = slices.DeleteFunc(meta.DeployedServices, func(service deployedStackService) bool {
 		return !slices.Contains(r.InactiveServices, service.Service)
 	})
@@ -1599,6 +1725,9 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 		return nil, errCrash
 	}
 	var notes []string
+	// The tags are reset after the services, also when their chain broke off.
+	var failed error
+	keepRef := "" // the tag of a service whose old container is gone
 	for i := len(r.Services) - 1; i >= 0; i-- {
 		sv := &r.Services[i]
 		if sv.Action == StackActionUnchanged || sv.Phase == serviceRolledBack || sv.Phase == PhasePrepared && sv.Intent == "" {
@@ -1608,7 +1737,15 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 			return notes, errInterrupted
 		}
 		if err := s.retrySteps(ctx, r.JobID, s.stackServiceRollback(r, sv, force)); err != nil {
-			return notes, err
+			if r.Kind != KindStackUpdate || errors.Is(err, errCrash) || errors.Is(err, errInterrupted) {
+				return notes, err
+			}
+			var se *stepError
+			if errors.As(err, &se) && se.step == "check_old" {
+				keepRef, _ = taggedCanonical(sv.Image)
+			}
+			failed = err
+			break
 		}
 		sv.Phase, sv.Intent = serviceRolledBack, ""
 		_ = s.stackJournal(r)
@@ -1645,6 +1782,16 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 	}
 	if s.interrupted() {
 		return notes, errInterrupted
+	}
+	if r.Kind == KindStackUpdate {
+		if err := s.stackRestoreTags(ctx, r, keepRef); errors.Is(err, errCrash) {
+			return notes, err
+		} else if failed == nil {
+			failed = err
+		}
+	}
+	if failed != nil {
+		return notes, failed
 	}
 	return notes, s.stackDropApplying(r)
 }
@@ -1802,6 +1949,9 @@ func (s *Service) stackDropApplying(r *StackJournal) error {
 		return &stackStorageError{err: err}
 	}
 	defer root.Close()
+	if r.Kind == KindStackUpdate {
+		return nil // only the identity check: there is no applying.yaml
+	}
 	if err := root.Remove(stackApplyingFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return &stackStorageError{err: fmt.Errorf("remove applying.yaml: %w", err)}
 	}
@@ -1843,13 +1993,16 @@ func (s *Service) recoverStack(ctx context.Context, r *StackJournal) bool {
 		}
 	}
 	s.settleStack(r, outcome)
-	if outcome == OutcomeRollbackFailed && wasFailed {
+	restored := slices.ContainsFunc(r.tagResults, func(t stackTagResult) bool { return t.restored })
+	if outcome == OutcomeRollbackFailed && wasFailed && !restored {
 		return false // already audited; the entry stays and is retried later
 	}
-	s.audit(AuditEvent{
-		Operation: "recover", Kind: KindStack, Outcome: outcome, User: "system", TriggerUser: r.User,
+	ev := AuditEvent{
+		Operation: "recover", Kind: r.Kind, Outcome: outcome, User: "system", TriggerUser: r.User,
 		JobID: r.JobID, Name: r.Stack, Revision: r.Revision, Note: joinNotes(append([]string{r.Code}, notes...)...),
 		DurationMS: time.Since(start).Milliseconds(),
-	})
+	}
+	auditStackTags(&ev, r)
+	s.audit(ev)
 	return false
 }

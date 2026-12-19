@@ -17,6 +17,9 @@ import (
 const (
 	ErrCodeStackServiceState = "stack_service_state"
 	ErrCodeStackBudget       = "stack_budget_exceeded"
+	// ErrCodeStackOutOfSync: the stack differs from its deployed state, so
+	// an update would roll out more than new images (container-update §9).
+	ErrCodeStackOutOfSync = "stack_out_of_sync"
 
 	CodeDependsOnHealthcheck = "depends_on_requires_healthcheck"
 	CodeContainerNameDup     = "container_name_duplicate"
@@ -47,6 +50,9 @@ type StackFailure struct {
 	State            string              `json:"state,omitempty"`
 	EstimatedSeconds int                 `json:"estimatedSeconds,omitempty"`
 	BudgetSeconds    int                 `json:"budgetSeconds,omitempty"`
+	// Status is set for update_unsupported, CheckCode for check_stale.
+	Status    string `json:"status,omitempty"`
+	CheckCode string `json:"code,omitempty"`
 }
 
 func stackErr(code string, err error, failure *StackFailure) *Error {
@@ -163,7 +169,9 @@ func (s *Service) stackEngineInfo(ctx context.Context) (EngineInfo, error) {
 // checkStack runs steps 8-13 of stack spec §9 against Docker and the host.
 // With validate set, missing images are a hint and the affected services
 // skip the host checks; otherwise they end the check (step 9).
-func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinition, info EngineInfo, validate bool, adopted *stackAdoption) (*stackChecked, error) {
+// pinned names per service the image its reference stands for instead of the
+// one the tag names (stack update, container-update spec §9); nil otherwise.
+func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinition, info EngineInfo, validate bool, adopted *stackAdoption, pinned map[string]string) (*stackChecked, error) {
 	if def == nil || !ValidStackName(def.Name) || len(def.Order) != len(def.Services) {
 		return nil, editErr(ErrCodeInvalid, errors.New("incomplete stack definition"))
 	}
@@ -182,7 +190,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 		}
 		specs[name] = svc.Spec
 	}
-	images, missing, err := s.stackServiceImages(ctx, specs, def.Order)
+	images, missing, err := s.stackServiceImages(ctx, specs, def.Order, pinned)
 	if err != nil {
 		return nil, err
 	}
@@ -264,6 +272,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 				return nil, err
 			}
 		}
+		b.ImageOverride = pinned[name]
 		chk, e := s.checkSpecIn(ctx, user, b, &sv.spec, sc)
 		if e != nil {
 			if len(e.Violations) == 0 {
@@ -590,7 +599,15 @@ type stackPlan struct {
 	HostNetHash      string              `json:"hostNetHash"`
 	Profiles         []string            `json:"profiles,omitempty"`
 	InactiveServices []string            `json:"inactiveServices,omitempty"`
+	// Tags are the tags a stack update moves; empty for a deployment.
+	Tags []stackTagPlan `json:"tags,omitempty"`
+
+	// images is the §7.4 outcome per replaced service, for the audit only.
+	images map[string]imageCheck
 }
+
+// update reports whether the plan is a stack update.
+func (p *stackPlan) update() bool { return len(p.Tags) > 0 }
 
 // digest hashes the canonical plan.
 func (p *stackPlan) digest() ([sha256.Size]byte, error) {
@@ -604,6 +621,16 @@ func (p *stackPlan) digest() ([sha256.Size]byte, error) {
 // buildStackPlan is step 14: config hash and action per service, the
 // orphans and the no_changes rule.
 func buildStackPlan(def *StackDefinition, revision string, c *stackChecked) (*stackPlan, error) {
+	p, changed, err := planStack(def, revision, c)
+	if err == nil && !changed {
+		return nil, editErr(ErrCodeNoChanges, nil)
+	}
+	return p, err
+}
+
+// planStack builds the plan and reports whether applying it would change
+// anything.
+func planStack(def *StackDefinition, revision string, c *stackChecked) (*stackPlan, bool, error) {
 	p := &stackPlan{
 		Stack: def.Name, Revision: revision, Order: slices.Clone(def.Order),
 		Profiles: slices.Clone(def.SelectedProfiles), InactiveServices: slices.Clone(def.InactiveServices),
@@ -619,7 +646,7 @@ func buildStackPlan(def *StackDefinition, revision string, c *stackChecked) (*st
 	for _, sv := range c.services {
 		hash, err := stackConfigHash(sv.name, sv.chk.built, sv.chk.imageID, sv.chk.binds)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		sp := stackServicePlan{
 			Service: sv.name, ContainerName: sv.chk.built.Name, Action: StackActionCreate, Image: sv.chk.imageRef,
@@ -632,7 +659,7 @@ func buildStackPlan(def *StackDefinition, revision string, c *stackChecked) (*st
 			switch sv.old.state {
 			case "running", "exited", "created":
 			default:
-				return nil, stackErr(ErrCodeStackServiceState, nil, &StackFailure{Service: sv.name, State: stackStateCode(sv.old.state)})
+				return nil, false, stackErr(ErrCodeStackServiceState, nil, &StackFailure{Service: sv.name, State: stackStateCode(sv.old.state)})
 			}
 			sp.OldID, sp.OldRevision = sv.old.id, sv.old.revision
 			same := !sv.old.adopted && sv.row.Labels[composeHashLabel] == hash && sv.row.ImageID == sv.chk.imageID
@@ -660,10 +687,7 @@ func buildStackPlan(def *StackDefinition, revision string, c *stackChecked) (*st
 			p.Orphans = append(p.Orphans, StackOrphan{Service: service, ContainerID: row.ID, Name: stackContainerName(row)})
 		}
 	}
-	if !changed {
-		return nil, editErr(ErrCodeNoChanges, nil)
-	}
-	return p, nil
+	return p, changed, nil
 }
 
 // stackStateCode reduces a Docker state to the fixed codes of §10.1.
@@ -722,6 +746,8 @@ func stackBudget(p *stackPlan, waitSeconds int) (forward, rollback int) {
 			forward += 30
 		}
 	}
+	forward += 30 * len(p.Tags)
+	rollback += 30 * len(p.Tags)
 	return forward, rollback
 }
 
@@ -742,6 +768,10 @@ func stackCalls(p *stackPlan, keepBackup bool, waitSeconds int) []string {
 			out = append(out, stackCallVolumeCreate(v.Name))
 		}
 	}
+	for _, t := range p.Tags {
+		ref, _ := parseTagRef(t.Ref) // checked by the update planning
+		out = append(out, "POST "+APIPrefix+"/images/"+t.NewID+"/tag?"+tagQuery(ref).Encode())
+	}
 	wait := "GET  " + APIPrefix + "/containers/<new>/json  (bis zu " + strconv.Itoa(waitSeconds) + " s)"
 	for _, sp := range p.Services {
 		switch sp.Action {
@@ -758,8 +788,11 @@ func stackCalls(p *stackPlan, keepBackup bool, waitSeconds int) []string {
 			}
 			out = append(out,
 				"POST "+APIPrefix+"/containers/"+sp.OldID+"/rename?name="+sp.ContainerName+"-dockpit-bak-<…>",
-				"POST "+APIPrefix+"/containers/create?name="+sp.ContainerName,
-				"POST "+APIPrefix+"/containers/<new>/start", wait)
+				"POST "+APIPrefix+"/containers/create?name="+sp.ContainerName)
+			// An update does not start a stopped service.
+			if !p.update() || sp.old.running {
+				out = append(out, "POST "+APIPrefix+"/containers/<new>/start", wait)
+			}
 		}
 	}
 	if !keepBackup {

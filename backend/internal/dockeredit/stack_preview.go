@@ -141,6 +141,9 @@ type StackPreviewResult struct {
 	OrphanedServices []StackOrphan         `json:"orphanedServices"`
 	Warnings         []string              `json:"warnings"`
 	Calls            []string              `json:"calls"`
+	// Updates lists the tags a stack update moves; the deployment preview
+	// leaves it empty.
+	Updates []StackUpdateInfo `json:"updates,omitempty"`
 }
 
 // StackServicePreview is one service of the preview.
@@ -156,6 +159,8 @@ type StackServicePreview struct {
 	Networks      []StackServiceNetwork `json:"networks"`
 	Impact        *StackServiceImpact   `json:"impact,omitempty"`
 	Warnings      []string              `json:"warnings"`
+	// ImageChanges is what the new image changes; update preview only.
+	ImageChanges *ImageChanges `json:"imageChanges,omitempty"`
 }
 
 // StackServiceNetwork shows the aliases actually set per network (SA-15).
@@ -244,7 +249,7 @@ func (s *Service) validateStack(ctx context.Context, user, name, yaml string) (*
 	if err != nil {
 		return nil, err
 	}
-	checked, err := s.checkStack(ctx, user, def, info, true, adopted)
+	checked, err := s.checkStack(ctx, user, def, info, true, adopted, nil)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -300,7 +305,7 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 		return nil, editErr(ErrCodeNoChanges, nil)
 	}
 	def = selected
-	checked, err := s.checkStack(ctx, user, def, info, false, adopted) // steps 8-13
+	checked, err := s.checkStack(ctx, user, def, info, false, adopted, nil) // steps 8-13
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}

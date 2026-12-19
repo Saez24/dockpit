@@ -144,11 +144,14 @@ func AuditValue(c Change) bool {
 		if !ok || !reStackService.MatchString(service) || Sensitive(sub) {
 			return false
 		}
-		if sub == "container" {
+		// Field names, label keys, env names and warning codes of a stack
+		// update (container-update spec §11), never a value.
+		if sub == "container" || sub == "imageFields" || sub == "labelKeys" || sub == "envNames" || sub == "warnings" {
 			return true
 		}
 		c.Path = sub
-	} else if c.Path == WarnRollbackDataCompat || c.Path == "keepBackup" || strings.HasPrefix(c.Path, "networks.") {
+	} else if c.Path == WarnRollbackDataCompat || c.Path == "keepBackup" || strings.HasPrefix(c.Path, "networks.") ||
+		strings.HasPrefix(c.Path, "tags.") { // reference with image IDs and digest
 		return true
 	}
 	for _, p := range auditValuePrefixes {

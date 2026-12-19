@@ -114,12 +114,6 @@ func TestUpdateRouteGates(t *testing.T) {
 	if !strings.Contains(e.logs.String(), `"refs":["docker.io/library/nginx:latest"],"allowed":true`) {
 		t.Errorf("consent not audited: %s", e.logs)
 	}
-
-	for _, path := range []string{
-		"/api/docker/stacks/media/update/preview", "/api/docker/stacks/media/update/apply",
-	} {
-		check("POST", path, "{}", nil, s, 404, "not_found")
-	}
 }
 
 // CU-T-11: reading the list never extends the elevation.

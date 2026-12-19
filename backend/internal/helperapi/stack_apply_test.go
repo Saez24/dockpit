@@ -100,6 +100,47 @@ func TestStackHelperApplyAndJob(t *testing.T) {
 	}
 }
 
+// CU-T-17: elevation, strict bodies and the fixed errors of the stack update
+// routes.
+func TestStackHelperUpdateRoutes(t *testing.T) {
+	const uid = 123
+	var events []dockeredit.AuditEvent
+	edit := newStackRouteService(t, t.TempDir())
+	s := &Server{
+		ClientUID: uid, DockerProxy: http.NotFoundHandler(), Edit: edit,
+		ElevateAuthorize: func(u string) bool { return u == "admin" },
+		EditAudit:        func(ev dockeredit.AuditEvent) { events = append(events, ev) },
+	}
+	h := s.Handler()
+	token, ok := s.elevations.issue("admin", time.Now())
+	if !ok {
+		t.Fatal("grant refused")
+	}
+	preview := `{"updates":[{"ref":"docker.io/library/nginx:latest","remoteDigest":"sha256:` + strings.Repeat("d", 64) + `"}],"waitSeconds":30,"keepBackup":false}`
+	apply := `{"confirmNonce":"` + strings.Repeat("N", 22) + `","confirmName":"media"}`
+	for _, tt := range []struct {
+		name, route, token, body, contentType, want string
+		status                                      int
+	}{
+		{"preview unelevated", "preview", "", preview, "", "elevation_required", http.StatusForbidden},
+		{"apply unelevated", "apply", "", apply, "", "elevation_required", http.StatusForbidden},
+		{"wrong type", "preview", token, preview, "text/plain", "invalid_input", http.StatusUnsupportedMediaType},
+		{"unknown field", "preview", token, `{"updates":[],"x":1}`, "", "invalid_input", http.StatusBadRequest},
+		{"oversize", "preview", token, preview + strings.Repeat(" ", dockeredit.MaxStackUpdatePreviewBody), "", "invalid_input", http.StatusBadRequest},
+		{"check disabled", "preview", token, preview, "", "update_check_disabled", http.StatusUnprocessableEntity},
+		{"apply extra field", "apply", token, `{"confirmNonce":"x","confirmName":"media","x":1}`, "", "invalid_input", http.StatusBadRequest},
+	} {
+		events = nil
+		w := stackCheckRequest(t, h, uid, stackRoute+"/media/update/"+tt.route, tt.token, tt.body, tt.contentType)
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("%s = %d %s, want %d %s", tt.name, w.Code, w.Body, tt.status, tt.want)
+		}
+		if len(events) != 1 || events[0].Kind != dockeredit.KindStackUpdate {
+			t.Errorf("%s: audit = %+v", tt.name, events)
+		}
+	}
+}
+
 // D4-1: the preview audit lists every changed path, the sensitive label
 // path included, but never its value; values survive Bound.
 func TestAuditStackPreviewPaths(t *testing.T) {
