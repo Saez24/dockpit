@@ -341,3 +341,45 @@ func FuzzPolicyRegistry(f *testing.F) {
 		}
 	})
 }
+
+// CU-T-6: updateCheck is optional; other intervals, types and unknown fields
+// reject the whole policy (container-update spec §6.1).
+func TestPolicyUpdateCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value    string
+		ok       bool
+		interval int // 0: check off
+	}{
+		"missing":       {"", true, 0},
+		"null":          {"null", true, 0},
+		"minimum":       {`{"intervalHours":6}`, true, 6},
+		"maximum":       {`{"intervalHours":168}`, true, 168},
+		"too short":     {`{"intervalHours":5}`, false, 0},
+		"too long":      {`{"intervalHours":169}`, false, 0},
+		"empty":         {`{}`, false, 0},
+		"text":          {`{"intervalHours":"24"}`, false, 0},
+		"fraction":      {`{"intervalHours":24.5}`, false, 0},
+		"unknown field": {`{"intervalHours":24,"x":1}`, false, 0},
+	} {
+		content := shippedPolicy
+		if tc.value != "" {
+			content = strings.TrimSuffix(shippedPolicy, "}") + `,"updateCheck":` + tc.value + "}"
+		}
+		var p Policy
+		err := decodeStrict(strings.NewReader(content), maxPolicySize, &p)
+		if err == nil {
+			err = p.validate()
+		}
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v", name, err)
+			continue
+		}
+		got := 0
+		if err == nil && p.UpdateCheck != nil {
+			got = p.UpdateCheck.IntervalHours
+		}
+		if tc.ok && got != tc.interval {
+			t.Errorf("%s: interval = %d, want %d", name, got, tc.interval)
+		}
+	}
+}
