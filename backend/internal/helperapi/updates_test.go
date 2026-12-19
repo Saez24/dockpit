@@ -110,6 +110,7 @@ func TestUpdateRoutes(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, want := range []string{"update_check_start:denied", "update_origin_set:denied", "update_check_start:started",
+		"update_check_start:invalid",
 		"update_origin_set:invalid", "update_origin_set:invalid_input"} {
 		if !slices.Contains(events, want) {
 			t.Errorf("audit %q missing in %v", want, events)

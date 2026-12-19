@@ -59,6 +59,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		s.updateAudit(updatecheck.AuditEvent{Operation: updatecheck.OpCheckStart, User: user, Outcome: "invalid"})
 		writeEdit(w, http.StatusBadRequest, updateErrorBody{Error: updatecheck.CodeInvalidInput})
 		return
 	}
