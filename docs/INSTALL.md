@@ -482,7 +482,69 @@ Zusätzlich zu `secretRoots` kann ein Admin Ordner im eigenen Home für den Impo
 "allowUiSecretRoots": true
 ```
 
-**Stand:** Unter **Stacks** gibt es den Bereich „Secrets-Ordner“: Dort prüfst du Ordner, gibst sie frei und widerrufst Freigaben (mit Verwaltungszugriff). Das Anlegen von Ordnern und das Korrigieren von Rechten sind über die [API](API.md) bereits möglich; in der Oberfläche folgen sie in einer späteren Version.
+Unter **Stacks** gibt es dafür den Bereich „Secrets-Ordner“ (nur mit Verwaltungszugriff): prüfen, freigeben, fehlende Ordner anlegen, Rechte korrigieren und Freigaben widerrufen. Details: [Spezifikation](specs/stack-folders.md).
+
+> **Debian 12 (systemd 252):** Anlegen und Korrigieren sind aktiv, aber **ungeprüft**. Getestet wurde nur Debian 13.
+
+> **System-D-Bus:** Anlegen und Korrigieren brauchen ihn. Das Paket empfiehlt ihn nur (`Recommends`). Bei `apt install --no-install-recommends` oder `dpkg -i` fehlt er gegebenenfalls, dann: `sudo apt install dbus` (fehlen die Optionen danach noch, `sudo systemctl restart dockpit-helper`). Ohne D-Bus bleiben Prüfen und Freigeben nutzbar, Anlegen und Korrigieren nicht.
+
+#### Prüfen und freigeben
+
+1. Den Ordner relativ zum eigenen Home angeben, etwa `compose/secrets`: 1 bis 8 Ordnernamen, keiner beginnt mit Punkt oder Bindestrich. Das Home selbst lässt sich nicht freigeben.
+2. **Prüfen** liest keine Dateiinhalte und ändert nichts. Die Befunde nennen, was die Freigabe verhindert. Zu manchen gibt es Befehle zum Kopieren; Dockpit führt sie nie aus. Prüfe jeden vor dem Ausführen, besonders solche mit `sudo`.
+3. **Freigeben** und den Pfad zur Bestätigung eingeben. Höchstens 4 Freigaben je Admin, 16 insgesamt.
+
+Die Freigabe wirkt ab dem nächsten Import, nur für die eigenen Importe und nur für die Langform mit `format: raw` (siehe [Import mit `env_file`](#import-mit-env_file-und-secretroots)). Voraussetzungen am Konto: Mitglied von `sudo` oder `wheel`, UID 1000 bis 65533, Home `/home/<name>`, `fs.protected_hardlinks=1`.
+
+#### Anlegen und Rechte korrigieren
+
+Beides läuft beim Freigeben in einer kurzlebigen Unit (`dockpit-folder.service`) mit den Rechten des Admins, nie als root. Die Vorschau zeigt jede Änderung alt → neu.
+
+- **Fehlende Ordner anlegen:** neue Ordner erhalten `0700`.
+- **Nur unsichere Schreibrechte entfernen** (`minimal`, Vorgabe): entfernt das Schreibrecht für Gruppe und andere im Home, in den Zwischenordnern, im Ordner und darin. Leserechte bleiben; die Oberfläche warnt, wenn andere Benutzer etwas lesen können.
+- **Zugriff für Gruppe und andere im Ordner ganz entfernen** (`strict`): entfernt im Ordner und darin alle Rechte für Gruppe und andere; darüber nur die Schreibrechte. **Container, die mit einer anderen UID laufen, können die Dateien danach nicht mehr lesen.**
+
+Nie geändert werden Eigentümer (auch nicht bei root-eigenen Ordnern), ACLs, Symlinks, Hardlinks und Objekte mit setuid, setgid oder Sticky. Rechte werden nur entzogen. Die Ergebnisansicht zeigt Befehle zum Zurücknehmen. Ein schon freigegebener Ordner lässt sich durch erneutes Prüfen und Freigeben desselben Pfads korrigieren.
+
+Die Optionen fehlen auch auf Systemen ohne systemd, bei ungewöhnlichen Pfaden in `--socket` oder `--docker-socket` und bei einer abgelehnten Journal-Datei (`journalctl -u dockpit-helper | grep store_rejected`).
+
+#### Widerrufen
+
+**Freigabe entfernen** wirkt ab dem nächsten Import, ohne Neustart. Jeder Admin mit Verwaltungszugriff kann jede Freigabe aus der Oberfläche entfernen. Ordner, Dateien und Rechte bleiben unverändert.
+
+#### Unterbrochene Läufe
+
+Scheitert ein Lauf und lässt sich der alte Zustand nicht sicher herstellen, oder wird der Helper während eines Laufs beendet (dann gibt es keinen automatischen Rückbau), zeigt die Oberfläche „Ordner prüfen“ oder eine unterbrochene Änderung mit Rücksetzbefehlen. Prüfe den Ordner und jeden Befehl, stelle die Rechte her und gib **denselben Ordner erneut frei**. Erst das entfernt den Eintrag; es gibt kein Verwerfen. Jeder Admin sieht nur seine eigenen Einträge, höchstens 4 je UID.
+
+**Nur wenn sich der Pfad nicht mehr freigeben lässt** (dauerhaft blockiert, Konto gelöscht), entfernt root **genau diesen einen Eintrag** von Hand. Nie die ganze Datei löschen: Sie enthält auch die Rechte-Stände anderer Admins.
+
+```bash
+sudo systemctl stop dockpit-helper
+systemctl is-active dockpit-folder.service       # erwartet: inactive; sonst warten
+sudo ls /var/lib/dockpit-helper/secret-folder-pending.json
+# Gibt es diese Datei, den Helper einmal starten (er übernimmt sie in die Liste) und wieder stoppen.
+F=/var/lib/dockpit-helper/secret-folder-interrupted.json
+sudo cp -a "$F" "$F.bak"
+sudo python3 -I -c 'import json,sys
+for i, r in enumerate(json.load(open(sys.argv[1]))["records"]):
+    print(i, r["user"], r["uid"], r["path"])' "$F"
+```
+
+Die Nummer des betroffenen Eintrags notieren und in `NUMMER` einsetzen:
+
+```bash
+sudo python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+del d["records"][int(sys.argv[2])]
+json.dump(d, open(sys.argv[1], "w"), separators=(",", ":"))' "$F" NUMMER
+sudo stat -c '%U:%G %a' "$F"                     # erwartet: root:root 600
+sudo systemctl start dockpit-helper
+journalctl -u dockpit-helper -b | grep store_rejected   # erwartet: keine Zeile
+```
+
+Meldet der Helper `store_rejected`, stelle die Sicherung wieder her (`sudo cp -a "$F.bak" "$F"`) und starte ihn neu. Fehlt `python3`: `sudo apt install python3`.
+
+#### Upgrade, Abschalten, Downgrade
 
 - **Upgrade schaltet ein:** Hast du `container-policy.json` nie geändert, ersetzt dpkg sie beim Upgrade still durch die neue Fassung, und die Funktion ist danach an.
 - **Upgrade mit geänderter Policy:** Behält dpkg deine Fassung (auch mit `--force-confold`), fehlt der Schlüssel und die Funktion bleibt aus. `postinst` weist darauf hin und ändert nichts. Zum Einschalten trägst du `"allowUiSecretRoots": true` selbst ein und startest den Helper neu.

@@ -9,7 +9,7 @@ Bezug: [ROADMAP.md](ROADMAP.md) (R2, K1, K2, D7, Offen (c) und (g)), [INSTALL.md
 
 ## Regeln für die Abnahme
 
-- Abschnitte 1 bis 5 und 7 laufen nur auf **Wegwerf-VMs** (frisch aus einem Snapshot, ohne Daten, die man behalten will).
+- Abschnitte 1 bis 5, 7 und 8 laufen nur auf **Wegwerf-VMs** (frisch aus einem Snapshot, ohne Daten, die man behalten will).
   **Nie auf dem Entwicklerrechner.** Reihenfolge: zuerst Debian 13, danach Debian 12.
 - Abschnitt 6 (Zielserver) steht in der eigenen Datei [ABNAHME-ZIELSERVER.md](ABNAHME-ZIELSERVER.md) mit eigenem Kopf und eigenen Regeln.
   Alle Schritte, die Stacks importieren, Container anlegen oder Docker verändern, laufen **nur hier auf den VMs**.
@@ -1206,6 +1206,44 @@ Modus und Policy wie vorher.
 
 - [ ] Debian 13 – Ergebnis: offen · Messwert (Ausgangsmodus): · Bemerkung:
 - [ ] Debian 12 – Ergebnis: offen · Messwert (Ausgangsmodus): · Bemerkung:
+
+---
+
+## 8. Secrets-Ordner (nur Wegwerf-VM)
+
+Quelle: [specs/stack-folders.md](specs/stack-folders.md) §14, [INSTALL.md](INSTALL.md#secrets-ordner-aus-der-oberfläche-allowuisecretroots).
+Debian 12 ist ungeprüft und für P4 vorerst ausgenommen. Bereits bestandene Nachweise stehen in der
+[ROADMAP](ROADMAP.md) („VM-Nachweise“).
+
+### 8.1 SF-T-16 mit installiertem Helper
+
+Anleitung: [vm/sf-t-16-24.md](vm/sf-t-16-24.md). Zusätzlich in der Oberfläche mit installiertem Paket Ordner anlegen
+und Rechte korrigieren, mit `/home` als eigenem Dateisystem; danach keine Unit-Reste. Per `busctl` die
+`InaccessiblePaths` der laufenden `dockpit-folder.service` prüfen: Die Werte von `--socket` und `--docker-socket`
+des Helpers müssen darin stehen. Die Unit lebt nur kurz, die Abfrage muss während eines Laufs erfolgen.
+
+```bash
+busctl get-property org.freedesktop.systemd1 \
+  /org/freedesktop/systemd1/unit/dockpit_2dfolder_2eservice \
+  org.freedesktop.systemd1.Service InaccessiblePaths
+```
+
+- [ ] Debian 13 – Ergebnis: offen · Messwert (`InaccessiblePaths`): · Bemerkung:
+
+### 8.2 Paketierung (P5, SF-T-17)
+
+```bash
+lintian --profile debian --fail-on error,warning "$PAKET"
+sudo apt install "$PAKET"            # Empfehlung default-dbus-system-bus | dbus-system-bus wird aufgelöst
+man 8 dockpit-helper
+```
+
+Dazu SF-T-17 (Upgrade mit unveränderter und geänderter Policy, Downgrade, Purge; Spec §4.3) und das Verhalten ohne
+System-D-Bus: Prüfen und Freigeben gehen, Anlegen und Korrigieren fehlen.
+
+- [ ] Debian 13 – `lintian`, `apt install`, `man`: Ergebnis: offen · Bemerkung:
+- [ ] Debian 13 – SF-T-17: Ergebnis: offen · Bemerkung:
+- [ ] Debian 13 – ohne D-Bus: Ergebnis: offen · Bemerkung:
 
 ---
 
