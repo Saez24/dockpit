@@ -47,6 +47,9 @@ import { LocaleService } from '../../../../core/i18n/locale.service';
       @if (!visible().length) {
         <p class="muted">{{ locale.t(containers()?.length ? 'tiles.docker.noneRunning' : 'containers.empty') }}</p>
       }
+      @if (updates()) {
+        <p data-updates><span aria-hidden="true">↑ </span>{{ locale.format(updates() === 1 ? 'updates.available.one' : 'updates.available.other', { n: updates() }) }}</p>
+      }
       <a routerLink="/containers">{{ locale.t('tiles.docker.open') }}</a>
     } @else if (unavailable()) {
       <p>{{ locale.t('tiles.docker.unavailable') }}</p>
@@ -60,6 +63,8 @@ export class ContainersTile {
   protected readonly locale = inject(LocaleService);
   readonly containers = input<readonly ContainerInfo[] | null>(null);
   readonly unavailable = input(false);
+  /** Container mit verfügbarem Update; 0 bei ausgeschaltetem Check. */
+  readonly updates = input(0);
   protected readonly onlyRunning = signal(false);
   protected readonly visible = computed(() => {
     const containers = this.containers() ?? [];
