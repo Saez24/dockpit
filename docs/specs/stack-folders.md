@@ -2,7 +2,7 @@
 
 Status: **von Elena am 2026-12-18 mit Bedingungen freigegeben; B1–B3, M1–M7 eingearbeitet. Nachprüfung: freigegeben mit Restbedingungen (R1, R2, niedrige Punkte), diese sind eingearbeitet.** Verfasst von Lars. Umsetzung: Gregor (Go), Kilian (Angular), Gestaltung Isabel, Texte Jelena, Doku Lukas, Paketierung Lars. Die Entscheidungen des Nutzers (N-1 bis N-5, 2026-12-18) stehen in §16.
 
-**P4-Nachtrag (2026-12-18, Lars): vom Nutzer freigegeben (N-6, §16), von Elena mit Bedingungen freigegeben; H1, M1–M4 und N1–N7 sind eingearbeitet.** Er betrifft Anlegen und Korrigieren (§4.1, §5 bis §15). Bis Schritt 9 (§15) bleiben `create` und `fix` im Code gesperrt.
+**P4-Nachtrag (2026-12-18, Lars): vom Nutzer freigegeben (N-6, §16), von Elena mit Bedingungen freigegeben; H1, M1–M4 und N1–N7 sind eingearbeitet.** Er betrifft Anlegen und Korrigieren (§4.1, §5 bis §15). Die Sperre für `create` und `fix` ist mit Schritt 9 (§15) im Backend entfernt (`22907a3`); Elenas P4-Freigabe steht noch aus. Die Release-Sperre (§14) gilt unverändert.
 
 Bezug: [stack-apply.md](stack-apply.md) §7.5.1 (Host-`env_file`, `secretRoots`, `secretRootOwners`), [container-edit.md](container-edit.md) §5.2 (Vertrauensregel) und §9 (Nonce), `docs/INSTALL.md` „Import mit `env_file` und `secretRoots`“, `docs/ROADMAP.md` „Verzeichnis-Assistent“, `linux-standards` §1, §4, §9, `security-standards` §14.
 
@@ -530,7 +530,7 @@ Je PR ein Bereich. Jede neue privilegierte Operation reviewt Elena. **P1, P4 und
 | P6 | Frontend | Anlegen und Korrigieren |
 | P7 | Doku | `INSTALL.md`, `FRONTEND.md`, `ABNAHME.md`, ROADMAP; **`stack-apply.md` §7.5.1 anpassen** (Oberflächen-Freigaben, Akteur-Bindung, Leser-Signatur, „nie über die API“) |
 
-**P4 in Schritten**, je ein PR mit Elenas Review. `create`/`fix` bleiben bis Schritt 9 im Code gesperrt; Elenas P4-Freigabe erfolgt mit Schritt 9.
+**P4 in Schritten**, je ein PR mit Elenas Review. `create`/`fix` blieben bis Schritt 9 im Code gesperrt; Elenas P4-Freigabe erfolgt mit Schritt 9. Stand 2026-12-19: Schritt 9 ist im Backend umgesetzt (`22907a3`), die Freigabe und der Merge stehen aus.
 
 1. Prüf-Slot von `preview`/`apply` je Admin.
 2. Änderungsplaner, unverdrahtet.

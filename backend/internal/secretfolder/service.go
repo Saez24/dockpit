@@ -68,10 +68,7 @@ type Service struct {
 	audit         func(AuditEvent)
 	storeBroken   bool
 
-	// changesEnabled is the lock on create and fix: it stays false until they
-	// are released (spec §15 step 9). Only tests set it.
-	changesEnabled bool
-	unit           folderUnit
+	unit folderUnit
 	// journal is replaced by [Service.Start].
 	journal *journal
 	// pendingDone says that the pending file needs no interrupted entry: its

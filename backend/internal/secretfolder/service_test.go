@@ -52,9 +52,11 @@ func TestDecodePreview(t *testing.T) {
 	}
 }
 
-// Phase P1: nothing that would change the file system is accepted.
+// Where changes are unavailable, nothing that would change the file system is
+// accepted.
 func TestChangesRefused(t *testing.T) {
 	e := newEnv(t)
+	e.unit.off = errChangesUnavailable
 	for _, req := range []PreviewRequest{
 		{Path: rel, Fix: FixMinimal}, {Path: rel, Fix: FixStrict}, {Path: rel, Fix: FixNone, Create: true},
 		{Path: "compose/new", Fix: FixMinimal, Create: true},

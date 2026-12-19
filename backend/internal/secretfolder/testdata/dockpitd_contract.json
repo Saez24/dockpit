@@ -140,7 +140,7 @@
   },
   "manual": {
     "path": "compose/secrets",
-    "changesUnavailable": true,
+    "changesUnavailable": false,
     "findings": [
       {
         "code": "foreign_owner",

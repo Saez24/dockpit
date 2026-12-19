@@ -4,8 +4,8 @@
 // operations and the view of the env reader on the stored releases.
 //
 // Apply can create folders and remove mode bits, through a transient unit
-// that runs as the admin; the helper itself never writes below /home. Create
-// and fix are refused until they are released (spec §15 step 9).
+// that runs as the admin; the helper itself never writes below /home. On a
+// host that cannot run that unit, create and fix are refused (spec §5).
 package secretfolder
 
 import "time"
@@ -109,7 +109,7 @@ const (
 )
 
 // FixNone and the other correction modes of preview (spec §5). While changes
-// are locked only FixNone without create is available.
+// are unavailable only FixNone without create is accepted.
 const (
 	FixNone    = "none"
 	FixMinimal = "minimal"

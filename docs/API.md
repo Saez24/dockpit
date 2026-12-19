@@ -713,7 +713,7 @@ Fehler haben die Form `{"error":"<code>"}` plus die genannten Zusatzfelder; es g
 
 ### Secrets-Ordner
 
-Ordner im eigenen Home, aus denen der Import `env_file`-Dateien lesen darf. Spec: [stack-folders.md](specs/stack-folders.md) §10. **In diesem Stand werden nur vorhandene Ordner geprüft, freigegeben und widerrufen; Dockpit ändert nichts unter `/home`.** `dockpitd` greift nie selbst auf `/home` zu, leitet strikt dekodierte Bodies neu serialisiert an den Helper weiter und prüft jede Antwort (Projektion).
+Ordner im eigenen Home, aus denen der Import `env_file`-Dateien lesen darf. Spec: [stack-folders.md](specs/stack-folders.md) §10. Vorhandene Ordner werden geprüft, freigegeben und widerrufen; auf Wunsch legt Dockpit fehlende Ordner an und entzieht Rechte, stets mit den Rechten des Admins, nie als root (Spec §7). `dockpitd` greift nie selbst auf `/home` zu, leitet strikt dekodierte Bodies neu serialisiert an den Helper weiter und prüft jede Antwort (Projektion).
 
 Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die POSTs verlängern ihn und brauchen `X-CSRF-Token` und eine zulässige Origin. `{id}`: 16 Hex-Zeichen (sonst `400 invalid_input`). Alle Antworten `Cache-Control: no-store`.
 
@@ -721,22 +721,23 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 |---|---|---|
 | `GET /api/docker/stack-folders` | – | `200` Liste (unten) |
 | `POST /api/docker/stack-folders/preview` | ≤ 1 KiB, `{"path": "compose/secrets", "create": false, "fix": "none"}` | `200` Prüfergebnis, bei `releasable` mit Nonce |
-| `POST /api/docker/stack-folders/apply` | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<path>"}` | `200` Freigabe gespeichert |
+| `POST /api/docker/stack-folders/apply` | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<path>"}` | `200` Änderungen ausgeführt, Freigabe gespeichert |
 | `POST /api/docker/stack-folders/{id}/revoke/preview` | **kein Body** | `200` Eintrag mit Nonce |
 | `POST /api/docker/stack-folders/{id}/revoke` | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<path>"}` | `204` ohne Body |
 
 - **Bodies:** `Content-Type: application/json` (sonst Status `415` mit `invalid_input`), strikt dekodiert, unbekannte Felder sind ein Fehler.
 - **`path`:** relativ zum Home des angemeldeten Admins, 1 bis 8 Segmente nach `^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`, höchstens 255 Byte, ohne führenden oder abschließenden Schrägstrich. Ein Benutzername oder absoluter Pfad ist nicht Teil der Anfrage.
-- **`create` und `fix`:** In diesem Stand werden nur `create: false` und `fix: "none"` angenommen. **`fix` immer ausdrücklich senden:** Fehlt es, gilt die Vorgabe `minimal`, und die Anfrage wird abgelehnt. `create: true`, `fix: "minimal"` oder `"strict"` → `503 secret_folders_unavailable` mit `"changesUnavailable": true`.
+- **`create` und `fix`:** `create: true` legt fehlende Ordner des Pfads mit `0700` an. `fix` ∈ `none` (nur prüfen und freigeben), `minimal` (entfernt das Schreibrecht für Gruppe und andere), `strict` (entfernt im Freigabeordner und darin alle Rechte für Gruppe und andere). Rechte werden nie erweitert, Eigentümer nie geändert. `minimal` und `strict` entziehen auch dem Home und den Verzeichnissen auf dem Weg zum Freigabeordner das Schreibrecht für Gruppe und andere (`g-w,o-w`, Spec §7.3). `strict` kann Container aussperren, die mit einer anderen UID lesen. **`fix` immer ausdrücklich senden:** Fehlt es, gilt die Vorgabe `minimal`, und `apply` ändert Rechte.
+- **Änderungen nicht verfügbar** (kein systemd als PID 1, `systemd-run`, `systemctl` oder System-D-Bus fehlt, unzulässiger Socket-Pfad des Helpers, ungültige Pending- oder Interrupted-Datei): `create: true`, `fix: "minimal"` oder `"strict"` → `503 secret_folders_unavailable` mit `"changesUnavailable": true`. Prüfen und Freigeben ohne Änderungen (`create: false`, `fix: "none"`) gehen weiter.
 - **`confirmName`:** exakt der relative Pfad aus der Vorschau. Die Nonce gilt 2 Minuten, einmalig, gebunden an Benutzer, Verwaltungszugriff und entweder Freigabe oder Widerruf. Sie wird auch bei abweichendem Namen verbraucht.
 - **Wirkung:** Eine Freigabe gilt nur für Importe des Admins, der sie erteilt hat. Sehen und widerrufen darf sie jeder Admin mit Verwaltungszugriff. Freigabe und Widerruf wirken ohne Helper-Neustart. Bereits in Entwürfe oder Container übernommene Werte bleiben.
-- **Grenzen:** höchstens 4 Freigaben je Admin und 16 insgesamt, keine Dubletten oder Verschachtelungen je Admin. Es läuft eine Prüfung zur Zeit (Zeitgrenze 5 s). Für `preview` und `revoke/preview` gilt ein Vorschau-Limit (1 je Benutzer, 2 gesamt, 6/min).
+- **Grenzen:** höchstens 4 Freigaben je Admin und 16 insgesamt, keine Dubletten oder Verschachtelungen je Admin. Je Admin läuft eine Prüfung zur Zeit (Zeitgrenze 5 s), insgesamt höchstens 16; es läuft höchstens ein `apply` zur Zeit. Für `preview` und `revoke/preview` gilt ein Vorschau-Limit (1 je Benutzer, 2 gesamt, 6/min).
 
 **Liste (`GET`):**
 
 ```json
 {
-  "enabled": true, "changesUnavailable": true, "home": "/home/alex", "interrupted": [],
+  "enabled": true, "changesUnavailable": false, "home": "/home/alex", "interrupted": [],
   "folders": [
     { "id": "9f2c1a7b4e0d5c36", "owner": "alex", "ownerUid": 1000, "own": true,
       "path": "compose/secrets", "source": "ui", "state": "active", "codes": [] }
@@ -744,7 +745,8 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 }
 ```
 
-- `enabled`: `false`, wenn `allowUiSecretRoots` in der Policy fehlt oder `false` ist (auch bei verworfener Policy). `changesUnavailable` ist in diesem Stand immer `true`. `interrupted` ist in diesem Stand immer leer.
+- `enabled`: `false`, wenn `allowUiSecretRoots` in der Policy fehlt oder `false` ist (auch bei verworfener Policy). `changesUnavailable`: `create` und `fix` sind auf diesem Host zurzeit nicht möglich (oben).
+- `interrupted`: nur die eigenen Einträge zu abgebrochenen Läufen, höchstens 4, ältester zuerst: `{"path", "since", "changes": [{"op", "entry", "from", "to", "command"}], "truncated"}`. `command` stellt den alten Zustand her (bei `mkdir` `rmdir`, `from` ist leer; bei nicht passenden Namen ist `command` leer). `changes` steht in der Reihenfolge des Zurücksetzens. Ein Eintrag entfällt nur, wenn derselbe Admin denselben Pfad erfolgreich erneut anwendet.
 - `home` ist leer, wenn das eigene Konto nicht zulässig ist oder nicht rechtzeitig geprüft werden kann; dann fehlen auch die Policy-Einträge.
 - `ownerUid`: UID des Kontos, das die Freigabe erteilt hat (auch in `apply` und `revoke/preview`). Wurde das Konto mit anderer UID neu angelegt, ist der Eintrag unwirksam (`uid_changed`).
 - `path` ist relativ zum Home des `owner`, bei `source: "policy"` relativ zum eigenen Home.
@@ -755,20 +757,23 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 
 ```json
 {
-  "path": "compose/secrets", "changesUnavailable": true,
+  "path": "compose/secrets", "changesUnavailable": false,
   "findings": [ { "code": "loose_mode", "entry": "compose/secrets/app.env", "mode": "0644" } ],
   "changes": [], "commands": [ "# <Ablageeintrag>: /home/alex/compose/secrets" ], "warnings": [ "loose_mode" ],
   "releasable": true, "confirmNonce": "<22>", "expiresAt": "2026-12-18T10:02:00Z"
 }
 ```
 
-- Ohne `releasable` fehlen `confirmNonce` und `expiresAt`, `commands` ist leer. Die Antwort ist auch dann `200`.
-- `changes` ist in diesem Stand immer leer. `commands` dient nur der Anzeige (höchstens ein Eintrag), ausgeführt wird nichts.
+- Ohne `releasable` fehlen `confirmNonce` und `expiresAt`. Die Antwort ist auch dann `200`. `changes` und `commands` können dann trotzdem gefüllt sein; sie sind nur Information und nicht ausführbar.
+- `changes[]`: `{"op": "mkdir"|"chmod", "entry", "from", "to"}`, höchstens 200. Mit `create` oder `fix` heißt `releasable`: Nach Ausführung **aller** Änderungen bleibt kein blockierender Befund. `commands` zeigt je Änderung den gleichwertigen Befehl (keinen bei nicht passenden Namen), bei `releasable` zuletzt den Ablageeintrag. Ausgeführt werden Systemaufrufe, keine Shell.
+- **Bestehende eigene Freigabe** desselben Pfads: `preview`/`apply` sind erneut erlaubt (Korrektur, `id` bleibt). Ist der Ordner freigebbar und nichts zu ändern, folgt `409 secret_folder_conflict`, außer für den Pfad liegt ein `interrupted`-Eintrag vor. Ist er nicht freigebbar, kommen die Befunde.
 - `findings[]`: `code`, `entry`, optional `mode` (vier Oktalziffern) und `manualCommand` (Befehl zum Kopieren, Dockpit führt ihn nie aus). `entry` ist relativ zum Home (`.` = Home, `""` = `/` bzw. `/home`); unpassende Namen kommen escaped (nur ASCII). Höchstens 200 Befunde, blockierende zuerst.
 - Befundcodes: `missing`, `group_or_other_writable`, `loose_mode`, `foreign_owner`, `acl_present`, `symlink`, `symlink_entry`, `hardlinked`, `mount_boundary`, `special_file`, `unreadable`, `name_unsupported`, `policy_overlap`, `special_bits`, `system_untrusted`, `contains_compose_files`, `tree_too_large`. Wann sie blockieren, steht in der Spec §6.
-- `warnings` (in `preview` und `apply`): `loose_mode` (Dateien bleiben für andere lesbar), `contains_compose_files` (Nachbarordner sind über `../` lesbar), `sudo_chown` (ein Befehl läuft als root), `renamed_folder` (ein `mv`-Befehl; Container sehen nach Neustart den neuen leeren Ordner).
+- `warnings` (in `preview` und `apply`): `loose_mode` (Dateien bleiben für andere lesbar), `contains_compose_files` (Nachbarordner sind über `../` lesbar), `sudo_chown` (ein Befehl läuft als root), `renamed_folder` (ein `mv`-Befehl; Container sehen nach Neustart den neuen leeren Ordner), `interrupted_cleared` (nur `preview`: Die Bestätigung entfernt den `interrupted`-Eintrag samt Rücksetzbefehlen).
 
-**`apply` (`200`):** `{"folder": {…Listeneintrag…}, "applied": [], "undoCommands": [], "warnings": []}`. `folder` hat `source: "ui"` und enthält `ownerUid`. `applied` und `undoCommands` sind in diesem Stand immer leer. `warnings` wie bei `preview`; die Oberfläche zeigt sie auch nach der Freigabe.
+**`apply` (`200`):** `{"folder": {…Listeneintrag…}, "applied": [], "undoCommands": [], "warnings": [], "create": false, "fix": "minimal"}`. `folder` hat `source: "ui"` und enthält `ownerUid`. `applied[]` hat die Form von `changes[]`; `undoCommands[]` nimmt genau diese Änderungen zurück (`chmod`, `rmdir`), Dockpit führt sie nie selbst aus. `warnings` wie bei `preview`; die Oberfläche zeigt sie auch nach der Freigabe. Ein `apply` kann bis zu 45 s dauern; `dockpitd` wartet bis zu 55 s.
+
+**Fehlgeschlagene Änderungen:** `500 secret_folder_apply_failed` trägt `rolledBack`, `create`, `fix` und bei `rolledBack: false` `undoCommands[]`. `rolledBack: true`: Der alte Stand ist geprüft wiederhergestellt oder es wurde nichts geändert. `rolledBack: false` heißt **immer** „Ordner prüfen“, auch bei leerer oder unvollständiger `undoCommands`-Liste; die Befehle vor dem Ausführen prüfen, das Objekt kann ausgetauscht sein. Ebenso heißt `502 helper_unavailable` oder `502 docker_error` nach `apply` nicht „nicht ausgeführt“. Solange ein früherer Lauf nicht nachweislich beendet ist, antwortet `apply` mit `409 busy`.
 
 **`revoke/preview` (`200`):** `{"id", "owner", "ownerUid", "own", "path", "createdAt", "confirmName", "confirmNonce", "expiresAt"}`. Weder Dateisystem noch Konto des Owners werden geprüft; Widerruf geht auch bei fehlendem Ordner und abgeschaltetem Feature.
 
@@ -781,14 +786,14 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 | `403 secret_folder_account` | Konto darf keine Ordner freigeben; zusätzlich `reason`: `name`, `lookup`, `uid`, `home`, `not_admin`, `protected_hardlinks`, `home_owner` |
 | `404 secret_folder_not_found` | `id` unbekannt |
 | `409 secret_folder_conflict` | Doppelt oder verschachtelt |
-| `409 secret_folder_changed` | `apply`: Ordner weicht vom geprüften Stand ab |
+| `409 secret_folder_changed` | `apply`: Ordner weicht vom geprüften Stand ab; nach Änderungen ist der alte Stand wiederhergestellt |
 | `409 conflict` | Nonce ungültig, abgelaufen oder verbraucht |
 | `409 busy` | Eine Prüfung oder ein `apply` läuft, `Retry-After: 2` |
 | `422 secret_folder_blocked` | `apply`: Vertrauensregel nicht erfüllt, mit `findings` |
-| `422 secret_folder_limit` | Höchstzahl erreicht |
+| `422 secret_folder_limit` | Höchstzahl der Freigaben oder `interrupted`-Einträge erreicht |
 | `429 rate_limited` | Vorschau-Limit, `Retry-After: 2` |
 | `429 too_many_confirmations` | Zu viele offene Bestätigungen, `Retry-After: 2` |
-| `500 secret_folder_apply_failed` | Speichern gescheitert, Feld `rolledBack` (in diesem Stand `true`) |
+| `500 secret_folder_apply_failed` | Ändern, Rückbau oder Speichern gescheitert (oben) |
 | `500 internal` | Programmfehler im Helper |
 | `502 docker_error` | Ungültige oder unbekannte Helper-Antwort |
 | `502 helper_unavailable` | Helper nicht erreichbar |

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -77,12 +79,11 @@ const (
 	looseIn = "/home/alice/compose/secrets"
 )
 
-// newChangeEnv has the lock on create and fix open and something to correct:
-// the folder and its file are writable for the group.
+// newChangeEnv has something to correct: the folder and its file are writable
+// for the group.
 func newChangeEnv(t *testing.T) *testEnv {
 	t.Helper()
 	e := newEnv(t)
-	e.changes, e.s.changesEnabled = true, true
 	e.chmod(looseIn, 0o770)
 	e.chmod(secretFile, 0o660)
 	return e
@@ -134,15 +135,51 @@ func (e *testEnv) eventsOf(op string) []AuditEvent {
 	return out
 }
 
-// The lock on create and fix: a service of New never changes anything.
-func TestChangesLockedByNew(t *testing.T) {
-	if New(Config{}).changesEnabled {
-		t.Fatal("New opens the lock on create and fix")
+// Step 9: a service of New offers create and fix if the host can run the
+// folder unit, and refuses them if it cannot.
+func TestChangesEnabledByNew(t *testing.T) {
+	host := newFakeHost(t, "exit 0")
+	bus := filepath.Join(host.dir, "bus")
+	l, err := net.Listen("unix", bus)
+	if err != nil {
+		t.Fatal(err)
 	}
-	e := newEnv(t)
-	list, err := e.s.List(t.Context(), "alice")
-	if err != nil || !list.ChangesUnavailable {
-		t.Errorf("List = %+v, %v; want changesUnavailable", list, err)
+	defer l.Close()
+	for name, c := range map[string]struct {
+		sdBooted string
+		off      bool
+	}{
+		"systemd":    {host.dir, false},
+		"no systemd": {filepath.Join(host.dir, "none"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.chmod(secretFile, 0o660)
+			// start puts the fake in; take the control New built instead.
+			u := newUnitControl(defaultHelperSocket, defaultDockerSocket)
+			u.systemdRun, u.systemctl = host.systemdRun, host.systemctl
+			u.sdBootedDir, u.busSocket = c.sdBooted, bus
+			if _, ok := New(Config{}).unit.(*unitControl); !ok {
+				t.Fatal("New did not build a unitControl")
+			}
+			e.s.unit = u
+			list, err := e.s.List(t.Context(), "alice")
+			if err != nil || list.ChangesUnavailable != c.off {
+				t.Fatalf("List = %+v, %v; want changesUnavailable %t", list, err, c.off)
+			}
+			e.s.previews = dockeredit.PreviewLimiter{}
+			pre, err := e.s.Preview(t.Context(), "alice", grantA, PreviewRequest{Path: rel, Fix: FixMinimal}, &AuditEvent{})
+			if c.off {
+				var fe *Error
+				if !errors.As(err, &fe) || fe.Code != CodeUnavailable || !fe.ChangesUnavailable {
+					t.Errorf("Preview = %v, want unavailable with changesUnavailable", err)
+				}
+				return
+			}
+			if err != nil || !pre.Releasable || pre.ConfirmNonce == "" || len(pre.Changes) != 1 {
+				t.Errorf("Preview = %+v, %v; want one change and a nonce", pre, err)
+			}
+		})
 	}
 }
 
@@ -693,7 +730,6 @@ func TestApplyChangesUnavailable(t *testing.T) {
 func TestApplyCorrectsRelease(t *testing.T) {
 	setup := func(t *testing.T) (*testEnv, Folder) {
 		e := newEnv(t)
-		e.changes, e.s.changesEnabled = true, true
 		f := e.release("alice", rel)
 		e.chmod(secretFile, 0o660)
 		return e, f
@@ -780,7 +816,6 @@ func TestStartWithPending(t *testing.T) {
 func TestStartRejectedJournal(t *testing.T) {
 	for file, reason := range map[string]string{pendingFile: ReasonPendingInvalid, interFile: ReasonInterruptedInvalid} {
 		e := newEnv(t)
-		e.changes = true
 		e.mkdir("/state", 0o700)
 		e.write(file, "{", 0o600)
 		e.events = nil

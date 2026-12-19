@@ -50,13 +50,11 @@ func (s *Service) planFolder(ctx context.Context, actor, rel string, create bool
 		return folderPlan{}, err
 	}
 	p := folderPlan{changePlan: planChanges(actor, c, create, fix), uid: c.uid, dev: c.dev, ino: c.ino, reached: c.reached}
-	// A release of the same path can only be corrected once changes exist.
-	if s.changesEnabled {
-		all := s.store.all()
-		if i := slices.IndexFunc(all, func(f Folder) bool { return f.Owner == actor && f.UID == c.uid && f.Path == rel }); i >= 0 {
-			f := all[i]
-			p.existing = &f
-		}
+	// The release of exactly this path by this admin is corrected (SF-21).
+	all := s.store.all()
+	if i := slices.IndexFunc(all, func(f Folder) bool { return f.Owner == actor && f.UID == c.uid && f.Path == rel }); i >= 0 {
+		f := all[i]
+		p.existing = &f
 	}
 	if e, ok := s.journal.entry(actor, c.uid, rel); ok {
 		p.entry = &e
@@ -101,9 +99,6 @@ func (s *Service) place(actor, rel string, p folderPlan) error {
 
 // unavailable returns why create and fix cannot run for actor, or nil.
 func (s *Service) unavailable(ctx context.Context, actor string) error {
-	if !s.changesEnabled {
-		return errChangesUnavailable
-	}
 	return s.unit.unavailable(ctx, actor, s.journal)
 }
 
