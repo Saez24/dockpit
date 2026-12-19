@@ -88,7 +88,7 @@ var stackFindingCodes = setOf(
 var stackServiceWarnings = setOf(
 	dockeredit.WarnHostNetwork, dockeredit.WarnWritableHome, dockeredit.WarnWritableBind, dockeredit.WarnEntrypointCmd,
 	dockeredit.WarnSharedVolume, dockeredit.WarnBindsUnchecked, dockeredit.WarnDiffUnavailable,
-	dockeredit.WarnRollbackDataCompat, dockeredit.WarnHealthStartPeriod,
+	dockeredit.WarnRollbackDataCompat, dockeredit.WarnHealthStartPeriod, dockeredit.WarnImageTagMoved,
 )
 
 // Catalogues of the job status (§11.6), taken from the helper's package

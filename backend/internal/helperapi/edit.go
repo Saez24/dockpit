@@ -23,6 +23,11 @@ type editErrorBody struct {
 	Violations []dockeredit.Violation `json:"violations,omitempty"`
 	// State is the blocking state of container_not_stopped (remove only).
 	State string `json:"state,omitempty"`
+	// Status, Code and PullRef detail update_unsupported, check_stale and
+	// image_missing of an update preview.
+	Status  string `json:"status,omitempty"`
+	Code    string `json:"code,omitempty"`
+	PullRef string `json:"pullRef,omitempty"`
 }
 
 // elevated returns the actor and the grant hash of a valid elevation grant,
@@ -54,6 +59,8 @@ func opKind(op string) string {
 		return dockeredit.KindCreate
 	case op == "remove", strings.HasPrefix(op, "remove_"):
 		return dockeredit.KindRemove
+	case strings.HasPrefix(op, "update_"):
+		return dockeredit.KindUpdate
 	}
 	return ""
 }
@@ -161,6 +168,74 @@ func (s *Server) handleEditApply(w http.ResponseWriter, r *http.Request) {
 	writeEditResult(w, r, http.StatusAccepted, EditJob{JobID: jobID}, ev)
 }
 
+// handleUpdatePreview serves POST
+// /v1/docker/containers/{id}/update/preview (container-update spec §7.1).
+func (s *Server) handleUpdatePreview(w http.ResponseWriter, r *http.Request) {
+	const op = "update_preview"
+	id := r.PathValue("id")
+	if !dockerFullID.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	user, grant, ok := s.elevated(w, r, op)
+	if !ok {
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type", http.StatusUnsupportedMediaType)
+		return
+	}
+	req, err := dockeredit.DecodeUpdatePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxUpdatePreviewBody+1))
+	if err != nil {
+		s.editAudit(dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindUpdate, Outcome: "invalid", User: user, ContainerID: id})
+		writeEdit(w, http.StatusBadRequest, editErrorBody{Error: dockeredit.ErrCodeInvalid})
+		return
+	}
+	res, ev, err := s.Edit.UpdatePreview(r.Context(), user, grant, id, req)
+	if ev != nil {
+		s.editAudit(*ev)
+	}
+	if err != nil {
+		s.editError(w, r, err, ev)
+		return
+	}
+	writeEditResult(w, r, http.StatusOK, res, ev)
+}
+
+// handleUpdateApply serves POST /v1/docker/containers/{id}/update/apply. As
+// for edit, the grant is checked before the nonce is touched.
+func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	const op = "update_apply_start"
+	id := r.PathValue("id")
+	if !dockerFullID.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	user, grant, ok := s.elevated(w, r, op)
+	if !ok {
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "content type", http.StatusUnsupportedMediaType)
+		return
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		s.editAudit(dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindUpdate, Outcome: "invalid", User: user, ContainerID: id})
+		writeEdit(w, http.StatusBadRequest, editErrorBody{Error: dockeredit.ErrCodeInvalid})
+		return
+	}
+	jobID, ev, err := s.Edit.UpdateApply(r.Context(), user, grant, id, req)
+	if ev != nil {
+		s.editAudit(*ev)
+	}
+	if err != nil {
+		s.editError(w, r, err, ev)
+		return
+	}
+	writeEditResult(w, r, http.StatusAccepted, EditJob{JobID: jobID}, ev)
+}
+
 // handleCreatePreview serves POST /v1/docker/containers/create/preview
 // (container-create spec §4.1).
 func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
@@ -248,12 +323,12 @@ func (s *Server) editError(w http.ResponseWriter, r *http.Request, err error, ev
 	if e.Err != nil {
 		log.Printf("edit %s: %v", e.Code, e.Err)
 	}
-	body := editErrorBody{Error: e.Code, Violations: e.Violations}
+	body := editErrorBody{Error: e.Code, Violations: e.Violations, Status: e.Status, Code: e.CheckCode, PullRef: e.PullRef}
 	status := http.StatusUnprocessableEntity
 	switch e.Code {
 	case dockeredit.ErrCodeNotFound:
 		status = http.StatusNotFound
-	case dockeredit.ErrCodeConflict, dockeredit.ErrCodePortInUse, dockeredit.ErrCodeBusy:
+	case dockeredit.ErrCodeConflict, dockeredit.ErrCodePortInUse, dockeredit.ErrCodeBusy, dockeredit.ErrCodeCheckStale:
 		status = http.StatusConflict
 	case dockeredit.ErrCodeDenied:
 		status = http.StatusForbidden

@@ -58,6 +58,9 @@ type Plan struct {
 	// Name holds the path, PlanHash binds the plan (stack folders spec SF-23).
 	FolderCreate bool
 	FolderFix    string
+	// Update holds what a container update binds in addition to ImageID, its
+	// new image (Kind update only, container-update spec CU-7).
+	Update *updatePlan
 }
 
 // PlannedVolume records a named volume as seen in the preview (M4).

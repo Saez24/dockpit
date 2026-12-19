@@ -22,6 +22,10 @@ type EditFailure struct {
 	Violations []dockeredit.Violation
 	// State is the blocking state of container_not_stopped (remove).
 	State string
+	// ContainerStatus, CheckCode and PullRef detail update preview refusals.
+	ContainerStatus string
+	CheckCode       string
+	PullRef         string
 }
 
 func (e *EditFailure) Error() string {
@@ -39,6 +43,28 @@ func (c *Client) InspectEdit(ctx context.Context, id, token string, out *dockere
 // PreviewEdit asks the helper to validate and preview a typed specification.
 func (c *Client) PreviewEdit(ctx context.Context, id, token string, req *dockeredit.PreviewRequest, out *dockeredit.PreviewResult) (*dockeredit.AuditEvent, error) {
 	return c.editRequest(ctx, http.MethodPost, "/v1/docker/containers/"+id+"/edit/preview", token, req, http.StatusOK, out)
+}
+
+// UpdatePreviewClientTimeout bounds [Client.PreviewUpdate]: the helper asks
+// the registry (30 s) within a budget of 45 s.
+const UpdatePreviewClientTimeout = 55 * time.Second
+
+// PreviewUpdate asks the helper to check and preview the update of a
+// container (container-update spec §7.1).
+func (c *Client) PreviewUpdate(ctx context.Context, id, token string, req *dockeredit.UpdatePreviewRequest, out *dockeredit.UpdatePreviewResult) (*dockeredit.AuditEvent, error) {
+	client := *c.http
+	client.Timeout = UpdatePreviewClientTimeout
+	resp, err := c.doEdit(ctx, &client, http.MethodPost, "/v1/docker/containers/"+id+"/update/preview", token, req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return decodeEdit(resp, http.StatusOK, out)
+}
+
+// ApplyUpdate starts an update job.
+func (c *Client) ApplyUpdate(ctx context.Context, id, token string, req *dockeredit.ApplyRequest, out *EditJob) (*dockeredit.AuditEvent, error) {
+	return c.editRequest(ctx, http.MethodPost, "/v1/docker/containers/"+id+"/update/apply", token, req, http.StatusAccepted, out)
 }
 
 // EditJob is the response for an accepted apply request.
@@ -155,7 +181,8 @@ func decodeEdit(resp *http.Response, expected int, out any) (*dockeredit.AuditEv
 	if json.Unmarshal(data, &failure) != nil {
 		return nil, errors.New("decode helper edit error")
 	}
-	return meta.Audit, &EditFailure{Status: resp.StatusCode, Code: failure.Error, Violations: failure.Violations, State: failure.State}
+	return meta.Audit, &EditFailure{Status: resp.StatusCode, Code: failure.Error, Violations: failure.Violations, State: failure.State,
+		ContainerStatus: failure.Status, CheckCode: failure.Code, PullRef: failure.PullRef}
 }
 
 // RemoveClientTimeout bounds [Client.RemoveContainer]. It exceeds

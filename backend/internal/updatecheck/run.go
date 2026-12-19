@@ -67,7 +67,7 @@ func (s *Service) loop(ctx context.Context, timer *time.Timer) {
 		}
 		s.mu.Unlock()
 		if scheduled {
-			clear(s.paused)
+			s.resume()
 		}
 		s.runOnce(ctx, scheduled)
 		s.mu.Lock()
@@ -181,7 +181,7 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 			return
 		}
 		domain := refs[ref]
-		if at := attempted[ref]; (!at.IsZero() && time.Since(at) < fresh) || s.paused[domain] {
+		if at := attempted[ref]; (!at.IsZero() && time.Since(at) < fresh) || s.isPaused(domain) {
 			ev.Skipped++
 			continue
 		}
@@ -215,7 +215,7 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 			ev.Errors++
 		}
 		if code == CodeRegistryRateLimited {
-			s.paused[domain] = true
+			s.pause(domain)
 		}
 		if !s.store(ref, digest, code) {
 			ev.Outcome = "failed" // without a cache every restart would ask again

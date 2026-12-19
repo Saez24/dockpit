@@ -105,6 +105,9 @@ func editNote(ev dockeredit.AuditEvent) []any {
 // Edit names are kept for legacy operations (RM-13).
 func editEventName(ev dockeredit.AuditEvent) string {
 	switch {
+	case ev.Kind == dockeredit.KindUpdate:
+		// update_preview, update_apply_start, update_apply_end, update_recover.
+		return "update_" + strings.TrimPrefix(ev.Operation, "update_")
 	case strings.HasPrefix(ev.Operation, "create_"), ev.Operation == "checked_start",
 		ev.Operation == "remove", strings.HasPrefix(ev.Operation, "remove_"):
 		return ev.Operation
@@ -155,6 +158,14 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	}
 	if ev.EnvFilesUI > 0 {
 		attrs = append(attrs, "env_files_ui", ev.EnvFilesUI, "env_folder_ids", ev.EnvFolderIDs)
+	}
+	if ev.Kind == dockeredit.KindUpdate {
+		// Every setting and resetting of the tag is part of the job's record
+		// (container-update spec §11).
+		attrs = append(attrs, "ref", ev.Ref, "remote_digest", ev.RemoteDigest, "image_id_tag", ev.ImageIDTag,
+			"tag_write_attempted", ev.TagWriteAttempted, "tag_restored", ev.TagRestored,
+			"warnings", ev.Warnings, "hints", ev.Hints, "image_fields", ev.ImageFields,
+			"label_keys", ev.LabelKeys, "env_names", ev.EnvNames)
 	}
 	return append(attrs, "codes", ev.Codes, "codes_dropped", ev.CodesDropped,
 		"adjustment_paths", ev.AdjustmentPaths, "adjustments_dropped", ev.AdjustmentsDropped,

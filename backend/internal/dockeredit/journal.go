@@ -40,6 +40,9 @@ const (
 	intentVerify   = "verify_new"
 	intentCommit   = "commit"
 	intentRollback = "rollback"
+	// intentRetag moves the tag of an update job (container-update spec
+	// §8.2, step 3a).
+	intentRetag = "retag"
 )
 
 // Job outcomes (spec §3.4).
@@ -52,6 +55,8 @@ const (
 var (
 	journalPhases  = []string{PhasePrepared, PhaseRestartDisabled, PhaseOldStopped, PhaseOldRenamed, PhaseNewCreated, PhaseNewStarted, PhaseVerified, PhaseCommitted, PhaseRollingBack}
 	journalIntents = []string{"", intentRestart, intentStop, intentRename, intentCreate, intentStart, intentVerify, intentCommit, intentRollback}
+	// updateIntents are those of an update journal.
+	updateIntents = append(slices.Clone(journalIntents), intentRetag)
 	// createPhases and createIntents are the only ones a create journal
 	// may carry (container-create spec §5.2).
 	createPhases  = []string{PhasePrepared, PhaseNewCreated, PhaseNewStarted, PhaseVerified, PhaseCommitted, PhaseRollingBack}
@@ -64,6 +69,10 @@ const (
 	// journalVersionCreate is written by create only, always with
 	// kind="create" (M-2).
 	journalVersionCreate = 2
+	// journalVersionUpdate is written by container updates only, always with
+	// kind="update" (container-update spec §8.5). Version 3 is the stack
+	// journal.
+	journalVersionUpdate = 4
 	maxJournalSize       = 64 << 10
 	maxJournalFiles      = 64
 	backupsVersion       = 1
@@ -77,6 +86,7 @@ const (
 var (
 	reJournalFile       = regexp.MustCompile(`^[a-f0-9]{64}\.json$`)
 	reCreateJournalFile = regexp.MustCompile(`^create-[A-Za-z0-9_-]{22}\.json$`)
+	reUpdateJournalFile = regexp.MustCompile(`^update-[A-Za-z0-9_-]{22}\.json$`)
 	reTempFile          = regexp.MustCompile(`^\.tmp-[a-f0-9]{16}$`)
 	// reActor is an authenticated Unix user name (or "system").
 	reActor = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}\$?$`)
@@ -93,6 +103,10 @@ var ErrJournal = errors.New("invalid edit state file")
 // version 2 with kind="create", name and start under create-<jobId>.json;
 // all old* fields, backupName, stopTimeout and keepBackup stay zero then
 // (container-create spec §5.2, M-1, M-2).
+//
+// Update writes version 4 with kind="update" under update-<jobId>.json: the
+// fields of an edit record plus the tag it moves (container-update spec
+// §8.5).
 type JournalRecord struct {
 	Version          int                 `json:"version"`
 	Kind             string              `json:"kind,omitempty"`
@@ -115,6 +129,13 @@ type JournalRecord struct {
 	PlanHash         string              `json:"planHash"`
 	KeepBackup       bool                `json:"keepBackup"`
 	StartedAt        time.Time           `json:"startedAt"`
+	// TagRef is the canonical repo:tag an update moves from TagOldID to
+	// TagNewID (= ImageID). TagWriteAttempted is set, and synced, before the
+	// first tag call and never reset (CU-8).
+	TagRef            string `json:"tagRef,omitempty"`
+	TagOldID          string `json:"tagOldId,omitempty"`
+	TagNewID          string `json:"tagNewId,omitempty"`
+	TagWriteAttempted bool   `json:"tagWriteAttempted,omitempty"`
 }
 
 func badJournal(f string) error { return fmt.Errorf("%w: journal field %s", ErrJournal, f) }
@@ -122,9 +143,14 @@ func badJournal(f string) error { return fmt.Errorf("%w: journal field %s", ErrJ
 // validate checks every field against its whitelist; which one depends on
 // the version (M-2).
 func (r *JournalRecord) validate() error {
+	if r.Version != journalVersionUpdate && (r.TagRef != "" || r.TagOldID != "" || r.TagNewID != "" || r.TagWriteAttempted) {
+		return badJournal("tag fields")
+	}
 	switch r.Version {
 	case journalVersion:
 		return r.validateEdit()
+	case journalVersionUpdate:
+		return r.validateUpdate()
 	case journalVersionCreate:
 		return r.validateCreate()
 	}
@@ -161,9 +187,43 @@ func (r *JournalRecord) validateCreate() error {
 
 // validateEdit checks a version 1 record of an edit job (no kind).
 func (r *JournalRecord) validateEdit() error {
+	if r.Kind != "" {
+		return badJournal("kind")
+	}
+	return r.validateReplace(journalIntents)
+}
+
+// validateUpdate checks a version 4 record: an edit record with the tag
+// fields. The phases before the tag step cannot have tried it and the phases
+// after create must have.
+func (r *JournalRecord) validateUpdate() error {
+	bad := badJournal
+	if r.Kind != KindUpdate {
+		return bad("kind")
+	}
+	if _, ok := parseTagRef(r.TagRef); !ok {
+		return bad("tagRef")
+	}
+	switch {
+	case !reImageID.MatchString(r.TagOldID):
+		return bad("tagOldId")
+	case r.TagNewID != r.ImageID:
+		return bad("tagNewId")
+	case r.TagWriteAttempted && slices.Contains([]string{PhasePrepared, PhaseRestartDisabled, PhaseOldStopped}, r.Phase),
+		!r.TagWriteAttempted && slices.Contains([]string{PhaseNewCreated, PhaseNewStarted, PhaseVerified, PhaseCommitted}, r.Phase):
+		return bad("tagWriteAttempted")
+	case r.Intent == intentRetag && r.Phase != PhaseOldRenamed:
+		return bad("intent")
+	}
+	return r.validateReplace(updateIntents)
+}
+
+// validateReplace checks what edit and update records share: one container
+// replaced by another.
+func (r *JournalRecord) validateReplace(intents []string) error {
 	bad := badJournal
 	switch {
-	case r.Kind != "" || r.Name != "" || r.Start:
+	case r.Name != "" || r.Start:
 		return bad("kind")
 	case !reJobID.MatchString(r.JobID):
 		return bad("jobId")
@@ -171,7 +231,7 @@ func (r *JournalRecord) validateEdit() error {
 		return bad("user")
 	case !slices.Contains(journalPhases, r.Phase):
 		return bad("phase")
-	case !slices.Contains(journalIntents, r.Intent):
+	case !slices.Contains(intents, r.Intent):
 		return bad("intent")
 	case r.Outcome != "" && r.Outcome != OutcomeRollbackFailed:
 		return bad("outcome")
@@ -428,12 +488,14 @@ func (r *JournalRecord) fileName() string {
 		return r.OldID + ".json"
 	case r.Version == journalVersionCreate && r.Kind == KindCreate && reJobID.MatchString(r.JobID):
 		return "create-" + r.JobID + ".json"
+	case r.Version == journalVersionUpdate && r.Kind == KindUpdate && reJobID.MatchString(r.JobID):
+		return "update-" + r.JobID + ".json"
 	}
 	return ""
 }
 
 // putJournal writes rec atomically to edit-journal/<oldId>.json (edit) or
-// edit-journal/create-<jobId>.json (create).
+// edit-journal/create-<jobId>.json (create) or update-<jobId>.json (update).
 func (st *stateStore) putJournal(rec *JournalRecord) error {
 	if err := rec.validate(); err != nil {
 		return err
@@ -448,13 +510,19 @@ func (st *stateStore) putJournal(rec *JournalRecord) error {
 // dropJournal removes the journal file of rec; a missing file is no error.
 func (st *stateStore) dropJournal(rec *JournalRecord) error {
 	name := rec.fileName()
-	if !reJournalFile.MatchString(name) && !reCreateJournalFile.MatchString(name) {
+	if !journalFileName(name) {
 		return fmt.Errorf("%w: journal id", ErrJournal)
 	}
 	if err := st.root.Remove(journalDirName + "/" + name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove journal: %w", err)
 	}
 	return st.syncDir(journalDirName)
+}
+
+// journalFileName reports whether name is the file name of an edit, create
+// or update journal.
+func journalFileName(name string) bool {
+	return reJournalFile.MatchString(name) || reCreateJournalFile.MatchString(name) || reUpdateJournalFile.MatchString(name)
 }
 
 // journals returns all open journal records. Left-over temp files are
@@ -506,7 +574,7 @@ func (st *stateStore) allJournals() ([]*JournalRecord, []*StackJournal, error) {
 			stacks = append(stacks, rec)
 			continue
 		}
-		if !reJournalFile.MatchString(name) && !reCreateJournalFile.MatchString(name) {
+		if !journalFileName(name) {
 			return nil, nil, fmt.Errorf("%w: unexpected file %q in journal dir", ErrJournal, name)
 		}
 		data, err := st.readFile(journalDirName+"/"+name, maxJournalSize)

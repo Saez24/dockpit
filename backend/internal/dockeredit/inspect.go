@@ -604,7 +604,10 @@ func revision(id, name, image *string, cfg, host, nets map[string]json.RawMessag
 // ImageConfig is the subset of GET /images/{ref}/json the normalisation
 // compares against.
 type ImageConfig struct {
-	ID           string
+	ID string
+	// OS and Architecture are the platform of the image.
+	OS           string
+	Architecture string
 	Env          []string
 	Labels       map[string]string
 	Cmd          []string
@@ -628,8 +631,10 @@ func ParseImage(data []byte) (*ImageConfig, error) {
 		return nil, fmt.Errorf("%w: image invalid utf-8", ErrInspect)
 	}
 	var w struct {
-		ID     string `json:"Id"`
-		Config struct {
+		ID           string `json:"Id"`
+		OS           string `json:"Os"`
+		Architecture string `json:"Architecture"`
+		Config       struct {
 			Env          []string            `json:"Env"`
 			Labels       map[string]string   `json:"Labels"`
 			Cmd          []string            `json:"Cmd"`
@@ -648,7 +653,7 @@ func ParseImage(data []byte) (*ImageConfig, error) {
 	}
 	c := w.Config
 	return &ImageConfig{
-		ID: w.ID, Env: c.Env, Labels: c.Labels, Cmd: c.Cmd, Entrypoint: c.Entrypoint,
+		ID: w.ID, OS: w.OS, Architecture: w.Architecture, Env: c.Env, Labels: c.Labels, Cmd: c.Cmd, Entrypoint: c.Entrypoint,
 		WorkingDir: c.WorkingDir, User: c.User, Healthcheck: c.Healthcheck, StopSignal: c.StopSignal,
 		ExposedPorts: c.ExposedPorts, Volumes: c.Volumes, Shell: c.Shell,
 	}, nil

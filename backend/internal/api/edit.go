@@ -6,12 +6,14 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/helperapi"
 	"github.com/Saez24/dockpit/internal/httpjson"
+	"github.com/Saez24/dockpit/internal/updatecheck"
 )
 
 var editJobID = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
@@ -22,6 +24,10 @@ func (s *Server) registerEditRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/docker/containers/{id}/edit/preview", s.editRoute("preview", s.editPreview))
 	mux.Handle("POST /api/docker/containers/{id}/edit/apply", s.editRoute("apply_start", s.editApply))
 	mux.Handle("GET /api/docker/edit-jobs/{jobId}", s.editRoute("status", s.editStatus))
+	// Container update (container-update spec §7.2); its job is read through
+	// edit-jobs.
+	mux.Handle("POST /api/docker/containers/{id}/update/preview", s.editRoute("update_preview", s.updatePreview))
+	mux.Handle("POST /api/docker/containers/{id}/update/apply", s.editRoute("update_apply_start", s.updateApply))
 	// "create" is a fixed segment; {id}/start etc. differ in the last
 	// segment, {id}/edit/... in the segment count (container-create spec §6.1).
 	mux.Handle("POST /api/docker/containers/create/preview", s.editRoute("create_preview", s.createPreview))
@@ -41,6 +47,8 @@ func opKind(op string) string {
 		return dockeredit.KindCreate
 	case isRemoveOp(op):
 		return dockeredit.KindRemove
+	case strings.HasPrefix(op, "update_"):
+		return dockeredit.KindUpdate
 	}
 	return ""
 }
@@ -124,6 +132,9 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.ValuesDropped = details.ValuesDropped
 	ev.AdjustmentPaths, ev.AdjustmentsDropped = details.AdjustmentPaths, details.AdjustmentsDropped
 	ev.Truncated = details.Truncated
+	ev.Ref, ev.RemoteDigest, ev.ImageIDTag = details.Ref, details.RemoteDigest, details.ImageIDTag
+	ev.Warnings, ev.ImageFields = details.Warnings, details.ImageFields
+	ev.LabelKeys, ev.EnvNames = details.LabelKeys, details.EnvNames
 	if ev.Kind == dockeredit.KindRemove {
 		// Remove events carry structured mounts and a fixed note (RM-17).
 		ev.Mounts, ev.MountsDropped, ev.Note = details.Mounts, details.MountsDropped, details.Note
@@ -202,6 +213,89 @@ func (s *Server) editApply(w http.ResponseWriter, r *http.Request, ev *dockeredi
 	if err == nil {
 		if !editJobID.MatchString(out.JobID) {
 			return errors.New("invalid helper edit job ID")
+		}
+		ev.JobID = out.JobID
+		httpjson.Write(w, http.StatusAccepted, out)
+	}
+	return err
+}
+
+// updateErrors are the codes only the update routes forward (container-update
+// spec §7.3), with their status and message.
+var updateErrors = map[string]struct {
+	status  int
+	message string
+}{
+	dockeredit.ErrCodeCheckDisabled:     {http.StatusUnprocessableEntity, "Der Update-Check ist ausgeschaltet."},
+	dockeredit.ErrCodeUpdateUnsupported: {http.StatusUnprocessableEntity, "Dieser Container kann nicht aktualisiert werden."},
+	dockeredit.ErrCodeNoUpdate:          {http.StatusUnprocessableEntity, "Der Container ist bereits aktuell."},
+	dockeredit.ErrCodeCheckStale:        {http.StatusConflict, "Die Registry konnte nicht neu abgefragt werden."},
+}
+
+func publicUpdateError(e *helperapi.EditFailure) (int, string, bool) {
+	u, ok := updateErrors[e.Code]
+	if ok && u.status == e.Status {
+		return u.status, u.message, true
+	}
+	if e.Code == "invalid_input" && (e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity) {
+		return e.Status, "Die Eingaben für das Update sind ungültig.", true
+	}
+	if e.Code == "policy_violation" && e.Status == http.StatusUnprocessableEntity &&
+		!slices.ContainsFunc(e.Violations, func(v dockeredit.Violation) bool { return v.Code == dockeredit.CodeComposeManaged }) {
+		return e.Status, "Das Update verstößt gegen die Container-Richtlinie.", true
+	}
+	return 0, "", false
+}
+
+// updatePreview forwards a strictly decoded update preview; the helper's
+// answer is projected onto the typed result.
+func (s *Server) updatePreview(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeUpdatePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxUpdatePreviewBody+1))
+	if err != nil {
+		invalidEditBody(w, ev)
+		return nil
+	}
+	if !s.editTarget(w, r, ev) {
+		return nil
+	}
+	var out dockeredit.UpdatePreviewResult
+	meta, err := s.edit.PreviewUpdate(r.Context(), ev.ContainerID, auth.ElevationTokenFrom(r.Context()), req, &out)
+	setEditAudit(ev, meta)
+	if err == nil {
+		if err := checkUpdatePreview(&out); err != nil {
+			return err
+		}
+		if meta == nil {
+			ev.Name, ev.Ref, ev.RemoteDigest = out.ConfirmName, out.Update.Ref, out.Update.RemoteDigest
+			ev.ImageIDOld, ev.ImageIDTag, ev.ImageIDNew = out.Update.OldImageID, out.Update.TagImageID, out.Update.NewImageID
+			ev.Warnings = out.Warnings
+		}
+		httpjson.Write(w, http.StatusOK, out)
+	}
+	return err
+}
+
+func (s *Server) updateApply(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		invalidEditBody(w, ev)
+		return nil
+	}
+	if !s.editTarget(w, r, ev) {
+		return nil
+	}
+	var out helperapi.EditJob
+	meta, err := s.edit.ApplyUpdate(r.Context(), ev.ContainerID, auth.ElevationTokenFrom(r.Context()), req, &out)
+	setEditAudit(ev, meta)
+	if err == nil {
+		if !editJobID.MatchString(out.JobID) {
+			return errors.New("invalid helper update job ID")
 		}
 		ev.JobID = out.JobID
 		httpjson.Write(w, http.StatusAccepted, out)
@@ -304,7 +398,32 @@ type editViolation struct {
 type editErrorBody struct {
 	httpjson.Body
 	Violations *[]editViolation `json:"violations,omitempty"`
+	// Update preview only: the container status of update_unsupported, the
+	// code of check_stale and the reference to pull for image_missing.
+	Status  string `json:"status,omitempty"`
+	Code    string `json:"code,omitempty"`
+	PullRef string `json:"pullRef,omitempty"`
 }
+
+// update copies the details of an update refusal; anything outside the fixed
+// vocabulary is dropped.
+func (b *editErrorBody) update(code string, f *helperapi.EditFailure) {
+	switch {
+	case code == dockeredit.ErrCodeUpdateUnsupported && slices.Contains(updateStatuses, f.ContainerStatus):
+		b.Status = f.ContainerStatus
+	case code == dockeredit.ErrCodeCheckStale && slices.Contains(checkCodes, f.CheckCode):
+		b.Code = f.CheckCode
+	case code == dockeredit.ErrCodeImageMissing && dockeredit.ValidImageRef(f.PullRef):
+		b.PullRef = f.PullRef
+	}
+}
+
+var (
+	updateStatuses = []string{updatecheck.StatusPinned, updatecheck.StatusLocal, updatecheck.StatusNotAllowed,
+		updatecheck.StatusUnsupportedRef, updatecheck.StatusUnmanagedCompose, updatecheck.StatusUnknown, updatecheck.StatusError}
+	checkCodes = []string{updatecheck.CodeImageNotFound, updatecheck.CodeRegistryRateLimited, updatecheck.CodeRegistryUnreachable,
+		updatecheck.CodeRegistryInsecure, updatecheck.CodeTimeout, updatecheck.CodeCheckFailed}
+)
 
 func invalidEditBody(w http.ResponseWriter, ev *dockeredit.AuditEvent) {
 	ev.Outcome = "invalid"
@@ -342,6 +461,8 @@ func (s *Server) editFailure(w http.ResponseWriter, r *http.Request, ev *dockere
 		ev.Outcome = "policy_violation"
 	case "denied", "busy", "conflict", "policy_violation":
 		ev.Outcome = code
+	case dockeredit.ErrCodeCheckStale:
+		ev.Outcome = "conflict"
 	case "rate_limited", "too_many_confirmations":
 		ev.Outcome = "busy"
 		w.Header().Set("Retry-After", "2")
@@ -350,6 +471,12 @@ func (s *Server) editFailure(w http.ResponseWriter, r *http.Request, ev *dockere
 		s.log.WarnContext(r.Context(), "unexpected edit helper status", "status", failure.Status)
 	}
 	body := editErrorBody{Body: httpjson.Body{Error: httpjson.Code(code), Message: message}}
+	if opKind(ev.Operation) == dockeredit.KindUpdate {
+		body.update(code, failure)
+		if body.Code != "" {
+			ev.Codes = append(ev.Codes, body.Code)
+		}
+	}
 	// conflict carries findings only for create (name_in_use since the
 	// preview); edit conflicts keep their body without violations.
 	if code == "policy_violation" || code == "invalid_input" || code == "port_in_use" || code == "compose_managed" ||
@@ -374,6 +501,11 @@ func (s *Server) editFailure(w http.ResponseWriter, r *http.Request, ev *dockere
 }
 
 func publicEditError(op string, e *helperapi.EditFailure) (int, string, string) {
+	if opKind(op) == dockeredit.KindUpdate {
+		if status, message, ok := publicUpdateError(e); ok {
+			return status, e.Code, message
+		}
+	}
 	switch {
 	case e.Code == "not_found" && e.Status == http.StatusNotFound:
 		if op == "status" {

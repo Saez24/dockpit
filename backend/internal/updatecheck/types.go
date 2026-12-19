@@ -8,8 +8,8 @@ import (
 
 // Container statuses (spec §5.3). Clients branch on them.
 const (
-	StatusCurrent          = "current"
-	StatusUpdateAvailable  = "update_available"
+	StatusCurrent          = dockeredit.UpdateStatusCurrent
+	StatusUpdateAvailable  = dockeredit.UpdateStatusAvailable
 	StatusPinned           = "pinned"
 	StatusLocal            = "local"
 	StatusNotAllowed       = "not_allowed"

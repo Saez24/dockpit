@@ -50,7 +50,13 @@ const (
 	maxAuditStepLen    = 64  // Step
 	maxAuditNoteLen    = 128 // Note (comma-separated constants)
 	maxAuditNameLen    = 256 // Name, BackupName
-	maxAuditImageLen   = 512 // ImageOld, ImageNew
+	maxAuditImageLen   = 512 // ImageOld, ImageNew, Ref
+
+	// Label keys and env names of a new image.
+	maxAuditListed     = 64
+	maxAuditListedSize = 128
+	// Warnings, hints and changed image fields are fixed constants.
+	maxAuditConstants = 16
 )
 
 // Bound applies the audit limits to ev in place. It is the single place
@@ -134,7 +140,19 @@ func (ev *AuditEvent) Bound() {
 	ev.Mounts, dropped = boundMounts(ev.Mounts)
 	ev.MountsDropped = addDropped(ev.MountsDropped, dropped)
 
+	ev.Warnings = boundList(codeChars(ev.Warnings), maxAuditConstants, maxAuditCodeLen)
+	ev.Hints = boundList(codeChars(ev.Hints), maxAuditConstants, maxAuditCodeLen)
+	ev.ImageFields = boundList(codeChars(ev.ImageFields), maxAuditConstants, maxAuditCodeLen)
+	ev.LabelKeys = boundList(ev.LabelKeys, maxAuditListed, maxAuditListedSize)
+	ev.EnvNames = boundList(ev.EnvNames, maxAuditListed, maxAuditListedSize)
+
 	ev.fit(MaxAuditEventBytes - auditLineReserve)
+}
+
+// boundList is [boundStrings] without the dropped counter.
+func boundList(in []string, maxN, maxLen int) []string {
+	out, _ := boundStrings(in, maxN, maxLen)
+	return out
 }
 
 // AuditMount is one mount of a removed container in the audit
@@ -191,7 +209,8 @@ func (ev *AuditEvent) boundScalars() {
 		{&ev.Step, maxAuditStepLen}, {&ev.Note, maxAuditNoteLen},
 		{&ev.RequestID, maxAuditIDLen}, {&ev.Revision, 43}, {&ev.DeployedRevision, 43},
 		{&ev.Name, maxAuditNameLen}, {&ev.BackupName, maxAuditNameLen},
-		{&ev.ImageOld, maxAuditImageLen}, {&ev.ImageNew, maxAuditImageLen},
+		{&ev.ImageOld, maxAuditImageLen}, {&ev.ImageNew, maxAuditImageLen}, {&ev.Ref, maxAuditImageLen},
+		{&ev.RemoteDigest, maxAuditIDLen}, {&ev.ImageIDTag, maxAuditIDLen},
 	} {
 		*f.s = clean(*f.s, f.n)
 	}
@@ -251,6 +270,16 @@ func (ev *AuditEvent) fit(budget int) {
 		ev.AdjustmentPaths = ev.AdjustmentPaths[:n-1]
 		ev.AdjustmentsDropped = addDropped(ev.AdjustmentsDropped, 1)
 	}
+	// Env names and label keys of a new image go last; Truncated says so.
+	for _, list := range []*[]string{&ev.EnvNames, &ev.LabelKeys} {
+		for n := len(*list); n > 0 && size > budget; n-- {
+			size -= jsonStringLen((*list)[n-1]) + 1
+			*list = (*list)[:n-1]
+		}
+		if len(*list) == 0 {
+			*list = nil
+		}
+	}
 	// boundStrings returns nil for an empty list; match it, so a second
 	// Bound yields the same event.
 	if len(ev.Paths) == 0 {
@@ -279,10 +308,12 @@ func (ev *AuditEvent) encodedSize() int {
 		ev.ContainerID, ev.NewID, ev.JobID, ev.ImageIDOld, ev.ImageIDNew,
 		ev.Step, ev.Note, ev.Name, ev.BackupName, ev.ImageOld, ev.ImageNew,
 		ev.Kind, ev.DuplicateOfClaimed, ev.Action, ev.Severity,
+		ev.Ref, ev.RemoteDigest, ev.ImageIDTag,
 	} {
 		n += jsonStringLen(s)
 	}
 	n += jsonListLen(ev.Paths) + jsonListLen(ev.Codes) + jsonListLen(ev.AdjustmentPaths) + jsonListLen(ev.EnvFiles)
+	n += jsonListLen(ev.Warnings) + jsonListLen(ev.Hints) + jsonListLen(ev.ImageFields) + jsonListLen(ev.LabelKeys) + jsonListLen(ev.EnvNames)
 	n += len("null")
 	for _, m := range ev.Mounts {
 		n += mountLen(m)
