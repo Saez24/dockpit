@@ -238,7 +238,8 @@ func TestStackUpdateApplies(t *testing.T) {
 		}
 		end := f.a.find("stack_update_apply_end")
 		if len(end) != 1 || !end[0].TagWriteAttempted || end[0].TagRestored ||
-			end[0].Values["tags."+updRef] != [2]string{jfImg, updImgNew} {
+			end[0].Values["tags."+updRef] != [2]string{jfImg, updImgNew} ||
+			end[0].Values["tags."+updRef+".digest"] != [2]string{"", updDigest} {
 			t.Errorf("apply_end = %+v", end)
 		}
 	})
@@ -292,6 +293,195 @@ func TestStackUpdateRollback(t *testing.T) {
 			})
 		})
 	}
+}
+
+// setHealth changes the health status of a container.
+func (f *stackUpdateFixture) setHealth(t *testing.T, id, status string) {
+	t.Helper()
+	f.ae.mu.Lock()
+	defer f.ae.mu.Unlock()
+	m, err := f.ae.doc(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m["State"].(map[string]any)["Health"] = map[string]any{"Status": status}
+	f.ae.put(id, m)
+}
+
+// Spec §8.3, §9: once the old container of a service is gone its new one and
+// the new tag stay; the rollback reports failure.
+func TestStackUpdateOldContainerGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newStackUpdateFixture(t, nil)
+		old := f.containers(t)
+		st := f.runUpdate(t, func() {
+			f.ae.unhealthy["app"] = true
+			f.s.jobs.crash = func(p string) bool {
+				if p == "intent:app:"+intentVerify {
+					f.ae.mu.Lock()
+					delete(f.ae.containers, old["app"])
+					f.ae.mu.Unlock()
+				}
+				return false
+			}
+		})
+		assertOutcomeOf(t, st, OutcomeRollbackFailed)
+		if f.tag(t) != updImgNew || f.runs("app") != updImgNew {
+			t.Errorf("tag = %s, app runs %s", f.tag(t), f.runs("app"))
+		}
+		// The chain broke off: db is not reset either.
+		if f.ae.byServiceNew("db") == old["db"] || len(openStackJournals(t, f.s)) != 1 {
+			t.Error("db reset or journal removed")
+		}
+		for _, c := range f.ae.callLog() {
+			if strings.HasPrefix(c, "tag "+jfImg) {
+				t.Errorf("tag restored: %s", c)
+			}
+		}
+		end := f.a.find("stack_update_apply_end")
+		if len(end) != 1 || !end[0].TagWriteAttempted || end[0].TagRestored {
+			t.Errorf("apply_end = %+v", end)
+		}
+	})
+}
+
+// Spec §7.3: an old image removed before restore_tag leaves the tag on the
+// new one, with a hint and a warning.
+func TestStackUpdateTagNotRestorable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newStackUpdateFixture(t, nil)
+		old := f.containers(t)
+		st := f.runUpdate(t, func() {
+			f.ae.setFail("create", 1)
+			f.s.jobs.crash = func(p string) bool {
+				if p == "restore:before:"+updRef {
+					f.e.mu.Lock()
+					delete(f.e.images, jfImg)
+					f.e.mu.Unlock()
+				}
+				return false
+			}
+		})
+		assertOutcomeOf(t, st, OutcomeRolledBack)
+		if f.tag(t) != updImgNew || !slices.Equal(st.Hints, []string{hintTagRestoreFailed}) || st.Message != msgUpdateTagNotRestored {
+			t.Errorf("tag = %s, status = %+v", f.tag(t), st)
+		}
+		for name, id := range old {
+			if v := f.ae.view(id); v == nil || !v.State.Running || f.ae.byService(t, name) != id {
+				t.Errorf("%s not restored", name)
+			}
+		}
+		end := f.a.find("stack_update_apply_end")
+		if len(end) != 1 || end[0].Severity != "warn" || end[0].TagRestored || !slices.Equal(end[0].Hints, st.Hints) {
+			t.Errorf("apply_end = %+v", end)
+		}
+	})
+}
+
+// CU-T-16: nginx and nginx:latest are one reference and one tag move.
+func TestStackUpdateShortAndLongRef(t *testing.T) {
+	const ref = "docker.io/library/nginx:latest"
+	synctest.Test(t, func(t *testing.T) {
+		f := newStackUpdateFixture(t, func(f *applyFixture) {
+			for name, image := range map[string]string{"db": "nginx", "app": "nginx:latest"} {
+				sv := f.def.Services[name]
+				sv.Spec.Image = image
+				f.def.Services[name] = sv
+			}
+			f.e.mu.Lock()
+			defer f.e.mu.Unlock()
+			f.e.images[ref] = f.e.images[jfImg]
+			f.e.images["docker.io/library/nginx@"+updDigest] = f.e.images[updImgNew]
+		})
+		f.src.cand.Canonical = ref
+		res, err := f.updatePreview(t, stackUpdateReq(ref))
+		if err != nil {
+			t.Fatal(errText(err))
+		}
+		if len(res.Updates) != 1 || res.Updates[0].Ref != ref {
+			t.Fatalf("updates = %+v", res.Updates)
+		}
+		jobID, _, err := f.updateApply(t, res.ConfirmNonce)
+		if err != nil {
+			t.Fatal(errText(err))
+		}
+		f.s.Wait()
+		st, err := f.s.StackJobStatus(f.user, jobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOutcomeOf(t, st, OutcomeApplied)
+		if got, err := f.s.tagTarget(t.Context(), ref); err != nil || got != updImgNew {
+			t.Errorf("tag = %s %v", got, err)
+		}
+		if f.runs("db") != updImgNew || f.runs("app") != updImgNew {
+			t.Errorf("images = %s %s", f.runs("db"), f.runs("app"))
+		}
+		tags := 0
+		for _, c := range f.ae.callLog() {
+			if strings.HasPrefix(c, "tag ") {
+				tags++
+			}
+		}
+		if tags != 1 {
+			t.Errorf("tag calls = %d: %q", tags, f.ae.callLog())
+		}
+	})
+}
+
+// newHealthyDependencyFixture: app waits for the service_healthy of cache,
+// which the update leaves unchanged.
+func newHealthyDependencyFixture(t *testing.T) (f *stackUpdateFixture, app, cache string) {
+	t.Helper()
+	f = newStackUpdateFixture(t, func(f *applyFixture) {
+		f.def.Services["cache"] = stackTestService("cache", stackUpdOtherRef, "media_default")
+		a := f.def.Services["app"]
+		a.DependsOn = map[string]string{"db": "service_started", "cache": "service_healthy"}
+		f.def.Services["app"] = a
+		f.def.Order = []string{"db", "cache", "app"}
+		f.ae.healthy["cache"] = true
+	})
+	return f, f.ae.byService(t, "app"), f.ae.byService(t, "cache")
+}
+
+// CU-T-16: a stopped dependent on a stopped unchanged service_healthy target
+// stays stopped and waits for nothing.
+func TestStackUpdateStoppedDependentAndTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, app, cache := newHealthyDependencyFixture(t)
+		f.ae.exit(app)
+		f.ae.exit(cache)
+		start := time.Now()
+		st := f.runUpdate(t, nil)
+		assertOutcomeOf(t, st, OutcomeApplied)
+		if v := f.ae.view(f.ae.byService(t, "app")); v == nil || v.State.Running || v.Image != updImgNew {
+			t.Errorf("app = %+v", v)
+		}
+		if f.ae.byService(t, "cache") != cache || f.ae.view(cache).State.Running {
+			t.Error("cache touched")
+		}
+		if time.Since(start) >= 30*time.Second {
+			t.Error("waited for a stopped dependency")
+		}
+	})
+}
+
+// CU-T-16: a running unchanged target that is not healthy rolls back.
+func TestStackUpdateUnhealthyUnchangedTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, app, cache := newHealthyDependencyFixture(t)
+		st := f.runUpdate(t, func() { f.setHealth(t, cache, "unhealthy") })
+		assertOutcomeOf(t, st, OutcomeRolledBack)
+		if st.CurrentService != "cache" || st.Step != intentVerify {
+			t.Errorf("failed at %s %s", st.CurrentService, st.Step)
+		}
+		if f.tag(t) != jfImg || f.ae.byService(t, "app") != app || !f.ae.view(app).State.Running {
+			t.Errorf("not restored: tag %s", f.tag(t))
+		}
+		if f.ae.byService(t, "cache") != cache || !f.ae.view(cache).State.Running {
+			t.Error("cache touched")
+		}
+	})
 }
 
 // CU-T-16: a tag moved by someone else during the job rolls everything back

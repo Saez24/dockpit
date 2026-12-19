@@ -854,6 +854,14 @@ func (s *Service) endStack(j *stackJob, outcome, msg string, fail stackFailure, 
 	}
 	auditStackEnd(&end, j)
 	hints := auditStackTags(&end, r)
+	// Only the plan knows the checked digest; the journal does not, so a
+	// recovery reports the tags without it (container-update spec §11).
+	if r.Kind == KindStackUpdate && j.plan != nil {
+		for _, t := range j.plan.Tags {
+			end.Values["tags."+t.Ref+".digest"] = [2]string{"", t.RemoteDigest}
+		}
+		StackAuditValuePaths(&end)
+	}
 	s.audit(end)
 	now := s.now()
 	s.jobs.mu.Lock()
