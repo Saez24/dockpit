@@ -109,6 +109,28 @@ describe('ImagePull', () => {
     expect(bar.getAttribute('aria-valuetext')).not.toContain('mindestens');
   });
 
+  it('abgelaufene Erhöhung: erst der Knopf öffnet den Passwort-Dialog', async () => {
+    const requestElevation = vi.fn(async () => false);
+    Object.assign(TestBed.inject(AuthService), { requestElevation });
+    await render('nginx:1.27');
+    await startPull();
+    last().emit('error', { error: 'elevation_required' });
+    await settle();
+    expect(requestElevation).not.toHaveBeenCalled();
+
+    button('pull-resume')!.click();
+    await settle();
+    expect(requestElevation).toHaveBeenLastCalledWith({ forcePrompt: true });
+    ctrl.expectNone(`/api/docker/images/pull/${JOB}`);
+
+    requestElevation.mockResolvedValue(true);
+    button('pull-resume')!.click();
+    await settle();
+    ctrl.expectOne(`/api/docker/images/pull/${JOB}`).flush(pullStatus({ phase: 'extracting' }));
+    await settle();
+    expect(sources).toHaveLength(2);
+  });
+
   it('pulled → Vorschau erneut (einmal), solange das Feld unverändert ist', async () => {
     await render('nginx:1.27');
     await startPull();

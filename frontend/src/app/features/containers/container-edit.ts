@@ -1,5 +1,5 @@
 import { DatePipe, DOCUMENT, JsonPipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 import {
   afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, OnInit, runInInjectionContext, signal,
   untracked, ViewEncapsulation,
@@ -20,6 +20,7 @@ import {
   EditInspection, EditJobLastState, EditJobStatus, EditOutcome, EditPreview, EditSpec, EditViolation,
 } from '../../core/api/edit-spec';
 import { isStackName, SERVICE_NAME } from '../../core/api/stack';
+import { NO_ELEVATION_PROMPT } from '../../core/auth/auth.interceptor';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
 import type { LeaveGuarded } from '../../shared/leave-dialog/leave.guard';
@@ -341,7 +342,7 @@ class EditLiveRegion {
           {{ locale.t(draftOpen() ? 'common.cancel' : 'edit.page.back') }}
         </button>
         @if (!pending() && jobId() && !status()?.outcome && error()) {
-          <button matButton="filled" type="button" (click)="poll()">{{ locale.t('edit.retryStatus') }}</button>
+          <button matButton="filled" type="button" (click)="retryStatus()">{{ locale.t('edit.retryStatus') }}</button>
         } @else if (preview(); as plan) {
           <button matButton="outlined" type="button" (click)="back()">{{ locale.t('edit.back') }}</button>
           <button matButton="filled" type="button" [disabled]="typed() !== plan.confirmName" (click)="apply(plan)">
@@ -891,12 +892,26 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     if (this.jobId()) await this.poll();
   }
 
-  protected async poll() {
+  /** Polling endete mit `403`: erst der ausdrückliche Knopfdruck öffnet den Passwort-Dialog. */
+  private pollElevation = false;
+
+  /** „Status erneut abrufen“: nach abgelaufener Erhöhung zuerst neu freischalten (D4-3). */
+  protected async retryStatus() {
+    const id = this.jobId();
+    if (this.pollElevation) {
+      const elevated = await this.auth.requestElevation({ forcePrompt: true });
+      if (!elevated || this.destroyRef.destroyed || this.auth.user() !== this.user || id !== this.jobId()) return;
+    }
+    await this.poll();
+  }
+
+  /** Ohne Erhöhungsdialog: das Polling fragt nie ungefragt nach dem Passwort. */
+  private async poll() {
     const id = this.jobId();
     if (!id || this.pending()) return;
     await this.run(async () => {
       await new Promise<void>((resolve, reject) => {
-        this.api.watchJob(id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        this.api.watchJob(id, new HttpContext().set(NO_ELEVATION_PROMPT, true)).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
           next: (job) => { if (this.auth.user() === this.user) this.status.set(job); },
           error: reject, complete: resolve,
         });
@@ -1041,7 +1056,10 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
         }
       }
       const notFound = error instanceof HttpErrorResponse && error.status === 404;
+      this.pollElevation = !!this.jobId() && error instanceof HttpErrorResponse && error.status === 403
+        && body?.error === 'elevation_required';
       this.error.set(this.applyUncertain() ? this.locale.t('edit.applyUncertain')
+        : this.pollElevation ? this.locale.t('edit.poll.elevation')
         : this.jobId() && notFound ? this.locale.t('edit.jobMissing')
           : loading && notFound ? this.locale.t('edit.page.notFound') : this.locale.errorText(error));
     } finally {

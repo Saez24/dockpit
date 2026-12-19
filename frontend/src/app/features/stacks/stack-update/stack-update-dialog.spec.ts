@@ -148,6 +148,20 @@ describe('Stack-Update', () => {
     ctrl.match('/api/docker/images/pull/config');
   });
 
+  it.each([
+    ['stack_invalid', 422, 'update.stack.error.stack_invalid'],
+    ['stack_storage_invalid', 409, 'update.stack.error.stack_storage_invalid'],
+    ['stack_budget_exceeded', 422, 'update.stack.error.stack_budget_exceeded'],
+    ['image_missing', 422, 'update.stack.error.image_missing'],
+    ['update_unsupported', 422, 'update.stack.error.update_unsupported'],
+    ['edit_in_progress', 409, 'update.stack.error.edit_in_progress'],
+  ] as const)('%s: eigener Stack-Text', async (code, status, key) => {
+    const f = await open(false);
+    ctrl.expectOne(PREVIEW_URL).flush({ error: code }, { status, statusText: 'x' });
+    await settle(f);
+    expect(q(f, '[data-error]')!.textContent).toContain(de[key]);
+  });
+
   it('409 conflict: neue Vorschau liest den Prüfstand neu', async () => {
     const f = await open(false);
     ctrl.expectOne(PREVIEW_URL).flush({ error: 'conflict' }, { status: 409, statusText: 'Conflict' });

@@ -1,7 +1,8 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, effect, inject, InjectionToken, Service, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import { AuthService } from '../auth/auth.service';
 import { isPullConfig, isPullStarted, isPullStatus, parsePullStatus, PULL_JOB_ID, PullConfig, PullStarted, PullStatus } from './image-pull';
 
@@ -140,7 +141,7 @@ export class ImagePullService {
 
   /**
    * Stand neu holen und, falls der Job noch läuft, wieder verbinden („Erneut verbinden“,
-   * nach erneuter Erhöhung). Ein `403` öffnet über den Interceptor den Passwort-Dialog.
+   * nach erneuter Erhöhung). Ein `403` setzt nur `elevation`; den Passwort-Dialog öffnet der Aufrufer.
    */
   async resume(): Promise<void> {
     const job = this.job();
@@ -237,7 +238,8 @@ export class ImagePullService {
   private async refresh(jobId: string, reopen: boolean): Promise<void> {
     const gen = this.generation;
     try {
-      const value = await firstValueFrom(this.http.get<unknown>(`${BASE}/${encodeURIComponent(jobId)}`));
+      const value = await firstValueFrom(this.http.get<unknown>(`${BASE}/${encodeURIComponent(jobId)}`,
+        { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) }));
       if (gen !== this.generation || this.job()?.jobId !== jobId) return;
       if (!isPullStatus(value) || value.jobId !== jobId) {
         this.stream.set('unavailable');
