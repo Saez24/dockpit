@@ -20,5 +20,8 @@
     "lscr.io",
     "quay.io"
   ],
+  "updateCheck": {
+    "intervalHours": 24
+  },
   "allowUiSecretRoots": true
 }

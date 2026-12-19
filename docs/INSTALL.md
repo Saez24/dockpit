@@ -587,6 +587,192 @@ Meldet der Helper `store_rejected`, stelle die Sicherung wieder her (`sudo cp -a
 - **`apt purge`** löscht mit `/var/lib/dockpit-helper` auch die gespeicherten Freigaben. Ordner und Dateien im Home bleiben.
 - **Widerruf und Abschalten holen nichts zurück:** Werte, die schon in Entwürfe oder Container übernommen wurden, bleiben dort. Nach einem Leck musst du die Geheimnisse wechseln.
 
+## Update-Check für Container-Images: `updateCheck`
+
+Der Helper kann prüfen, ob es in der Registry zum **selben Tag** eines Container-Images einen neuen Digest gibt. Der Check ist rein lesend: Er lädt kein Image, verschiebt keinen Tag und verändert keinen Container. Neuere Versions-Tags sucht er nicht. Details: [Spezifikation](specs/container-update.md).
+
+> **Ausgeliefert ist der Check aus.** Die Policy des Pakets hat keinen Schlüssel `updateCheck`. Ein Upgrade ändert daran nichts und löst dafür keine Rückfrage von dpkg aus.
+
+> **Noch nicht enthalten:** das Aktualisieren von Containern und Stacks per Klick.
+
+> **Noch ungeprüft:** Der Check ist bisher nur mit Unit-Tests und Testdoppeln geprüft. Auf einer VM fehlt unter anderem der Nachweis, dass für lokal gebaute Images keine Registry angesprochen wird (CU-VM-9), sowie Ressourcenverbrauch, `systemd-analyze security` und Upgrade (CU-VM-8).
+
+### Was nach außen geht
+
+Vor dem Einschalten solltest du wissen: **Der Helper lässt Image-Namen samt Tag an die Registries senden**, nach dem Einschalten auch ohne weiteres Zutun. Die Verbindung baut dockerd auf, nicht Dockpit.
+
+Angefragt wird eine Referenz nur, wenn alle diese Punkte zutreffen:
+
+- Ihre Registry steht in `registries`.
+- Ihre Herkunft ist nachgewiesen (siehe [Herkunftsliste](#herkunftsliste)).
+- Mindestens ein Container verwendet sie. Container aus fremden Compose-Projekten, Swarm-Container, lokal erkannte und per Digest festgelegte Images fragt Dockpit nicht an.
+
+`registries` begrenzt die **Referenz**, nicht jede Verbindung. dockerd kontaktiert zusätzlich:
+
+- die `registry-mirrors` aus `/etc/docker/daemon.json` (nur für Docker Hub). Ein Mirror sieht die Namen und bestimmt mit, welcher Digest zu einem Tag gehört. Du vertraust ihm also wie der Registry.
+- den Token-Server der Registry,
+- gegebenenfalls weitere Hosts, etwa ein CDN.
+
+Proxy- und TLS-Einstellungen sind die von dockerd. Zugangsdaten verwendet der Check nicht, auch nicht die aus `docker login`. Private Images erscheinen deshalb als Fehler („nicht gefunden“).
+
+**Unsichere Ziele:** Steht die Registry in `insecure-registries`, fragt Dockpit sie nicht an (`registry_insecure`). Für Docker Hub gilt das auch, wenn ein Mirror `http://` verwendet, als unsicher eingetragen ist oder `localhost` bzw. eine IP-Adresse aus `InsecureRegistryCIDRs` ist.
+
+**Grenze dieser Prüfung:** Dockpit löst Hostnamen nicht auf. Zeigt der **Name** eines `https`-Mirrors oder einer Registry auf eine Adresse in `InsecureRegistryCIDRs`, spricht dockerd sie **ohne Zertifikatsprüfung** an, und Dockpit erkennt das nicht. `127.0.0.0/8` und `::1` gehören immer zu diesen Netzen. Prüfe, was bei dir gilt, und wohin die Namen auflösen:
+
+```bash
+sudo docker info --format '{{json .RegistryConfig}}'   # Mirrors, InsecureRegistryCIDRs, IndexConfigs
+getent ahosts <hostname-des-mirrors-oder-der-registry>
+```
+
+### Kontingent der Registry
+
+Jede Prüfung ruft das Manifest ab. Bei Docker Hub **zählt das voraussichtlich wie ein Pull** (nach Docker-Dokumentation und Quelltext, noch nicht gemessen). Anonym sind dort 100 Abrufe je 6 Stunden je IPv4-Adresse bzw. IPv6-/64-Netz möglich. Das Kontingent teilen sich alle Geräte hinter derselben Adresse mit deinen eigenen Pulls.
+
+Verbrauch als Faustregel: je geprüfter Referenz ein Abruf pro Intervall, zum Beispiel 20 Referenzen bei `intervalHours: 24` etwa 20 Abrufe am Tag. „Jetzt prüfen“ kommt dazu.
+
+Dockpit begrenzt sich selbst:
+
+- ein Lauf zur Zeit, Referenzen nacheinander mit 1 s Pause, höchstens 30 s je Referenz und 256 Referenzen je Lauf,
+- erster Lauf 10 Minuten nach dem Start des Helpers, danach alle `intervalHours` mit bis zu einer Stunde Abweichung,
+- „Jetzt prüfen“ höchstens einmal in 10 Minuten für alle Admins zusammen; Referenzen, die vor weniger als einer Stunde versucht wurden, werden übersprungen,
+- meldet eine Registry ein Limit, lässt Dockpit sie bis zum nächsten geplanten Lauf aus.
+
+### Einschalten
+
+Voraussetzung ist Docker-API 1.44 wie beim Bearbeiten (nicht mit `docker.io` aus Debian 12). Debian 12 mit Docker CE ab Version 25 ist ungeprüft.
+
+1. In `/etc/dockpit/container-policy.json` den Schlüssel ergänzen (auf die Kommas achten):
+
+   ```json
+   "updateCheck": { "intervalHours": 24 }
+   ```
+
+   `intervalHours` ist eine ganze Zahl von 6 bis 168. `registries` muss gesetzt und darf nicht leer sein. **Ein ungültiger Wert oder ein unbekanntes Feld macht die ganze Policy ungültig**, dann sind auch Container-Bearbeitung, Stacks und „Image laden“ aus. Eine Vorlage steht in `/usr/share/doc/dockpit/examples/container-policy.json`; übernimm daraus nur diesen Eintrag.
+
+2. Syntax prüfen, Helper neu starten (die Policy wird nur beim Start gelesen) und das Log ansehen:
+
+   ```bash
+   python3 -I -m json.tool /etc/dockpit/container-policy.json >/dev/null && echo ok
+   sudo systemctl restart dockpit-helper
+   journalctl -u dockpit-helper -b --since "-1 min" | grep -iE "update check|policy"
+   ```
+
+   Ist der Check an, erscheint keine Zeile. Die Zeile `update check off` nennt mit `reason` die Ursache: `not_configured` (Schlüssel fehlt), `registries_not_set`, `unavailable` (Policy abgelehnt oder Zustandsverzeichnis unbrauchbar).
+
+**Abschalten:** Den ganzen Eintrag `"updateCheck": { … }` entfernen (er kann über mehrere Zeilen gehen) und auf gültiges JSON achten, etwa kein Komma vor `}`. Danach prüfen und den Helper neu starten:
+
+```bash
+python3 -I -m json.tool /etc/dockpit/container-policy.json >/dev/null && echo ok   # erwartet: ok
+sudo systemctl restart dockpit-helper
+journalctl -u dockpit-helper -b --since "-1 min" | grep -iE "update check|policy"
+# erwartet: "update check off" mit reason "not_configured", keine Zeile "policy rejected"
+```
+
+Schon gesendete Namen lassen sich nicht zurückholen.
+
+Der Helper protokolliert `helper_docker_update_check_start`, `helper_docker_update_check_run` (nur Zahlen) und `helper_docker_update_origin_set` in seinem Journal:
+
+```bash
+journalctl -u dockpit-helper | grep helper_docker_update
+```
+
+Ein Ergebnis, dessen letzte erfolgreiche Prüfung älter als 7 Tage ist, zeigt Dockpit als Fehler.
+
+### Herkunftsliste
+
+`RepoDigests` allein belegt nicht, dass ein Image aus einer Registry stammt. Deshalb führt der Helper je Referenz einen Nachweis in `/var/lib/dockpit-helper/update-origins.json` (`root`, `0600`):
+
+- **`pulled`:** Dockpit hat die Referenz selbst per Tag geladen. Das wird auch bei ausgeschaltetem Check vermerkt. Pulls auf der Konsole, Pulls per Digest und Pulls mit älteren Dockpit-Versionen zählen nicht.
+- **`consent`:** Ein Admin hat die Prüfung dieser Referenz ausdrücklich erlaubt („Herkunft nicht bestätigt“ → „Prüfen erlauben“).
+
+> **Erlaube keine lokal gebauten Images.** Ihr Name ginge an die Registry, und ein fremdes Image gleichen Namens erschiene als Update. Der Nachweis gilt für den Namen: Baust du später unter einem schon nachgewiesenen Namen selbst, entferne den Eintrag. Im klassischen Store erkennt Dockpit den Neubau als „Lokales Image“, sobald der Container ihn verwendet, im containerd-Store nicht.
+
+#### Verwaiste Einträge und volle Liste
+
+Einträge verfallen **nicht**, auch nicht, wenn kein Container die Referenz mehr verwendet. Ein solcher verwaister `pulled`- oder `consent`-Eintrag sendet nichts, solange kein Container den Namen trägt. Entsteht später wieder einer, wird er erneut angefragt, im containerd-Store auch dann, wenn das Image lokal gebaut ist. Die Oberfläche bietet das Zurücknehmen nur für Referenzen vorhandener Container an.
+
+Die Liste fasst 512 Einträge bzw. 64 KiB. Ist sie voll, entstehen keine neuen Nachweise: Das Journal meldet `update origin list is full`, neue Referenzen bleiben auf „Herkunft nicht bestätigt“, und eine Zustimmung wird abgelehnt. Ist die Datei unlesbar oder ungültig, gilt **keine** Referenz als nachgewiesen (`update origins unusable`).
+
+Einträge entfernt root von Hand (dafür wird `python3` gebraucht). Tu das nur, wenn in Dockpit gerade keine Aktion läuft (Image laden, Bearbeiten, Anlegen, Stack, Secrets-Ordner). Der Stopp des Helpers stoppt auch `dockpitd`; die Oberfläche ist bis zum letzten Schritt nicht erreichbar.
+
+```bash
+sudo systemctl stop dockpit-helper
+F=/var/lib/dockpit-helper/update-origins.json
+sudo cp -a "$F" "$F.bak"
+sudo python3 -I -c 'import json,sys
+for e in json.load(open(sys.argv[1]))["origins"]:
+    print(e["source"], e["canonical"])' "$F"
+```
+
+Die zu entfernenden Referenzen genau so, wie ausgegeben, anstelle von `REFERENZ` angeben (mehrere mit Leerzeichen getrennt):
+
+```bash
+sudo python3 -I -c 'import json,os,sys,tempfile
+p, drop = sys.argv[1], set(sys.argv[2:])
+with open(p) as f:
+    d = json.load(f)
+missing = drop - {e["canonical"] for e in d["origins"]}
+if not drop or missing:
+    sys.exit("Nichts geändert. Nicht in der Liste: " + " ".join(sorted(missing)))
+d["origins"] = [e for e in d["origins"] if e["canonical"] not in drop]
+fd, t = tempfile.mkstemp(prefix=".edit.", dir=os.path.dirname(p))
+with os.fdopen(fd, "w") as f:
+    json.dump(d, f, separators=(",", ":"))
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(t, p)
+os.fsync(os.open(os.path.dirname(p), os.O_RDONLY))
+print("Entfernt:", len(drop))' "$F" REFERENZ
+sudo stat -c '%U:%G %a' "$F"                     # erwartet: root:root 600
+sudo systemctl start dockpit-helper dockpitd
+sleep 5
+systemctl is-active dockpit-helper dockpitd      # erwartet: zweimal active
+```
+
+Öffne anschließend in Dockpit die Container-Ansicht und prüfe das Log. Erwartet ist keine Zeile:
+
+```bash
+journalctl -u dockpit-helper --since "-2 min" | grep "update origins unusable"
+```
+
+Erscheint sie, stelle die Sicherung wieder her (`sudo cp -a "$F.bak" "$F"`) und führe `sudo systemctl restart dockpit-helper` aus.
+
+Ist die Datei ungültig und nicht zu reparieren, kannst du sie bei gestopptem Helper löschen. Das kostet alle Nachweise, sendet aber nichts zusätzlich.
+
+### containerd-Image-Store
+
+Er ist bei Neuinstallationen ab Docker Engine 29 Standard.
+
+- Auch nie veröffentlichte, lokal gebaute Images haben dort `RepoDigests`. Sie erscheinen als „Herkunft nicht bestätigt“ statt „Lokales Image“. Erlaube sie nicht (siehe oben).
+- Veröffentlicht eine Registry den Index neu, ohne das Image deiner Plattform zu ändern, meldet der Check ein Update. Ein Aktualisieren würde im containerd-Store den Container durch einen inhaltsgleichen ersetzen. Im klassischen Store (overlay2) wäre nichts zu ersetzen.
+
+### Downgrade
+
+**Vor einem Downgrade** den ganzen Eintrag `updateCheck` wie unter „Abschalten“ entfernen und die Kontrolle dort ausführen. Eine ältere Version kennt den Schlüssel nicht und verwirft die ganze Policy. Die Dateien `update-origins.json` und `update-check.json` können liegen bleiben. `apt purge` löscht sie mit dem Zustandsverzeichnis.
+
+### Handreparatur nach einem Update: Tag zurücksetzen
+
+Dieser Abschnitt gehört zum Aktualisieren per Klick, das noch nicht enthalten ist.
+
+Ein Update verschiebt den Tag auf das neue Image. Scheitert auch das Zurücksetzen (`rollback_failed`), bleibt das Journal liegen: `/var/lib/dockpit-helper/edit-journal/update-<jobId>.json`, bei Stacks `stack-<jobId>.json`. Gehe wie unter [(a)](#a-ersetzen-und-rückgängigmachen-sind-fehlgeschlagen-rollback_failed) vor. **Pflichtschritt, bevor du das Journal löschst:** den Tag prüfen, sonst kann er auf dem neuen Image bleiben.
+
+```bash
+sudo cat /var/lib/dockpit-helper/edit-journal/update-<jobId>.json    # tagRef, tagOldId, tagNewId, tagWriteAttempted
+sudo docker image inspect -f '{{.Id}}' <tagRef>
+```
+
+Ist `tagWriteAttempted` `true`, bleibt der alte Container, und zeigt der Tag auf `tagNewId` oder fehlt er, dann zurücksetzen:
+
+```bash
+sudo docker tag <tagOldId> <tagRef>
+```
+
+Erst danach `sudo rm /var/lib/dockpit-helper/edit-journal/update-<jobId>.json` (bei Stacks `stack-<jobId>.json`) und `sudo systemctl restart dockpit-helper`.
+
+Zeigt der Tag auf ein drittes Image, hat ihn jemand anderes gesetzt; prüfe das, bevor du ihn änderst. Bei Stacks gilt das für jede Referenz unter `tags` (`ref`, `oldId`, `newId`). Meldet Dockpit nur, dass der Tag nicht zurückgesetzt werden konnte, existiert das alte Image nicht mehr; der alte Container läuft, der Tag zeigt auf das neue Image.
+
+Ein **Downgrade bei offenem Update-Journal** vermeiden: Eine ältere Version kennt die Datei nicht und meldet für alle Bearbeitungen `busy`.
+
 ## Teststatus
 Die Vorlagen zum Ausfüllen stehen in [ABNAHME.md](ABNAHME.md) (Wegwerf-VMs Debian 13 und 12, einschließlich Sicherheits-Gate) und in [ABNAHME-ZIELSERVER.md](ABNAHME-ZIELSERVER.md) (Zielserver, getrennt). Ergebnisse stehen erst nach dem Ausfüllen dort; dieser Abschnitt bleibt der Überblick.
 
