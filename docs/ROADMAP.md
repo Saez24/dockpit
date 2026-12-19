@@ -445,6 +445,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
           - ⏳ Debian 12 (systemd 252) für P4 vorerst ausgenommen (Entscheidung des Nutzers, 2026-12-18; keine VM): Die Release-Sperre (Spec §14, M7) gilt nur für Debian 13. Nachholen, sobald eine VM da ist. **Das Release mit Schritt 9** nennt Anlegen/Korrigieren auf Debian 12 in `INSTALL.md` und Changelog als aktiv, aber ungeprüft.
           - ⏳ Offen: (b) P6: bei `strict` den festen Container-Hinweis zeigen, Listen ohne `releasable` als nicht ausführbar kennzeichnen, Hinweistext für fehlendes `u+w` am Elternordner; `helper_unavailable` (502) nach `apply` heißt wie `rolledBack: false` immer „Ordner prüfen“, nie „nicht ausgeführt“ (Pflicht für P6); (c) nach P4 eigener kleiner Backend-PR: Env-Leser-Slot in `dockeredit/stack_hostenv.go` je Akteur mit Gesamtgrenze (heute sperrt ein hängendes Home die Env-Importe aller; niedrig, kein Release-Blocker).
         - ⏳ P5 Paketierung (eigene Freigabe Elenas) · P6 Frontend Anlegen und Korrigieren · P7 Doku.
+          - ⏳ Nächste Schritte (Stand 2026-12-19): VM-Läufe SF-T-31 und SF-T-16/24 durch den Nutzer (Debian 13, `docs/vm/*.md`, beide am selben Commit) → Schritt 9 → P5 → P6 → Test durch den Nutzer → P7. Danach Container-Update.
           - ⏳ Mit P7 in Spec §11 klarstellen: Maßgeblich ist die Quelle. Über den Projektordner gelesene Dateien erscheinen im Audit mit relativem Namen, auch wenn sie in einem freigegebenen Ordner liegen (Elena, Info).
     - YAML-Anker, Aliase und Merge-Schlüssel sowie Top-Level-Erweiterungen `x-*` unterstützt. Zyklenerkennung und feste Expansionsgrenzen, Schema- und Policy-Prüfung nach der Auflösung.
     - Kompakte Stack-Buttons mit 32 px am Desktop und 44 px auf Touch-Geräten. 981 Frontend-Tests, Produktionsbuild und Chromium-Importprüfung grün. Sicherheitsreview des Imports einschließlich Host-Dateizugriff ohne offene blockierende Befunde (Elena, 2026-12-04). Zielserver-Abnahme des Imports offen.
@@ -456,7 +457,13 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Geplant (Formular): P2 Template-Metadaten, danach P3 Unraid-XML-Import in dasselbe Formular (je eigene Spec und eigener PR).
 - Geplant (später, Wunsch 2026-12-17): Schnellanpassung von IP-Adresse und DNS-Server je Container, ohne den vollen Editor zu öffnen. Hintergrund: Manche Container sollen über den Pi-hole auflösen. Der Editor kann das schon (IPv4/IPv6 je Netzwerk, Felder `dns`, `dnsSearch`, `dnsOptions`, `extraHosts`). Neu wäre ein kurzer Dialog, optional mit einer Vorgabe „Pi-hole“ (DNS-Server) für mehrere Container auf einmal. Es gilt derselbe Ablauf wie beim Bearbeiten (Vorschau, Ersatz mit Journal und Rollback, Namenseingabe). Eigene Spezifikation (Lars), Umsetzung Gregor/Kilian, Review Elena. Der Unraid-XML-Import (P3) bleibt ausdrücklich geplant.
 - Offen: Live-Logs, Verwaltung von Netzwerken, Volumes und Images.
-- Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick. Eingeplant (Nutzerentscheidung 2026-12-18) direkt nach dem Secrets-Ordner unter „Stacks“ (Verzeichnis-Assistent, Schritt 3 oben).
+- ⏳ Offen: Container-Update-Check (Image-Digest gegen Registry), Benachrichtigung und Update per Klick. Eingeplant (Nutzerentscheidung 2026-12-18) direkt nach dem Secrets-Ordner unter „Stacks“ (Verzeichnis-Assistent, Schritt 3 oben).
+  - ✅ S0 Spec (Stand 2026-12-19, mit PR #51 in `main`, `7afa4e3`): [specs/container-update.md](specs/container-update.md), Lars nach Entwurf von Max, von Elena freigegeben (Stand `4a97f07`). Nur Doku, nichts implementiert.
+  - Entschieden (2026-12-19): O-1 dockerd; O-2 Check vorerst aus (an erst nach bestandenem CU-VM-9); O-10 Option C.
+  - Reihenfolge (Spec §15): S1 erst nach dem Secrets-Ordner, fertig erst mit CU-VM-9. S4a ist ein eigener Fix (Polling von `edit-jobs` verlängert die Erhöhung), eigener PR vor oder in S5.
+  - ⏳ Offen: O-9 (vor S5) und die übrigen offenen Punkte in Spec §14.
+  - ⏳ Offen: Images aus `docker compose build` tragen das Compose-Projekt-Label; laut Spec §7.4 folgt daraus `unmanaged_compose` bzw. `label_reserved`. Nach CU-VM-11 entscheiden, ob das so bleibt.
+  - Optional: Audit-Hinweis bei übersprungener Wartezeit.
 
 ## 0.6 – System (entfällt, übernimmt Cockpit)
 - ~~apt update/upgrade mit Live-Ausgabe, Reboot-Hinweis; Ordner-Rechte und ACLs~~ → Cockpit
