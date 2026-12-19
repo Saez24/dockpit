@@ -112,7 +112,8 @@ export async function openSecretFolderDialog(
     p { margin: 0 0 var(--space-2); }
     .mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
     .warn { color: var(--warn); }
-    input { display: block; box-sizing: border-box; inline-size: min(100%, 24rem); min-block-size: 44px; margin-block: .4rem; padding-inline: var(--space-2); font-family: var(--font-mono); color: var(--text); background: var(--bg); border: 1px solid var(--field-outline); border-radius: var(--r-sm); }
+    input { display: block; box-sizing: border-box; inline-size: min(100%, 24rem); min-block-size: 44px; font-size: 16px; margin-block: .4rem; padding-inline: var(--space-2); font-family: var(--font-mono); color: var(--text); background: var(--bg); border: 1px solid var(--field-outline); border-radius: var(--r-sm); }
+    @media (pointer: fine) and (not (any-pointer: coarse)) { input { font-size: 13px; } }
     mat-dialog-actions { gap: .5rem; flex-wrap: wrap; }
     .destructive:not([aria-disabled='true']) { background: var(--bad); color: var(--bg); }
   `,

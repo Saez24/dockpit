@@ -11,8 +11,8 @@ import { LocaleService } from '../../../core/i18n/locale.service';
   imports: [MatButton],
   template: `
     <div class="command">
-      <code>{{ command() }}</code>
-      <button matButton="outlined" type="button" data-action="copy"
+      <code [id]="codeId">{{ command() }}</code>
+      <button matButton="outlined" class="compact" type="button" data-action="copy" [attr.aria-describedby]="codeId"
         [attr.aria-label]="locale.format('secretFolders.command.copyFor', { entry: entry() })" (click)="copy()">
         {{ locale.t('secretFolders.command.copy') }}
       </button>
@@ -22,18 +22,19 @@ import { LocaleService } from '../../../core/i18n/locale.service';
     }
     <p role="status" class="muted">{{ copied() }}</p>
   `,
-  styles: `
+  styles: [`
     :host { display: block; }
     p { margin: 0 0 var(--space-1); }
     p:empty { margin: 0; }
     .command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-end: var(--space-1); }
     code { flex: 1 1 16rem; min-inline-size: 0; font-family: var(--font-mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
-    button { min-block-size: 44px; }
-    @media (pointer: fine) and (not (any-pointer: coarse)) { button { min-block-size: 32px; } }
     .warn { color: var(--warn); font-size: .85rem; }
-  `,
+  `, `@use './compact'; @include compact.buttons;`],
 })
 export class SecretFolderCommand {
+  private static nextId = 0;
+  /** Macht gleich benannte Kopierknöpfe über den Befehl unterscheidbar. */
+  protected readonly codeId = `secret-command-${SecretFolderCommand.nextId++}`;
   protected readonly locale = inject(LocaleService);
   readonly command = input.required<string>();
   /** Wofür der Befehl ist, im Namen des Kopierknopfs. */

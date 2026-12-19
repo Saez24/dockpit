@@ -35,7 +35,7 @@ import { secretFolderPlace } from './secret-folder-place';
             }
           </ul>
           @if (canCheck()) {
-            <button matButton="outlined" type="button" data-action="recheck" disabledInteractive [disabled]="busy()"
+            <button matButton="outlined" class="compact" type="button" data-action="recheck" disabledInteractive [disabled]="busy()"
               [attr.aria-label]="locale.format('secretFolders.interrupted.recheckFor', { path: home() + '/' + entry.path })"
               (click)="recheck.emit(entry.path)">{{ locale.t('secretFolders.interrupted.recheck') }}</button>
           }
@@ -43,7 +43,7 @@ import { secretFolderPlace } from './secret-folder-place';
       }
     </div>
   `,
-  styles: `
+  styles: [`
     .box { padding: var(--space-2) var(--space-3); margin: var(--space-2) 0; border: 1px solid var(--warn); border-radius: var(--r-md); }
     section { padding-block: var(--space-2); border-top: 1px solid var(--border); }
     h4 { margin: 0 0 var(--space-1); font-size: .9rem; }
@@ -51,10 +51,8 @@ import { secretFolderPlace } from './secret-folder-place';
     ul { margin: 0 0 var(--space-2); padding: 0; list-style: none; }
     .mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
     .warn { color: var(--warn); }
-    button { min-block-size: 44px; }
-    @media (pointer: fine) and (not (any-pointer: coarse)) { button { min-block-size: 32px; } }
     @media (forced-colors: active) { .box { border-color: CanvasText; } }
-  `,
+  `, `@use './compact'; @include compact.buttons;`],
 })
 export class SecretFolderInterrupted {
   protected readonly locale = inject(LocaleService);

@@ -579,6 +579,99 @@ describe('SecretFolders', () => {
       expect(el.querySelector('app-secret-folder-command code')!.textContent).toBe(undo);
     });
 
+    it('behält den Hinweis samt Befehlen, wenn der Verwaltungszugriff während apply abläuft', async () => {
+      await load(WRITABLE);
+      await checked();
+      const request = await submitApply();
+      elevated.set(false);
+      await settle();
+      request.flush({ error: 'secret_folder_apply_failed', rolledBack: false, undoCommands: [undo] }, { status: 500, statusText: 'x' });
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(el.querySelector('[data-check] code')?.textContent).toBe(undo);
+      });
+      elevated.set(true);
+      await settle();
+      ctrl.expectOne(URL).flush(WRITABLE);
+      await settle();
+      expect(el.querySelector('[data-check] code')?.textContent).toBe(undo);
+      user.set('bert');
+      await settle();
+      ctrl.expectOne(URL).flush(WRITABLE);
+      user.set('anna');
+      await settle();
+      ctrl.expectOne(URL).flush(WRITABLE);
+      await settle();
+      expect(el.querySelector('[data-check]')).toBeNull();
+    });
+
+    it('behält den Hinweis auch bei 502 und abgelaufenem Zugriff', async () => {
+      await load(WRITABLE);
+      await checked();
+      const request = await submitApply();
+      elevated.set(false);
+      await settle();
+      request.flush({ error: 'helper_unavailable' }, { status: 502, statusText: 'x' });
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(el.querySelector('[data-check]')?.textContent).toContain('/home/anna/compose/secrets');
+      });
+    });
+
+    it('behält „Ordner prüfen“ über weitere Aktionen, bis „Schließen“ oder ein erfolgreiches apply desselben Pfads', async () => {
+      await load(WRITABLE);
+      await checked();
+      (await submitApply()).flush({ error: 'internal' }, { status: 500, statusText: 'x' });
+      await reloadedWritable();
+      await checked({ path: 'compose/other' }, 'compose/other');
+      expect(el.querySelector('[data-check]')).not.toBeNull();
+      await checked();
+      (await submitApply()).flush(applied());
+      await reloadedWritable();
+      expect(el.querySelector('[data-check]')).toBeNull();
+
+      await checked();
+      (await submitApply()).flush({ error: 'internal' }, { status: 500, statusText: 'x' });
+      await reloadedWritable();
+      button('close-check').click();
+      await settle();
+      expect(el.querySelector('[data-check]')).toBeNull();
+    });
+
+    it('beschriftet „Prüfen“ nur beim Prüfen mit „Wird geprüft“ und macht Kopierknöpfe unterscheidbar', async () => {
+      await load(WRITABLE);
+      await check('compose/secrets');
+      expect(button('check').textContent).toContain(t['secretFolders.checking']);
+      ctrl.expectOne(`${URL}/preview`).flush(fixable({
+        findings: ['a', 'b'].map((n) => ({
+          code: 'acl_present', entry: 'compose/x', manualCommand: `setfacl -P -b -- '/home/anna/compose/${n}'`,
+        })),
+      }));
+      await settle();
+      const ids = [...el.querySelectorAll('[data-action="copy"]')].map((b) => b.getAttribute('aria-describedby')!);
+      expect(new Set(ids).size).toBe(2);
+      expect(el.querySelector(`#${ids[1]}`)!.textContent).toContain('/compose/b');
+      el.querySelectorAll<HTMLButtonElement>('[data-action="revoke"]')[0]?.click();
+      button('release').click();
+      await confirm('compose/secrets');
+      expect(button('check').textContent).not.toContain(t['secretFolders.checking']);
+      ctrl.expectOne(`${URL}/apply`).flush(applied());
+      await reloadedWritable();
+    });
+
+    for (const code of ['special_bits', 'acl_present', 'tree_too_large']) {
+      it(`zeigt den u+w-Hinweis nicht neben ${code}`, async () => {
+        await load(WRITABLE);
+        el.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+        await settle();
+        await checked({
+          releasable: false, confirmNonce: undefined, expiresAt: undefined, changes: [], commands: [],
+          findings: [{ code: 'missing', entry: 'compose/secrets' }, { code, entry: 'compose' }],
+        });
+        expect(el.querySelector('[data-no-mkdir]')).toBeNull();
+      });
+    }
+
     it('meldet bei rolledBack true keinen Prüfbedarf', async () => {
       await load(WRITABLE);
       await checked();

@@ -23,6 +23,8 @@ import { SecretFolderInterrupted } from './secret-folder-interrupted';
 
 /** Ausgang von `apply` offen oder nicht zurückgenommen: „Ordner prüfen“. */
 interface ToCheck {
+  /** Wer `apply` ausgelöst hat; nur er sieht den Hinweis, auch ohne Verwaltungszugriff. */
+  user: string | null;
   path: string;
   /** Der Helper meldet `rolledBack: false`; sonst fehlt eine eindeutige Antwort. */
   notRolledBack: boolean;
@@ -116,13 +118,19 @@ export class SecretFolders {
   /** Angelegt werden sollte, aber der Helper plant nichts (etwa Elternordner ohne `u+w`). */
   protected readonly noMkdir = computed(() => {
     const checked = this.checked();
-    return !!checked?.request.create && !checked.value.releasable
-      && checked.value.findings.some((f) => f.code === 'missing') && !checked.value.changes.some((c) => c.op === 'mkdir');
+    if (!checked?.request.create || checked.value.releasable || checked.value.changes.some((c) => c.op === 'mkdir')) return false;
+    const codes = checked.value.findings.map((f) => f.code);
+    // Diese Befunde erklären den Grund selbst.
+    return codes.includes('missing') && !codes.some((c) => c === 'special_bits' || c === 'acl_present' || c === 'tree_too_large');
   });
-  protected readonly toCheck = signal<ToCheck | null>(null);
+  /** Bleibt bis „Schließen“ oder erfolgreiches `apply` desselben Pfads, je Pfad ein Eintrag. */
+  private readonly checks = signal<ToCheck[]>([]);
+  protected readonly toCheck = computed(() => this.checks().filter((check) => check.user === this.auth.user()));
   protected readonly applied = signal<SecretFolderApplied | null>(null);
   protected readonly pathInvalid = signal(false);
   protected readonly busy = signal(false);
+  /** Nur während „Prüfen“, für die Beschriftung des Buttons. */
+  protected readonly checking = signal(false);
   protected readonly retry = createCountdown();
   protected readonly failure = signal<Failure | null>(null);
   protected readonly done = signal('');
@@ -142,6 +150,11 @@ export class SecretFolders {
   });
 
   constructor() {
+    // Nach einem Benutzerwechsel verfallen die Hinweise; der Ablauf des Zugriffs lässt sie stehen.
+    effect(() => {
+      const user = this.auth.user();
+      untracked(() => this.checks.update((checks) => checks.filter((check) => check.user === user)));
+    });
     effect(() => {
       this.owner();
       untracked(() => {
@@ -219,12 +232,14 @@ export class SecretFolders {
       this.pathInvalid.set(true);
       return;
     }
+    this.checking.set(true);
     await this.run(async (stale) => {
       const value = await this.api.preview(request.path, request.create, request.fix);
       if (stale()) return;
       this.preview.set({ request, value });
       this.focusAfterRender('#secret-folder-result');
     });
+    if (!this.destroyRef.destroyed) this.checking.set(false);
   }
 
   protected async release() {
@@ -233,6 +248,7 @@ export class SecretFolders {
     this.clearFeedback();
     const home = this.home();
     const fullPath = `${home}/${preview.path}`;
+    const user = this.auth.user();
     const loose = this.loose();
     let applied: SecretFolderApplied | undefined;
     await this.run(() => this.confirm({
@@ -244,6 +260,7 @@ export class SecretFolders {
       },
     }, {
       done: () => {
+        this.dropCheck(fullPath);
         this.applied.set(applied ?? null);
         this.releasedWarnings.set(applied?.warnings ?? []);
         this.releasedLoose.set(loose);
@@ -251,22 +268,34 @@ export class SecretFolders {
         this.preview.set(null);
         this.model.set(NO_INPUT);
       },
-      failed: (error) => this.applyFailed(error, fullPath),
+      failed: (error) => this.applyFailed(error, user, fullPath),
       spent: () => this.preview.set(null),
     }));
   }
 
-  private applyFailed(error: unknown, path: string) {
+  private applyFailed(error: unknown, user: string | null, path: string) {
     if (nothingChanged(error)) {
       this.fail(error);
       return;
     }
     const notRolledBack = stackErrorCode(error) === 'secret_folder_apply_failed';
     const commands: unknown = notRolledBack ? stackErrorBody(error)['undoCommands'] : [];
-    this.toCheck.set({
-      path, notRolledBack,
+    const check: ToCheck = {
+      user, path, notRolledBack,
       undoCommands: Array.isArray(commands) ? commands.filter((c): c is string => typeof c === 'string') : [],
-    });
+    };
+    this.dropCheck(path);
+    this.checks.update((checks) => [...checks, check]);
+  }
+
+  protected closeCheck(path: string) {
+    this.dropCheck(path);
+    // Der Knopf verschwindet mit dem Hinweis.
+    this.focusAfterRender('#secret-folders-title');
+  }
+
+  private dropCheck(path: string) {
+    this.checks.update((checks) => checks.filter((check) => check.path !== path || check.user !== this.auth.user()));
   }
 
   protected async revoke(folder: SecretFolder) {
@@ -289,6 +318,7 @@ export class SecretFolders {
     on: { done: () => void; failed?: (error: unknown) => void; spent?: () => void },
   ) {
     const stale = this.staleCheck();
+    const before = this.toCheck();
     const { openSecretFolderDialog } = await import('./secret-folder-dialog');
     if (stale()) return;
     const result = await openSecretFolderDialog(this.injector, data);
@@ -298,7 +328,15 @@ export class SecretFolders {
     else if (on.failed) on.failed(result.error);
     else this.fail(result.error);
     this.list.reload();
-    this.focusAfterRender(this.toCheck() ? '#secret-folder-check' : '#secret-folders-title');
+    // Ein neuer Hinweis bekommt den Fokus.
+    const added = this.toCheck().some((check) => !before.includes(check));
+    if (added) {
+      // Neue Einträge stehen am Ende.
+      afterNextRender(() => [...this.host.nativeElement.querySelectorAll<HTMLElement>('[data-check]')].at(-1)?.focus(),
+        { injector: this.injector });
+    } else {
+      this.focusAfterRender('#secret-folders-title');
+    }
   }
 
   /** `true`, sobald die Komponente weg ist oder inzwischen ein anderer Benutzer angemeldet ist. */
@@ -363,7 +401,6 @@ export class SecretFolders {
     this.done.set('');
     this.releasedWarnings.set([]);
     this.releasedLoose.set([]);
-    this.toCheck.set(null);
     this.applied.set(null);
   }
 
