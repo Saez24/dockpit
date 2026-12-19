@@ -10,7 +10,7 @@ import {
 } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
 import { ContainerUpdateService } from '../../../core/api/container-update.service';
-import { ImageChanges, UpdatePreview } from '../../../core/api/container-update';
+import { UpdatePreview } from '../../../core/api/container-update';
 import { EditJobStatus } from '../../../core/api/edit-spec';
 import { createCountdown } from '../../../core/api/retry-after';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -18,6 +18,7 @@ import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes } from '../../../shared/format/units';
 import { WARNING_LABELS } from '../edit/edit-warnings';
 import { ImagePull, PullSettled } from '../pull/image-pull';
+import { imageChangeRows } from './image-change-rows';
 import { updateErrorInfo, UpdateErrorInfo } from './update-errors';
 import { UpdateNotice } from './update-notice';
 
@@ -47,8 +48,6 @@ const OUTCOME_KEYS = {
   rolled_back: 'update.outcome.rolled_back',
   rollback_failed: 'update.outcome.rollback_failed',
 } as const;
-
-interface ImageRow { label: string; lines: string[] }
 
 /**
  * „Aktualisieren“ (container-update.md §8.1): ggf. neues Image laden → Vorschau → Name eintippen →
@@ -282,7 +281,7 @@ export class UpdateDialog {
   });
   protected readonly imageRows = computed(() => {
     const changes = this.plan()?.update.imageChanges;
-    return changes ? this.rows(changes) : [];
+    return changes ? imageChangeRows(changes, this.locale) : [];
   });
 
   constructor() {
@@ -450,23 +449,5 @@ export class UpdateDialog {
         return key ? this.locale.t(key) : code;
       }
     }
-  }
-
-  private rows(changes: ImageChanges): ImageRow[] {
-    const t = (key: string) => this.locale.t(key);
-    const value = (v: string | string[]) => (Array.isArray(v) ? v.join(' ') : v) || t('update.change.empty');
-    const rows: ImageRow[] = [];
-    const push = (field: keyof ImageChanges, lines: string[]) => rows.push({ label: t(`update.change.${field}`), lines });
-    for (const field of ['user', 'entrypoint', 'cmd', 'healthcheck'] as const) {
-      const change = changes[field];
-      if (change) push(field, [`${value(change.old)} → ${value(change.new)}`]);
-    }
-    for (const field of ['exposedPorts', 'volumes', 'labelKeys', 'envNames'] as const) {
-      const change = changes[field] as Partial<Record<'added' | 'changed' | 'removed', string[]>> | undefined;
-      if (!change) continue;
-      push(field, (['added', 'changed', 'removed'] as const).flatMap((kind) => change[kind]?.length
-        ? [`${t(`update.change.${kind}`)}: ${change[kind]!.join(', ')}`] : []));
-    }
-    return rows;
   }
 }

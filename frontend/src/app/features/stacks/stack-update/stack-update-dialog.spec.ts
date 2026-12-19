@@ -1,0 +1,171 @@
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import de from '../../../../i18n/de.json';
+import { parseStackJobStatus } from '../../../core/api/stack';
+import { StackJobs } from '../../../core/api/stack-jobs';
+import { stackUpdateTargets } from '../../../core/api/stack-update';
+import { UpdateList } from '../../../core/api/updates';
+import { authInterceptor } from '../../../core/auth/auth.interceptor';
+import { AuthService } from '../../../core/auth/auth.service';
+import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
+import { LocaleService } from '../../../core/i18n/locale.service';
+import { UpdateNotice } from '../../containers/update/update-notice';
+import { StackUpdateDialog } from './stack-update-dialog';
+
+const DIGEST = `sha256:${'d'.repeat(64)}`;
+const JOB = 'abcdefghijklmnopqrstuv';
+const REF = 'docker.io/library/nginx:latest';
+const PREVIEW_URL = '/api/docker/stacks/media/update/preview';
+const APPLY_URL = '/api/docker/stacks/media/update/apply';
+
+const plan = () => ({
+  confirmNonce: JOB, expiresAt: new Date(Date.now() + 120_000).toISOString(), confirmName: 'media', stack: 'media',
+  revision: 'r'.repeat(43), order: ['web'], keepBackup: false, estimatedSeconds: 30, budgetSeconds: 600,
+  services: [{
+    service: 'web', containerName: 'media-web-1', action: 'replace', image: 'nginx',
+    impact: { downtime: true, writableLayerBytes: null, writableLayerLost: true },
+    warnings: ['rollback_data_compat', 'image_user_root'],
+    imageChanges: { user: { old: '1000', new: '' } },
+  }],
+  warnings: ['shared_tag'], calls: ['POST /v1.44/images/x/tag'],
+  updates: [{ ref: REF, tagImageId: DIGEST, newImageId: DIGEST, remoteDigest: DIGEST, sharedTag: { containers: ['solo'], stacks: ['other'] } }],
+});
+
+describe('Stack-Update', () => {
+  let ctrl: HttpTestingController;
+  let close: ReturnType<typeof vi.fn>;
+  const auth = { user: signal('admin'), csrf: () => 't', elevated: () => true, canElevate: signal(true),
+    refresh: async () => undefined, expire: () => undefined, requestElevation: vi.fn(async () => true) };
+
+  beforeEach(async () => {
+    close = vi.fn();
+    auth.requestElevation.mockClear();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: auth },
+        { provide: MAT_DIALOG_DATA, useValue: { name: 'media', draftDiffers: true, targets: [{ ref: REF, remoteDigest: DIGEST, services: ['web'] }] } },
+        { provide: MatDialogRef, useValue: { close, disableClose: false } },
+        { provide: LOCALE_LOADER, useValue: async () => de },
+      ],
+    });
+    await TestBed.inject(LocaleService).init();
+    ctrl = TestBed.inject(HttpTestingController);
+  });
+
+  const notices = () => TestBed.inject(UpdateNotice).entries().map((e) => e.text).join(' ');
+  const el = (f: ComponentFixture<unknown>) => f.nativeElement as HTMLElement;
+  const text = (f: ComponentFixture<unknown>) => el(f).textContent!.replace(/\s+/g, ' ');
+  const q = <T extends HTMLElement = HTMLButtonElement>(f: ComponentFixture<unknown>, selector: string) => el(f).querySelector<T>(selector);
+  const settle = async (f: ComponentFixture<unknown>) => {
+    for (let i = 0; i < 2; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      f.detectChanges();
+    }
+  };
+
+  async function open(flush = true) {
+    const f = TestBed.createComponent(StackUpdateDialog);
+    f.detectChanges();
+    if (flush) {
+      const request = ctrl.expectOne(PREVIEW_URL);
+      expect(request.request.body).toEqual({ updates: [{ ref: REF, remoteDigest: DIGEST }], waitSeconds: 30, keepBackup: false });
+      request.flush(plan());
+      await settle(f);
+    }
+    return f;
+  }
+
+  async function confirm(f: ComponentFixture<unknown>) {
+    const input = q<HTMLInputElement>(f, '#su-name')!;
+    input.value = 'media';
+    input.dispatchEvent(new Event('input'));
+    await settle(f);
+    q(f, '[data-action="apply"]')!.click();
+    await settle(f);
+    return ctrl.expectOne(APPLY_URL);
+  }
+
+  it('Ziele: je Referenz einmal, nur update_available des Stacks', () => {
+    const entry = { id: 'a', name: 'x', stack: 'media', service: 'web', ref: REF, status: 'update_available' as const,
+      code: '', origin: '' as const, hints: [], remoteDigest: DIGEST };
+    const list: UpdateList = { enabled: true, reason: '', running: false, containers: [
+      entry, { ...entry, service: 'api' }, { ...entry, stack: 'other' }, { ...entry, status: 'current', ref: 'x' },
+    ] };
+    expect(stackUpdateTargets(list, 'media')).toEqual([{ ref: REF, remoteDigest: DIGEST, services: ['web', 'api'] }]);
+    expect(stackUpdateTargets({ ...list, enabled: false }, 'media')).toEqual([]);
+  });
+
+  it('zeigt Vorschau und schließt nach apply mit der Job-ID; keepBackup ist aus', async () => {
+    const f = await open();
+    expect(text(f)).toContain('Entwurf weicht');
+    expect(text(f)).toContain('solo, Stack other');
+    expect(text(f)).toContain('1000 → (leer)');
+    expect(text(f)).toContain('kein Datenbackup');
+    expect(q<HTMLInputElement>(f, '[data-keep-backup]')!.checked).toBe(false);
+    expect(q(f, '[data-action="apply"]')!.disabled).toBe(true);
+    (await confirm(f)).flush({ jobId: JOB }, { status: 202, statusText: 'Accepted' });
+    await settle(f);
+    expect(close).toHaveBeenCalledWith(expect.objectContaining({ jobId: JOB, plan: expect.objectContaining({ update: true }) }));
+    expect(TestBed.inject(StackJobs).isUpdate(JOB)).toBe(true);
+    expect(notices()).toContain('noch offen');
+  });
+
+  it('unklarer Ausgang: kein zweites apply, Hinweis bleibt', async () => {
+    const f = await open();
+    (await confirm(f)).flush({ error: 'helper_unavailable' }, { status: 502, statusText: 'Bad Gateway' });
+    await settle(f);
+    expect(text(f)).toContain('Prüfe den Stack');
+    expect(q(f, '[data-action="apply"]')).toBeNull();
+    expect(q(f, '[data-action="reload"]')).toBeNull();
+    expect(notices()).toContain('unklar');
+  });
+
+  it('403 bei apply: kein Passwort-Dialog, kein Hinweis', async () => {
+    const f = await open();
+    (await confirm(f)).flush({ error: 'elevation_required' }, { status: 403, statusText: 'Forbidden' });
+    await settle(f);
+    expect(auth.requestElevation).not.toHaveBeenCalled();
+    expect(notices()).toBe('');
+    expect(q(f, '[data-action="reload"]')).not.toBeNull();
+  });
+
+  it.each([
+    [`docker.io/library/nginx@${DIGEST}`, true],
+    [`docker.io/library/nginx@sha256:${'e'.repeat(64)}`, false],
+    [REF, false],
+  ])('image_missing %s: laden nur mit erwartetem Digest', async (ref, loads) => {
+    const f = await open(false);
+    ctrl.expectOne(PREVIEW_URL).flush({ error: 'image_missing', missingImages: [{ service: 'web', ref }] },
+      { status: 422, statusText: 'Unprocessable Entity' });
+    await settle(f);
+    expect(q(f, 'app-stack-pull-chain') !== null).toBe(loads);
+    ctrl.match('/api/docker/images/pull/config');
+  });
+
+  it('409 conflict: neue Vorschau liest den Prüfstand neu', async () => {
+    const f = await open(false);
+    ctrl.expectOne(PREVIEW_URL).flush({ error: 'conflict' }, { status: 409, statusText: 'Conflict' });
+    await settle(f);
+    q(f, '[data-action="reload"]')!.click();
+    await settle(f);
+    ctrl.expectOne('/api/docker/updates').flush({ enabled: true, reason: '', running: false, containers: [] });
+    await settle(f);
+    expect(text(f)).toContain('bereits aktuell');
+  });
+
+  it('Jobstatus: retag, hints und Rückroll-Meldung des Updates', () => {
+    const status = parseStackJobStatus({
+      jobId: JOB, kind: 'stack_update', stack: 'media', phase: 'retag', outcome: 'rolled_back', services: [],
+      hints: ['tag_restore_failed'], notes: [],
+      message: 'Stack wurde nicht aktualisiert, alle Dienste wurden zurückgesetzt. Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste.',
+    }, JOB);
+    expect(status.hints).toEqual(['tag_restore_failed']);
+    expect(status.dataMayBeMigrated).toBe(true);
+  });
+});

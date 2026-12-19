@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import { StackAction, StackJobStatus } from '../../../core/api/stack';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
+import { stackNoticeId, UpdateNotice } from '../../containers/update/update-notice';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackJobPoller } from './stack-job-poller';
 
@@ -49,13 +50,22 @@ export class StackJob {
   protected readonly status = computed(() => this.poller().status());
   protected readonly state = computed(() => this.poller().state());
   protected readonly outcome = computed(() => this.status()?.outcome ?? null);
+  private readonly notice = inject(UpdateNotice);
+  /** Stack-Update (container-update.md §9) statt Bereitstellung. */
+  protected readonly update = computed(() => {
+    const kind = this.status()?.kind;
+    return kind ? kind === 'stack_update' : this.plan()?.update === true;
+  });
+  protected readonly hintKeys = computed(() =>
+    (this.status()?.hints ?? []).map((h) => `update.hint.${h}`).filter((k) => this.locale.has(k)));
 
   /** Ansage nur bei Wechsel von Phase oder aktuellem Dienst (gleicher Text → keine neue Ansage). */
   protected readonly phaseText = computed(() => {
     const s = this.status();
     if (!s) return '';
     if (s.outcome) return '';
-    const phase = this.key(`stacks.job.phase.${s.phase}`, '');
+    const own = this.update() ? `stacks.job.update.phase.${s.phase}` : '';
+    const phase = this.key(own && this.locale.has(own) ? own : `stacks.job.phase.${s.phase}`, '');
     return s.currentService && s.phase === 'services'
       ? `${phase} ${this.locale.format('stacks.job.current', { service: s.currentService })}` : phase;
   });
@@ -80,7 +90,7 @@ export class StackJob {
   });
   protected readonly codeText = computed(() => {
     const code = this.status()?.code;
-    return code ? this.key(`stacks.job.code.${code}`, 'stacks.job.failed') : '';
+    return code ? this.key(`stacks.job.code.${code}`, this.textKey('failed')) : '';
   });
   protected readonly lastStateText = computed(() => {
     const s = this.status();
@@ -102,6 +112,26 @@ export class StackJob {
     effect(() => {
       if (this.outcome() || this.state() !== 'polling') untracked(() => this.focus(this.outcome() ? '#stack-job-result' : '#stack-job-alert'));
     });
+    effect(() => {
+      const status = this.status();
+      if (status?.outcome && this.update()) untracked(() => this.keepNotice(status));
+    });
+  }
+
+  /** Text je Art: `stacks.job.update.<key>` beim Update, sonst `stacks.job.<key>`. */
+  protected textKey(key: string): string {
+    return this.update() ? `stacks.job.update.${key}` : `stacks.job.${key}`;
+  }
+
+  /** Nach dem Ergebnis bleibt nur ein Problem als Hinweis stehen; sonst wird er gelöscht. */
+  private keepNotice(status: StackJobStatus) {
+    const texts = this.hintKeys().map((k) => this.locale.t(k));
+    if (status.outcome === 'rollback_failed' || status.outcome === 'interrupted') {
+      texts.unshift(this.locale.t(this.textKey(status.outcome === 'interrupted' ? 'interrupted' : 'rollbackFailed')));
+    }
+    const id = stackNoticeId(status.stack);
+    if (texts.length) this.notice.set(id, `${status.stack}: ${texts.join(' ')}`);
+    else this.notice.clear(id);
   }
 
   protected actionLabel(action: StackAction | null): string {

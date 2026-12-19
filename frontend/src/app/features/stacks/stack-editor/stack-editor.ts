@@ -23,6 +23,8 @@ import { stackErrorBody, stackErrorCode, stackRetrySeconds } from '../shared/sta
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackJob } from '../stack-job/stack-job';
 import { StackJobPoller } from '../stack-job/stack-job-poller';
+import type { StackUpdateStarted } from '../stack-update/stack-update-dialog';
+import { StackUpdateEntry } from '../stack-update/stack-update-entry';
 import { StackPullChain } from '../stack-pull-chain/stack-pull-chain';
 import type { StackPreviewOutcome } from '../stack-preview-dialog/stack-preview-dialog';
 import { KnownNames, stackNameIssue } from './stack-name';
@@ -93,7 +95,7 @@ type ViolationMessage = (v: { code: string; path: string }) => { key: string; pa
  * Vorschau und Fortschritt einer Bereitstellung sind Teil derselben Seite (§7–§8).
  */
 @Component({
-  imports: [EnvFileHint, DatePipe, FormField, MatButton, MatCheckbox, RouterLink, StackJob, StackPullChain],
+  imports: [EnvFileHint, DatePipe, FormField, MatButton, MatCheckbox, RouterLink, StackJob, StackPullChain, StackUpdateEntry],
   providers: [PullHost],
   host: { class: 'stack-page', '(window:beforeunload)': 'onBeforeUnload($event)' },
   templateUrl: './stack-editor.html',
@@ -311,7 +313,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
     }
     const jobId = this.jobs.get(this.routeName);
     if (jobId) {
-      this.startJob(jobId, null);
+      this.startJob(jobId, this.jobs.isUpdate(jobId) ? { order: [], actions: {}, compat: [], update: true } : null);
       return;
     }
     const nav = untracked(() => this.router.currentNavigation())?.extras.state;
@@ -659,6 +661,12 @@ export class StackEditor implements OnInit, LeaveGuarded {
       return;
     }
     await this.preview({ ...request.attempt, previousRefs: request.refs });
+  }
+
+  /** Der Dialog hat den Job schon in `StackJobs` vermerkt. */
+  protected onUpdateStarted(started: StackUpdateStarted) {
+    this.loadedText.set(this.text());
+    this.startJob(started.jobId, started.plan);
   }
 
   private startJob(jobId: string, plan: StackJobPlan | null) {

@@ -5,4 +5,6 @@ export interface StackJobPlan {
   order: string[];
   actions: Readonly<Record<string, StackAction>>;
   compat: readonly string[];
+  /** Stack-Update statt Bereitstellung (Texte, bis der Jobstatus `kind` liefert). */
+  update?: boolean;
 }
