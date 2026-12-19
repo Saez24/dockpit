@@ -729,6 +729,9 @@ func TestRemoveBackups(t *testing.T) {
 		}
 	})
 	t.Run("write error", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root writes despite chmod 0500")
+		}
 		s, _, _ := newRemoveService(t)
 		if err := s.store().putBackups([]BackupEntry{asBackup}); err != nil {
 			t.Fatal(err)

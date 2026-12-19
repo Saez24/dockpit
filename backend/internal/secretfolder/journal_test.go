@@ -145,16 +145,19 @@ func TestJournalPendingFails(t *testing.T) {
 	if _, ok := j.pendingPlan(); ok || e.content(pendingFile) != "" {
 		t.Error("pending file left")
 	}
-	e.chmod("/state", 0o500)
-	t.Cleanup(func() { e.chmod("/state", 0o700) })
-	if os.Getuid() != 0 {
+	t.Run("read-only directory", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root writes despite chmod 0500")
+		}
+		e.chmod("/state", 0o500)
+		t.Cleanup(func() { e.chmod("/state", 0o700) })
 		if err := j.writePending(p, t0); err == nil {
 			t.Error("writePending in a read-only directory succeeded")
 		}
 		if _, ok := j.pendingPlan(); ok {
 			t.Error("pending after a failed write")
 		}
-	}
+	})
 }
 
 // A file that appeared behind the back of the journal is not replaced.
