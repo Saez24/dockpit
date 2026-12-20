@@ -335,12 +335,30 @@ Dockpit liest die Dateien bei jeder Vorschau und Bereitstellung neu; eine
 geänderte Datei wirkt also beim nächsten Bereitstellen. Die Werte stehen nicht
 im Entwurf, aber wie bei `docker compose` in der Konfiguration der Container
 (sichtbar für root, die Gruppe `docker` und Admins mit Verwaltungszugriff).
-Ordner für Bind-Quellen und externe Netzwerke legst du weiterhin selbst an.
+### Fehlende Bind-Ordner und externe Netzwerke
+
+Beim Bereitstellen (nicht beim Update) legt Dockpit an, was fehlt:
+
+- **Externe Netzwerke** aus dem YAML als `bridge`-Netzwerk mit Subnetz aus
+  Dockers Pool. Ausnahmen (bestimmte Namen) stehen in [API.md](API.md).
+- **Ordner für beschreibbare Binds** unter `/home/<dein Konto>`, als dein
+  Konto und mit Modus `0700`. Dafür startet der Helper die transiente Unit
+  `dockpit-stackdir.service`; der Host braucht systemd und den System-D-Bus.
+  Die Regeln stehen in [API.md](API.md) unter „Fehlende Bind-Ordner“. Alles
+  andere legst du weiterhin selbst an.
+
+Läuft ein Dienst unter einer anderen UID, gehört der neue Ordner trotzdem dir.
+Die Vorschau der API nennt den `chown`-Befehl nur, wo er sicher möglich ist
+(numerische, nicht gesperrte UID, ein Benutzer je Ordner, kein beschreibbarer
+Bind darüber, keine weitere Bind-Quelle darunter). Sonst gibt es keinen Befehl
+und keinen Hinweis. Die Oberfläche zeigt neue Ordner und den Befehl noch nicht
+an.
 
 **Downgrade:** Stacks mit Projektordner hält eine ältere Version für defekt
 (unbekannte Felder in `stack.json`). Entferne vorher den Projektordner und
 stelle neu bereit, oder verwirf den Stack. Außerdem darf kein Stack-Job offen
-sein (Journal-Versionen 7 und 8, sonst `busy`).
+sein (Journal-Versionen 7 und 8, mit neuem externem Netzwerk 9, mit neuen
+Ordnern 10, sonst `busy`).
 
 ### Import mit `env_file` und `secretRoots`
 
