@@ -33,7 +33,7 @@ Meldungen nennen Dienst, Schlüssel und Zeile im Klartext.
 Rückbau bei Fehlern mit Journal, Vorschau je Änderung, Ordnerfreigaben für `env_file` und vermutlich große Teile von P1 bis P3. Entfernt wird erst, wenn der neue Weg läuft.
 
 ## Vorgaben aus dem Review (Elena, 2026-12-20)
-- `provider:`-Dienste werden abgelehnt (Programm auf dem Host, unter dem Helper als root). `build:` wird abgelehnt, `up` läuft mit `--no-build`.
+- `provider:`-Dienste werden abgelehnt (Programm auf dem Host, unter dem Helper als root). `build:` wird vorerst abgelehnt (`up` mit `--no-build`) und ist ein späterer Schritt.
 - `include`/`extends` aus `oci://` oder Git sind abgeschaltet.
 - Compose bekommt eine leere, feste Umgebung. Den Projektnamen setzt der Helper (`-p`), `name:` der Datei zählt nicht. Klären, ob `.env` automatisch gelesen wird.
 - `up` erhält genau das geprüfte Modell, nie erneut die Originaldateien; `$` darf nicht zweimal interpoliert werden. root liest nichts, was der Admin nicht lesen darf.
@@ -49,7 +49,7 @@ Rückbau bei Fehlern mit Journal, Vorschau je Änderung, Ordnerfreigaben für `e
 - Liest `config` als Admin alle Dateien (`env_file`, `include`, `extends`) nur mit dessen Rechten?
 - `up` läuft mit root: Was bedeutet das für `secrets: file:` und Binds, die der Admin selbst nicht lesen darf? Was passiert, wenn sich Dateien zwischen `config` und `up` ändern?
 - Übernahme der bisherigen Dockpit-Stacks.
-- `build:` (vorerst nicht vorgesehen).
+- `build:` als späterer Schritt nach der Ablösung.
 - Rückweg bei Fehlern, mindestens „vorherigen Stand erneut bereitstellen“.
 - Anpassung der Regel „Name eintippen“ in `.claude/rules/security.md` und `CLAUDE.md` an C-3.
 
