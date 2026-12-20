@@ -11,6 +11,8 @@ import { createCountdown } from '../../../core/api/retry-after';
 import {
   isStackName, MissingImage, parseFindings, parseMissingImages, SERVICE_NAME, STACK_YAML_MAX_BYTES, StackDetail, StackFinding, utf8Length,
 } from '../../../core/api/stack';
+import { secretFoldersResource } from '../../../core/api/resources';
+import { isSecretFolderPath } from '../../../core/api/secret-folder';
 import { StackJobs } from '../../../core/api/stack-jobs';
 import { StackService } from '../../../core/api/stack.service';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -52,7 +54,7 @@ interface PendingPull {
 }
 
 /** Befunde, die nur Hinweise sind (stack-ui-copy.md §8, Spec §14). */
-const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete']);
+const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete', 'network_external_create']);
 /** Fehlercodes, deren Befunde den Entwurf blockieren (Rahmen `--bad`, Fokus auf die Überschrift). */
 const FINDING_ERRORS: ReadonlySet<string> = new Set(['yaml_invalid', 'stack_invalid', 'policy_violation']);
 /** Zuerst angezeigte Befunde, danach „Alle n anzeigen“. */
@@ -142,6 +144,25 @@ export class StackEditor implements OnInit, LeaveGuarded {
   /** Esc gedrückt: die nächste Tab-Taste verlässt das Feld (stack-ui.md §5.3, D-6). */
   protected readonly tabEscape = signal(false);
 
+  // ── Projektordner (stack-env-folders.md §4) ──
+  private readonly directoryModel = signal({ path: '' });
+  protected readonly directoryForm = form(this.directoryModel);
+  protected readonly directory = computed(() => this.directoryModel().path);
+  private readonly savedDirectory = signal('');
+  /** Nur für den Vorschlag: lädt still, und nur solange kein Ordner gespeichert ist. */
+  private readonly folders = secretFoldersResource(
+    () => (this.phase() === 'ready' && this.auth.elevated() && !this.savedDirectory() ? this.auth.user() : null));
+  /** Elternordner der eigenen Freigaben plus Stack-Name; nichts davon gilt ohne Übernahme ins Feld. */
+  protected readonly suggestions = computed(() => {
+    const list = this.folders.hasValue() ? this.folders.value() : undefined;
+    const name = this.stackName();
+    if (!list?.home || this.directory() || !isStackName(name)) return [];
+    const dirs = list.folders
+      .filter((f) => f.own && f.state === 'active' && isSecretFolderPath(f.path))
+      .map((f) => [list.home, ...f.path.split('/').slice(0, -1), name].join('/'));
+    return [...new Set(dirs)].slice(0, 3);
+  });
+
   // ── Name (nur Neuanlage) ──
   private readonly model = signal({ name: '' });
   private readonly known = signal<KnownNames | null>(null);
@@ -166,7 +187,12 @@ export class StackEditor implements OnInit, LeaveGuarded {
   protected readonly findingsSource = signal<FindingSource | null>(null);
   /** Text zum Zeitpunkt der Befunde: weicht er ab, können Zeilen verschoben sein. */
   private readonly findingsBase = signal<string | null>(null);
-  protected readonly findingsStale = computed(() => this.findingsBase() !== null && this.findingsBase() !== this.text());
+  private readonly findingsDirectory = signal('');
+  protected readonly findingsStale = computed(() => this.findingsBase() !== null
+    && (this.findingsBase() !== this.text() || this.findingsDirectory() !== this.directory()));
+  /** Befund am Feld, bis der Wert geändert wird. */
+  protected readonly directoryInvalid = computed(() => this.findingsDirectory() === this.directory()
+    && this.findings().some((f) => f.path === 'projectDirectory'));
   protected readonly showAllFindings = signal(false);
   protected readonly visibleFindings = computed(() =>
     this.showAllFindings() ? this.findings() : this.findings().slice(0, FINDINGS_PAGE));
@@ -224,8 +250,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.pending() || this.phase() !== 'ready' || (this.meta()?.broken ?? false));
   protected readonly dirty = computed(() => {
     if (this.phase() !== 'ready') return false;
-    if (this.create) return this.model().name !== '' || this.text() !== this.scaffold;
-    return this.text() !== this.savedText();
+    if (this.create) return this.model().name !== '' || this.text() !== this.scaffold || this.directory() !== '';
+    return this.text() !== this.savedText() || this.directory() !== this.savedDirectory();
   });
 
   /** Sperrgründe je Button (sichtbar in der Aktionsleiste, per `aria-describedby`). */
@@ -359,6 +385,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.updateMeta(detail);
     this.setText(yaml);
     this.savedText.set(yaml);
+    this.directoryModel.set({ path: detail.projectDirectory ?? '' });
+    this.savedDirectory.set(detail.projectDirectory ?? '');
     this.phase.set('ready');
     if (detail.state === 'broken') this.error.set(this.locale.t('errors.stack_storage_invalid'));
 
@@ -444,9 +472,10 @@ export class StackEditor implements OnInit, LeaveGuarded {
     const name = this.stackName();
     const yaml = this.text();
     const base = this.create ? '' : (this.meta()?.revision ?? '');
+    const directory = this.directory();
     this.retryAction = () => void this.save();
     await this.run('save', async () => {
-      const result = await this.api.save(name, yaml, base);
+      const result = await this.api.save(name, yaml, base, directory);
       if (!this.current()) return;
       if (this.create) {
         this.leaving = true;
@@ -455,12 +484,13 @@ export class StackEditor implements OnInit, LeaveGuarded {
         return;
       }
       this.savedText.set(yaml);
+      this.savedDirectory.set(directory);
       this.meta.update((m) => m && {
         ...m, revision: result.revision, savedAt: new Date().toISOString(), savedBy: this.auth.user() ?? '',
         availableProfiles: result.availableProfiles ?? [],
       });
       this.yamlInvalid.set(false);
-      this.setFindings(result.findings, 'save', false, yaml);
+      this.setFindings(result.findings, 'save', false, yaml, directory);
       const n = result.findings.length;
       this.live.announce(n
         ? this.locale.format(`stacks.editor.savedWithFindings.${n === 1 ? 'one' : 'other'}`, { n })
@@ -515,11 +545,12 @@ export class StackEditor implements OnInit, LeaveGuarded {
       return;
     }
     const yaml = this.text();
+    const directory = this.directory();
     this.retryAction = () => void this.check();
     await this.run('check', async () => {
-      const result = await this.api.validate(this.stackName(), yaml);
+      const result = await this.api.validate(this.stackName(), yaml, directory);
       if (!this.current()) return;
-      this.setFindings(result.findings, 'check', !result.valid, yaml);
+      this.setFindings(result.findings, 'check', !result.valid, yaml, directory);
       this.missingImages.set(result.missingImages);
       if (result.valid && !result.findings.length) {
         this.statusText.set(this.locale.t('stacks.editor.validOk'));
@@ -848,7 +879,10 @@ export class StackEditor implements OnInit, LeaveGuarded {
 
   // ── Befunde ──
 
-  private setFindings(findings: StackFinding[], source: FindingSource, blocking: boolean, base: string | null = this.text()) {
+  private setFindings(
+    findings: StackFinding[], source: FindingSource, blocking: boolean, base: string | null = this.text(), directory = this.directory(),
+  ) {
+    this.findingsDirectory.set(directory);
     this.findings.set(findings);
     this.findingsSource.set(findings.length ? source : null);
     this.findingsBlocking.set(blocking && findings.some((f) => !NOTE_CODES.has(f.code)));
@@ -881,6 +915,19 @@ export class StackEditor implements OnInit, LeaveGuarded {
     el.scrollLeft = x > el.clientWidth - 4 * charWidth ? Math.max(0, x - el.clientWidth / 3) : 0;
     this.tabEscape.set(false);
     this.updateCaret();
+  }
+
+  // ── Projektordner ──
+
+  /** Nur auf Klick; bis zum Speichern zählt der Wert als ungespeichert. */
+  protected useSuggestion(path: string) {
+    this.editVersion++;
+    this.directoryModel.set({ path });
+    this.focusAfterRender('#stack-directory');
+  }
+
+  protected onDirectoryInput() {
+    this.editVersion++;
   }
 
   // ── Textfeld ──
@@ -961,6 +1008,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.text.set('');
     this.loadedText.set('');
     this.savedText.set('');
+    this.directoryModel.set({ path: '' });
+    this.savedDirectory.set('');
     this.findingsBase.set(null);
     const el = this.textarea()?.nativeElement;
     if (el) el.value = '';

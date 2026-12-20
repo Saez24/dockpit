@@ -183,12 +183,15 @@ func (p *parser) stack(root location, name string) *Stack {
 		return nil
 	}
 	p.services(services, s)
+	for _, service := range s.Services {
+		s.Unresolved = s.Unresolved || len(service.EnvFiles) != 0 || len(service.RelativeBinds) != 0
+	}
 	return s
 }
 
 // Each fixed-schema object supplies an allowlist. Only known unsupported
 // Compose keywords are disclosed on the negative path.
-var unsupportedKeys = strings.Fields(`include secrets configs models build extends env_file links
+var unsupportedKeys = strings.Fields(`include secrets configs models build extends links
 	external_links volumes_from pid ipc uts userns_mode cgroup cgroup_parent sysctls runtime isolation
 	oom_kill_disable oom_score_adj device_cgroup_rules gpus storage_opt annotations platform scale expose
 	domainname mac_address blkio_config mem_swappiness label_file attach develop provider use_api_socket

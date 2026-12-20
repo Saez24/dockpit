@@ -230,6 +230,11 @@
   margin: var(--space-3) 0 0;
   padding: 0;
 }
+.suggestion {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .wait-input {
   inline-size: min(100%, 8rem);
 }

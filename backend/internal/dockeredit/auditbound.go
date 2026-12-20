@@ -124,6 +124,8 @@ func (ev *AuditEvent) Bound() {
 
 	ev.EnvFiles, dropped = boundStrings(ev.EnvFiles, MaxAuditPaths, maxPathLen)
 	ev.EnvFilesDropped = addDropped(ev.EnvFilesDropped, dropped)
+	ev.Folders, dropped = boundStrings(ev.Folders, MaxStackFolders, maxPathLen)
+	ev.PathsDropped = addDropped(ev.PathsDropped, dropped)
 	ev.EnvFilesRejected = addDropped(ev.EnvFilesRejected, 0)
 	ev.EnvFilesSecret = addDropped(ev.EnvFilesSecret, 0)
 
@@ -211,6 +213,8 @@ func (ev *AuditEvent) boundScalars() {
 		{&ev.Name, maxAuditNameLen}, {&ev.BackupName, maxAuditNameLen},
 		{&ev.ImageOld, maxAuditImageLen}, {&ev.ImageNew, maxAuditImageLen}, {&ev.Ref, maxAuditImageLen},
 		{&ev.RemoteDigest, maxAuditIDLen}, {&ev.ImageIDTag, maxAuditIDLen},
+		{&ev.ProjectDirectory, maxProjectDirectory}, {&ev.ProjectDirectoryOld, maxProjectDirectory},
+		{&ev.DraftSavedBy, maxAuditUserLen},
 	} {
 		*f.s = clean(*f.s, f.n)
 	}
@@ -265,6 +269,11 @@ func (ev *AuditEvent) fit(budget int) {
 		ev.EnvFiles = ev.EnvFiles[:n-1]
 		ev.EnvFilesDropped = addDropped(ev.EnvFilesDropped, 1)
 	}
+	for n := len(ev.Folders); n > 0 && size > budget; n-- {
+		size -= jsonStringLen(ev.Folders[n-1]) + 1
+		ev.Folders = ev.Folders[:n-1]
+		ev.PathsDropped = addDropped(ev.PathsDropped, 1)
+	}
 	for n := len(ev.AdjustmentPaths); n > 0 && size > budget; n-- {
 		size -= jsonStringLen(ev.AdjustmentPaths[n-1]) + 1
 		ev.AdjustmentPaths = ev.AdjustmentPaths[:n-1]
@@ -291,6 +300,9 @@ func (ev *AuditEvent) fit(budget int) {
 	if len(ev.Mounts) == 0 {
 		ev.Mounts = nil
 	}
+	if len(ev.Folders) == 0 {
+		ev.Folders = nil
+	}
 	if len(ev.EnvFiles) == 0 {
 		ev.EnvFiles = nil
 	}
@@ -309,10 +321,11 @@ func (ev *AuditEvent) encodedSize() int {
 		ev.Step, ev.Note, ev.Name, ev.BackupName, ev.ImageOld, ev.ImageNew,
 		ev.Kind, ev.DuplicateOfClaimed, ev.Action, ev.Severity,
 		ev.Ref, ev.RemoteDigest, ev.ImageIDTag,
+		ev.ProjectDirectory, ev.ProjectDirectoryOld, ev.DraftSavedBy,
 	} {
 		n += jsonStringLen(s)
 	}
-	n += jsonListLen(ev.Paths) + jsonListLen(ev.Codes) + jsonListLen(ev.AdjustmentPaths) + jsonListLen(ev.EnvFiles)
+	n += jsonListLen(ev.Paths) + jsonListLen(ev.Codes) + jsonListLen(ev.AdjustmentPaths) + jsonListLen(ev.EnvFiles) + jsonListLen(ev.Folders)
 	n += jsonListLen(ev.Warnings) + jsonListLen(ev.Hints) + jsonListLen(ev.ImageFields) + jsonListLen(ev.LabelKeys) + jsonListLen(ev.EnvNames)
 	n += len("null")
 	for _, m := range ev.Mounts {

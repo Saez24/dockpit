@@ -151,6 +151,16 @@ func editTail(ev dockeredit.AuditEvent) []any {
 			attrs = append(attrs, "deployed_revision", ev.DeployedRevision)
 		}
 	}
+	// Stack project directory and foreign draft author (EF-7a, EF-9).
+	if ev.ProjectDirectory != "" || ev.ProjectDirectoryOld != "" {
+		attrs = append(attrs, "project_directory", ev.ProjectDirectory)
+	}
+	if ev.ProjectDirectoryOld != "" && ev.ProjectDirectoryOld != ev.ProjectDirectory {
+		attrs = append(attrs, "project_directory_old", ev.ProjectDirectoryOld)
+	}
+	if ev.DraftSavedBy != "" {
+		attrs = append(attrs, "draft_saved_by", ev.DraftSavedBy)
+	}
 	if ev.Action != "" {
 		attrs = append(attrs, "action", ev.Action)
 	}
@@ -169,6 +179,9 @@ func editTail(ev dockeredit.AuditEvent) []any {
 	if len(ev.EnvFiles) > 0 || ev.EnvFilesDropped > 0 || ev.EnvFilesRejected > 0 || ev.EnvFilesSecret > 0 {
 		attrs = append(attrs, "env_files", ev.EnvFiles, "env_files_dropped", ev.EnvFilesDropped,
 			"env_files_rejected", ev.EnvFilesRejected, "env_files_secret", ev.EnvFilesSecret)
+	}
+	if len(ev.Folders) > 0 {
+		attrs = append(attrs, "folders", ev.Folders, "folders_mode", "0700")
 	}
 	if ev.EnvFilesUI > 0 {
 		attrs = append(attrs, "env_files_ui", ev.EnvFilesUI, "env_folder_ids", ev.EnvFolderIDs)

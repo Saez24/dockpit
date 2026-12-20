@@ -41,6 +41,10 @@ const (
 	maxStackNameText    = 255       // network names and aliases
 
 	// Removal (stack-remove spec §3).
+	// Env files and relative binds of a preview.
+	maxStackSourcePath    = 8192
+	maxStackRelativeBinds = 1024
+
 	maxStackRemoveContainers = 48
 	maxStackWorkingDir       = 256
 	maxStackStopSeconds      = 300
@@ -172,6 +176,8 @@ func checkStackDetails(d *dockeredit.StackDetails, name string) error {
 		return stackBad("lastOutcome")
 	case d.Draft == nil && d.State == "ok":
 		return stackBad("draft")
+	case d.ProjectDirectory != "" && !dockeredit.ValidProjectDirectory(d.ProjectDirectory):
+		return stackBad("projectDirectory")
 	}
 	if dr := d.Draft; dr != nil {
 		switch {
@@ -184,7 +190,8 @@ func checkStackDetails(d *dockeredit.StackDetails, name string) error {
 		}
 	}
 	if dp := d.Deployed; dp != nil {
-		if !stackRevisionRe.MatchString(dp.Revision) || dp.DeployedAt.IsZero() || !stackActorRe.MatchString(dp.DeployedBy) || !dockeredit.ValidStackProfiles(dp.Profiles) {
+		if !stackRevisionRe.MatchString(dp.Revision) || dp.DeployedAt.IsZero() || !stackActorRe.MatchString(dp.DeployedBy) || !dockeredit.ValidStackProfiles(dp.Profiles) ||
+			dp.ProjectDirectory != "" && !dockeredit.ValidProjectDirectory(dp.ProjectDirectory) {
 			return stackBad("deployed")
 		}
 	}
@@ -271,7 +278,11 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 	case p.Updates != nil, slices.ContainsFunc(p.Services, func(sv dockeredit.StackServicePreview) bool { return sv.ImageChanges != nil }):
 		return stackBad("updates")
 	}
-	return checkStackPlan(p, name, req.KeepBackup, setOf(dockeredit.WarnOrphanedServices), stackServiceWarnings)
+	foreign := slices.Contains(p.Warnings, dockeredit.WarnDraftForeignAuthor)
+	if foreign != (p.DraftSavedBy != "") || foreign != (p.DraftSavedAt != nil) || foreign && !stackActorRe.MatchString(p.DraftSavedBy) {
+		return stackBad("draftSavedBy")
+	}
+	return checkStackPlan(p, name, req.KeepBackup, setOf(dockeredit.WarnOrphanedServices, dockeredit.WarnDraftForeignAuthor, dockeredit.WarnBindOwnerManual), stackServiceWarnings)
 }
 
 // checkStackUpdatePreview checks the update preview (container-update spec
@@ -279,10 +290,12 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 // tags and the image changes.
 func checkStackUpdatePreview(p *dockeredit.StackPreviewResult, name string, req *dockeredit.StackUpdatePreviewRequest) error {
 	switch {
-	case len(p.NetworksCreated) != 0, len(p.VolumesCreated) != 0:
+	case len(p.NetworksCreated) != 0, len(p.VolumesCreated) != 0, len(p.FoldersCreated) != 0:
 		return stackBad("resources")
 	case len(p.Updates) == 0, len(p.Updates) > len(req.Updates):
 		return stackBad("updates")
+	case p.DraftSavedBy != "", p.DraftSavedAt != nil:
+		return stackBad("draftSavedBy")
 	}
 	wanted := map[string]string{}
 	for _, u := range req.Updates {
@@ -352,6 +365,9 @@ func checkStackPlan(p *dockeredit.StackPreviewResult, name string, keepBackup bo
 	case len(p.OrphanedServices) > maxStackOrphans, len(p.Calls) > maxStackCalls:
 		return stackBad("lists")
 	}
+	if err := checkStackSources(p); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, s := range p.Order {
 		if !stackServiceRe.MatchString(s) || seen[s] {
@@ -377,6 +393,23 @@ func checkStackPlan(p *dockeredit.StackPreviewResult, name string, keepBackup bo
 		for _, sn := range n.Subnets {
 			if _, err := netip.ParsePrefix(sn); err != nil {
 				return stackBad("networksCreated.subnets")
+			}
+		}
+	}
+	if len(p.FoldersCreated) > dockeredit.MaxStackFolders {
+		return stackBad("foldersCreated")
+	}
+	for i := range p.FoldersCreated {
+		f := &p.FoldersCreated[i]
+		if !strings.HasPrefix(f.Path, "/home/") || path.Clean(f.Path) != f.Path || !safeText(f.Path, maxStackCallLine) ||
+			!stackActorRe.MatchString(f.Owner) || f.Mode != "0700" || len(f.Services) == 0 || len(f.Services) > maxStackServices ||
+			f.ChownCommand != "" && (!strings.HasPrefix(f.ChownCommand, "sudo chown -h ") ||
+				!strings.HasSuffix(f.ChownCommand, " -- '"+f.Path+"'") || !safeText(f.ChownCommand, maxStackCallLine)) {
+			return stackBad("foldersCreated")
+		}
+		for _, service := range f.Services {
+			if !stackServiceRe.MatchString(service) {
+				return stackBad("foldersCreated.services")
 			}
 		}
 	}
@@ -435,6 +468,16 @@ func checkStackServicePreview(sv *dockeredit.StackServicePreview, warnings map[s
 		if c.Path == "" || !safeText(c.Path, maxStackChangePath) {
 			return stackBad("services.changes.path")
 		}
+		switch c.Kind {
+		case "":
+		case dockeredit.ChangeAdded, dockeredit.ChangeChanged, dockeredit.ChangeRemoved:
+			// A kind stands for withheld values (EF-6a).
+			if c.Old != "" || c.New != "" {
+				return stackBad("services.changes.kind")
+			}
+		default:
+			return stackBad("services.changes.kind")
+		}
 	}
 	for _, a := range sv.Adjustments {
 		if a.Path == "" || !safeText(a.Path, maxStackChangePath) {
@@ -481,6 +524,28 @@ func checkStackServicePreview(sv *dockeredit.StackServicePreview, warnings map[s
 	nonNilSlice(&sv.Adjustments)
 	nonNilSlice(&sv.Networks)
 	nonNilSlice(&sv.Warnings)
+	return nil
+}
+
+// checkStackSources checks the env files and resolved bind sources of a
+// preview: absolute clean paths, never contents.
+func checkStackSources(p *dockeredit.StackPreviewResult) error {
+	if len(p.EnvFiles) > dockeredit.MaxStackEnvFiles || len(p.RelativeBinds) > maxStackRelativeBinds ||
+		p.ProjectDirectory != "" && !dockeredit.ValidProjectDirectory(p.ProjectDirectory) {
+		return stackBad("sources")
+	}
+	absolute := func(s string) bool { return path.IsAbs(s) && path.Clean(s) == s && safeText(s, maxStackSourcePath) }
+	for _, f := range p.EnvFiles {
+		if !stackServiceRe.MatchString(f.Service) || !dockeredit.ValidImageRef(f.Image) || !absolute(f.Path) ||
+			f.Source != dockeredit.StackEnvUI && f.Source != dockeredit.StackEnvPolicy {
+			return stackBad("envFiles")
+		}
+	}
+	for _, b := range p.RelativeBinds {
+		if !stackServiceRe.MatchString(b.Service) || !absolute(b.Target) || !absolute(b.Path) {
+			return stackBad("relativeBinds")
+		}
+	}
 	return nil
 }
 

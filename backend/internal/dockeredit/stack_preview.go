@@ -45,37 +45,65 @@ func DecodeStackPreview(r io.Reader) (*StackPreviewRequest, error) {
 	return &StackPreviewRequest{Revision: wire.Revision, WaitSeconds: wire.WaitSeconds, KeepBackup: backup == "true", Profiles: wire.Profiles}, nil
 }
 
+// stackDraftSnapshot is a checked draft with the metadata a check needs,
+// all read under one lock.
+type stackDraftSnapshot struct {
+	draft    []byte
+	deployed []byte // deployed.yaml, nil if never deployed
+	meta     *stackMetadata
+	dev, ino uint64
+}
+
 // stackPreviewDraft snapshots the checked draft under the storage lock.
 // Planning can use the returned bytes without holding the lock across Docker calls.
-func (s *Service) stackPreviewDraft(name, revision string) ([]byte, *stackAdoption, error) {
+func (s *Service) stackPreviewDraft(name, revision string) (*stackDraftSnapshot, error) {
 	if !s.StackAvailable() {
-		return nil, nil, editErr(ErrCodeStackUnavailable, nil)
+		return nil, editErr(ErrCodeStackUnavailable, nil)
 	}
 	if !ValidStackName(name) || !reStackRevision.MatchString(revision) {
-		return nil, nil, editErr(ErrCodeInvalid, nil)
+		return nil, editErr(ErrCodeInvalid, nil)
 	}
 	if s.stateBroken() {
-		return nil, nil, editErr(ErrCodeBusy, nil)
+		return nil, editErr(ErrCodeBusy, nil)
 	}
 	st := s.stacks
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	snap, err := s.readStackSnapshot(st, name)
+	if err != nil {
+		return nil, err
+	}
+	if revision != snap.meta.DraftRevision {
+		return nil, editErr(ErrCodeStackRevision, nil)
+	}
+	return snap, nil
+}
+
+// readStackSnapshot reads draft, metadata and deployed definition. The stack
+// mutex is held by the caller.
+func (s *Service) readStackSnapshot(st *stackStore, name string) (*stackDraftSnapshot, error) {
 	root, err := st.open(name)
 	if err != nil {
-		return nil, nil, stackOpenError(err)
+		return nil, stackOpenError(err)
 	}
 	defer root.Close()
-	meta, draft, err := st.load(root, name)
+	snap := &stackDraftSnapshot{}
+	if snap.dev, snap.ino, err = stackDirIdentity(root); err != nil {
+		return nil, editErr(ErrCodeStackStorage, err)
+	}
+	snap.meta, snap.draft, err = st.load(root, name)
 	s.observeStack(name, err)
 	if err != nil {
 		// A draft whose hash differs from draftRevision is a storage fault,
 		// not a revision conflict (stack spec §6.2, Nachtrag 2026-11-29).
-		return nil, nil, editErr(ErrCodeStackStorage, err)
+		return nil, editErr(ErrCodeStackStorage, err)
 	}
-	if revision != meta.DraftRevision {
-		return nil, nil, editErr(ErrCodeStackRevision, nil)
+	if snap.meta.DeployedRevision != "" {
+		if snap.deployed, err = readStackFile(root, stackDeployedFile, maxStackYAML); err != nil {
+			return nil, editErr(ErrCodeStackStorage, err)
+		}
 	}
-	return draft, meta.Adopted, nil
+	return snap, nil
 }
 
 // loadStackAdoption reads checked metadata for validation of an unsaved draft.
@@ -101,7 +129,23 @@ func (s *Service) loadStackAdoption(name string) (*stackAdoption, error) {
 // MaxStackValidateBody is the body limit of validate, the same as save.
 const MaxStackValidateBody = MaxStackSaveBody
 
-// DecodeStackValidate strictly reads {"yaml": "..."}.
+// DecodeStackValidateRequest strictly reads the validate body
+// {"yaml": "...", "projectDirectory": "..."}; the second field is optional.
+func DecodeStackValidateRequest(r io.Reader) (yaml, projectDirectory string, err error) {
+	var wire struct {
+		YAML             *string `json:"yaml"`
+		ProjectDirectory string  `json:"projectDirectory"`
+	}
+	if err := decodeStrict(r, MaxStackValidateBody, &wire); err != nil {
+		return "", "", err
+	}
+	if wire.YAML == nil || len(*wire.YAML) > maxStackYAML || len(wire.ProjectDirectory) > maxStackBodyDirectory {
+		return "", "", fmt.Errorf("%w: stack validate fields", ErrSpec)
+	}
+	return *wire.YAML, wire.ProjectDirectory, nil
+}
+
+// DecodeStackValidate strictly reads {"yaml": "..."}, the body of the import.
 func DecodeStackValidate(r io.Reader) (string, error) {
 	var wire struct {
 		YAML *string `json:"yaml"`
@@ -137,10 +181,20 @@ type StackPreviewResult struct {
 	EstimatedSeconds int                   `json:"estimatedSeconds"`
 	BudgetSeconds    int                   `json:"budgetSeconds"`
 	NetworksCreated  []StackNetworkCreated `json:"networksCreated"`
+	FoldersCreated   []StackPreviewFolder  `json:"foldersCreated,omitempty"`
 	VolumesCreated   []string              `json:"volumesCreated"`
 	OrphanedServices []StackOrphan         `json:"orphanedServices"`
 	Warnings         []string              `json:"warnings"`
 	Calls            []string              `json:"calls"`
+	// EnvFiles are the env files read for this plan, never their contents
+	// (EF-7a). RelativeBinds shows where relative bind sources point.
+	EnvFiles         []StackPreviewEnvFile `json:"envFiles,omitempty"`
+	RelativeBinds    []StackPreviewBind    `json:"relativeBinds,omitempty"`
+	ProjectDirectory string                `json:"projectDirectory,omitempty"`
+	// DraftSavedBy and DraftSavedAt come with the warning
+	// draft_foreign_author only.
+	DraftSavedBy string     `json:"draftSavedBy,omitempty"`
+	DraftSavedAt *time.Time `json:"draftSavedAt,omitempty"`
 	// Updates lists the tags a stack update moves; the deployment preview
 	// leaves it empty.
 	Updates []StackUpdateInfo `json:"updates,omitempty"`
@@ -179,10 +233,13 @@ type StackServiceImpact struct {
 	AnonymousVolumesDetached []AnonymousVolume `json:"anonymousVolumesDetached"`
 }
 
-// StackNetworkCreated is a project network that apply creates.
+// StackNetworkCreated is a network that apply creates. External marks a
+// missing external network, which belongs to no stack; its subnet comes from
+// Docker.
 type StackNetworkCreated struct {
-	Name    string   `json:"name"`
-	Subnets []string `json:"subnets"`
+	Name     string   `json:"name"`
+	Subnets  []string `json:"subnets"`
+	External bool     `json:"external"`
 }
 
 // parseStackDraft runs step 7 behind the parse slots (ST-26).
@@ -207,11 +264,17 @@ func (s *Service) parseStackDraft(ctx context.Context, raw []byte, name string) 
 // state, without saving, nonce or jobs.run (stack spec §8.3, E3). Content
 // problems are a result with valid=false, missing images only a hint.
 func (s *Service) ValidateStack(ctx context.Context, user, name, yaml string) (*StackValidateResult, error) {
-	result, err := s.validateStack(ctx, user, name, yaml)
+	return s.ValidateStackAudited(ctx, user, name, yaml, "", nil)
+}
+
+// ValidateStackAudited is [Service.ValidateStack] with the project directory
+// of the editor; ev (may be nil) receives the env file counts.
+func (s *Service) ValidateStackAudited(ctx context.Context, user, name, yaml, projectDirectory string, ev *AuditEvent) (*StackValidateResult, error) {
+	result, err := s.validateStack(ctx, user, name, yaml, projectDirectory, ev)
 	return result, stackEditErr(err)
 }
 
-func (s *Service) validateStack(ctx context.Context, user, name, yaml string) (*StackValidateResult, error) {
+func (s *Service) validateStack(ctx context.Context, user, name, yaml, projectDirectory string, ev *AuditEvent) (*StackValidateResult, error) {
 	if !s.StackAvailable() {
 		return nil, editErr(ErrCodeStackUnavailable, nil)
 	}
@@ -244,12 +307,20 @@ func (s *Service) validateStack(ctx context.Context, user, name, yaml string) (*
 		result.Valid = true
 		return result, nil
 	}
-	def = selected
+	resolved, err := s.resolveStack(ctx, user, projectDirectory, selected, ev)
+	if err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	if len(resolved.findings) != 0 {
+		result.Findings = append(result.Findings, resolved.findings...)
+		return result, nil
+	}
+	def = resolved.def
 	adopted, err := s.loadStackAdoption(name)
 	if err != nil {
 		return nil, err
 	}
-	checked, err := s.checkStack(ctx, user, def, info, true, adopted, nil)
+	checked, err := s.checkStack(ctx, user, def, info, true, adopted, nil, true)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -259,6 +330,13 @@ func (s *Service) validateStack(ctx context.Context, user, name, yaml string) (*
 	for _, f := range findings {
 		result.Valid = result.Valid && f.Advisory()
 	}
+	// Notices come after Valid: they never reject the draft.
+	for _, n := range checked.networks.plans {
+		if n.external() {
+			result.Findings = append(result.Findings,
+				StackFinding{Code: CodeNetworkExternalCreate, Path: stackResourcePath("networks", n.Key)})
+		}
+	}
 	return result, nil
 }
 
@@ -266,11 +344,17 @@ func (s *Service) validateStack(ctx context.Context, user, name, yaml string) (*
 // plan and returns a nonce of kind stack bound to user, grant, stack name,
 // revision, plan digest, waitSeconds and keepBackup (stack spec §9, §10).
 func (s *Service) PreviewStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackPreviewRequest) (*StackPreviewResult, error) {
-	result, err := s.previewStack(ctx, user, grant, name, req)
+	return s.PreviewStackAudited(ctx, user, grant, name, req, nil)
+}
+
+// PreviewStackAudited is [Service.PreviewStack]; ev (may be nil) receives
+// the project directory, the env file counts and a foreign draft author.
+func (s *Service) PreviewStackAudited(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackPreviewRequest, ev *AuditEvent) (*StackPreviewResult, error) {
+	result, err := s.previewStack(ctx, user, grant, name, req, ev)
 	return result, stackEditErr(err)
 }
 
-func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackPreviewRequest) (*StackPreviewResult, error) {
+func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackPreviewRequest, ev *AuditEvent) (*StackPreviewResult, error) {
 	if !s.StackAvailable() {
 		return nil, editErr(ErrCodeStackUnavailable, nil)
 	}
@@ -282,9 +366,13 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 		return nil, err
 	}
 	defer release()
-	draft, adopted, err := s.stackPreviewDraft(name, req.Revision) // steps 4, 5
+	snap, err := s.stackPreviewDraft(name, req.Revision) // steps 4, 5
 	if err != nil {
 		return nil, err
+	}
+	draft, adopted := snap.draft, snap.meta.Adopted
+	if ev != nil {
+		ev.ProjectDirectory = snap.meta.ProjectDirectory
 	}
 	info, err := s.stackEngineInfo(ctx) // step 6
 	if err != nil {
@@ -304,8 +392,20 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	if len(selected.Services) == 0 {
 		return nil, editErr(ErrCodeNoChanges, nil)
 	}
-	def = selected
-	checked, err := s.checkStack(ctx, user, def, info, false, adopted, nil) // steps 8-13
+	// Env files are read here: no lock and no parse slot is held.
+	resolved, err := s.resolveStack(ctx, user, snap.meta.ProjectDirectory, selected, ev)
+	if err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	if len(resolved.findings) != 0 {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: resolved.findings})
+	}
+	def = resolved.def
+	hidden, err := s.stackHiddenEnv(ctx, name, def, snap.deployed)
+	if err != nil {
+		return nil, err
+	}
+	checked, err := s.checkStack(ctx, user, def, info, false, adopted, nil, true) // steps 8-13
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -319,8 +419,20 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	if err != nil {
 		return nil, err
 	}
-	result := s.stackPreviewResult(ctx, def, plan, checked, req) // step 15
-	forward, rollback := stackBudget(plan, req.WaitSeconds)      // step 15a
+	plan.ProjectDirectory, plan.DraftSavedBy = snap.meta.ProjectDirectory, snap.meta.DraftSavedBy
+	result := s.stackPreviewResult(ctx, user, def, plan, checked, req) // step 15
+	resolved.addTo(result)
+	hidden.redact(result)
+	// EF-7a: creating folders in the actor's home needs the warning too.
+	if resolved.foreignAuthor(user, snap.meta) || len(plan.Folders) != 0 && snap.meta.DraftSavedBy != user {
+		savedAt := snap.meta.DraftSavedAt
+		result.DraftSavedBy, result.DraftSavedAt = snap.meta.DraftSavedBy, &savedAt
+		result.Warnings = append(result.Warnings, WarnDraftForeignAuthor)
+		if ev != nil {
+			ev.DraftSavedBy = snap.meta.DraftSavedBy
+		}
+	}
+	forward, rollback := stackBudget(plan, req.WaitSeconds) // step 15a
 	result.EstimatedSeconds, result.BudgetSeconds = forward, StackJobBudgetSeconds
 	if forward > StackJobBudgetSeconds || rollback > StackRollbackBudgetSeconds {
 		return nil, stackErr(ErrCodeStackBudget, nil, &StackFailure{EstimatedSeconds: forward, BudgetSeconds: StackJobBudgetSeconds})
@@ -334,7 +446,9 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	}
 	nonce, expiry, err := s.Nonces.Issue(&Plan{
 		Kind: KindStack, User: user, GrantHash: grant, ContainerID: name, Name: name, Revision: req.Revision,
-		PlanHash: digest, KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds, Stack: plan,
+		// The stored plan carries no env values: apply rebuilds it.
+		PlanHash: digest, KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds,
+		Stack: &stackPlan{Stack: plan.Stack, Revision: plan.Revision, Profiles: plan.Profiles},
 	}, s.now())
 	if err != nil {
 		return nil, editErr(ErrCodeTooManyNonces, err)
@@ -366,7 +480,7 @@ func stackContextErr(ctx context.Context, err error) error {
 
 // stackPreviewResult projects the plan without env or label values except
 // in changes marked sensitive (stack spec §10.2).
-func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, plan *stackPlan, c *stackChecked, req *StackPreviewRequest) *StackPreviewResult {
+func (s *Service) stackPreviewResult(ctx context.Context, user string, def *StackDefinition, plan *stackPlan, c *stackChecked, req *StackPreviewRequest) *StackPreviewResult {
 	r := &StackPreviewResult{
 		ConfirmName: def.Name, Stack: def.Name, Revision: plan.Revision, Order: slices.Clone(plan.Order),
 		Services: []StackServicePreview{}, KeepBackup: req.KeepBackup, Profiles: slices.Clone(plan.Profiles),
@@ -378,7 +492,7 @@ func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, 
 	for _, n := range plan.Networks {
 		project[n.Name] = n.Project
 		if n.Create {
-			created := StackNetworkCreated{Name: n.Name, Subnets: []string{}}
+			created := StackNetworkCreated{Name: n.Name, Subnets: []string{}, External: n.external()}
 			for _, p := range n.subnets() {
 				created.Subnets = append(created.Subnets, p.String())
 			}
@@ -388,6 +502,14 @@ func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, 
 	for _, v := range plan.Volumes {
 		if !v.Exists {
 			r.VolumesCreated = append(r.VolumesCreated, v.Name)
+		}
+	}
+	for _, f := range plan.Folders {
+		r.FoldersCreated = append(r.FoldersCreated, StackPreviewFolder{
+			Path: f.Path, Owner: user, Mode: stackFolderMode, Services: slices.Clone(f.Services), ChownCommand: f.chown.command, ChownAccount: f.chown.account, ChownGroup: f.chown.group,
+		})
+		if f.chown.command != "" && !slices.Contains(r.Warnings, WarnBindOwnerManual) {
+			r.Warnings = append(r.Warnings, WarnBindOwnerManual)
 		}
 	}
 	if len(plan.Orphans) != 0 {

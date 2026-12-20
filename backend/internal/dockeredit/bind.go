@@ -58,7 +58,12 @@ func ownsAt(owners []SecretOwner, uid uint32, dir string, depth int) bool {
 
 // WalkResult describes the bind source after a successful walk.
 type WalkResult struct {
-	IsDir bool
+	// Dev, Ino and Mode describe the object; DefaultACL is set for a
+	// directory checked as a leaf.
+	Dev, Ino   uint64
+	Mode       uint32
+	DefaultACL bool
+	IsDir      bool
 	// MntID is the mount ID of the opened source in the helper's own mount
 	// namespace (from /proc/self/fdinfo), for the cross-check against
 	// /proc/self/mountinfo. -1 when unknown.
@@ -148,6 +153,10 @@ type BindEnv struct {
 	Accounts  Accounts
 	LoginDefs LoginDefs
 	Walker    PathWalker
+	// folders, if set, accepts a missing source that can be created; it
+	// applies only while creatable is true (a writable bind mount).
+	folders   *folderPlanner
+	creatable bool
 	// Resolve resolves symlinks in a deny path. Nil means
 	// filepath.EvalSymlinks; deny paths are root-controlled.
 	Resolve func(string) (string, error)
@@ -275,10 +284,16 @@ func CheckBind(env *BindEnv, source string) (BindResult, *Violation) {
 	wr, err := env.Walker.Walk(source, rule)
 	if err != nil {
 		var we *WalkError
-		if errors.As(err, &we) {
+		if !errors.As(err, &we) {
+			return fail(CodeBindUntrustedPath)
+		}
+		planned := false
+		if we.Code == CodeBindSourceMissing && env.creatable {
+			wr, planned = env.folders.missing(source, rule)
+		}
+		if !planned {
 			return fail(we.Code)
 		}
-		return fail(CodeBindUntrustedPath)
 	}
 
 	// Identity (B1) and cross-check against the helper's view.
@@ -473,10 +488,18 @@ func CheckMounts(env *BindEnv, s *EditSpec, vol VolumeLookup) ([]Violation, map[
 		default:
 			continue
 		}
+		env.creatable = env.folders != nil && m.Type == "bind" && !m.ReadOnly
+		if env.creatable {
+			env.folders.pending = env.folders.pending[:0]
+		}
 		res, v := CheckBind(env, src)
+		env.creatable = false
 		if v != nil {
 			out = append(out, violation(v.Code, p))
 			continue
+		}
+		if env.folders != nil && m.Type == "bind" {
+			env.folders.commit(env.folders.service)
 		}
 		ids[m.Target] = res.Identity
 	}

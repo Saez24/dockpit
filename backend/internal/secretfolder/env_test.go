@@ -178,7 +178,7 @@ func (e *testEnv) release(actor, p string) Folder {
 
 // read imports one env file of project dir /home/<actor>/proj.
 func (e *testEnv) read(actor, target string) (dockeredit.HostEnvFile, error) {
-	read := dockeredit.NewHostEnvReader(nil, nil, nil, nil, nil, e.s.Release)
+	read, _ := dockeredit.NewHostEnvReaders(nil, nil, nil, nil, nil, e.s.Release)
 	project := "/home/alice/proj"
 	r, err := filepath.Rel(project, target)
 	if err != nil {

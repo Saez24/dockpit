@@ -77,7 +77,9 @@ export interface StackList {
 export interface StackDetail {
   name: string;
   draft?: { yaml: string; revision: string; savedAt: string; savedBy: string };
-  deployed: { revision: string; deployedAt: string; deployedBy: string; profiles?: string[] } | null;
+  deployed: { revision: string; deployedAt: string; deployedBy: string; profiles?: string[]; projectDirectory?: string } | null;
+  /** Ordner, an dem relative Pfade aufgelöst werden (stack-env-folders.md §4). */
+  projectDirectory?: string;
   imported?: boolean;
   availableProfiles?: string[];
   draftDiffersFromDeployed: boolean;
@@ -117,6 +119,9 @@ export type StackEnvSource = 'project' | 'ui' | 'policy';
 const ENV_SOURCES: readonly string[] = ['project', 'ui', 'policy'];
 /** Grenze der Liste gelesener Env-Dateien (docs/API.md „Stacks“, SF-20). */
 const MAX_ENV_FILES = 512;
+const MAX_FOLDERS = 64;
+/** Der ganze Befehl, nicht nur Anfang und Ende: Zeichen wie beim Helper (`reChownID`, `reChownPath`). */
+const CHOWN_COMMAND = /^sudo chown -h [1-9][0-9]*(?::[1-9][0-9]*)? -- '(\/home\/[A-Za-z0-9._/-]+)'$/;
 
 /** Beim Import vom Host gelesene Env-Datei; `name` ist relativ, nie ein Inhalt. */
 export interface StackEnvFile {
@@ -162,7 +167,40 @@ export interface StackChange {
   old?: unknown;
   new?: unknown;
   sensitive?: boolean;
+  /** Nur bei zurückgehaltenen Env-Werten (EF-6a): `old` und `new` sind dann leer. */
+  kind?: 'added' | 'changed' | 'removed';
 }
+
+/** Vom Host gelesene Env-Datei eines Dienstes: absoluter Pfad, nie ein Inhalt (EF-7a). */
+export interface StackPreviewEnvFile {
+  service: string;
+  image: string;
+  path: string;
+  source: 'ui' | 'policy';
+}
+
+/** Am Projektordner aufgelöste relative Bind-Quelle. */
+export interface StackPreviewBind {
+  service: string;
+  target: string;
+  path: string;
+}
+
+/** Fehlender Bind-Ordner, den die Bereitstellung als handelnder Admin anlegt (stack-env-folders.md §5). */
+export interface StackPreviewFolder {
+  path: string;
+  owner: string;
+  mode: string;
+  services: string[];
+  /** Nur wenn ein Dienst mit anderer UID läuft; Dockpit führt ihn nie aus. */
+  chownCommand?: string;
+  /** Host-Konto bzw. -Gruppe hinter den IDs des Befehls (EF-13). */
+  chownAccount?: string;
+  chownGroup?: string;
+}
+
+/** Warnung EF-7a: Sie verlangt eine eigene Bestätigung. */
+export const DRAFT_FOREIGN_AUTHOR = 'draft_foreign_author';
 
 export interface StackPreviewService {
   service: string;
@@ -198,11 +236,19 @@ export interface StackPreview {
   inactiveServices?: string[];
   estimatedSeconds: number;
   budgetSeconds: number;
-  networksCreated: { name: string; subnets: string[] }[];
+  /** `external`: fehlendes externes Netzwerk, gehört keinem Stack. */
+  networksCreated: { name: string; subnets: string[]; external?: boolean }[];
   volumesCreated: string[];
   orphanedServices: { service: string; containerId: string; name: string }[];
   warnings: string[];
   calls: string[];
+  projectDirectory?: string;
+  envFiles?: StackPreviewEnvFile[];
+  relativeBinds?: StackPreviewBind[];
+  foldersCreated?: StackPreviewFolder[];
+  /** Nur zusammen mit der Warnung `draft_foreign_author`. */
+  draftSavedBy?: string;
+  draftSavedAt?: string;
 }
 
 export interface StackDiscardPreview {
@@ -310,12 +356,14 @@ const isProfileList = (v: unknown): v is string[] => listOf(v, 16, isProfile) &&
 const isOptionalProfiles = (v: unknown): boolean => v === undefined || isProfileList(v);
 
 const isTime = (v: unknown): v is string => isText(v, 64);
+const isDirectory = (v: unknown): boolean => v === undefined || isText(v, 512);
+const isService = (v: unknown): boolean => typeof v === 'string' && SERVICE_NAME.test(v);
 
 /** `GET …/{name}`: prüft u. a. die YAML-Größe (≤ 256 KiB UTF-8). */
 export function parseStackDetail(v: unknown, name: string): StackDetail {
   if (!isObj(v) || v['name'] !== name || (v['state'] !== 'ok' && v['state'] !== 'broken')
     || typeof v['draftDiffersFromDeployed'] !== 'boolean' || !isOutcomeOrEmpty(v['lastOutcome'])
-    || (v['imported'] !== undefined && typeof v['imported'] !== 'boolean') || !isOptionalProfiles(v['availableProfiles'])) {
+    || (v['imported'] !== undefined && typeof v['imported'] !== 'boolean') || !isOptionalProfiles(v['availableProfiles']) || !isDirectory(v['projectDirectory'])) {
     throw new StackResponseError();
   }
   const draft = v['draft'];
@@ -326,7 +374,8 @@ export function parseStackDetail(v: unknown, name: string): StackDetail {
   }
   const deployed = v['deployed'];
   if (deployed !== null && deployed !== undefined && !(isObj(deployed) && REVISION.test(String(deployed['revision']))
-    && isTime(deployed['deployedAt']) && isText(deployed['deployedBy'], 64) && isOptionalProfiles(deployed['profiles']))) {
+    && isTime(deployed['deployedAt']) && isText(deployed['deployedBy'], 64) && isOptionalProfiles(deployed['profiles'])
+    && isDirectory(deployed['projectDirectory']))) {
     throw new StackResponseError();
   }
   return {
@@ -341,9 +390,11 @@ export function parseStackDetail(v: unknown, name: string): StackDetail {
       revision: deployed['revision'] as string, deployedAt: deployed['deployedAt'] as string,
       deployedBy: deployed['deployedBy'] as string,
       ...(isProfileList(deployed['profiles']) ? { profiles: deployed['profiles'] } : {}),
+      ...(deployed['projectDirectory'] ? { projectDirectory: deployed['projectDirectory'] as string } : {}),
     } : null,
     ...(v['imported'] === true ? { imported: true } : {}),
     ...(isProfileList(v['availableProfiles']) ? { availableProfiles: v['availableProfiles'] } : {}),
+    ...(v['projectDirectory'] ? { projectDirectory: v['projectDirectory'] as string } : {}),
     draftDiffersFromDeployed: v['draftDiffersFromDeployed'],
     state: v['state'],
     lastOutcome: (v['lastOutcome'] || '') as StackOutcome | '',
@@ -429,7 +480,36 @@ export function parseValidateResult(v: unknown): StackValidateResult {
 }
 
 function isChange(v: unknown): v is StackChange {
-  return isObj(v) && isText(v['path'], 512) && (v['sensitive'] === undefined || typeof v['sensitive'] === 'boolean');
+  return isObj(v) && isText(v['path'], 512) && (v['sensitive'] === undefined || typeof v['sensitive'] === 'boolean')
+    && (v['kind'] === undefined || v['kind'] === 'added' || v['kind'] === 'changed' || v['kind'] === 'removed');
+}
+
+function isPreviewEnvFile(v: unknown): v is StackPreviewEnvFile {
+  return isObj(v) && isService(v['service']) && isText(v['image'], 512) && isText(v['path'], 4096)
+    && (v['source'] === 'ui' || v['source'] === 'policy');
+}
+
+function isPreviewBind(v: unknown): v is StackPreviewBind {
+  return isObj(v) && isService(v['service']) && isText(v['target'], 4096) && isText(v['path'], 4096);
+}
+
+const isOptionalName = (v: unknown): boolean => v === undefined || isText(v, 64);
+
+/** Ein Befehl zum Kopieren wird nur in genau der Form `sudo chown -h … -- '<path>'` angezeigt. */
+function isPreviewFolder(v: unknown): v is StackPreviewFolder {
+  if (!isObj(v) || !isText(v['path'], 4096) || !v['path'].startsWith('/home/') || !isText(v['owner'], 64) || v['mode'] !== '0700'
+    || !listOf(v['services'], MAX_SERVICES, (s): s is string => isService(s))) return false;
+  const command = v['chownCommand'];
+  return (command === undefined || (isText(command, 4096) && CHOWN_COMMAND.exec(command)?.[1] === v['path']))
+    && isOptionalName(v['chownAccount']) && isOptionalName(v['chownGroup']);
+}
+
+/** Warnung und Autorenangaben nur gemeinsam; sonst ließe sich die Bestätigung nicht verlangen. */
+function isForeignAuthorConsistent(v: Obj): boolean {
+  const foreign = Array.isArray(v['warnings']) && v['warnings'].includes(DRAFT_FOREIGN_AUTHOR);
+  if (!foreign) return v['draftSavedBy'] === undefined && v['draftSavedAt'] === undefined;
+  return isText(v['draftSavedBy'], 64) && v['draftSavedBy'] !== '' && isTime(v['draftSavedAt'])
+    && Number.isFinite(Date.parse(v['draftSavedAt']));
 }
 
 function isPreviewService(v: unknown): v is StackPreviewService {
@@ -464,7 +544,12 @@ export function parseStackPreview(v: unknown, name: string): StackPreview {
     && listOf(v['orphanedServices'] ?? [], 64, (o): o is { service: string; containerId: string; name: string } =>
       isObj(o) && isText(o['service'], 64) && isText(o['name'], 128))
     && listOf(v['warnings'] ?? [], 64, isCode)
-    && listOf(v['calls'] ?? [], MAX_CALLS, (c): c is string => isText(c, 4096));
+    && listOf(v['calls'] ?? [], MAX_CALLS, (c): c is string => isText(c, 4096))
+    && isDirectory(v['projectDirectory'])
+    && listOf(v['envFiles'] ?? [], MAX_ENV_FILES, isPreviewEnvFile)
+    && listOf(v['relativeBinds'] ?? [], MAX_ENV_FILES, isPreviewBind)
+    && listOf(v['foldersCreated'] ?? [], MAX_FOLDERS, isPreviewFolder)
+    && isForeignAuthorConsistent(v);
   if (!ok) throw new StackResponseError();
   const p = v as unknown as Partial<StackPreview> & StackPreview;
   const planned = [...p.order, ...(p.inactiveServices ?? [])];

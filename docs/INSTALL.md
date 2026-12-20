@@ -360,6 +360,51 @@ zeigt bereits den Status der übernommenen Dienste. Verwende für weitere Bereit
 Docker Compose oder ein anderer Stack-Manager keine Container außerhalb
 der Vorschau neu anlegt.
 
+### `env_file` und relative Pfade im Editor
+
+Auch ein neuer Stack aus dem Editor darf `env_file` (Langform mit
+`format: raw`) und relative Bind-Pfade nutzen:
+
+1. Gib den Ordner mit den Env-Dateien unter **Stacks → Secrets-Ordner** frei
+   (oder per `secretRoots` in der Policy).
+2. Trage beim Stack den **Projektordner** ein, an dem relative Pfade hängen.
+3. Vorschau prüfen und bereitstellen.
+
+**Wer liest was:** Eine Oberflächen-Freigabe gilt nur für den Admin, der sie
+angelegt hat. Eine `secretRoots`-Wurzel eines `secretRootOwners`-Benutzers gilt
+nur für diesen Benutzer (beim Import gilt diese Einschränkung nicht). Eine durchgehend root gehörende `secretRoots`-Wurzel
+gilt dagegen **für alle Admins**: Jeder kann ihre Env-Dateien über einen Stack
+verwenden, auch Dateien darin, die `<benutzer>:<benutzer> 0600` gehören.
+
+Dockpit liest die Dateien bei jeder Vorschau und Bereitstellung neu; eine
+geänderte Datei wirkt also beim nächsten Bereitstellen. Die Werte stehen nicht
+im Entwurf, aber wie bei `docker compose` in der Konfiguration der Container
+(sichtbar für root, die Gruppe `docker` und Admins mit Verwaltungszugriff).
+### Fehlende Bind-Ordner und externe Netzwerke
+
+Beim Bereitstellen (nicht beim Update) legt Dockpit an, was fehlt:
+
+- **Externe Netzwerke** aus dem YAML als `bridge`-Netzwerk mit Subnetz aus
+  Dockers Pool. Ausnahmen (bestimmte Namen) stehen in [API.md](API.md).
+- **Ordner für beschreibbare Binds** unter `/home/<dein Konto>`, als dein
+  Konto und mit Modus `0700`. Dafür startet der Helper die transiente Unit
+  `dockpit-stackdir.service`; der Host braucht systemd und den System-D-Bus.
+  Die Regeln stehen in [API.md](API.md) unter „Fehlende Bind-Ordner“. Alles
+  andere legst du weiterhin selbst an.
+
+Läuft ein Dienst unter einer anderen UID, gehört der neue Ordner trotzdem dir.
+Die Vorschau der API nennt den `chown`-Befehl nur, wo er sicher möglich ist
+(numerische, nicht gesperrte UID, ein Benutzer je Ordner, kein beschreibbarer
+Bind darüber, keine weitere Bind-Quelle darunter). Sonst gibt es keinen Befehl
+und keinen Hinweis. Die Oberfläche zeigt neue Ordner und den Befehl noch nicht
+an.
+
+**Downgrade:** Stacks mit Projektordner hält eine ältere Version für defekt
+(unbekannte Felder in `stack.json`). Entferne vorher den Projektordner und
+stelle neu bereit, oder verwirf den Stack. Außerdem darf kein Stack-Job offen
+sein (Journal-Versionen 7 und 8, mit neuem externem Netzwerk 9, mit neuen
+Ordnern 10, sonst `busy`).
+
 ### Import mit `env_file` und `secretRoots`
 
 Der Helper bestimmt den Projektordner aus dem Docker-Label
@@ -547,7 +592,7 @@ Paketlebenszyklus steht aus.
 
 ### Secrets-Ordner aus der Oberfläche: `allowUiSecretRoots`
 
-Zusätzlich zu `secretRoots` kann ein Admin Ordner im eigenen Home für den Import von `env_file`-Dateien freigeben, ohne die Policy zu ändern und ohne den Helper neu zu starten. Eine solche Freigabe gilt nur für Importe dieses Admins. Der Schalter dafür steht in `/etc/dockpit/container-policy.json`, die ausgelieferte Policy enthält:
+Zusätzlich zu `secretRoots` kann ein Admin Ordner im eigenen Home für den Import von `env_file`-Dateien freigeben, ohne die Policy zu ändern und ohne den Helper neu zu starten. Eine solche Freigabe gilt nur für diesen Admin, beim Import und im Editor. Der Schalter dafür steht in `/etc/dockpit/container-policy.json`, die ausgelieferte Policy enthält:
 
 ```json
 "allowUiSecretRoots": true
@@ -565,7 +610,7 @@ Unter **Stacks** gibt es dafür den Bereich „Secrets-Ordner“ (nur mit Verwal
 2. **Prüfen** liest keine Dateiinhalte und ändert nichts. Die Befunde nennen, was die Freigabe verhindert. Zu manchen gibt es Befehle zum Kopieren; Dockpit führt sie nie aus. Prüfe jeden vor dem Ausführen, besonders solche mit `sudo`.
 3. **Freigeben** und den Pfad zur Bestätigung eingeben. Höchstens 4 Freigaben je Admin, 16 insgesamt.
 
-Die Freigabe wirkt ab dem nächsten Import, nur für die eigenen Importe und nur für die Langform mit `format: raw` (siehe [Import mit `env_file`](#import-mit-env_file-und-secretroots)). Voraussetzungen am Konto: Mitglied von `sudo` oder `wheel`, UID 1000 bis 65533, Home `/home/<name>`, `fs.protected_hardlinks=1`.
+Die Freigabe wirkt ab dem nächsten Import bzw. der nächsten Vorschau, nur für die eigenen und nur für die Langform mit `format: raw` (siehe [Import mit `env_file`](#import-mit-env_file-und-secretroots)). Voraussetzungen am Konto: Mitglied von `sudo` oder `wheel`, UID 1000 bis 65533, Home `/home/<name>`, `fs.protected_hardlinks=1`.
 
 #### Anlegen und Rechte korrigieren
 

@@ -198,6 +198,9 @@ func (s *Service) stackRollbackBudget(r *StackJournal) time.Duration {
 		}
 	}
 	secs += 20*len(r.NetworksCreated) + 30*len(r.Tags)
+	if len(r.Folders) != 0 {
+		secs += stackFolderRollbackSeconds
+	}
 	return time.Duration(min(secs, StackRollbackBudgetSeconds)) * time.Second
 }
 
@@ -275,10 +278,11 @@ func (s *Service) applyStackJob(ctx context.Context, user string, grant [sha256.
 	return j.rec.JobID, nil
 }
 
-// prepareStackJob is steps 3-5 of §11.2 with the job lock held. The stack
-// mutex is held from reading the draft to writing applying.yaml, so the
-// plan is rebuilt from exactly the buffer that becomes applying.yaml (A1,
-// ST-33).
+// prepareStackJob is steps 3-5 of §11.2 with the job lock held. The draft is
+// read once under the stack mutex, resolved without it (env files must never
+// be read under the mutex, stack env folders spec §4) and compared again
+// under the mutex before anything is written (A-3). The plan is rebuilt from
+// exactly the buffer that becomes applying.yaml (A1, ST-33).
 func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce *Plan, parse func([]byte, string) (*StackDefinition, []StackFinding), release func(), ev *AuditEvent) (*stackJob, error) {
 	s.jobs.mu.Lock()
 	blocked := s.jobs.open > 0 || s.jobs.broken
@@ -287,27 +291,18 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 		return nil, editErr(ErrCodeBusy, errors.New("open journal entries pending recovery"))
 	}
 	st := s.stacks
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	root, err := st.open(name)
-	if err != nil {
-		return nil, stackOpenError(err)
-	}
-	defer root.Close()
-	dev, ino, err := stackDirIdentity(root) // 4a
-	if err != nil {
-		return nil, editErr(ErrCodeStackStorage, err)
-	}
 	// 3: one buffer, read once (ST-33); load checks its hash.
-	meta, draft, err := st.load(root, name)
-	s.observeStack(name, err)
+	st.mu.Lock()
+	snap, err := s.readStackSnapshot(st, name)
+	st.mu.Unlock()
 	if err != nil {
-		return nil, editErr(ErrCodeStackStorage, err)
+		return nil, err
 	}
+	meta, draft := snap.meta, snap.draft
 	if meta.DraftRevision != nonce.Revision || stackRevision(draft) != nonce.Revision {
 		return nil, editErr(ErrCodeStackRevision, nil)
 	}
-	ev.DeployedRevision = meta.DeployedRevision
+	ev.DeployedRevision, ev.ProjectDirectory = meta.DeployedRevision, meta.ProjectDirectory
 	info, err := s.stackEngineInfo(ctx)
 	if err != nil {
 		return nil, err
@@ -325,8 +320,26 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	if finding != nil || len(selected.Services) == 0 {
 		return nil, editErr(ErrCodeConflict, nil)
 	}
-	def = selected
-	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted, nil)
+	resolved, err := s.resolveStack(ctx, user, meta.ProjectDirectory, selected, ev)
+	if err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	if len(resolved.findings) != 0 {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: resolved.findings})
+	}
+	def = resolved.def
+	if resolved.foreignAuthor(user, meta) {
+		ev.DraftSavedBy = meta.DraftSavedBy
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	root, err := s.recheckStackSnapshot(st, name, snap)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted, nil, true)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -343,6 +356,10 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	if err != nil {
 		return nil, err
 	}
+	fresh.ProjectDirectory, fresh.DraftSavedBy = meta.ProjectDirectory, meta.DraftSavedBy
+	if len(fresh.Folders) != 0 && meta.DraftSavedBy != user {
+		ev.DraftSavedBy = meta.DraftSavedBy
+	}
 	digest, err := fresh.digest()
 	if err != nil {
 		return nil, editErr(ErrCodeInternal, err)
@@ -358,8 +375,31 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	}
 	return s.startStackJob(ctx, &stackStart{
 		user: user, name: name, kind: KindStack, nonce: nonce, plan: fresh, checked: checked, def: def, info: info,
-		root: root, dev: dev, ino: ino, draft: draft, ev: ev,
+		root: root, dev: snap.dev, ino: snap.ino, draft: draft, ev: ev,
 	})
+}
+
+// recheckStackSnapshot opens the stack again and compares directory,
+// revisions, author and project directories with the snapshot the check
+// worked on (A-3). The stack mutex is held; the caller closes the root.
+func (s *Service) recheckStackSnapshot(st *stackStore, name string, snap *stackDraftSnapshot) (*os.Root, error) {
+	now, err := s.readStackSnapshot(st, name)
+	if err != nil {
+		return nil, err
+	}
+	a, b := snap.meta, now.meta
+	if a.DraftRevision != b.DraftRevision || a.DeployedRevision != b.DeployedRevision {
+		return nil, editErr(ErrCodeStackRevision, nil)
+	}
+	if now.dev != snap.dev || now.ino != snap.ino || a.DraftSavedBy != b.DraftSavedBy ||
+		a.ProjectDirectory != b.ProjectDirectory || a.DeployedProjectDirectory != b.DeployedProjectDirectory {
+		return nil, editErr(ErrCodeConflict, errors.New("stack changed during the check"))
+	}
+	root, err := st.open(name)
+	if err != nil {
+		return nil, stackOpenError(err)
+	}
+	return root, nil
 }
 
 // stackStart is what a passed apply check hands to [Service.startStackJob].
@@ -399,6 +439,20 @@ func (s *Service) startStackJob(ctx context.Context, p *stackStart) (*stackJob, 
 		Phase: PhasePrepared, StartedAt: s.now().UTC(), DirDev: dev, DirIno: ino,
 		NetworksCreated: []StackJournalNetwork{}, VolumesCreated: []string{},
 		Profiles: slices.Clone(fresh.Profiles), InactiveServices: slices.Clone(fresh.InactiveServices),
+		ProjectDirectory: fresh.ProjectDirectory,
+	}
+	if rec.ProjectDirectory != "" {
+		rec.Version = journalVersionStackDir
+	}
+	if slices.ContainsFunc(fresh.Networks, func(n stackNetworkPlan) bool { return n.external() }) {
+		rec.Version = journalVersionStackExternal
+	}
+	for _, f := range fresh.Folders {
+		rec.Folders = append(rec.Folders, f.StackFolderEntry)
+		ev.Folders = append(ev.Folders, f.Path)
+	}
+	if len(rec.Folders) != 0 {
+		rec.Version, rec.FolderUID = journalVersionStackFolders, fresh.FolderUID
 	}
 	for _, sp := range fresh.Services {
 		sv := StackJournalService{
@@ -424,6 +478,9 @@ func (s *Service) startStackJob(ctx context.Context, p *stackStart) (*stackJob, 
 	message := msgStackRunning
 	if p.kind == KindStackUpdate {
 		rec.Version, message = journalVersionStackUpdate, msgUpdateRunning
+		if rec.ProjectDirectory != "" {
+			rec.Version = journalVersionStackUpdateDir
+		}
 		for _, t := range fresh.Tags {
 			rec.Tags = append(rec.Tags, StackJournalTag{Ref: t.Ref, OldID: t.OldID, NewID: t.NewID})
 		}
@@ -604,6 +661,11 @@ func auditStackEnd(ev *AuditEvent, j *stackJob) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(j.assigned)) {
 		ev.Values["networks."+name] = [2]string{"", strings.Join(j.assigned[name], ",")}
+	}
+	for _, n := range j.rec.NetworksCreated {
+		if n.External && n.ID != "" {
+			ev.Values["networks."+n.Name+".id"] = [2]string{"", n.ID}
+		}
 	}
 	StackAuditValuePaths(ev)
 }
@@ -920,6 +982,9 @@ func (s *Service) stackForward(ctx context.Context, j *stackJob) error {
 		}
 		return s.stackServices(ctx, j)
 	}
+	if err := s.stackMakeFolders(ctx, j); err != nil {
+		return err
+	}
 	r.Phase = StackPhaseNetworks
 	if err := s.stackJournal(r); err != nil {
 		return &stepError{step: StackPhaseNetworks, msg: msgDocker, err: err}
@@ -961,6 +1026,47 @@ func (s *Service) stackForward(ctx context.Context, j *stackJob) error {
 		}
 	}
 	return s.stackServices(ctx, j)
+}
+
+// stackMakeFolders creates the bind folders of the plan before anything else
+// changes, writes their identities into the journal and repeats the full
+// bind check of every service that gets a new container (spec §5.2).
+func (s *Service) stackMakeFolders(ctx context.Context, j *stackJob) error {
+	r := j.rec
+	if len(r.Folders) == 0 {
+		return nil
+	}
+	fail := func(err error) error { return &stepError{step: StackStepCreateFolders, msg: msgBinds, err: err} }
+	if s.StackFolders == nil {
+		return fail(errors.New("folder maker missing"))
+	}
+	if s.interrupted() {
+		return errInterrupted
+	}
+	ids, err := s.StackFolders.Make(ctx, r.User, r.FolderUID, r.Folders)
+	if err != nil {
+		return fail(err)
+	}
+	if len(ids) != len(r.Folders) {
+		return fail(errors.New("folder identities incomplete"))
+	}
+	for i := range r.Folders {
+		r.Folders[i].Dev, r.Folders[i].Ino = ids[i].Dev, ids[i].Ino
+	}
+	if s.crashAt("folders") {
+		return errCrash
+	}
+	if err := s.stackJournal(r); err != nil {
+		return fail(err)
+	}
+	for i := range j.plan.Services {
+		if sp := &j.plan.Services[i]; sp.Action == StackActionCreate || sp.Action == StackActionReplace {
+			if err := s.stackRecheckBinds(ctx, j, sp); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // stackServices is phase services (§11.3 3).
@@ -1012,7 +1118,7 @@ func (s *Service) createStackNetwork(ctx context.Context, j *stackJob, n *stackN
 		return "", &stepError{step: stackIntentNetwork, msg: msgDocker, err: err}
 	}
 	r.Intent = stackIntentNetwork
-	r.NetworksCreated = append(r.NetworksCreated, StackJournalNetwork{Name: n.Name})
+	r.NetworksCreated = append(r.NetworksCreated, StackJournalNetwork{Name: n.Name, External: n.external()})
 	if err := s.stackJournal(r); err != nil {
 		return "", &stepError{step: stackIntentNetwork, msg: msgDocker, err: err}
 	}
@@ -1047,7 +1153,7 @@ func (s *Service) createStackNetwork(ctx context.Context, j *stackJob, n *stackN
 	// SA-1.2: remove the violating network at once; the rollback then
 	// finds it gone.
 	rc, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-	if _, rmErr := s.removeJobNetwork(rc, r.JobID, r.Stack, id); rmErr != nil {
+	if _, rmErr := s.removeJobNetwork(rc, r.JobID, r.Stack, id, n.external()); rmErr != nil {
 		s.log().Warn("stack network not removed after failed check", "job", r.JobID, "error", rmErr)
 	}
 	rcancel()
@@ -1188,10 +1294,11 @@ func stackCreatedNetworkCode(info *StackNetworkInfo, n *stackNetworkPlan, jobID,
 
 // removeJobNetwork is the only network removal (ST-29, SA-12 b): a full
 // 64-hex ID, a fresh inspect by that ID, byte-equal ID, this job's label,
-// the project label and no attached container. Anything else leaves the
+// the project label (none for an external network) and no attached
+// container. Anything else leaves the
 // network and returns the note network_kept. An invalid ID is a
 // programming error and sends no request.
-func (s *Service) removeJobNetwork(ctx context.Context, jobID, stack, id string) (string, error) {
+func (s *Service) removeJobNetwork(ctx context.Context, jobID, stack, id string, external bool) (string, error) {
 	if err := checkID(id); err != nil {
 		return "", err
 	}
@@ -1210,7 +1317,11 @@ func (s *Service) removeJobNetwork(ctx context.Context, jobID, stack, id string)
 	if err != nil {
 		return "", err
 	}
-	if info.ID != id || info.Labels[JobLabel] != jobID || info.Labels[composeProjectLabel] != stack || len(info.Containers) != 0 {
+	project := stack
+	if external {
+		project = ""
+	}
+	if info.ID != id || info.Labels[JobLabel] != jobID || info.Labels[composeProjectLabel] != project || len(info.Containers) != 0 {
 		return noteNetworkKept, nil
 	}
 	if err := engine.NetworkRemove(ctx, id); err != nil && !errors.Is(err, ErrNotFound) {
@@ -1697,6 +1808,8 @@ func (s *Service) stackCommitFiles(r *StackJournal) error {
 	if !update {
 		meta.DeployedRevision, meta.DeployedAt, meta.DeployedBy = r.Revision, &now, r.User
 		meta.DeployedProfiles = slices.Clone(r.Profiles)
+		// From the journal only, never from the current draft field.
+		meta.DeployedProjectDirectory = r.ProjectDirectory
 	}
 	meta.DeployedServices = slices.DeleteFunc(meta.DeployedServices, func(service deployedStackService) bool {
 		return !slices.Contains(r.InactiveServices, service.Service)
@@ -1728,6 +1841,10 @@ func (s *Service) stackCommitFiles(r *StackJournal) error {
 func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.stackRollbackBudget(r))
 	defer cancel()
+	// Without the proof that the folder worker ended nothing may follow.
+	if len(r.Folders) != 0 && (s.StackFolders == nil || !s.StackFolders.Settle()) {
+		return nil, ErrFolderRunOpen
+	}
 	force := r.Outcome != OutcomeRollbackFailed
 	r.Phase, r.Intent = PhaseRollingBack, intentRollback
 	_ = s.stackJournal(r) // logged; the rollback is idempotent and runs anyway
@@ -1771,14 +1888,14 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 		err := s.retrySteps(ctx, r.JobID, []rollbackStep{{name: "remove_network", fn: func(c context.Context) error {
 			id := n.ID
 			if id == "" {
-				found, err := s.findJobNetwork(c, r, n.Name)
+				found, err := s.findJobNetwork(c, r, n)
 				if err != nil || found == "" {
 					return err
 				}
 				id = found
 			}
 			var err error
-			note, err = s.removeJobNetwork(c, r.JobID, r.Stack, id)
+			note, err = s.removeJobNetwork(c, r.JobID, r.Stack, id, n.External)
 			return err
 		}}})
 		if err != nil {
@@ -1790,6 +1907,19 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 	}
 	if len(r.VolumesCreated) > 0 {
 		notes = append(notes, noteVolumesKept)
+	}
+	// Only empty folders with the identity from the journal go, never a tree.
+	if len(r.Folders) != 0 {
+		kept, err := s.StackFolders.Remove(ctx, r.User, r.FolderUID, r.Folders)
+		if errors.Is(err, ErrFolderRunOpen) {
+			return notes, err
+		}
+		if err != nil {
+			s.log().Error("stack rollback: folders not removed", "job", r.JobID, "error", err)
+		}
+		if err != nil || len(kept) != 0 {
+			notes = append(notes, noteFolderKept)
+		}
 	}
 	if s.interrupted() {
 		return notes, errInterrupted
@@ -1809,19 +1939,25 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 
 // findJobNetwork is ST-35 (a): a network created by this job whose ID the
 // journal never learned. Only label matches with the intent's name count;
-// more than one match removes nothing.
-func (s *Service) findJobNetwork(ctx context.Context, r *StackJournal, name string) (string, error) {
+// more than one match removes nothing. An external network carries the job
+// label only.
+func (s *Service) findJobNetwork(ctx context.Context, r *StackJournal, want StackJournalNetwork) (string, error) {
 	engine, ok := s.Engine.(StackEngine)
 	if !ok {
 		return "", errors.New("engine without stack catalogue")
 	}
-	list, err := engine.NetworksByLabel(ctx, JobLabel+"="+r.JobID, composeProjectLabel+"="+r.Stack)
+	filters := []string{JobLabel + "=" + r.JobID}
+	project := ""
+	if !want.External {
+		filters, project = append(filters, composeProjectLabel+"="+r.Stack), r.Stack
+	}
+	list, err := engine.NetworksByLabel(ctx, filters...)
 	if err != nil {
 		return "", err
 	}
 	var ids []string
 	for _, n := range list {
-		if n.Name == name && n.Labels[JobLabel] == r.JobID && n.Labels[composeProjectLabel] == r.Stack {
+		if n.Name == want.Name && n.Labels[JobLabel] == r.JobID && n.Labels[composeProjectLabel] == project {
 			ids = append(ids, n.ID)
 		}
 	}

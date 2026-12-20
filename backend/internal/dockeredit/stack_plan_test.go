@@ -219,7 +219,7 @@ func TestStackPreviewRejections(t *testing.T) {
 			f.def.Networks["default"] = StackNetwork{Name: "media_default", Driver: "bridge", IPAM: c}
 		}, ErrCodeStackInvalid, []string{CodeInvalidValue}},
 		{"missing external network", func(_ *testing.T, f *stackPlanFixture) {
-			f.def.Networks["proxy"] = StackNetwork{Name: "proxy", External: true}
+			f.def.Networks["proxy"] = StackNetwork{Name: "media_proxy", External: true}
 		}, ErrCodeStackInvalid, []string{CodeNetworkExternalMissing}},
 		{"foreign network with project name", func(t *testing.T, f *stackPlanFixture) {
 			raw, _ := json.Marshal(map[string]any{"Id": strings.Repeat("8", 64), "Name": "media_default", "Driver": "bridge", "Scope": "local"})
@@ -289,8 +289,7 @@ func TestStackPreviewActions(t *testing.T) {
 	if first.Services[0].Action != StackActionCreate || len(first.NetworksCreated) != 1 || first.NetworksCreated[0].Name != "media_default" {
 		t.Fatalf("new stack: %+v", first)
 	}
-	plan := f.planOf(t, first.ConfirmNonce)
-	hash := plan.Services[0].ConfigHash
+	hash := f.configHash(t)
 	for _, tt := range []struct {
 		name, state, hash, image, want string
 	}{
@@ -327,13 +326,23 @@ func TestStackPreviewActions(t *testing.T) {
 	}
 }
 
-func (f *stackPlanFixture) planOf(t *testing.T, nonce string) *stackPlan {
+// configHash is the config hash the plan of the fixture definition gives the
+// first service.
+func (f *stackPlanFixture) configHash(t *testing.T) string {
 	t.Helper()
-	p, err := f.s.Nonces.Take(nonce, f.user, testGrant, KindStack, testStackName, f.s.now())
-	if err != nil || p.Stack == nil {
-		t.Fatalf("take stack nonce: %v", err)
+	info, err := f.s.stackEngineInfo(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	return p.Stack
+	checked, err := f.s.checkStack(t.Context(), f.user, f.def, info, true, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := buildStackPlan(f.def, stackRevision([]byte(testStackYAML)), checked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.Services[0].ConfigHash
 }
 
 // ownNetwork registers media_default as an existing project network.

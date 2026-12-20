@@ -36,11 +36,15 @@ describe('StackEditor', () => {
   let http: HttpTestingController;
   let el: HTMLElement;
   let navigate: ReturnType<typeof vi.spyOn>;
+  /** Antwort auf die stille Abfrage der Secrets-Ordner (Vorschlag für den Projektordner). */
+  let folders: unknown;
+  const NO_FOLDERS = { enabled: true, changesUnavailable: false, home: '', interrupted: [], folders: [] };
 
   async function settle() {
     for (let i = 0; i < 3; i++) {
       await new Promise((r) => setTimeout(r, 0));
       fixture.detectChanges();
+      for (const r of http.match('/api/docker/stack-folders')) if (!r.cancelled) r.flush(folders as object);
       // Update-Status bereitgestellter Stacks: sofort beantworten, sonst wird die App nie stabil.
       for (const r of http.match('/api/docker/updates')) {
         r.flush({ enabled: false, reason: 'not_configured', running: false, containers: [] });
@@ -90,6 +94,7 @@ describe('StackEditor', () => {
 
   beforeEach(async () => {
     user.set('admin');
+    folders = NO_FOLDERS;
     requestElevation.mockClear();
     routeName = 'media';
     routeData = {};
@@ -128,6 +133,7 @@ describe('StackEditor', () => {
     vi.useRealTimers();
     fixture?.destroy();
     http.match('/api/docker/updates');
+    http.match('/api/docker/stack-folders');
     http.verify();
   });
 
@@ -283,7 +289,7 @@ describe('StackEditor', () => {
       type(MEDIA_YAML + 'version: "3"\n');
       btn('save').click();
       const req = saveRequest();
-      expect(req.request.body).toEqual({ yaml: MEDIA_YAML + 'version: "3"\n', baseRevision: REV_A });
+      expect(req.request.body).toEqual({ yaml: MEDIA_YAML + 'version: "3"\n', baseRevision: REV_A, projectDirectory: '' });
       req.flush({
         revision: REV_B,
         findings: [
@@ -359,12 +365,26 @@ describe('StackEditor', () => {
       type(MEDIA_YAML + '# geprüft\n');
       btn('check').click();
       const req = http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/validate' });
-      expect(req.request.body).toEqual({ yaml: MEDIA_YAML + '# geprüft\n' });
+      expect(req.request.body).toEqual({ yaml: MEDIA_YAML + '# geprüft\n', projectDirectory: '' });
       req.flush({ valid: true, findings: [], missingImages: [{ service: 'app', ref: 'ghcr.io/x/app:2.1' }] });
       await settle();
       expect(el.querySelector('[data-status]')!.textContent).toBe(t['stacks.editor.validOk']);
       expect(el.querySelector('[data-missing-images]')!.textContent).toContain('ghcr.io/x/app:2.1');
       expect(btn('save').getAttribute('aria-disabled')).not.toBe('true'); // Prüfen speichert nicht
+    });
+
+    it('neu anzulegendes externes Netzwerk erscheint als Hinweis, nicht als Fehler', async () => {
+      type(MEDIA_YAML + '# netz\n');
+      btn('check').click();
+      http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/validate' }).flush({
+        valid: true, missingImages: [],
+        findings: [{ code: 'network_external_create', path: 'networks.proxy', line: 0, column: 0 }],
+      });
+      await settle();
+      const section = el.querySelector('[data-findings]')!;
+      expect(section.textContent).toContain(t['stackFindings.network_external_create']);
+      expect(section.querySelector('li')!.classList.contains('finding-note')).toBe(true);
+      expect(section.textContent).not.toContain(t['stacks.editor.findingsNoBlock']);
     });
 
     it('über 256 KiB: Größe rot, Speichern und Prüfen gesperrt', () => {
@@ -410,6 +430,81 @@ describe('StackEditor', () => {
     await vi.waitFor(() => expect(area().value).toBe(prepared));
     expect(el.querySelector('[data-mark="unsaved"]')).not.toBeNull();
     http.expectNone({ method: 'PUT', url: '/api/docker/stacks/media' });
+  });
+
+  describe('Projektordner', () => {
+    const DIR = '/home/saez/compose/media';
+    const RELEASED = {
+      enabled: true, changesUnavailable: false, home: '/home/saez', interrupted: [],
+      folders: [{ id: '0123456789abcdef', owner: 'saez', ownerUid: 1000, own: true, path: 'compose/secrets', source: 'ui', state: 'active', codes: [] }],
+    };
+    const field = () => el.querySelector<HTMLInputElement>('#stack-directory')!;
+    const saveUrl = { method: 'PUT', url: '/api/docker/stacks/media' };
+
+    function typeDirectory(value: string) {
+      field().value = value;
+      field().dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    }
+
+    it('zeigt den gespeicherten Ordner; eine reine Änderung ist speicherbar und wird gesendet', async () => {
+      await open('media', { ...MEDIA_DETAIL, projectDirectory: DIR });
+      expect(field().value).toBe(DIR);
+      expect(btn('save').getAttribute('aria-disabled')).toBe('true');
+      typeDirectory('');
+      expect(el.querySelector('[data-mark="unsaved"]')).not.toBeNull();
+      expect(btn('preview').getAttribute('aria-disabled')).toBe('true');
+      btn('save').click();
+      const req = http.expectOne(saveUrl);
+      expect(req.request.body).toEqual({ yaml: MEDIA_YAML, baseRevision: REV_A, projectDirectory: '' });
+      req.flush({ revision: REV_A, findings: [] });
+      await settle();
+      expect(el.querySelector('[data-mark="unsaved"]')).toBeNull();
+    });
+
+    it('Prüfen sendet den Feldwert; abgelehnter Ordner steht am Feld', async () => {
+      await open();
+      typeDirectory('/etc');
+      btn('check').click();
+      const req = http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/validate' });
+      expect(req.request.body).toEqual({ yaml: MEDIA_YAML, projectDirectory: '/etc' });
+      req.flush({ valid: false, findings: [{ code: 'invalid_value', path: 'projectDirectory', line: 0, column: 0 }], missingImages: [] });
+      await settle();
+      expect(field().getAttribute('aria-invalid')).toBe('true');
+      expect(el.querySelector('#stack-directory-err')!.textContent).toBe(t['stackFindings.project_directory_invalid']);
+    });
+
+    it('schlägt Elternordner der Freigabe plus Stack-Name vor, übernimmt ihn aber erst auf Klick', async () => {
+      folders = RELEASED;
+      await open();
+      expect(field().value).toBe('');
+      expect(btn('suggest-directory').textContent).toContain(DIR);
+      expect(el.querySelector('[data-mark="unsaved"]')).toBeNull();
+      btn('suggest-directory').click();
+      await settle();
+      expect(field().value).toBe(DIR);
+      expect(el.querySelector('[data-mark="unsaved"]')).not.toBeNull();
+      http.expectNone(saveUrl);
+    });
+
+    it('B-1: speichert einen unveränderten Entwurf nie, auch nicht per Strg+S, Vorschau oder Vorschlag', async () => {
+      folders = RELEASED;
+      await open('media', { ...MEDIA_DETAIL, draft: { ...MEDIA_DETAIL.draft!, savedBy: 'other' } });
+      key({ key: 's', ctrlKey: true });
+      btn('save').click();
+      http.expectNone(saveUrl);
+      btn('preview').click();
+      http.expectOne('/api/docker/stacks/media/preview').flush({ error: 'no_changes' }, { status: 422, statusText: 'Unprocessable Entity' });
+      await settle();
+      // Zurückgenommene Eingaben zählen nicht als Änderung.
+      type(MEDIA_YAML + 'x');
+      type(MEDIA_YAML);
+      typeDirectory('/home/saez/x');
+      typeDirectory('');
+      key({ key: 's', ctrlKey: true });
+      await settle();
+      http.expectNone(saveUrl);
+    });
   });
 
   describe('Entwurf verwerfen', () => {

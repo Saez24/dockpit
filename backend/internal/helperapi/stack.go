@@ -51,6 +51,7 @@ func (s *Server) handleStackApply(w http.ResponseWriter, r *http.Request, audit 
 		return
 	}
 	jobID, err := s.Edit.ApplyStack(r.Context(), audit.User, grant, audit.Name, req, audit)
+	s.auditReleasesInactive(audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
@@ -129,7 +130,8 @@ func (s *Server) handleStackUpdatePreview(w http.ResponseWriter, r *http.Request
 	}
 	// An unsupported writer keeps the server deadline.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(stackUpdateWriteWindow))
-	result, err := s.Edit.PreviewStackUpdate(r.Context(), audit.User, grant, audit.Name, req)
+	result, err := s.Edit.PreviewStackUpdateAudited(r.Context(), audit.User, grant, audit.Name, req, audit)
+	s.auditReleasesInactive(audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
@@ -152,6 +154,7 @@ func (s *Server) handleStackUpdateApply(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	jobID, err := s.Edit.ApplyStackUpdate(r.Context(), audit.User, grant, audit.Name, req, audit)
+	s.auditReleasesInactive(audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
@@ -316,7 +319,7 @@ func (s *Server) handleStackSave(w http.ResponseWriter, r *http.Request, audit *
 		}{Error: dockeredit.ErrCodeYAMLInvalid, Findings: findings})
 		return
 	}
-	revision, deployedRevision, err := s.Edit.SaveStack(r.Context(), audit.User, audit.Name, req)
+	revision, deployedRevision, err := s.Edit.SaveStackAudited(r.Context(), audit.User, audit.Name, req, audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
@@ -402,12 +405,13 @@ func (s *Server) handleStackValidate(w http.ResponseWriter, r *http.Request, aud
 	if !stackJSONRequest(w, r, audit) {
 		return
 	}
-	yaml, err := dockeredit.DecodeStackValidate(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackValidateBody))
+	yaml, projectDirectory, err := dockeredit.DecodeStackValidateRequest(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackValidateBody))
 	if err != nil {
 		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid, Err: err})
 		return
 	}
-	result, err := s.Edit.ValidateStack(r.Context(), audit.User, audit.Name, yaml)
+	result, err := s.Edit.ValidateStackAudited(r.Context(), audit.User, audit.Name, yaml, projectDirectory, audit)
+	s.auditReleasesInactive(audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
@@ -440,7 +444,8 @@ func (s *Server) handleStackPreview(w http.ResponseWriter, r *http.Request, audi
 		return
 	}
 	audit.Revision = req.Revision
-	result, err := s.Edit.PreviewStack(r.Context(), audit.User, grant, audit.Name, req)
+	result, err := s.Edit.PreviewStackAudited(r.Context(), audit.User, grant, audit.Name, req, audit)
+	s.auditReleasesInactive(audit)
 	if err != nil {
 		stackError(w, audit, err)
 		return
@@ -493,6 +498,9 @@ func AuditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 	}
 	for _, n := range result.NetworksCreated {
 		audit.Values["networks."+n.Name] = [2]string{"", strings.Join(n.Subnets, ",")}
+	}
+	for _, f := range result.FoldersCreated {
+		audit.Folders = append(audit.Folders, f.Path)
 	}
 	for _, v := range result.VolumesCreated {
 		audit.Paths = append(audit.Paths, "volumes."+v)

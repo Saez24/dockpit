@@ -360,6 +360,12 @@ Verträge: `docs/specs/stack-ui.md` (Design, Isabel), `docs/specs/stack-ui-copy.
   - Eingabefehler im Import-Dialog stehen am Feld (`aria-invalid`, `aria-describedby`, Fokus aufs Feld). Die Alert-Region sagt denselben Text an, dann nur für Screenreader sichtbar; Env-Zeilen nennen ihre Nummer.
   - Wartezeit: Der gesperrte Button zeigt daneben `common.retryIn` (Secrets-Ordner nach `busy`, `rate_limited`, `too_many_confirmations`; „Erneut versuchen“ im Editor nach `busy`, `rate_limited`).
   - Sprung zu den Secrets-Ordnern: Der Import-Dialog schließt mit `'folders'`. Aus der Liste heraus fokussiert und scrollt sie den Abschnitt direkt (`focusTitle()`). Aus dem Editor navigiert er mit `secretFolders` im Router-State, die Liste springt dann erst, wenn sie geladen ist oder einen Ladefehler zeigt.
+- **Projektordner und Env-Dateien** (`docs/specs/stack-env-folders.md` P1):
+  - Der Editor hat das Feld „Projektordner“. `save` und `validate` senden immer den sichtbaren Wert; eine reine Änderung des Ordners gilt als ungespeichert. Der Vorschlag (Elternordner einer eigenen Freigabe plus Stack-Name, aus `secretFoldersResource`, nur mit Verwaltungszugriff und ohne gespeicherten Ordner) wird erst auf Klick ins Feld übernommen.
+  - Beide Vorschauen zeigen Projektordner, Env-Dateien und aufgelöste Bind-Pfade (`shared/stack-preview-sources.ts`). Änderungen mit `kind` erscheinen ohne Werte und ohne „Anzeigen“.
+  - Die Bereitstellungs-Vorschau zeigt neue Bind-Ordner (`foldersCreated`) mit dem Besitzerbefehl zum Kopieren und der Warnung zu Host-Konto/-Gruppe (`shared/stack-chown-command.ts`); nach `applied` stehen die Befehle noch einmal im Job-Ergebnis. Der Parser nimmt nur die vollständige Befehlsform an.
+  - **`draft_foreign_author`:** eigene Checkbox mit Name und Zeitpunkt zusätzlich zur Namenseingabe; jede neue Vorschau setzt sie zurück. Der Parser verlangt Warnung und Autorenangaben gemeinsam und lehnt die Warnung in der Update-Vorschau ab.
+  - **Nie automatisch speichern:** `save` läuft nur über „Speichern“, Strg/Cmd+S und „Erneut versuchen“, und nur bei Änderungen. Sonst würde der Speichernde zum Autor und die Warnung entfiele (Test „B-1“).
 
 ## 16. Update-Check (container-update.md §15, Schritt S3)
 

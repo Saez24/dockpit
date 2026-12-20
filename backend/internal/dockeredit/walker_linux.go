@@ -99,10 +99,16 @@ func (w *FDWalker) Walk(p string, rule TrustRule) (WalkResult, error) {
 			return WalkResult{}, &WalkError{Code: CodeBindSourceType, Path: walked}
 		}
 	}
+	defaultACL := false
 	if rule.CheckLeaf {
 		rule.at = walked
 		if err := w.checkDir(cur, &curSt, len(comps), curSt.Uid, rule); err != nil {
 			return WalkResult{}, &WalkError{Code: CodeBindUntrustedPath, Path: walked, Err: err}
+		}
+		if curSt.Mode&syscall.S_IFMT == syscall.S_IFDIR {
+			if defaultACL, err = defaultACLFD(cur); err != nil {
+				defaultACL = true // fail closed: nothing is created below
+			}
 		}
 	}
 	mnt := w.MntID
@@ -113,7 +119,10 @@ func (w *FDWalker) Walk(p string, rule TrustRule) (WalkResult, error) {
 	if err != nil {
 		id = -1 // the cross-check then fails closed
 	}
-	return WalkResult{IsDir: curSt.Mode&syscall.S_IFMT == syscall.S_IFDIR, MntID: id}, nil
+	return WalkResult{
+		IsDir: curSt.Mode&syscall.S_IFMT == syscall.S_IFDIR, MntID: id, DefaultACL: defaultACL,
+		Dev: uint64(curSt.Dev), Ino: curSt.Ino, Mode: curSt.Mode & 0o7777,
+	}, nil
 }
 
 // checkDir applies owner, mode and ACL rules to an ancestor directory at the
@@ -201,4 +210,15 @@ func fdMntID(fd int) (int, error) {
 		}
 	}
 	return -1, errors.New("fdinfo without mnt_id")
+}
+
+// defaultACLFD reports whether the directory behind the O_PATH descriptor has
+// a default ACL.
+func defaultACLFD(pathFD int) (bool, error) {
+	fd, err := syscall.Openat(pathFD, ".", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return false, fmt.Errorf("open directory: %w", err)
+	}
+	defer syscall.Close(fd) // read-only descriptor
+	return HasDefaultACL(fd)
 }

@@ -29,6 +29,9 @@
         {{ locale.format('stacks.editor.deployedMeta', { time: (d.deployedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', name: d.deployedBy }) }} ·
         <span [attr.title]="d.revision"><span aria-hidden="true">{{ locale.format('stacks.editor.revision', { revision: shortRevision(d.revision) }) }}</span><span class="visually-hidden">{{ locale.format('stacks.editor.revision', { revision: d.revision }) }}</span></span>
       </p>
+      @if (d.projectDirectory) {
+        <p class="meta" data-meta="directory">{{ locale.format('stacks.editor.deployedDirectory', { path: d.projectDirectory }) }}</p>
+      }
       @if (d.profiles?.length) {
         <p class="meta">{{ locale.format('stacks.profiles.deployed', { names: d.profiles?.join(', ') ?? '' }) }}</p>
       }
@@ -145,6 +148,27 @@
           </div>
         </div>
       }
+
+      <div class="field-row">
+        <label for="stack-directory">{{ locale.t('stacks.editor.directory.label') }}</label>
+        <div class="field">
+          <input id="stack-directory" class="name-input mono" type="text" [formField]="directoryForm.path" [readOnly]="readOnly()"
+            autocomplete="off" autocapitalize="off" spellcheck="false" (input)="onDirectoryInput()"
+            [attr.aria-invalid]="directoryInvalid() || null"
+            [attr.aria-describedby]="directoryInvalid() ? 'stack-directory-err stack-directory-help' : 'stack-directory-help'" />
+          @if (directoryInvalid()) {
+            <p class="err field-err" id="stack-directory-err">{{ locale.t('stackFindings.project_directory_invalid') }}</p>
+          }
+          <p class="hint" id="stack-directory-help">{{ locale.t('stacks.editor.directory.help') }}</p>
+          @if (!readOnly()) {
+            @for (dir of suggestions(); track dir) {
+              <button matButton type="button" class="suggestion" data-action="suggest-directory" (click)="useSuggestion(dir)">
+                {{ locale.format('stacks.editor.directory.suggestion', { path: dir }) }}
+              </button>
+            }
+          }
+        </div>
+      </div>
 
       @if (pullRequest()) {
         @defer (on immediate) {

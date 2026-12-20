@@ -617,7 +617,7 @@ func TestDiffRemovedLabel(t *testing.T) {
 	a.Labels["com.docker.foo"] = "x"
 	b := validSpec()
 	got := Diff(a, b)
-	want := []Change{{Path: "labels.com.docker.foo", Old: "x", New: "", Sensitive: true}}
+	want := []Change{{Path: "labels.com.docker.foo", Old: "x", New: "", Sensitive: true, kind: ChangeRemoved}}
 	if !slices.Equal(got, want) {
 		t.Errorf("Diff(removed label) = %v, want %v", got, want)
 	}

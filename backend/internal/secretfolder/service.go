@@ -68,7 +68,8 @@ type Service struct {
 	audit         func(AuditEvent)
 	storeBroken   bool
 
-	unit folderUnit
+	unit                       folderUnit
+	helperSocket, dockerSocket string
 	// journal is replaced by [Service.Start].
 	journal *journal
 	// pendingDone says that the pending file needs no interrupted entry: its
@@ -107,6 +108,7 @@ func New(c Config) *Service {
 		ownerSlots: map[string]chan struct{}{},
 		checks:     map[string]chan struct{}{},
 
+		helperSocket: c.HelperSocket, dockerSocket: c.DockerSocket,
 		unit:         newUnitControl(c.HelperSocket, c.DockerSocket),
 		journal:      &journal{dir: c.StateDir},
 		forwardLimit: forwardLimit, rollbackLimit: rollbackLimit,
@@ -252,6 +254,19 @@ func (s *Service) policyRoots() []string {
 		return nil
 	}
 	return s.policy.SecretRoots
+}
+
+// reservedRoots are the secrets folders of the policy and of every admin. An
+// unreadable store reserves everything.
+func (s *Service) reservedRoots() []string {
+	if s.storeBroken {
+		return []string{"/"}
+	}
+	roots := slices.Clone(s.policyRoots())
+	for _, f := range s.store.all() {
+		roots = append(roots, f.abs())
+	}
+	return roots
 }
 
 // inactiveReason is why f has no effect without touching the file system.

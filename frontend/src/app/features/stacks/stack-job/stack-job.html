@@ -88,6 +88,13 @@
           @if (codeText(); as code) { <p data-code>{{ code }}</p> }
           @if (lastStateText(); as last) { <p>{{ last }}</p> }
         }
+        @if (s.outcome === 'applied' && plan()?.chownFolders?.length) {
+          <section data-chown>
+            <h4>{{ locale.t('stacks.job.chownHeading') }}</h4>
+            <p>{{ locale.t('stacks.job.chownHelp') }}</p>
+            @for (folder of plan()?.chownFolders; track folder.path) { <app-stack-chown-command [folder]="folder" /> }
+          </section>
+        }
         @for (key of hintKeys(); track key) { <p class="warn" data-hint>{{ locale.t(key) }}</p> }
         @if (s.notes.length) {
           <ul class="notes">

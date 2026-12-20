@@ -55,6 +55,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == folderWorkerCommand {
 		os.Exit(folderWorker(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, secretfolder.RunWorker))
 	}
+	if len(os.Args) > 1 && os.Args[1] == stackdirWorkerCommand {
+		os.Exit(folderWorker(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, secretfolder.RunDirWorker))
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli(os.Args[1], os.Args[2:]))
 	}
@@ -156,6 +159,8 @@ func main() {
 	if edit := editService(*dockerSocket, pol, polErr, *reservedPorts, editLog); edit != nil {
 		edit.StateDir, edit.Audit = *stateDir, srv.EditAudit
 		edit.Updates = updates
+		edit.StackFolders = srv.Folders.DirMaker()
+		edit.ProtectedGroups = slices.Concat(allowed, elevate)
 		// Edit jobs are not cancelled on SIGTERM: they end with the process and
 		// the journal recovers them on the next start.
 		if err := edit.Start(context.Background()); err != nil {
@@ -167,8 +172,8 @@ func main() {
 		srv.StackParse, edit.StackParse, edit.StackAcquire = gate.Findings, gate.Definition, gate.Acquire
 		srv.StackPrepare = stackspec.Prepare
 		edit.StackPrepareImported = stackspec.PrepareImported
-		// Sole host file access of the import path; see dockeredit.NewHostEnvReader.
-		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(editLog, trustedSecretRoots, owners,
+		// Sole host file access of import and editor; see dockeredit.NewHostEnvReaders.
+		edit.StackReadHostEnv, edit.StackReadSecretEnv = dockeredit.NewHostEnvReaders(editLog, trustedSecretRoots, owners,
 			dockeredit.LookupUser, elevateAuthorize, srv.Folders.Release)
 		// SIGTERM: a stack apply job finishes its current Docker call and
 		// starts no new step; its journal stays (stack spec §11.8).

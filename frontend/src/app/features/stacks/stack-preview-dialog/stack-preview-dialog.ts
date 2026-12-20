@@ -1,5 +1,6 @@
+import { formatDate } from '@angular/common';
 import {
-  afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, LOCALE_ID, signal, viewChild,
+  afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, linkedSignal, LOCALE_ID, signal, viewChild,
 } from '@angular/core';
 import { FormField, form } from '@angular/forms/signals';
 import { MatButton } from '@angular/material/button';
@@ -7,11 +8,13 @@ import { MatCheckbox } from '@angular/material/checkbox';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogActions, MatDialogContent, MatDialogRef, MatDialogTitle } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
 import { createCountdown } from '../../../core/api/retry-after';
-import { MissingImage, parseFindings, parseMissingImages, StackAction, StackChange, StackFinding, StackPreview, StackPreviewService, StackResponseError } from '../../../core/api/stack';
+import { DRAFT_FOREIGN_AUTHOR, MissingImage, parseFindings, parseMissingImages, StackAction, StackChange, StackFinding, StackPreview, StackPreviewService, StackResponseError } from '../../../core/api/stack';
 import { StackService } from '../../../core/api/stack.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes } from '../../../shared/format/units';
+import { StackChownCommand } from '../shared/stack-chown-command';
 import type { StackJobPlan } from '../shared/stack-job-plan';
+import { StackPreviewSources } from '../shared/stack-preview-sources';
 import {
   isUncertain, minutesSeconds, STACK_EXPIRES_SOON_SECONDS, stackErrorBody, stackErrorCode, stackNonceSeconds, stackRetrySeconds,
 } from '../shared/stack-errors';
@@ -93,7 +96,7 @@ function valueText(v: unknown): string {
  */
 @Component({
   selector: 'app-stack-preview-dialog',
-  imports: [FormField, MatButton, MatCheckbox, MatDialogTitle, MatDialogContent, MatDialogActions],
+  imports: [FormField, MatButton, MatCheckbox, MatDialogTitle, MatDialogContent, MatDialogActions, StackPreviewSources, StackChownCommand],
   templateUrl: './stack-preview-dialog.html',
   styleUrl: './stack-preview-dialog.scss',
 })
@@ -137,7 +140,16 @@ export class StackPreviewDialog {
   protected readonly needsReload = computed(() => this.stale() || this.expired());
   /** Byte-genau, ohne Trimmen (§7.6). */
   protected readonly matches = computed(() => this.model().typed === this.p().confirmName);
-  protected readonly canSubmit = computed(() => this.matches() && !this.pending() && !this.needsReload());
+  /** EF-7a: Name und Zeitpunkt des fremden Autors, sonst `null`. */
+  protected readonly foreign = computed(() => {
+    const p = this.p();
+    if (!p.warnings.includes(DRAFT_FOREIGN_AUTHOR)) return null;
+    return { name: p.draftSavedBy ?? '', time: formatDate(p.draftSavedAt ?? 0, 'dd.MM.yyyy, HH:mm', this.localeId) };
+  });
+  /** Gilt nur für die angezeigte Vorschau: jede neue setzt sie zurück. */
+  protected readonly foreignAccepted = linkedSignal({ source: this.p, computation: () => false });
+  protected readonly canSubmit = computed(() => this.matches() && !this.pending() && !this.needsReload()
+    && (!this.foreign() || this.foreignAccepted()));
 
   protected readonly services = computed(() => {
     const p = this.p();
@@ -156,7 +168,8 @@ export class StackPreviewDialog {
     .filter((s) => s.action === 'replace' && s.impact?.writableLayerLost)
     .map((s) => s.service));
   protected readonly hasReplace = computed(() => this.p().services.some((s) => s.action === 'replace'));
-  protected readonly stackWarnings = computed(() => this.p().warnings.filter((w) => w !== 'orphaned_services'));
+  protected readonly stackWarnings = computed(() => this.p().warnings
+    .filter((w) => w !== 'orphaned_services' && w !== DRAFT_FOREIGN_AUTHOR));
   protected readonly duration = computed(() => {
     const seconds = this.p().estimatedSeconds;
     return seconds < 60
@@ -205,6 +218,11 @@ export class StackPreviewDialog {
   /** Fehlt `sensitive`, gilt der Wert als sensibel (fail-closed, Elena S-1). */
   protected isSensitive(c: StackChange): boolean {
     return c.sensitive !== false;
+  }
+
+  /** Zurückgehaltener Env-Wert einer Anpassung (EF-6a): beide Seiten leer, nichts aufzudecken. */
+  protected isWithheld(c: StackChange): boolean {
+    return c.path.startsWith('env') && c.old === '' && c.new === '';
   }
 
   protected changeText(c: StackChange, newOnly: boolean): string {
@@ -274,6 +292,7 @@ export class StackPreviewDialog {
     this.applying.set(true);
     this.busy(true);
     this.message.set('');
+    const chownFolders = (plan.foldersCreated ?? []).filter((f) => f.chownCommand);
     try {
       const { jobId } = await this.api.apply(this.data.name, { confirmNonce: plan.confirmNonce, confirmName: plan.confirmName });
       if (this.destroyRef.destroyed) return;
@@ -284,6 +303,7 @@ export class StackPreviewDialog {
           order: [...plan.order],
           actions: Object.fromEntries(plan.services.map((s) => [s.service, s.action])),
           compat: this.compat(),
+          ...(chownFolders.length ? { chownFolders } : {}),
         },
       });
     } catch (error) {

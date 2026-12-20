@@ -98,8 +98,9 @@ func outOfSync(err error) *Error { return stackErr(ErrCodeStackOutOfSync, err, n
 
 // deployedStack is the deployed state of a stack, read under the stack mutex.
 type deployedStack struct {
-	meta *stackMetadata
-	yaml []byte // deployed.yaml, matching meta.DeployedRevision
+	meta  *stackMetadata
+	yaml  []byte // deployed.yaml, matching meta.DeployedRevision
+	draft []byte // only to decide which env values a preview hides (A-1)
 }
 
 // loadDeployed reads deployed.yaml with its metadata; never the draft. The
@@ -110,7 +111,7 @@ func (s *Service) loadDeployed(st *stackStore, name string) (*deployedStack, err
 		return nil, stackOpenError(err)
 	}
 	defer root.Close()
-	meta, _, err := st.load(root, name)
+	meta, draft, err := st.load(root, name)
 	s.observeStack(name, err)
 	if err != nil {
 		return nil, editErr(ErrCodeStackStorage, err)
@@ -122,7 +123,7 @@ func (s *Service) loadDeployed(st *stackStore, name string) (*deployedStack, err
 	if err != nil || stackRevision(yaml) != meta.DeployedRevision {
 		return nil, editErr(ErrCodeStackStorage, errors.Join(errors.New("deployed.yaml does not carry the deployed revision"), err))
 	}
-	return &deployedStack{meta: meta, yaml: yaml}, nil
+	return &deployedStack{meta: meta, yaml: yaml, draft: draft}, nil
 }
 
 // stackUpdateBase is the base plan: the deployed stack as it runs.
@@ -135,15 +136,38 @@ type stackUpdateBase struct {
 	pinned  map[string]string // service to deployed image ID
 }
 
-// stackBase builds the base plan of spec §9: every reference stands for the
-// deployed image ID of its service. Anything but unchanged and start, or a
-// network or volume to create, means the stack differs from what is deployed
-// (stack_out_of_sync), so an update never rolls out a changed environment.
-func (s *Service) stackBase(ctx context.Context, user string, def *StackDefinition, dep *deployedStack) (*stackUpdateBase, error) {
+// deployedDefinition parses deployed.yaml into the selected services of the
+// deployment and resolves them against deployedProjectDirectory, never the
+// field of the draft (A-3). No lock and, for apply, no parse slot is needed
+// beyond parse.
+func (s *Service) deployedDefinition(ctx context.Context, user, name string, dep *deployedStack,
+	parse func() (*StackDefinition, []StackFinding, error), ev *AuditEvent) (*stackResolution, error) {
+	def, findings, err := parse()
+	if err != nil {
+		return nil, err
+	}
+	if def == nil || def.Name != name {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
+	}
 	selected, finding := chooseStackProfiles(def, dep.meta.DeployedProfiles)
 	if finding != nil || len(selected.Services) == 0 {
 		return nil, outOfSync(errors.New("deployed profiles no longer fit the definition"))
 	}
+	resolved, err := s.resolveStack(ctx, user, dep.meta.DeployedProjectDirectory, selected, ev)
+	if err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	if len(resolved.findings) != 0 {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: resolved.findings})
+	}
+	return resolved, nil
+}
+
+// stackBase builds the base plan of spec §9: every reference stands for the
+// deployed image ID of its service. Anything but unchanged and start, or a
+// network or volume to create, means the stack differs from what is deployed
+// (stack_out_of_sync), so an update never rolls out a changed environment.
+func (s *Service) stackBase(ctx context.Context, user string, selected *StackDefinition, dep *deployedStack) (*stackUpdateBase, error) {
 	b := &stackUpdateBase{def: selected, rev: dep.meta.DeployedRevision, pinned: map[string]string{}}
 	for _, name := range selected.Order {
 		i := slices.IndexFunc(dep.meta.DeployedServices, func(d deployedStackService) bool { return d.Service == name })
@@ -156,7 +180,7 @@ func (s *Service) stackBase(ctx context.Context, user string, def *StackDefiniti
 	if b.info, err = s.stackEngineInfo(ctx); err != nil {
 		return nil, err
 	}
-	if b.checked, err = s.checkStack(ctx, user, selected, b.info, false, dep.meta.Adopted, b.pinned); err != nil {
+	if b.checked, err = s.checkStack(ctx, user, selected, b.info, false, dep.meta.Adopted, b.pinned, false); err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
 	if len(b.checked.missing) != 0 {
@@ -168,6 +192,7 @@ func (s *Service) stackBase(ctx context.Context, user string, def *StackDefiniti
 	if b.plan, _, err = planStack(selected, b.rev, b.checked); err != nil {
 		return nil, err
 	}
+	b.plan.ProjectDirectory = dep.meta.DeployedProjectDirectory
 	for _, sp := range b.plan.Services {
 		if sp.Action != StackActionUnchanged && sp.Action != StackActionStart {
 			return nil, outOfSync(fmt.Errorf("service %s would be %s", sp.Service, sp.Action))
@@ -276,7 +301,7 @@ func (s *Service) stackTarget(ctx context.Context, user string, b *stackUpdateBa
 	if len(policy.findings) != 0 {
 		return nil, stackErr(ErrCodePolicy, nil, &StackFailure{Findings: policy.findings})
 	}
-	if t.checked, err = s.checkStack(ctx, user, b.def, b.info, false, dep.meta.Adopted, pinned); err != nil {
+	if t.checked, err = s.checkStack(ctx, user, b.def, b.info, false, dep.meta.Adopted, pinned, false); err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
 	if len(t.checked.missing) != 0 {
@@ -299,6 +324,7 @@ func (s *Service) stackTarget(ctx context.Context, user string, b *stackUpdateBa
 		}
 	}
 	t.plan.Tags, t.plan.images = tags, t.images
+	t.plan.ProjectDirectory = dep.meta.DeployedProjectDirectory
 	return t, nil
 }
 
@@ -307,11 +333,17 @@ func (s *Service) stackTarget(ctx context.Context, user string, b *stackUpdateBa
 // plan with a nonce of kind stack_update (container-update spec §9). It
 // changes nothing and never reads the draft.
 func (s *Service) PreviewStackUpdate(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackUpdatePreviewRequest) (*StackPreviewResult, error) {
-	result, err := s.previewStackUpdate(ctx, user, grant, name, req)
+	return s.PreviewStackUpdateAudited(ctx, user, grant, name, req, nil)
+}
+
+// PreviewStackUpdateAudited is [Service.PreviewStackUpdate]; ev (may be nil)
+// receives the env file counts.
+func (s *Service) PreviewStackUpdateAudited(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackUpdatePreviewRequest, ev *AuditEvent) (*StackPreviewResult, error) {
+	result, err := s.previewStackUpdate(ctx, user, grant, name, req, ev)
 	return result, stackEditErr(err)
 }
 
-func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackUpdatePreviewRequest) (*StackPreviewResult, error) {
+func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *StackUpdatePreviewRequest, ev *AuditEvent) (*StackPreviewResult, error) {
 	if !s.StackAvailable() {
 		return nil, editErr(ErrCodeStackUnavailable, nil)
 	}
@@ -342,14 +374,20 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 	if err != nil {
 		return nil, err
 	}
-	def, findings, err := s.parseStackDraft(ctx, dep.yaml, name)
+	if ev != nil {
+		ev.ProjectDirectory = dep.meta.DeployedProjectDirectory
+	}
+	resolved, err := s.deployedDefinition(ctx, user, name, dep, func() (*StackDefinition, []StackFinding, error) {
+		return s.parseStackDraft(ctx, dep.yaml, name)
+	}, ev)
 	if err != nil {
 		return nil, err
 	}
-	if def == nil {
-		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
+	hidden, err := s.stackHiddenEnv(ctx, name, resolved.def, dep.draft)
+	if err != nil {
+		return nil, err
 	}
-	b, err := s.stackBase(ctx, user, def, dep)
+	b, err := s.stackBase(ctx, user, resolved.def, dep)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +419,9 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 		stacks = slices.DeleteFunc(slices.Clone(stacks), func(n string) bool { return n == name })
 		shared[tag.Ref] = SharedTag{Containers: append([]string{}, containers...), Stacks: append([]string{}, stacks...)}
 	}
-	result := s.stackUpdateResult(ctx, b, t, shared, req)
+	result := s.stackUpdateResult(ctx, user, b, t, shared, req)
+	resolved.addTo(result)
+	hidden.redact(result)
 	forward, rollback := stackBudget(t.plan, req.WaitSeconds)
 	result.EstimatedSeconds, result.BudgetSeconds = forward, StackJobBudgetSeconds
 	if forward > StackJobBudgetSeconds || rollback > StackRollbackBudgetSeconds {
@@ -396,7 +436,9 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 	}
 	nonce, expiry, err := s.Nonces.Issue(&Plan{
 		Kind: KindStackUpdate, User: user, GrantHash: grant, ContainerID: name, Name: name, Revision: b.rev,
-		PlanHash: digest, KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds, Stack: t.plan,
+		// The stored plan carries no env values: apply rebuilds it.
+		PlanHash: digest, KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds,
+		Stack: &stackPlan{Stack: t.plan.Stack, Revision: t.plan.Revision, Tags: t.plan.Tags},
 	}, s.now())
 	if err != nil {
 		return nil, editErr(ErrCodeTooManyNonces, err)
@@ -447,8 +489,8 @@ func (s *Service) stackCandidates(ctx context.Context, b *stackUpdateBase, updat
 
 // stackUpdateResult is the preview response: that of a deployment plus the
 // moved tags, the image changes and the update warnings.
-func (s *Service) stackUpdateResult(ctx context.Context, b *stackUpdateBase, t *stackUpdateTarget, shared map[string]SharedTag, req *StackUpdatePreviewRequest) *StackPreviewResult {
-	r := s.stackPreviewResult(ctx, b.def, t.plan, t.checked, &StackPreviewRequest{
+func (s *Service) stackUpdateResult(ctx context.Context, user string, b *stackUpdateBase, t *stackUpdateTarget, shared map[string]SharedTag, req *StackUpdatePreviewRequest) *StackPreviewResult {
+	r := s.stackPreviewResult(ctx, user, b.def, t.plan, t.checked, &StackPreviewRequest{
 		Revision: b.rev, WaitSeconds: req.WaitSeconds, KeepBackup: req.KeepBackup,
 	})
 	for i := range r.Services {
@@ -488,7 +530,8 @@ func (s *Service) ApplyStackUpdate(ctx context.Context, user string, grant [sha2
 }
 
 // prepareStackUpdate is the apply check of a stack update with the job lock
-// held; the stack mutex is held from reading deployed.yaml to the journal.
+// held. Env files are read without the stack mutex; under it the stored state
+// is compared again (A-3) and held until the journal.
 func (s *Service) prepareStackUpdate(ctx context.Context, user, name string, nonce *Plan, parse func([]byte, string) (*StackDefinition, []StackFinding), release func(), ev *AuditEvent) (*stackJob, error) {
 	s.jobs.mu.Lock()
 	blocked := s.jobs.open > 0 || s.jobs.broken
@@ -501,30 +544,35 @@ func (s *Service) prepareStackUpdate(ctx context.Context, user, name string, non
 	}
 	st := s.stacks
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	root, err := st.open(name)
-	if err != nil {
-		return nil, stackOpenError(err)
-	}
-	defer root.Close()
-	dev, ino, err := stackDirIdentity(root)
-	if err != nil {
-		return nil, editErr(ErrCodeStackStorage, err)
-	}
 	dep, err := s.loadDeployed(st, name)
+	var snap *stackDraftSnapshot
+	if err == nil {
+		snap, err = s.readStackSnapshot(st, name)
+	}
+	st.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	if dep.meta.DeployedRevision != nonce.Revision {
 		return nil, editErr(ErrCodeStackRevision, nil)
 	}
-	ev.DeployedRevision = dep.meta.DeployedRevision
-	def, findings := parse(dep.yaml, name)
-	release() // the parse slot is free again (SA-8.1)
-	if def == nil || def.Name != name {
-		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: findings})
+	ev.DeployedRevision, ev.ProjectDirectory = dep.meta.DeployedRevision, dep.meta.DeployedProjectDirectory
+	resolved, err := s.deployedDefinition(ctx, user, name, dep, func() (*StackDefinition, []StackFinding, error) {
+		def, findings := parse(dep.yaml, name)
+		release() // the parse slot is free again (SA-8.1)
+		return def, findings, nil
+	}, ev)
+	if err != nil {
+		return nil, err
 	}
-	b, err := s.stackBase(ctx, user, def, dep)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	root, err := s.recheckStackSnapshot(st, name, snap)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := s.stackBase(ctx, user, resolved.def, dep)
 	if err != nil {
 		return nil, err
 	}
@@ -554,6 +602,6 @@ func (s *Service) prepareStackUpdate(ctx context.Context, user, name string, non
 	}
 	return s.startStackJob(ctx, &stackStart{
 		user: user, name: name, kind: KindStackUpdate, nonce: nonce, plan: t.plan, checked: t.checked, def: b.def, info: b.info,
-		root: root, dev: dev, ino: ino, ev: ev,
+		root: root, dev: snap.dev, ino: snap.ino, ev: ev,
 	})
 }

@@ -2,6 +2,7 @@ import {
   isStackName, parseFindings, parseSaveResult, parseStackDetail, parseStackJobStatus, parseStackList, parseStackPreview,
   parseValidateResult, StackResponseError, utf8Length,
 } from './stack';
+import { parseStackUpdatePreview } from './stack-update';
 import { JOB_ID, LIST, MEDIA_DETAIL, REV_A } from './stack.fixtures';
 
 describe('stack: Namen', () => {
@@ -100,5 +101,29 @@ describe('stack: Prüfung der Antworten', () => {
     for (const text of ['', 'abc', 'äöü', '€', '😀', 'a\ud800b', 'x😀ä€']) {
       expect(utf8Length(text), text).toBe(new TextEncoder().encode(text).length);
     }
+  });
+});
+
+describe('Vorschau: fremder Autor', () => {
+  const base = {
+    stack: 'media', revision: 'A'.repeat(43), confirmName: 'media', confirmNonce: 'a'.repeat(22), expiresAt: '2026-12-20T10:00:00Z',
+    order: [], services: [], keepBackup: false, estimatedSeconds: 0, budgetSeconds: 1,
+  };
+  const author = { draftSavedBy: 'other', draftSavedAt: '2026-12-19T10:00:00Z' };
+
+  it('nimmt neue Ordner nur mit einem Befehl der erwarteten Form an', () => {
+    const folder = { path: '/home/ops/data', owner: 'ops', mode: '0700', services: ['db'] };
+    const chownCommand = "sudo chown -h 999 -- '/home/ops/data'";
+    expect(parseStackPreview({ ...base, foldersCreated: [{ ...folder, chownCommand }] }, 'media').foldersCreated).toHaveLength(1);
+    for (const bad of [{ chownCommand: 'rm -rf /' }, { chownCommand: "sudo chown -h ; id -- '/home/ops/data'" }, { chownCommand: "sudo chown -h 999 -- '/etc'" }, { mode: '0777' }, { path: '/etc' }]) {
+      expect(() => parseStackPreview({ ...base, foldersCreated: [{ ...folder, ...bad }] }, 'media')).toThrow();
+    }
+  });
+
+  it('nimmt Warnung und Autorenangaben nur gemeinsam an (fail-closed)', () => {
+    expect(parseStackPreview({ ...base, warnings: ['draft_foreign_author'], ...author }, 'media').draftSavedBy).toBe('other');
+    expect(() => parseStackPreview({ ...base, warnings: ['draft_foreign_author'] }, 'media')).toThrow();
+    expect(() => parseStackPreview({ ...base, ...author }, 'media')).toThrow();
+    expect(() => parseStackUpdatePreview({ ...base, warnings: ['draft_foreign_author'], ...author, updates: [] }, 'media')).toThrow();
   });
 });

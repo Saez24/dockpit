@@ -423,7 +423,7 @@ func TestHostEnvReaderValidatesAndHonoursContext(t *testing.T) {
 
 func TestNewHostEnvReaderDeniesTemp(t *testing.T) {
 	// The production list closes /tmp: a project below it is refused.
-	read := NewHostEnvReader(nil, []string{filepath.Join(os.TempDir(), "secrets")}, nil, nil, nil, nil)
+	read, _ := NewHostEnvReaders(nil, []string{filepath.Join(os.TempDir(), "secrets")}, nil, nil, nil, nil)
 	if _, err := read(t.Context(), "", filepath.Join(os.TempDir(), "p"), "a.env"); !errors.Is(err, ErrHostEnvRejected) {
 		t.Errorf("project below the temp directory: error = %v, want %v", err, ErrHostEnvRejected)
 	}

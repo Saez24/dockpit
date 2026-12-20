@@ -41,10 +41,22 @@ const (
 	// journalVersionStackUpdate is the version of a stack update journal; an
 	// older helper keeps it as foreign and answers busy.
 	journalVersionStackUpdate = 5
-	maxStackJobTags           = 16
-	maxStackJobNetworks       = 8
-	maxStackJobVolumes        = 32
-	stackJournalFileTmpl      = "stack-%s.json"
+	// journalVersionStackDir and journalVersionStackUpdateDir are the same
+	// journals with a project directory (stack env folders spec, A-3). Without
+	// one, the versions 3 and 5 are still written.
+	journalVersionStackDir       = 7
+	journalVersionStackUpdateDir = 8
+	// journalVersionStackExternal is a stack apply journal that creates an
+	// external network, with or without project directory. An older helper
+	// would search such a network by its project label.
+	journalVersionStackExternal = 9
+	// journalVersionStackFolders is a stack apply journal that creates bind
+	// folders; it may also carry a project directory and external networks.
+	journalVersionStackFolders = 10
+	maxStackJobTags            = 16
+	maxStackJobNetworks        = 8
+	maxStackJobVolumes         = 32
+	stackJournalFileTmpl       = "stack-%s.json"
 )
 
 var (
@@ -78,14 +90,21 @@ type StackJournal struct {
 	StartedAt time.Time `json:"startedAt"`
 	// DirDev and DirIno identify the stack directory opened by the apply
 	// check (ST-39); every later write compares them first.
-	DirDev           uint64                `json:"dirDev"`
-	DirIno           uint64                `json:"dirIno"`
-	NetworksCreated  []StackJournalNetwork `json:"networksCreated"`
+	DirDev          uint64                `json:"dirDev"`
+	DirIno          uint64                `json:"dirIno"`
+	NetworksCreated []StackJournalNetwork `json:"networksCreated"`
+	// Folders are written before the first one is made, their identities
+	// after (version 10). FolderUID is the UID of User at the check.
+	Folders          []StackFolderEntry    `json:"folders,omitempty"`
+	FolderUID        uint32                `json:"folderUid,omitempty"`
 	VolumesCreated   []string              `json:"volumesCreated"`
 	Services         []StackJournalService `json:"services"`
 	Profiles         []string              `json:"profiles,omitempty"`
 	InactiveServices []string              `json:"inactiveServices,omitempty"`
-	// Tags are the tags a stack update moves; version 5 only.
+	// ProjectDirectory is the one the apply check used (version 7: the
+	// draft's, committed as deployed; version 8: the deployed one).
+	ProjectDirectory string `json:"projectDirectory,omitempty"`
+	// Tags are the tags a stack update moves; versions 5 and 8 only.
 	Tags []StackJournalTag `json:"tags,omitempty"`
 
 	// Removal holds the objects of a stack removal (version 6); it has its
@@ -111,8 +130,9 @@ type StackJournalTag struct {
 // StackJournalNetwork is a network the job creates. The name is written
 // with the intent, the ID after Docker returned it (ST-35 a).
 type StackJournalNetwork struct {
-	Name string `json:"name"`
-	ID   string `json:"id"`
+	Name     string `json:"name"`
+	ID       string `json:"id"`
+	External bool   `json:"external,omitempty"`
 }
 
 // StackJournalService is the per-service state of a stack job. The last
@@ -144,8 +164,13 @@ func (r *StackJournal) fileName() string {
 
 // stackJournalKind reports whether version and kind belong together.
 func stackJournalKind(version int, kind string) bool {
-	return version == journalVersionStack && kind == KindStack || version == journalVersionStackUpdate && kind == KindStackUpdate ||
-		version == journalVersionStackRemove && kind == KindStackRemove
+	switch version {
+	case journalVersionStack, journalVersionStackDir, journalVersionStackExternal, journalVersionStackFolders:
+		return kind == KindStack
+	case journalVersionStackUpdate, journalVersionStackUpdateDir:
+		return kind == KindStackUpdate
+	}
+	return version == journalVersionStackRemove && kind == KindStackRemove
 }
 
 // validate checks every field against its whitelist (M-1/M-2 by analogy).
@@ -157,10 +182,16 @@ func (r *StackJournal) validate() error {
 	switch {
 	case r.Removal != nil:
 		return bad("containers")
-	case r.Version != journalVersionStack && r.Version != journalVersionStackUpdate:
+	case !slices.Contains([]int{journalVersionStack, journalVersionStackUpdate, journalVersionStackDir, journalVersionStackUpdateDir, journalVersionStackExternal, journalVersionStackFolders}, r.Version):
 		return bad("version")
 	case !stackJournalKind(r.Version, r.Kind):
 		return bad("kind")
+	case (r.Version == journalVersionStackFolders) != (len(r.Folders) != 0), !validJournalFolders(r):
+		return bad("folders")
+	case r.Version != journalVersionStackExternal && r.Version != journalVersionStackFolders &&
+		(r.Version == journalVersionStackDir || r.Version == journalVersionStackUpdateDir) != (r.ProjectDirectory != ""),
+		r.ProjectDirectory != "" && !ValidProjectDirectory(r.ProjectDirectory):
+		return bad("projectDirectory")
 	case !reJobID.MatchString(r.JobID):
 		return bad("jobId")
 	case !reActor.MatchString(r.User):
@@ -191,6 +222,10 @@ func (r *StackJournal) validate() error {
 		return bad("profiles")
 	case len(r.Services) == 0 || len(r.Services)+len(r.InactiveServices) > maxStackServices:
 		return bad("services")
+	}
+	external := func(n StackJournalNetwork) bool { return n.External }
+	if r.Version != journalVersionStackExternal && r.Version != journalVersionStackFolders && slices.ContainsFunc(r.NetworksCreated, external) {
+		return bad("networksCreated")
 	}
 	names := map[string]bool{}
 	for _, n := range r.NetworksCreated {
@@ -223,7 +258,26 @@ func (r *StackJournal) validate() error {
 	return r.validateUpdate()
 }
 
-// validateUpdate rejects every cross combination of version 3 and 5.
+// validJournalFolders checks the folder list: only paths below the home of
+// the job's user, clean and unique.
+func validJournalFolders(r *StackJournal) bool {
+	if len(r.Folders) == 0 {
+		return r.FolderUID == 0
+	}
+	if len(r.Folders) > MaxStackFolders || r.FolderUID == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, f := range r.Folders {
+		if !cleanAbs(f.Path) || !strings.HasPrefix(f.Path, "/home/"+r.User+"/") || seen[f.Path] {
+			return false
+		}
+		seen[f.Path] = true
+	}
+	return true
+}
+
+// validateUpdate rejects every cross combination of apply and update.
 func (r *StackJournal) validateUpdate() error {
 	bad := badJournal
 	retagged := r.Phase == StackPhaseRetag || r.Intent == intentRetag
