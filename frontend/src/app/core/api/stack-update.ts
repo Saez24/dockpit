@@ -3,7 +3,7 @@
  * Die Vorschau ist die der Bereitstellung plus `updates[]` und je ersetztem Dienst `imageChanges`.
  */
 import { ImageChanges } from './container-update';
-import { parseStackPreview, StackPreview, StackPreviewService, StackResponseError } from './stack';
+import { DRAFT_FOREIGN_AUTHOR, parseStackPreview, StackPreview, StackPreviewService, StackResponseError } from './stack';
 import { UpdateList } from './updates';
 
 /** Höchstens so viele Referenzen je Anfrage. */
@@ -65,7 +65,8 @@ export function parseStackUpdatePreview(v: unknown, name: string): StackUpdatePr
   const preview = parseStackPreview(v, name);
   const updates = (v as Record<string, unknown>)['updates'];
   const services = preview.services as StackUpdateService[];
-  if (!Array.isArray(updates) || updates.length > MAX_STACK_UPDATE_REFS || !updates.every(isInfo)
+  // Die Fremdautor-Warnung gibt es nur beim Bereitstellen; hier fehlte die Bestätigung dafür.
+  if (preview.warnings.includes(DRAFT_FOREIGN_AUTHOR) || !Array.isArray(updates) || updates.length > MAX_STACK_UPDATE_REFS || !updates.every(isInfo)
     || !services.every((s) => s.imageChanges === undefined || isImageChanges(s.imageChanges))) {
     throw new StackResponseError();
   }

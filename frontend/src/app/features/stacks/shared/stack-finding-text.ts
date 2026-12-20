@@ -7,6 +7,9 @@ type ViolationMessage = typeof violationMessage;
 
 /** Text eines Befunds: `stackFindings.<code>`, sonst Katalog aus `violation.go`, sonst generisch. Nie der rohe Code. */
 export function stackFindingText(f: StackFinding, locale: LocaleService, catalog: ViolationMessage | null): string {
+  // Zwei Codes sind ohne ihren Pfad zu allgemein (stack-env-folders.md §3, §4).
+  if (f.code === 'invalid_value' && f.path === 'projectDirectory') return locale.t('stackFindings.project_directory_invalid');
+  if (f.code === 'required_missing' && f.path.includes('env_file')) return locale.t('stackFindings.env_file_missing');
   const key = `stackFindings.${f.code}`;
   if (locale.has(key)) return locale.t(key);
   if (catalog) {

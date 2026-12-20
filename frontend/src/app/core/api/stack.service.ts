@@ -44,8 +44,10 @@ export class StackService {
   }
 
   /** `PUT …/{name}`; `baseRevision: ''` legt an (`409 stack_exists`, wenn es den Namen gibt). */
-  async save(name: string, yaml: string, baseRevision: string): Promise<StackSaveResult> {
-    return parseSaveResult(await firstValueFrom(this.http.put<unknown>(this.path(name), { yaml, baseRevision })));
+  async save(name: string, yaml: string, baseRevision: string, projectDirectory?: string): Promise<StackSaveResult> {
+    // Fehlt das Feld, behält der Server den Ordner; `''` entfernt ihn.
+    const body = { yaml, baseRevision, ...(projectDirectory === undefined ? {} : { projectDirectory }) };
+    return parseSaveResult(await firstValueFrom(this.http.put<unknown>(this.path(name), body)));
   }
 
   /** Löst die vom Benutzer mitgelieferten Compose-Eingaben serverseitig auf. */
@@ -59,8 +61,9 @@ export class StackService {
   }
 
   /** `POST …/{name}/validate`: prüft den ungespeicherten Text. */
-  async validate(name: string, yaml: string): Promise<StackValidateResult> {
-    return parseValidateResult(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/validate`, { yaml })));
+  async validate(name: string, yaml: string, projectDirectory?: string): Promise<StackValidateResult> {
+    const body = { yaml, ...(projectDirectory === undefined ? {} : { projectDirectory }) };
+    return parseValidateResult(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/validate`, body)));
   }
 
   /** `POST …/{name}/preview`: Vorschau mit Nonce (2 min, einmalig). */

@@ -13,10 +13,13 @@
     </div>
 
     <div id="stack-preview-important">
-      @if (compat().length || p().orphanedServices.length || layerLost().length) {
+      @if (foreign() || compat().length || p().orphanedServices.length || layerLost().length) {
         <section class="important" aria-labelledby="sp-important-title" data-important>
           <h3 id="sp-important-title"><span aria-hidden="true">! </span>{{ locale.t('stacks.preview.important') }}</h3>
           <ul>
+            @if (foreign(); as author) {
+              <li data-important="foreign">{{ locale.format('stacks.preview.foreignAuthor', author) }}</li>
+            }
             @if (compat().length) {
               <li data-important="compat">{{ locale.t('stacks.warning.rollback_data_compat') }}
                 @for (s of compat(); track s) {
@@ -38,6 +41,8 @@
         </section>
       }
     </div>
+
+    <app-stack-preview-sources [preview]="p()" />
 
     @if (p().order.length) {
       <h3>{{ locale.t('stacks.preview.orderHeading') }}</h3>
@@ -79,7 +84,12 @@
                         @let newOnly = s.action === 'create' && group.kind === 'changes';
                         <li [attr.data-change]="entry.path">
                           <code>{{ entry.path }}</code>
-                          @if (isSensitive(entry)) {
+                          @if (entry.kind) {
+                            @let kindKey = 'stacks.preview.changeKind.' + entry.kind;
+                            <span data-kind>{{ locale.t(kindKey) }}</span>
+                          } @else if (isWithheld(entry)) {
+                            <span class="muted" data-withheld>{{ locale.t('stacks.preview.valueWithheld') }}</span>
+                          } @else if (isSensitive(entry)) {
                             @if (isRevealed(key)) {
                               <code data-revealed>{{ changeText(entry, newOnly) }}</code>
                             } @else {
@@ -180,6 +190,13 @@
           {{ locale.format('stacks.preview.expiresIn', { time: expiryTime() }) }}</p>
       }
       <p class="visually-hidden" aria-live="polite" data-live>@if (expiresSoon()) { {{ locale.t('stacks.preview.expiresSoon') }} } {{ live() }}</p>
+
+      @if (foreign(); as author) {
+        <mat-checkbox data-option="foreign-author" [checked]="foreignAccepted()" [disabled]="pending() || needsReload()"
+          (change)="foreignAccepted.set($event.checked)">
+          {{ locale.format('stacks.preview.foreignConfirm', author) }}
+        </mat-checkbox>
+      }
 
       <label class="confirm" for="sp-name">{{ locale.format('stacks.preview.typeName', { name: p().confirmName }) }}</label>
       <input id="sp-name" class="mono" type="text" [formField]="f.typed" [readOnly]="pending()" autocomplete="off" autocapitalize="off" spellcheck="false"

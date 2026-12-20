@@ -163,6 +163,22 @@ describe('Stack-Update', () => {
     expect(q(f, '[data-error]')!.textContent).toContain(de[key]);
   });
 
+  it('Vorschau zeigt Env-Dateien, Bind-Pfade und Env-Änderungen ohne Werte', async () => {
+    const f = await open(false);
+    const body = plan();
+    ctrl.expectOne(PREVIEW_URL).flush({
+      ...body,
+      envFiles: [{ service: 'web', image: 'nginx', path: '/home/ops/secrets/web.env', source: 'policy' }],
+      relativeBinds: [{ service: 'web', target: '/data', path: '/home/ops/volumes/web' }],
+      services: [{ ...body.services[0], changes: [{ path: 'env.TOKEN', old: '', new: '', sensitive: true, kind: 'changed' }] }],
+    });
+    await settle(f);
+    expect(q(f, '[data-env-files]')!.textContent).toContain('/home/ops/secrets/web.env');
+    expect(q(f, '[data-binds]')!.textContent).toContain('/home/ops/volumes/web');
+    expect(q(f, '[data-env-visible]')).not.toBeNull();
+    expect(q(f, '[data-env-changes]')!.textContent).toContain(de['stacks.preview.changeKind.changed']);
+  });
+
   it('409 conflict: neue Vorschau liest den Prüfstand neu', async () => {
     const f = await open(false);
     ctrl.expectOne(PREVIEW_URL).flush({ error: 'conflict' }, { status: 409, statusText: 'Conflict' });
