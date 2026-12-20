@@ -46,10 +46,14 @@ const (
 	// one, the versions 3 and 5 are still written.
 	journalVersionStackDir       = 7
 	journalVersionStackUpdateDir = 8
-	maxStackJobTags              = 16
-	maxStackJobNetworks          = 8
-	maxStackJobVolumes           = 32
-	stackJournalFileTmpl         = "stack-%s.json"
+	// journalVersionStackExternal is a stack apply journal that creates an
+	// external network, with or without project directory. An older helper
+	// would search such a network by its project label.
+	journalVersionStackExternal = 9
+	maxStackJobTags             = 16
+	maxStackJobNetworks         = 8
+	maxStackJobVolumes          = 32
+	stackJournalFileTmpl        = "stack-%s.json"
 )
 
 var (
@@ -119,8 +123,9 @@ type StackJournalTag struct {
 // StackJournalNetwork is a network the job creates. The name is written
 // with the intent, the ID after Docker returned it (ST-35 a).
 type StackJournalNetwork struct {
-	Name string `json:"name"`
-	ID   string `json:"id"`
+	Name     string `json:"name"`
+	ID       string `json:"id"`
+	External bool   `json:"external,omitempty"`
 }
 
 // StackJournalService is the per-service state of a stack job. The last
@@ -153,7 +158,7 @@ func (r *StackJournal) fileName() string {
 // stackJournalKind reports whether version and kind belong together.
 func stackJournalKind(version int, kind string) bool {
 	switch version {
-	case journalVersionStack, journalVersionStackDir:
+	case journalVersionStack, journalVersionStackDir, journalVersionStackExternal:
 		return kind == KindStack
 	case journalVersionStackUpdate, journalVersionStackUpdateDir:
 		return kind == KindStackUpdate
@@ -170,11 +175,12 @@ func (r *StackJournal) validate() error {
 	switch {
 	case r.Removal != nil:
 		return bad("containers")
-	case !slices.Contains([]int{journalVersionStack, journalVersionStackUpdate, journalVersionStackDir, journalVersionStackUpdateDir}, r.Version):
+	case !slices.Contains([]int{journalVersionStack, journalVersionStackUpdate, journalVersionStackDir, journalVersionStackUpdateDir, journalVersionStackExternal}, r.Version):
 		return bad("version")
 	case !stackJournalKind(r.Version, r.Kind):
 		return bad("kind")
-	case (r.Version == journalVersionStackDir || r.Version == journalVersionStackUpdateDir) != (r.ProjectDirectory != ""),
+	case r.Version != journalVersionStackExternal &&
+		(r.Version == journalVersionStackDir || r.Version == journalVersionStackUpdateDir) != (r.ProjectDirectory != ""),
 		r.ProjectDirectory != "" && !ValidProjectDirectory(r.ProjectDirectory):
 		return bad("projectDirectory")
 	case !reJobID.MatchString(r.JobID):
@@ -207,6 +213,10 @@ func (r *StackJournal) validate() error {
 		return bad("profiles")
 	case len(r.Services) == 0 || len(r.Services)+len(r.InactiveServices) > maxStackServices:
 		return bad("services")
+	}
+	external := func(n StackJournalNetwork) bool { return n.External }
+	if r.Version != journalVersionStackExternal && slices.ContainsFunc(r.NetworksCreated, external) {
+		return bad("networksCreated")
 	}
 	names := map[string]bool{}
 	for _, n := range r.NetworksCreated {

@@ -57,7 +57,9 @@ type StackFinding struct {
 }
 
 // Advisory reports whether the finding permits use of the parsed stack.
-func (f StackFinding) Advisory() bool { return f.Code == "version_obsolete" }
+func (f StackFinding) Advisory() bool {
+	return f.Code == "version_obsolete" || f.Code == CodeNetworkExternalCreate
+}
 
 // StackSaveRequest contains a draft and its expected previous revision.
 type StackSaveRequest struct {

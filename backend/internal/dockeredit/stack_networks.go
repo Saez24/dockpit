@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -22,14 +24,20 @@ const (
 // Finding codes of the network plan (stack spec §4.4, ST-20).
 const (
 	CodeNetworkExternalMissing = "network_external_missing"
-	CodeNetworkDriver          = "network_driver_unsupported"
-	CodeNetworkNameConflict    = "network_name_conflict"
-	CodeNetworkConfigChanged   = "network_config_changed"
-	CodeNetworkSubnetOverlap   = "network_subnet_overlap"
-	CodeNetworkHostOverlap     = "network_subnet_host_overlap"
-	CodeNetworkNotPrivate      = "network_subnet_not_private"
-	CodeNetworkIPv6Subnet      = "network_ipv6_requires_subnet"
+	// CodeNetworkExternalCreate is a notice of validate, not a rejection: the
+	// deployment creates this external network (stack env folders spec §7).
+	CodeNetworkExternalCreate = "network_external_create"
+	CodeNetworkDriver         = "network_driver_unsupported"
+	CodeNetworkNameConflict   = "network_name_conflict"
+	CodeNetworkConfigChanged  = "network_config_changed"
+	CodeNetworkSubnetOverlap  = "network_subnet_overlap"
+	CodeNetworkHostOverlap    = "network_subnet_host_overlap"
+	CodeNetworkNotPrivate     = "network_subnet_not_private"
+	CodeNetworkIPv6Subnet     = "network_ipv6_requires_subnet"
 )
+
+// reNetworkIDLike matches names Docker could take for a network ID.
+var reNetworkIDLike = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
 
 // stackPrivateNetworks are the only address ranges a project network may use
 // (ST-20 rules 2 and 3), together with the permitted prefix lengths.
@@ -290,10 +298,17 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 		if adoptedID != "" {
 			return invalid(CodeNetworkNameConflict)
 		}
-		if n.External {
+		if !n.External {
+			return newStackNetworkPlan(stack, key, n)
+		}
+		creatable, err := s.externalNetworkCreatable(stack, n.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !creatable {
 			return invalid(CodeNetworkExternalMissing)
 		}
-		return newStackNetworkPlan(stack, key, n)
+		return newExternalNetworkPlan(key, n), nil, nil
 	}
 	if err != nil {
 		return nil, nil, err
@@ -330,6 +345,42 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 	}
 	return plan, nil, nil
 }
+
+// externalNetworkCreatable reports whether apply may create the missing
+// external network name (EF-16). Refused are Docker's predefined names, names
+// that could be a network ID (Docker resolves ID prefixes) and names in the
+// project namespace of a stack. It takes no lock: the apply check holds
+// stacks.mu.
+func (s *Service) externalNetworkCreatable(stack, name string) (bool, error) {
+	switch {
+	case name == "bridge" || name == "host" || name == "none":
+		return false, nil
+	case reNetworkIDLike.MatchString(name), strings.HasPrefix(name, stack+"_"):
+		return false, nil
+	case s.stacks == nil:
+		return true, nil
+	}
+	entries, err := stackEntries(s.stacks.root)
+	if err != nil {
+		return false, editErr(ErrCodeStackStorage, err)
+	}
+	return !slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		return e.IsDir() && ValidStackName(e.Name()) && strings.HasPrefix(name, e.Name()+"_")
+	}), nil
+}
+
+// newExternalNetworkPlan describes a missing external network that apply
+// creates: a plain IPv4 bridge with a subnet from Docker's pool. It belongs
+// to no stack, so it has neither Compose nor stack labels (EF-17).
+func newExternalNetworkPlan(key string, n StackNetwork) *stackNetworkPlan {
+	return &stackNetworkPlan{
+		Key: key, Name: n.Name, Create: true, Driver: "bridge", Scope: "local",
+		Pools: []IPAMPool{}, Labels: map[string]string{},
+	}
+}
+
+// external reports whether apply creates this network outside the project.
+func (n *stackNetworkPlan) external() bool { return n.Create && !n.Project }
 
 // newStackNetworkPlan describes a project network that apply creates.
 func newStackNetworkPlan(stack, key string, n StackNetwork) (*stackNetworkPlan, []StackFinding, error) {

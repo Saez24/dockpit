@@ -66,7 +66,7 @@ var stackFindingCodes = setOf(
 	"depends_on_cycle", "depends_on_condition_unsupported", "depends_on_requires_healthcheck",
 	"stack_profile_unknown", "stack_profile_dependency_inactive",
 	// Networks and volumes (§4.4, §4.5, ST-20).
-	"network_unknown", "network_external_missing", "network_driver_unsupported", "network_name_conflict",
+	"network_unknown", "network_external_missing", "network_external_create", "network_driver_unsupported", "network_name_conflict",
 	"network_config_changed", "network_subnet_overlap", "network_subnet_host_overlap", "network_subnet_not_private",
 	"network_ipv6_requires_subnet", "network_key_invalid", "volume_key_invalid", "volume_external_missing",
 	"volume_name_conflict",
