@@ -377,6 +377,8 @@ func (s *Service) stackRemoveForward(ctx context.Context, j *removeJob) *removeE
 			j.results[key] = StackObjectRemoved
 		case errors.Is(err, ErrNotFound):
 			j.results[key] = StackObjectAlreadyGone
+		case s.interrupted():
+			return interrupted // the call was cut off, nothing is known
 		default:
 			s.log().Warn("stack remove: container not removed", "job", r.JobID, "container", c.ID, "error", err)
 			j.results[key] = StackObjectFailed
@@ -471,7 +473,7 @@ func (s *Service) stackRemoveRollback(ctx context.Context, j *removeJob, step, s
 		if s.interrupted() {
 			return &removeEnd{outcome: OutcomeInterrupted, message: msgRemoveInterrupted, keep: true}
 		}
-		if err := s.restartRemoved(ctx, j.rec.User, c.ID); err != nil {
+		if err := s.restartRemoved(ctx, j, c); err != nil {
 			s.log().Error("stack remove: restart failed", "job", j.rec.JobID, "container", c.ID, "error", err)
 			failed = true
 		}
@@ -484,8 +486,10 @@ func (s *Service) stackRemoveRollback(ctx context.Context, j *removeJob, step, s
 }
 
 // restartRemoved starts a container that was running before the job. One
-// with the job label goes through the checked start, like every start of it.
-func (s *Service) restartRemoved(ctx context.Context, user, id string) error {
+// with the job label goes through the checked start, like every start of it;
+// its audit event belongs to the removal job.
+func (s *Service) restartRemoved(ctx context.Context, j *removeJob, container stackRemoveContainer) error {
+	id := container.ID
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	st, err := s.liveState(c, id)
@@ -498,7 +502,14 @@ func (s *Service) restartRemoved(ctx context.Context, user, id string) error {
 	if _, labelled := st.Config.Labels[JobLabel]; !labelled {
 		return s.Engine.ContainerStart(c, id)
 	}
-	_, ev, err := s.checkedStart(ctx, user, id, "start", true)
+	_, ev, err := s.checkedStart(ctx, j.rec.User, id, "start", true)
+	ev.JobID = j.rec.JobID
+	if ev.Name == "" {
+		ev.Name = container.Name
+	}
+	if j.plan == nil { // recovery
+		ev.User, ev.TriggerUser = "system", j.rec.User
+	}
 	s.audit(*ev)
 	return err
 }
@@ -903,7 +914,8 @@ func (s *Service) recoverStackRemove(ctx context.Context, r *StackJournal) bool 
 		JobID: r.JobID, Name: r.Stack, Note: joinNotes(append([]string{code}, j.notes...)...),
 		DurationMS: time.Since(j.started).Milliseconds(),
 	}
-	for _, event := range stackRemoveEvents(base, len(r.Removal.Volumes) > 0, j.auditResults()) {
+	// The journal does not store deleteVolumes, so the events leave it out.
+	for _, event := range withoutDeleteVolumes(stackRemoveEvents(base, false, j.auditResults())) {
 		s.audit(event)
 	}
 	return false

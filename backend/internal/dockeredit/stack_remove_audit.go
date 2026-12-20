@@ -30,9 +30,12 @@ func stackRemoveEvents(base AuditEvent, deleteVolumes bool, objects []stackRemov
 			ev = base
 			ev.Paths, ev.Values, size = nil, map[string][2]string{}, 0
 		}
-		if _, dup := ev.Values[key]; dup {
-			// Unrelated containers may share the empty or a foreign name.
-			key += "." + o.ID
+		// Unrelated containers may share the empty or a foreign name.
+		for base, i := key, 2; ; i++ {
+			if _, dup := ev.Values[key]; !dup {
+				break
+			}
+			key = base + "." + strconv.Itoa(i)
 		}
 		ev.Paths = append(ev.Paths, key)
 		ev.Values[key] = value
@@ -124,7 +127,12 @@ func StackRemoveEndEvents(base AuditEvent, objects []StackJobObject) []AuditEven
 	for _, o := range objects {
 		list = append(list, stackRemoveAuditObject{Kind: o.Kind, Name: o.Name, Detail: o.Result})
 	}
-	events := stackRemoveEvents(base, false, list)
+	return withoutDeleteVolumes(stackRemoveEvents(base, false, list))
+}
+
+// withoutDeleteVolumes drops the choice from events whose source does not
+// know it.
+func withoutDeleteVolumes(events []AuditEvent) []AuditEvent {
 	events[0].Paths = events[0].Paths[1:]
 	delete(events[0].Values, "deleteVolumes")
 	return events

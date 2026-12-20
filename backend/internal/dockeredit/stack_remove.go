@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -477,7 +478,8 @@ func removeState(state string) string {
 
 // boundWorkingDir keeps the foreign working directory label displayable.
 func boundWorkingDir(dir string) string {
-	if !utf8.ValidString(dir) || strings.ContainsFunc(dir, unicode.IsControl) {
+	lineBreak := func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }
+	if !utf8.ValidString(dir) || strings.ContainsFunc(dir, lineBreak) {
 		return ""
 	}
 	return truncateUTF8(dir, maxStackWorkingDir)
@@ -554,6 +556,11 @@ func (s *Service) planStackRemove(ctx context.Context, name string, deleteVolume
 			plan.unrelated = append(plan.unrelated, c)
 			continue
 		}
+		if c.Name == "" {
+			// Docker accepts longer names than Dockpit can address.
+			s.log().Warn("stack remove: unusable container name", "stack", name, "container", c.ID,
+				"name", truncateUTF8(strings.TrimPrefix(strings.Join(row.Names, ","), "/"), maxStackWorkingDir))
+		}
 		if !reHex64.MatchString(c.ID) || c.Name == "" || c.State == stackContainerStateOther {
 			return nil, editErr(ErrCodeStackAmbiguous, nil)
 		}
@@ -611,12 +618,18 @@ func (s *Service) planStackRemove(ctx context.Context, name string, deleteVolume
 	}
 	networksUnreadable := listErr != nil || slices.ContainsFunc(remaining, func(c ContainerSummary) bool { return c.NetworkSettings == nil })
 
-	// External references of this stack and, with deleteVolumes, of all others.
+	// External references of this stack and of all others: of those the
+	// networks always, the volumes only when volumes are to be deleted.
 	external, readable := parseExternals(parse, name, stored.draft, stored.deployed)
-	if deleteVolumes {
-		unchecked, err := s.addForeignExternals(ctx, name, parse, &external)
+	if deleteVolumes || len(inv.networks) > 0 {
+		foreign := stackExternals{networks: map[string]bool{}, volumes: map[string]bool{}}
+		unchecked, err := s.addForeignExternals(ctx, name, parse, &foreign)
 		if err != nil {
 			return nil, err
+		}
+		maps.Copy(external.networks, foreign.networks)
+		if deleteVolumes {
+			maps.Copy(external.volumes, foreign.volumes)
 		}
 		plan.Unchecked = unchecked
 		if len(unchecked) > 0 {

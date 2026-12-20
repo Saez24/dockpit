@@ -1,9 +1,11 @@
 package dockeredit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -20,6 +22,7 @@ type rmEngine struct {
 	*fakeApplyEngine
 	extra      []ContainerSummary // containers outside the stack
 	noSettings bool               // Docker leaves NetworkSettings out
+	listFails  bool               // the unfiltered container list is unreadable
 }
 
 func rmSummary(id string, networks map[string]string, volumes ...string) ContainerSummary {
@@ -46,7 +49,7 @@ func rmSummary(id string, networks map[string]string, volumes ...string) Contain
 func (e *rmEngine) ContainerList(context.Context) ([]ContainerSummary, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.down {
+	if e.down || e.listFails {
 		return nil, ErrEngine
 	}
 	var out []ContainerSummary
@@ -804,8 +807,8 @@ func TestStackRemoveGoldenCalls(t *testing.T) {
 	})
 }
 
-// SR-T-11: discard after a removal and for an imported stack; containers or
-// networks still block, volumes are listed.
+// SR-T-11: discard after a removal; containers or networks still block,
+// volumes are listed.
 func TestStackRemoveThenDiscard(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newRemoveFixture(t)
@@ -980,6 +983,430 @@ func FuzzDecodeStackRemovePreview(f *testing.F) {
 		req, err := DecodeStackRemovePreview(strings.NewReader(body))
 		if (req == nil) == (err == nil) {
 			t.Errorf("DecodeStackRemovePreview(%q) = %v, %v", body, req, err)
+		}
+	})
+}
+
+// runFailingStop runs a removal whose stop of db fails, so that app, already
+// stopped, is started again. before runs right before that.
+func (f *rmFixture) runFailingStop(t *testing.T, before func()) *StackJobStatus {
+	t.Helper()
+	nonce := f.mustPreview(t, false).ConfirmNonce
+	f.s.jobs.crash = func(point string) bool {
+		if point == "intent:stop:media-db-1" {
+			if before != nil {
+				before()
+			}
+			f.ae.setFail("stop", 1)
+		}
+		return false
+	}
+	id, err := f.remove(t, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	st, err := f.s.StackJobStatus(f.user, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// makePrivileged is what a tightened policy rejects.
+func (f *rmFixture) makePrivileged(t *testing.T, id string) {
+	t.Helper()
+	f.e.mu.Lock()
+	defer f.e.mu.Unlock()
+	doc, err := f.e.doc(id)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	doc["HostConfig"].(map[string]any)["Privileged"] = true
+	f.e.put(id, doc)
+}
+
+// The restart of a rollback is the checked start: a container the policy
+// rejects stays stopped.
+func TestStackRemoveRollbackUsesCheckedStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		app := f.ae.byService(t, "app")
+		st := f.runFailingStop(t, func() { f.makePrivileged(t, app) })
+		wantOutcome(t, st, OutcomeRemovePartial)
+		if !slices.Contains(st.Notes, noteRestartFailed) {
+			t.Errorf("notes = %v", st.Notes)
+		}
+		if v := f.ae.view(app); v == nil || v.State.Running {
+			t.Errorf("rejected container started: %+v", v)
+		}
+		if slices.Contains(f.writeCalls(), "start "+app) {
+			t.Errorf("calls = %q", f.writeCalls())
+		}
+		ev := f.a.find("checked_start")
+		if len(ev) != 1 || ev[0].Outcome != ErrCodePolicy || ev[0].JobID != st.JobID || ev[0].Name != "media-app-1" ||
+			ev[0].User != f.user || ev[0].TriggerUser != "" {
+			t.Errorf("checked_start = %+v", ev)
+		}
+	})
+}
+
+func TestStackRemoveRecoveryCheckedStartAudit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		f.s.jobs.crash = func(p string) bool { return p == "intent:stop:media-db-1" }
+		id, err := f.remove(t, f.mustPreview(t, false).ConfirmNonce)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.s.Wait()
+		f.restart(t).recoverAll(t.Context())
+		ev := f.a.find("checked_start")
+		if len(ev) != 1 || ev[0].JobID != id || ev[0].Name != "media-app-1" || ev[0].User != "system" || ev[0].TriggerUser != f.user {
+			t.Errorf("checked_start = %+v", ev)
+		}
+		rec := f.a.find("recover")
+		if len(rec) != 1 {
+			t.Fatalf("recover = %+v", rec)
+		}
+		if _, ok := rec[0].Values["deleteVolumes"]; ok || slices.Contains(rec[0].Paths, "deleteVolumes") {
+			t.Errorf("recover claims deleteVolumes: %+v", rec[0])
+		}
+	})
+}
+
+// E3: a container of a known service is recreated only as its primary one.
+func TestStackRemoveKeepsOneOffAndReplica(t *testing.T) {
+	for name, labels := range map[string][2]string{"oneoff": {"True", "1"}, "replica": {"False", "2"}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newRemoveFixture(t)
+				id := f.add(1, "media-db-extra", "exited", map[string]string{composeProjectLabel: testStackName, composeServiceLabel: "db",
+					"com.docker.compose.oneoff": labels[0], "com.docker.compose.container-number": labels[1]})
+				p := f.mustPreview(t, false)
+				i := slices.IndexFunc(p.Containers, func(c StackRemoveContainer) bool { return c.Name == "media-db-extra" })
+				if i < 0 || p.Containers[i].Class != StackClassUnrelated {
+					t.Fatalf("containers = %+v", p.Containers)
+				}
+				wantOutcome(t, f.removeRun(t, false), OutcomeRemoved)
+				if _, ok := f.ae.containers[id]; !ok {
+					t.Error("unrelated container removed")
+				}
+			})
+		})
+	}
+}
+
+// A container joining the network during the job keeps it.
+func TestStackRemoveNetworkRecheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		network := f.ae.nets["media_default"].ID
+		f.s.jobs.crash = func(point string) bool {
+			if point == "intent:network_remove:media_default" {
+				f.re.extra = []ContainerSummary{rmSummary(strings.Repeat("e", 64), map[string]string{"media_default": network})}
+			}
+			return false
+		}
+		st := f.removeRun(t, false)
+		wantOutcome(t, st, OutcomeRemoved)
+		if len(f.ae.nets) != 1 || objectResult(st, StackObjectNetwork, "media_default") != StackObjectKept ||
+			slices.Contains(f.writeCalls(), "netremove "+network) {
+			t.Errorf("network removed: %+v", st)
+		}
+	})
+}
+
+func TestStackRemoveUnreadableContainerList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		f.re.listFails = true
+		p := f.mustPreview(t, true)
+		for _, r := range slices.Concat(p.Networks, p.Volumes) {
+			if r.Remove || r.Reason != StackKeepInUse {
+				t.Errorf("resource = %+v", r)
+			}
+		}
+		wantOutcome(t, f.removeRun(t, true), OutcomeRemoved)
+		if len(f.ae.nets) != 1 || len(f.ae.vols) != 1 {
+			t.Error("resource removed without the container list")
+		}
+	})
+}
+
+func TestStackRemoveUnreadableBackupList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		writeStackFixture(t, filepath.Join(f.s.StateDir, backupsFileName), "{")
+		if _, err := f.removePreview(t, false); !isCode(err, ErrCodeStackStorage) {
+			t.Errorf("preview = %v, want %s", err, ErrCodeStackStorage)
+		}
+	})
+}
+
+// The kind decides the recovery: an unknown one changes nothing.
+func TestStackRemoveRecoveryUnknownKind(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		f.s.jobs.crash = func(p string) bool { return p == "phase:stopping" }
+		if _, err := f.remove(t, f.mustPreview(t, false).ConfirmNonce); err != nil {
+			t.Fatal(err)
+		}
+		f.s.Wait()
+		journals := openStackJournals(t, f.s)
+		if len(journals) != 1 {
+			t.Fatalf("journals = %d", len(journals))
+		}
+		s2 := f.restart(t)
+		journals[0].Kind = "stack_future"
+		if s2.recoverStack(t.Context(), journals[0]) {
+			t.Error("recoverStack reports Docker unavailable")
+		}
+		if calls := f.writeCalls(); len(calls) != 0 || len(openStackJournals(t, s2)) != 1 || len(f.a.find("recover")) != 0 {
+			t.Errorf("unknown kind changed something: %q", calls)
+		}
+	})
+}
+
+func TestStackRemoveLockedContainer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		nonce := f.mustPreview(t, false).ConfirmNonce
+		f.s.lockIDs(f.ae.byService(t, "db"))
+		if _, err := f.remove(t, nonce); !isCode(err, ErrCodeEditInProgress) {
+			t.Errorf("remove = %v, want %s", err, ErrCodeEditInProgress)
+		}
+		f.s.Wait()
+		if calls := f.writeCalls(); len(calls) != 0 || len(openStackJournals(t, f.s)) != 0 {
+			t.Errorf("calls = %q", calls)
+		}
+	})
+}
+
+// A call cut off by the shutdown is no failure of the removal.
+func TestStackRemoveInterruptedDuringDelete(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		f.e.onRemove = func(context.Context, string) error {
+			f.s.Interrupt()
+			return context.Canceled
+		}
+		st := f.removeRun(t, false)
+		wantOutcome(t, st, OutcomeInterrupted)
+		if meta := readStackMeta(t, f.s); meta.LastOutcome != OutcomeApplied || len(openStackJournals(t, f.s)) != 1 {
+			t.Errorf("metadata = %+v", meta)
+		}
+	})
+}
+
+// §3: at most 48 containers, 8 networks and 32 volumes.
+func TestStackRemoveLimits(t *testing.T) {
+	labels := map[string]string{composeProjectLabel: testStackName, dockpitStackLabel: testStackName, composeServiceLabel: "app"}
+	containers := func(f *rmFixture, total int) {
+		for i := len(f.ae.containers); i < total; i++ {
+			f.add(i, fmt.Sprintf("media-app-%d", i+10), "exited", labels)
+		}
+	}
+	networks := func(f *rmFixture, total int) {
+		for i := len(f.ae.nets); i < total; i++ {
+			name := fmt.Sprintf("media_net%d", i)
+			f.ae.nets[name] = &StackNetworkInfo{ID: fmt.Sprintf("%064x", 0xabc000+i), Name: name, Labels: labels}
+		}
+	}
+	volumes := func(f *rmFixture, total int) {
+		for i := len(f.ae.vols); i < total; i++ {
+			name := fmt.Sprintf("media_vol%d", i)
+			f.ae.vols[name] = &VolumeInfo{Name: name, Labels: labels}
+		}
+	}
+	for _, tt := range []struct {
+		name string
+		fill func(*rmFixture, int)
+		max  int
+	}{
+		{"containers", containers, maxStackRemoveContainers},
+		{"networks", networks, maxStackRemoveNetworks},
+		{"volumes", volumes, maxStackRemoveVolumes},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newRemoveFixture(t)
+				tt.fill(f, tt.max)
+				if _, err := f.removePreview(t, false); err != nil {
+					t.Fatalf("at the limit: %v", err)
+				}
+				tt.fill(f, tt.max+1)
+				if _, err := f.removePreview(t, false); !isCode(err, ErrCodeStackAmbiguous) {
+					t.Errorf("above the limit = %v, want %s", err, ErrCodeStackAmbiguous)
+				}
+			})
+		})
+	}
+}
+
+func TestStackRemoveWarnings(t *testing.T) {
+	for _, tt := range []struct {
+		warning string
+		change  func(*rmFixture, *testing.T)
+	}{
+		{WarnDraftDiffersDeployed, func(f *rmFixture, t *testing.T) { f.save(t, testStackYAML+"# changed\n") }},
+		{WarnNetworkNamespace, func(f *rmFixture, t *testing.T) {
+			other := rmSummary(strings.Repeat("e", 64), nil)
+			other.HostConfig.NetworkMode = "container:" + f.ae.byService(t, "app")
+			f.re.extra = []ContainerSummary{other}
+		}},
+		{WarnAnonymousVolumesOrphaned, func(f *rmFixture, t *testing.T) {
+			id := f.ae.byService(t, "app")
+			doc, err := f.ae.doc(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc["Mounts"] = []any{map[string]any{"Type": "volume", "Name": strings.Repeat("d", 64)}}
+			f.ae.put(id, doc)
+		}},
+	} {
+		t.Run(tt.warning, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newRemoveFixture(t)
+				if p := f.mustPreview(t, false); slices.Contains(p.Warnings, tt.warning) {
+					t.Fatalf("warned without reason: %v", p.Warnings)
+				}
+				tt.change(f, t)
+				if p := f.mustPreview(t, false); !slices.Contains(p.Warnings, tt.warning) {
+					t.Errorf("warnings = %v", p.Warnings)
+				}
+			})
+		})
+	}
+}
+
+// §8: an imported stack keeps its volumes without the Dockpit label; both
+// previews say so, and it can be discarded after the removal only.
+func TestStackRemoveImportedThenDiscard(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newImportedRemoveFixture(t)
+		if _, err := f.s.PreviewStackDiscard(t.Context(), f.user, testStackName, testGrant); !isCode(err, ErrCodeStackDeployed) {
+			t.Errorf("discard with containers = %v", err)
+		}
+		if p := f.mustPreview(t, false); !slices.Contains(p.Warnings, WarnImportedVolumesBlockName) {
+			t.Errorf("remove warnings = %v", p.Warnings)
+		}
+		wantOutcome(t, f.removeRun(t, false), OutcomeRemoved)
+		p, err := f.s.PreviewStackDiscard(t.Context(), f.user, testStackName, testGrant)
+		if err != nil || !slices.Equal(p.Volumes, []string{"media_data"}) ||
+			!slices.Equal(p.Warnings, []string{WarnImportedVolumesBlockName}) {
+			t.Fatalf("discard preview = %+v, %v", p, err)
+		}
+		if _, err := f.s.DiscardStack(t.Context(), f.user, testStackName, testGrant,
+			&ApplyRequest{ConfirmNonce: p.ConfirmNonce, ConfirmName: testStackName}); err != nil {
+			t.Fatalf("discard: %v", err)
+		}
+		if len(f.ae.vols) != 1 {
+			t.Error("discard removed a volume")
+		}
+	})
+}
+
+// A removed stack is not discardable while a container or network is left.
+func TestStackDiscardBlockedByLeftovers(t *testing.T) {
+	labels := map[string]string{composeProjectLabel: testStackName}
+	for name, leave := range map[string]func(*rmFixture){
+		"container": func(f *rmFixture) { f.add(1, "media-tool-1", "exited", labels) },
+		"network": func(f *rmFixture) {
+			f.ae.nets["media_left"] = &StackNetworkInfo{ID: strings.Repeat("7", 64), Name: "media_left", Labels: labels}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newRemoveFixture(t)
+				wantOutcome(t, f.removeRun(t, false), OutcomeRemoved)
+				leave(f)
+				if _, err := f.s.PreviewStackDiscard(t.Context(), f.user, testStackName, testGrant); !isCode(err, ErrCodeStackDeployed) {
+					t.Errorf("discard = %v, want %s", err, ErrCodeStackDeployed)
+				}
+			})
+		})
+	}
+}
+
+// External networks of other stacks stay also without deleteVolumes.
+func TestStackRemoveForeignExternalNetwork(t *testing.T) {
+	for _, deleteVolumes := range []bool{false, true} {
+		for _, readable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("deleteVolumes=%v readable=%v", deleteVolumes, readable), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					f := newRemoveFixture(t)
+					saveTestStack(t, f.s, "other")
+					parse := f.s.StackParse
+					f.s.StackParse = func(ctx context.Context, raw []byte, name string) (*StackDefinition, []StackFinding, bool) {
+						if name != "other" {
+							return parse(ctx, raw, name)
+						}
+						if !readable {
+							return nil, []StackFinding{{Code: "key_unsupported"}}, true
+						}
+						def, fs, ok := parse(ctx, raw, name)
+						def.Networks = map[string]StackNetwork{"shared": {Name: "media_default", External: true}}
+						def.Volumes = map[string]StackVolume{"shared": {Name: "media_data", External: true}}
+						return def, fs, ok
+					}
+					p := f.mustPreview(t, deleteVolumes)
+					network, volume := resource(p.Networks, "media_default"), resource(p.Volumes, "media_data")
+					if !readable {
+						if !network.Remove || !slices.Contains(p.Warnings, WarnReferencesUnchecked) ||
+							!slices.Equal(p.UncheckedStacks, []string{"other"}) {
+							t.Errorf("network = %+v, warnings = %v, unchecked = %v", network, p.Warnings, p.UncheckedStacks)
+						}
+						return
+					}
+					if network.Remove || network.Reason != StackKeepExternal {
+						t.Errorf("network = %+v", network)
+					}
+					want := StackKeepChosen
+					if deleteVolumes {
+						want = StackKeepExternal
+					}
+					if volume.Remove || volume.Reason != want {
+						t.Errorf("volume = %+v, want %s", volume, want)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestStackRemoveAuditDuplicateNames(t *testing.T) {
+	var objects []stackRemoveAuditObject
+	for range 3 {
+		objects = append(objects, stackRemoveAuditObject{Kind: StackObjectContainer})
+	}
+	events := stackRemoveEvents(AuditEvent{}, false, objects)
+	if len(events) != 1 || len(events[0].Values) != 4 || len(events[0].Paths) != 4 {
+		t.Errorf("events = %+v", events)
+	}
+}
+
+func TestStackRemoveWorkingDirLineBreaks(t *testing.T) {
+	for _, dir := range []string{"/a\u2028b", "/a\u2029b", "/a\nb"} {
+		if got := boundWorkingDir(dir); got != "" {
+			t.Errorf("boundWorkingDir(%q) = %q", dir, got)
+		}
+	}
+}
+
+func TestStackRemoveLongContainerNameIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRemoveFixture(t)
+		var log bytes.Buffer
+		f.s.Log = slog.New(slog.NewTextHandler(&log, nil))
+		long := "media-" + strings.Repeat("x", 70)
+		f.add(1, long, "exited", map[string]string{composeProjectLabel: testStackName, dockpitStackLabel: testStackName})
+		if _, err := f.removePreview(t, false); !isCode(err, ErrCodeStackAmbiguous) {
+			t.Errorf("preview = %v", err)
+		}
+		if !strings.Contains(log.String(), long) {
+			t.Errorf("log = %s", log.String())
 		}
 	})
 }
