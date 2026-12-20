@@ -1,0 +1,2 @@
+u dockpit - "Dockpit web service" /var/lib/dockpit /usr/sbin/nologin
+g dockpit-admin -

@@ -1,4 +1,4 @@
-.PHONY: deb build backend frontend run dev test
+.PHONY: deb rpm build backend frontend run dev test
 build: backend frontend
 backend:  # Helper braucht cgo + libpam0g-dev; der Web-Dienst baut auch ohne cgo
 	cd backend && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../bin/dockpitd ./cmd/dockpitd
@@ -13,3 +13,5 @@ dev:  # siehe README: Helper (sudo) + Web-Dienst + "cd frontend && npx ng serve"
 	@echo "3) cd frontend && npx ng serve"
 deb: build
 	sh ./packaging/build-deb.sh
+rpm: build  # experimentell (Fedora), braucht rpmbuild
+	sh ./packaging/build-rpm.sh

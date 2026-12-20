@@ -1,0 +1,6 @@
+#%PAM-1.0
+# /etc/pam.d/dockpit - PAM-Dienst für den Dockpit-Login (Fedora, experimentell)
+# password-auth (authselect) ist der Stapel für Anmeldungen über das Netz.
+auth       substack     password-auth
+account    required     pam_nologin.so
+account    include      password-auth
