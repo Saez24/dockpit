@@ -399,9 +399,10 @@ func TestStackDiscardRechecksBeforeRemoving(t *testing.T) {
 		{"network", func(_ *testing.T, _ *Service, e *fakeStackEngine) {
 			e.networksByLabel = []StackResource{{Labels: map[string]string{composeProjectLabel: testStackName}}}
 		}, ErrCodeStackDeployed},
+		// Volumes do not block a discard (stack-remove spec §8).
 		{"volume", func(_ *testing.T, _ *Service, e *fakeStackEngine) {
 			e.volumesByLabel = []StackResource{{Labels: map[string]string{dockpitStackLabel: testStackName}}}
-		}, ErrCodeStackDeployed},
+		}, ""},
 		{"foreign file", func(t *testing.T, s *Service, _ *fakeStackEngine) {
 			writeStackFixture(t, stackTestPath(s, testStackName, "surprise"), "foreign")
 		}, ErrCodeStackStorage},

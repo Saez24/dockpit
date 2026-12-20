@@ -5,22 +5,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 )
 
-// StackWriteEngine is the closed set of mutating engine calls a stack apply
-// job adds to [Engine] (stack spec §7.1, §19 item 5). Networks are removed
-// only in a rollback and only by full ID; volumes are never removed.
+// StackWriteEngine is the closed set of mutating engine calls stack jobs add
+// to [Engine] (stack spec §7.1, §19 item 5). Networks are removed only in a
+// rollback or a stack removal and only by full ID; volumes only by a stack
+// removal that was confirmed to delete them (stack-remove spec §4).
 type StackWriteEngine interface {
 	// NetworkCreate sends POST /networks/create with exactly body and
 	// returns the new network ID.
 	NetworkCreate(ctx context.Context, body *NetworkCreateBody) (string, error)
 	// NetworkRemove sends DELETE /networks/{id}. id must be a full 64-hex
 	// ID; the implementation checks it before building the request
-	// (ST-29). Callers inspect the network first ([Service.removeJobNetwork]).
+	// (ST-29). Callers inspect the network first.
 	NetworkRemove(ctx context.Context, id string) error
 	// VolumeCreate sends POST /volumes/create and returns the volume Docker
 	// reports, which may be an existing one of the same name.
 	VolumeCreate(ctx context.Context, body *VolumeCreateBody) (*VolumeInfo, error)
+	// VolumeRemove sends DELETE /volumes/{name}?force=false. name is
+	// checked before it reaches the request path.
+	VolumeRemove(ctx context.Context, name string) error
 }
 
 // NetworkCreateBody is Dockpit's own NetworkCreate body (ST-14). It has no
@@ -111,13 +116,44 @@ func (e *HTTPEngine) NetworkCreate(ctx context.Context, body *NetworkCreateBody)
 	return out.ID, nil
 }
 
-// NetworkRemove implements [StackWriteEngine]. The ID check comes first,
-// so a name or short ID never reaches the request path (ST-29, like RM-3).
-func (e *HTTPEngine) NetworkRemove(ctx context.Context, id string) error {
+// networkRemoveCall is the single source of the network removal request. The
+// ID check comes first, so a name or short ID never reaches the request path
+// (ST-29, like RM-3).
+func networkRemoveCall(id string) (method, path string, query url.Values, err error) {
 	if err := checkID(id); err != nil {
+		return "", "", nil, err
+	}
+	return http.MethodDelete, "/networks/" + id, nil, nil
+}
+
+// volumeRemoveCall is the single source of the volume removal request. A name
+// matching reVolumeName contains no separator and starts with a letter or
+// digit, so it is a single path segment. force is fixed to false.
+func volumeRemoveCall(name string) (method, path string, query url.Values, err error) {
+	if !reVolumeName.MatchString(name) {
+		return "", "", nil, fmt.Errorf("%w: invalid volume name", ErrEngine)
+	}
+	return http.MethodDelete, "/volumes/" + name, url.Values{"force": {"false"}}, nil
+}
+
+// NetworkRemove implements [StackWriteEngine].
+func (e *HTTPEngine) NetworkRemove(ctx context.Context, id string) error {
+	method, path, q, err := networkRemoveCall(id)
+	if err != nil {
 		return err
 	}
-	_, err := e.send(ctx, http.MethodDelete, "/networks/"+id, nil, nil, http.StatusNoContent)
+	_, err = e.send(ctx, method, path, q, nil, http.StatusNoContent)
+	return err
+}
+
+// VolumeRemove implements [StackWriteEngine].
+func (e *HTTPEngine) VolumeRemove(ctx context.Context, name string) error {
+	method, path, q, err := volumeRemoveCall(name)
+	if err != nil {
+		return err
+	}
+	// A 409 (volume in use) must not count as success.
+	_, err = e.send(ctx, method, path, q, nil, http.StatusNoContent)
 	return err
 }
 

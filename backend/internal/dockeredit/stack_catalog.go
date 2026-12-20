@@ -15,7 +15,9 @@ const (
 )
 
 // StackJobPhases returns the job phases of the status.
-func StackJobPhases() []string { return slices.Clone(stackJobPhases) }
+func StackJobPhases() []string {
+	return append(slices.Clone(stackJobPhases), StackPhaseStopping, StackPhaseRemoving)
+}
 
 // StackServicePhases returns the service phases of the status.
 func StackServicePhases() []string { return slices.Clone(stackSvcPhases) }
@@ -25,7 +27,7 @@ func StackActions() []string { return slices.Clone(stackActions) }
 
 // StackJobOutcomes returns the final outcomes of a stack job.
 func StackJobOutcomes() []string {
-	return []string{OutcomeApplied, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeInterrupted}
+	return []string{OutcomeApplied, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeInterrupted, OutcomeRemoved, OutcomeRemovePartial}
 }
 
 // StackJobCodes returns the codes of the status, including "" (no error).
@@ -39,7 +41,7 @@ func StackJobSteps() []string {
 	for _, l := range [][]string{stackJobIntents, stackSvcIntents, {
 		StackStepNetworkCheck, StackStepNetworkVerify, StackStepCheckBinds, StackStepUnknown,
 		StackPhaseNetworks, StackPhaseVolumes, StackPhaseServices,
-	}} {
+	}, stackRemoveIntents} {
 		for _, s := range l {
 			if s != "" && !slices.Contains(out, s) {
 				out = append(out, s)
@@ -51,7 +53,7 @@ func StackJobSteps() []string {
 
 // StackJobNotes returns the notes of the status (§11.6).
 func StackJobNotes() []string {
-	return []string{noteNotRemoved, noteNotListed, noteNetworkKept, noteVolumesKept, noteImageChanged}
+	return []string{noteNotRemoved, noteNotListed, noteNetworkKept, noteVolumesKept, noteImageChanged, noteVolumeKept, noteRestartFailed}
 }
 
 // StackJobMessages returns the fixed messages of the status.
@@ -59,7 +61,8 @@ func StackJobMessages() []string {
 	return []string{msgStackRunning, msgStackApplied, msgStackAppliedLeftover, msgStackRolledBack,
 		msgStackRolledBackData, msgStackRollbackFailed, msgStackInterrupted,
 		msgUpdateRunning, msgUpdateApplied, msgUpdateAppliedLeftover, msgUpdateRolledBack, msgUpdateRolledBackData,
-		msgUpdateTagNotRestored, msgUpdateInterrupted}
+		msgUpdateTagNotRestored, msgUpdateInterrupted,
+		msgRemoveRunning, msgRemoveDone, msgRemoveDoneKept, msgRemovePartial, msgRemoveRolledBack, msgRemoveInterrupted, msgRemoveUncommitted}
 }
 
 // StackJobLastStates returns the runtime states of a failed service,

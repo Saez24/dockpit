@@ -23,7 +23,9 @@ func (a *stackAdoption) valid() bool {
 	if a == nil {
 		return true
 	}
-	if len(a.Containers) == 0 || len(a.Containers) > maxStackServices || len(a.Networks) > 8 || len(a.Volumes) > 32 {
+	// A stack removal keeps volumes and networks after its containers are
+	// gone (stack-remove spec §5).
+	if len(a.Containers)+len(a.Networks)+len(a.Volumes) == 0 || len(a.Containers) > maxStackServices || len(a.Networks) > 8 || len(a.Volumes) > 32 {
 		return false
 	}
 	ids := make(map[string]bool, len(a.Containers))

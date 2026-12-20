@@ -125,7 +125,15 @@ var (
 	// stackLastOutcomes are the lastOutcome values of stack.json; timeout
 	// is an older spelling the store still accepts.
 	stackLastOutcomes = setOf("", dockeredit.OutcomeApplied, dockeredit.OutcomeRolledBack,
-		dockeredit.OutcomeRollbackFailed, dockeredit.OutcomeInterrupted, "timeout")
+		dockeredit.OutcomeRollbackFailed, dockeredit.OutcomeInterrupted, dockeredit.OutcomeRemoved,
+		dockeredit.OutcomeRemovePartial, "timeout")
+
+	// Catalogues of the removal (stack-remove spec §4, §7).
+	stackRemoveClasses  = setOf(dockeredit.StackRemoveClasses()...)
+	stackRemoveStates   = setOf(dockeredit.StackRemoveStates()...)
+	stackRemoveReasons  = setOf(dockeredit.StackRemoveReasons()...)
+	stackRemoveWarnings = setOf(dockeredit.StackRemoveWarnings()...)
+	stackObjectResults  = setOf(dockeredit.StackObjectResults()...)
 )
 
 func setOf(values ...string) map[string]bool {

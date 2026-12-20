@@ -67,6 +67,12 @@ const CodeRestartStopTimeout = "restart_stop_timeout"
 // returned event is always set and bounded; result is one of the Start*
 // constants when err is nil.
 func (s *Service) CheckedStart(ctx context.Context, user, id, action string) (result string, ev *AuditEvent, err error) {
+	return s.checkedStart(ctx, user, id, action, false)
+}
+
+// checkedStart is [Service.CheckedStart]. With held set the caller is the job
+// that holds jobs.run and the lock of id, so neither refuses the start.
+func (s *Service) checkedStart(ctx context.Context, user, id, action string, held bool) (result string, ev *AuditEvent, err error) {
 	ev = &AuditEvent{Operation: "checked_start", User: user, ContainerID: id, Action: action}
 	defer ev.Bound()
 	fail := func(outcome string, e *Error) (string, *AuditEvent, error) {
@@ -80,10 +86,12 @@ func (s *Service) CheckedStart(ctx context.Context, user, id, action string) (re
 		return fail("invalid", editErr(ErrCodeNotFound, errors.New("invalid checked start request")))
 	}
 	// 4: the edit job lock keeps a job from replacing the container now.
-	if !s.jobs.run.TryLock() {
-		return fail("busy", editErr(ErrCodeBusy, errors.New("edit job lock held")))
+	if !held {
+		if !s.jobs.run.TryLock() {
+			return fail("busy", editErr(ErrCodeBusy, errors.New("edit job lock held")))
+		}
+		defer s.jobs.run.Unlock()
 	}
-	defer s.jobs.run.Unlock()
 
 	// 5-7 run on the request context with their own deadline.
 	pctx, cancel := context.WithTimeout(ctx, startPrecheck)
@@ -121,7 +129,11 @@ func (s *Service) CheckedStart(ctx context.Context, user, id, action string) (re
 			ev.Paths = append(ev.Paths, m.Source) // checked bind sources, never contents
 		}
 	}
-	if vs := startViolations(cur.norm.Violations); len(vs) > 0 {
+	vs := startViolations(cur.norm.Violations)
+	if held {
+		vs = slices.DeleteFunc(vs, func(v Violation) bool { return v.Code == CodeEditInProgress })
+	}
+	if len(vs) > 0 {
 		return fail(ErrCodePolicy, editErr(ErrCodePolicy, nil, vs...))
 	}
 	if action == "restart" {

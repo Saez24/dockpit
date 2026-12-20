@@ -73,6 +73,8 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/docker/stacks/{name}/discard", s.stackRoute("discard", s.stackDiscard))
 	mux.Handle("POST /api/docker/stacks/{name}/update/preview", s.stackRoute("update_preview", s.stackUpdatePreview))
 	mux.Handle("POST /api/docker/stacks/{name}/update/apply", s.stackRoute("update_apply_start", s.stackUpdateApply))
+	mux.Handle("POST /api/docker/stacks/{name}/remove/preview", s.stackRoute("remove_preview", s.stackRemovePreview))
+	mux.Handle("POST /api/docker/stacks/{name}/remove", s.stackRoute("remove_start", s.stackRemove))
 	mux.Handle("GET /api/docker/stack-jobs/{jobId}", s.auth.RequireElevatedNoExtend(http.HandlerFunc(s.stackJob)))
 }
 
@@ -84,8 +86,11 @@ type stackHandler func(http.ResponseWriter, *http.Request, *dockeredit.AuditEven
 func (s *Server) stackRoute(op string, handle stackHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ev := dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindStack, User: auth.UserFrom(r.Context()), Outcome: "denied"}
-		if strings.HasPrefix(op, "update_") {
+		switch {
+		case strings.HasPrefix(op, "update_"):
 			ev.Kind = dockeredit.KindStackUpdate
+		case strings.HasPrefix(op, "remove_"):
+			ev.Kind = dockeredit.KindStackRemove
 		}
 		name := r.PathValue("name")
 		valid := dockeredit.ValidStackName(name)
@@ -394,6 +399,55 @@ func (s *Server) stackApply(w http.ResponseWriter, r *http.Request, ev *dockered
 	return nil
 }
 
+// stackRemovePreview serves POST /api/docker/stacks/{name}/remove/preview
+// (stack-remove spec §2). The audit names every planned object.
+func (s *Server) stackRemovePreview(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeStackRemovePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackRemoveBody))
+	if err != nil {
+		stackInvalidBody(w, ev)
+		return nil
+	}
+	var out dockeredit.StackRemovePreview
+	if err := s.edit.StackRemovePreview(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()), req, &out); err != nil {
+		return err
+	}
+	if err := checkStackRemovePreview(&out, ev.Name, req); err != nil {
+		return err
+	}
+	events := dockeredit.StackRemovePreviewEvents(*ev, &out)
+	*ev = events[0] // written by stackRoute
+	for _, more := range events[1:] {
+		s.audit.Edit(r, more)
+	}
+	httpjson.Write(w, http.StatusOK, out)
+	return nil
+}
+
+// stackRemove serves POST /api/docker/stacks/{name}/remove.
+func (s *Server) stackRemove(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	if !editMediaType(w, r, ev) {
+		return nil
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	if err != nil {
+		stackInvalidBody(w, ev)
+		return nil
+	}
+	var out helperapi.StackJob
+	if err := s.edit.StackRemove(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()), req, &out); err != nil {
+		return err
+	}
+	if !editJobID.MatchString(out.JobID) {
+		return stackBad("jobId")
+	}
+	ev.JobID = out.JobID
+	httpjson.Write(w, http.StatusAccepted, out)
+	return nil
+}
+
 // stackUpdatePreview serves POST /api/docker/stacks/{name}/update/preview
 // (container-update spec §9).
 func (s *Server) stackUpdatePreview(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
@@ -511,9 +565,11 @@ func (s *Server) stackJob(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, out)
 }
 
-// auditStackEnd writes docker_stack_apply_end for the end of a job seen
-// by dockpitd: job, outcome, failed service and step, code and notes. The
-// container IDs, subnets and duration are in the helper's own apply_end.
+// auditStackEnd writes docker_stack_apply_end, for a removal
+// docker_stack_remove_end, for the end of a job seen by dockpitd: job,
+// outcome, failed service and step, code and notes, for a removal also the
+// result per object. The container IDs, subnets and duration are in the
+// helper's own end event.
 func (s *Server) auditStackEnd(r *http.Request, st *dockeredit.StackJobStatus) {
 	ev := dockeredit.AuditEvent{Operation: "apply_end", Kind: st.Kind, User: auth.UserFrom(r.Context()),
 		Name: st.Stack, JobID: st.JobID, Outcome: *st.Outcome, Step: st.Step, Note: strings.Join(st.Notes, ",")}
@@ -526,7 +582,14 @@ func (s *Server) auditStackEnd(r *http.Request, st *dockeredit.StackJobStatus) {
 	if st.Code != "" {
 		ev.Codes = []string{st.Code}
 	}
-	s.audit.Edit(r, ev)
+	if st.Kind != dockeredit.KindStackRemove {
+		s.audit.Edit(r, ev)
+		return
+	}
+	ev.Operation = "remove_end"
+	for _, part := range dockeredit.StackRemoveEndEvents(ev, st.Objects) {
+		s.audit.Edit(r, part)
+	}
 }
 
 // stackFailure answers a failed stack operation through the whitelist;

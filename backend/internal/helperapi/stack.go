@@ -30,6 +30,8 @@ func (s *Server) registerStackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/apply", s.stackElevated("stack_apply_start", s.handleStackApply))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/update/preview", s.stackElevated("stack_update_preview", s.handleStackUpdatePreview))
 	mux.HandleFunc("POST /v1/docker/stacks/{name}/update/apply", s.stackElevated("stack_update_apply_start", s.handleStackUpdateApply))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/remove/preview", s.stackElevated("stack_remove_preview", s.handleStackRemovePreview))
+	mux.HandleFunc("POST /v1/docker/stacks/{name}/remove", s.stackElevated("stack_remove_start", s.handleStackRemove))
 	mux.HandleFunc("GET /v1/docker/stack-jobs/{jobId}", s.handleStackJob)
 }
 
@@ -53,6 +55,57 @@ func (s *Server) handleStackApply(w http.ResponseWriter, r *http.Request, audit 
 		stackError(w, audit, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeEdit(w, http.StatusAccepted, struct {
+		JobID string `json:"jobId"`
+	}{JobID: jobID})
+}
+
+// handleStackRemovePreview serves docker.stack.remove.preview (stack-remove
+// spec §2, §4). The audit names every planned object, never cut (§9).
+func (s *Server) handleStackRemovePreview(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, grant [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	req, err := dockeredit.DecodeStackRemovePreview(http.MaxBytesReader(w, r.Body, dockeredit.MaxStackRemoveBody))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid, Err: err})
+		return
+	}
+	result, err := s.Edit.PreviewStackRemove(r.Context(), audit.User, grant, audit.Name, req)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	audit.Outcome = "success"
+	events := dockeredit.StackRemovePreviewEvents(*audit, result)
+	*audit = events[0] // written by the deferred editAudit of stackElevated
+	for _, ev := range events[1:] {
+		s.editAudit(ev)
+	}
+	if !writeStackJSON(w, result, maxStackPreviewResponse) {
+		audit.Outcome = "invalid"
+	}
+}
+
+// handleStackRemove serves docker.stack.remove. The service writes
+// remove_start itself, before the first Docker write (RM-2), so an accepted
+// removal leaves nothing for stackElevated to record.
+func (s *Server) handleStackRemove(w http.ResponseWriter, r *http.Request, audit *dockeredit.AuditEvent, grant [sha256.Size]byte) {
+	if !stackJSONRequest(w, r, audit) {
+		return
+	}
+	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody))
+	if err != nil {
+		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
+		return
+	}
+	jobID, err := s.Edit.RemoveStack(r.Context(), audit.User, grant, audit.Name, req, audit)
+	if err != nil {
+		stackError(w, audit, err)
+		return
+	}
+	audit.Operation = "" // already recorded
 	w.Header().Set("Cache-Control", "no-store")
 	writeEdit(w, http.StatusAccepted, struct {
 		JobID string `json:"jobId"`
@@ -149,10 +202,17 @@ func (s *Server) stackElevated(op string, handle elevatedStackHandler) http.Hand
 			return
 		}
 		audit := &dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindStack, Name: name, RequestID: reqinfo.ID(r.Context())}
-		if strings.HasPrefix(op, "stack_update_") {
+		switch {
+		case strings.HasPrefix(op, "stack_update_"):
 			audit.Kind = dockeredit.KindStackUpdate
+		case strings.HasPrefix(op, "stack_remove_"):
+			audit.Kind = dockeredit.KindStackRemove
 		}
-		defer func() { s.editAudit(*audit) }()
+		defer func() {
+			if audit.Operation != "" {
+				s.editAudit(*audit)
+			}
+		}()
 		if !s.Edit.StackAvailable() {
 			stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeStackUnavailable})
 			return

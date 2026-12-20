@@ -39,6 +39,11 @@ const (
 	maxStackOrphans     = 256       // orphaned services of the preview
 	maxStackNotes       = 32        // notes of the job status
 	maxStackNameText    = 255       // network names and aliases
+
+	// Removal (stack-remove spec §3).
+	maxStackRemoveContainers = 48
+	maxStackWorkingDir       = 256
+	maxStackStopSeconds      = 300
 )
 
 var (
@@ -50,6 +55,16 @@ var (
 	stackActorRe = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}\$?$`)
 	// stackNetworkRe is a Docker network name.
 	stackNetworkRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$`)
+	// stackVolumeRe is a Docker volume name.
+	stackVolumeRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$`)
+	// stackContainerRe is a container name, a Dockpit backup name included.
+	stackContainerRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}(-dockpit-bak-[0-9a-f]{8})?$`)
+	// stackRemoveCallRe is the closed set of Docker writes of a removal: no
+	// force, no anonymous volumes, no prune.
+	stackRemoveCallRe = regexp.MustCompile(`^(POST /v1\.44/containers/[0-9a-f]{64}/stop\?t=[0-9]{1,3}` +
+		`|DELETE /v1\.44/containers/[0-9a-f]{64}\?force=false&v=false` +
+		`|DELETE /v1\.44/networks/[0-9a-f]{64}` +
+		`|DELETE /v1\.44/volumes/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}\?force=false)$`)
 )
 
 // errStackProjection marks a helper answer that failed the projection.
@@ -482,6 +497,115 @@ func checkStackDiscardPreview(p *dockeredit.StackDiscardPreview, name string) er
 		return stackBad("saved")
 	case !editJobID.MatchString(p.ConfirmNonce), p.ExpiresAt.IsZero():
 		return stackBad("confirmNonce")
+	case len(p.Volumes) > maxStackVolumes, len(p.Warnings) > 1:
+		return stackBad("lists")
+	}
+	for _, v := range p.Volumes {
+		if !stackVolumeRe.MatchString(v) {
+			return stackBad("volumes")
+		}
+	}
+	for _, w := range p.Warnings {
+		if w != dockeredit.WarnImportedVolumesBlockName {
+			return stackBad("warnings")
+		}
+	}
+	nonNilSlice(&p.Volumes)
+	nonNilSlice(&p.Warnings)
+	return nil
+}
+
+// checkStackRemovePreview checks the removal preview (stack-remove spec §4):
+// every name, enumerated value and Docker call line.
+func checkStackRemovePreview(p *dockeredit.StackRemovePreview, name string, req *dockeredit.StackRemovePreviewRequest) error {
+	switch {
+	case p.Name != name:
+		return stackBad("name")
+	case p.DeleteVolumes != req.DeleteVolumes:
+		return stackBad("deleteVolumes")
+	case len(p.Containers) > maxStackRemoveContainers, len(p.Networks) > maxStackNetworks,
+		len(p.Volumes) > maxStackVolumes, len(p.UncheckedStacks) > maxStackCount, len(p.Calls) > maxStackCalls:
+		return stackBad("lists")
+	case p.EstimatedSeconds < 0 || p.EstimatedSeconds > dockeredit.StackJobBudgetSeconds:
+		return stackBad("estimatedSeconds")
+	case !editJobID.MatchString(p.ConfirmNonce), p.ExpiresAt.IsZero():
+		return stackBad("confirmNonce")
+	}
+	for _, c := range p.Containers {
+		switch {
+		case c.Service != "" && !stackServiceRe.MatchString(c.Service),
+			// Only an unrelated container may come without a usable name.
+			!stackContainerRe.MatchString(c.Name) && (c.Name != "" || c.Class != dockeredit.StackClassUnrelated),
+			!stackRemoveClasses[c.Class], !stackRemoveStates[c.State],
+			c.StopTimeout < 0 || c.StopTimeout > maxStackStopSeconds,
+			c.Image != "" && !dockeredit.ValidImageRef(c.Image),
+			!safeText(c.WorkingDir, maxStackWorkingDir):
+			return stackBad("containers")
+		}
+	}
+	for _, n := range p.Networks {
+		if !stackNetworkRe.MatchString(n.Name) || !validStackRemoveReason(n) {
+			return stackBad("networks")
+		}
+	}
+	for _, v := range p.Volumes {
+		if !stackVolumeRe.MatchString(v.Name) || !validStackRemoveReason(v) {
+			return stackBad("volumes")
+		}
+	}
+	for _, w := range p.Warnings {
+		if !stackRemoveWarnings[w] {
+			return stackBad("warnings")
+		}
+	}
+	for _, u := range p.UncheckedStacks {
+		if !dockeredit.ValidStackName(u) {
+			return stackBad("uncheckedStacks")
+		}
+	}
+	for _, call := range p.Calls {
+		if !stackRemoveCallRe.MatchString(call) {
+			return stackBad("calls")
+		}
+	}
+	nonNilSlice(&p.Containers)
+	nonNilSlice(&p.Networks)
+	nonNilSlice(&p.Volumes)
+	nonNilSlice(&p.Warnings)
+	nonNilSlice(&p.Calls)
+	return nil
+}
+
+// validStackRemoveReason: a removed resource has no reason, a kept one has
+// a known reason.
+func validStackRemoveReason(r dockeredit.StackRemoveResource) bool {
+	if r.Remove {
+		return r.Reason == ""
+	}
+	return stackRemoveReasons[r.Reason]
+}
+
+// checkStackObjects checks the object list of a removal job.
+func checkStackObjects(st *dockeredit.StackJobStatus) error {
+	if len(st.Objects) == 0 {
+		return nil
+	}
+	if st.Kind != dockeredit.KindStackRemove || len(st.Objects) > maxStackRemoveContainers+maxStackNetworks+maxStackVolumes {
+		return stackBad("objects")
+	}
+	for _, o := range st.Objects {
+		var name *regexp.Regexp
+		switch o.Kind {
+		case dockeredit.StackObjectContainer:
+			name = stackContainerRe
+		case dockeredit.StackObjectNetwork:
+			name = stackNetworkRe
+		case dockeredit.StackObjectVolume:
+			name = stackVolumeRe
+		}
+		if name == nil || !name.MatchString(o.Name) || !stackObjectResults[o.Result] {
+			return stackBad("objects")
+		}
 	}
 	return nil
 }
@@ -492,7 +616,7 @@ func checkStackJob(st *dockeredit.StackJobStatus, jobID string) error {
 	switch {
 	case st.JobID != jobID:
 		return stackBad("jobId")
-	case st.Kind != dockeredit.KindStack && st.Kind != dockeredit.KindStackUpdate:
+	case st.Kind != dockeredit.KindStack && st.Kind != dockeredit.KindStackUpdate && st.Kind != dockeredit.KindStackRemove:
 		return stackBad("kind")
 	case !dockeredit.ValidStackName(st.Stack):
 		return stackBad("stack")
@@ -530,6 +654,9 @@ func checkStackJob(st *dockeredit.StackJobStatus, jobID string) error {
 	}
 	if len(st.Hints) > len(stackJobHints) || len(st.Hints) != 0 && st.Kind != dockeredit.KindStackUpdate {
 		return stackBad("hints")
+	}
+	if err := checkStackObjects(st); err != nil {
+		return err
 	}
 	nonNilSlice(&st.Services)
 	nonNilSlice(&st.Notes)

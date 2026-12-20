@@ -84,6 +84,8 @@ type StackJobStatus struct {
 	LastState      string            `json:"lastState,omitempty"`
 	// Hints are tag_restore_failed and tag_moved_externally of an update.
 	Hints []string `json:"hints,omitempty"`
+	// Objects are the containers, networks and volumes of a removal.
+	Objects []StackJobObject `json:"objects,omitempty"`
 
 	user string
 	done time.Time
@@ -638,6 +640,7 @@ func (s *Service) StackJobStatus(user, jobID string) (*StackJobStatus, error) {
 	}
 	out := *st
 	out.Services, out.Notes, out.Hints = slices.Clone(st.Services), slices.Clone(st.Notes), slices.Clone(st.Hints)
+	out.Objects = slices.Clone(st.Objects)
 	if st.ExitCode != nil {
 		c := *st.ExitCode
 		out.ExitCode = &c
@@ -1973,6 +1976,15 @@ func (s *Service) stackDropApplying(r *StackJournal) error {
 // before committing a rollback, in committing the idempotent commit. It
 // reports whether Docker could not be asked.
 func (s *Service) recoverStack(ctx context.Context, r *StackJournal) bool {
+	// The kind decides first: a removal must never run into the rollback of
+	// an apply, and an unknown kind changes nothing (stack-remove spec §6).
+	switch r.Kind {
+	case KindStack, KindStackUpdate:
+	case KindStackRemove:
+		return s.recoverStackRemove(ctx, r)
+	default:
+		return false
+	}
 	start := time.Now()
 	wasFailed := r.Outcome == OutcomeRollbackFailed
 	var outcome string

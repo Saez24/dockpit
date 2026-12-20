@@ -107,6 +107,14 @@ func TestHTTPEngineStackWrites(t *testing.T) {
 	if err := e.NetworkRemove(ctx, id); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.VolumeRemove(ctx, "media_data"); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"", "-a", "../x", "a/b", "media_data?force=true"} {
+		if err := e.VolumeRemove(ctx, ref); err == nil {
+			t.Errorf("VolumeRemove(%q) accepted", ref)
+		}
+	}
 	for _, bad := range []*NetworkCreateBody{nil, {Name: "x y", Driver: "bridge", IPAM: NetworkCreateIPAM{Driver: "default"}}, {Name: "media_x", Driver: "macvlan", IPAM: NetworkCreateIPAM{Driver: "default"}}} {
 		if _, err := e.NetworkCreate(ctx, bad); err == nil {
 			t.Errorf("NetworkCreate(%+v) accepted", bad)
@@ -116,6 +124,7 @@ func TestHTTPEngineStackWrites(t *testing.T) {
 		`POST /v1.44/networks/create {"Name":"media_default","Driver":"bridge","Internal":false,"EnableIPv6":false,"IPAM":{"Driver":"default","Config":[]},"Labels":{"a":"b"}}`,
 		`POST /v1.44/volumes/create {"Name":"media_data","Driver":"local","Labels":{"a":"b"}}`,
 		"DELETE /v1.44/networks/" + strings.Repeat("c", 64) + " ",
+		"DELETE /v1.44/volumes/media_data?force=false ",
 	}
 	mu.Lock()
 	defer mu.Unlock()
