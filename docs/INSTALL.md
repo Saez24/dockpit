@@ -340,7 +340,7 @@ im Entwurf, aber wie bei `docker compose` in der Konfiguration der Container
 Beim Bereitstellen (nicht beim Update) legt Dockpit an, was fehlt:
 
 - **Externe Netzwerke** aus dem YAML als `bridge`-Netzwerk mit Subnetz aus
-  Dockers Pool.
+  Dockers Pool. Ausnahmen (bestimmte Namen) stehen in [API.md](API.md).
 - **Ordner für beschreibbare Binds** unter `/home/<dein Konto>`, als dein
   Konto und mit Modus `0700`. Dafür startet der Helper die transiente Unit
   `dockpit-stackdir.service`; der Host braucht systemd und den System-D-Bus.
@@ -348,8 +348,11 @@ Beim Bereitstellen (nicht beim Update) legt Dockpit an, was fehlt:
   andere legst du weiterhin selbst an.
 
 Läuft ein Dienst unter einer anderen UID, gehört der neue Ordner trotzdem dir.
-Die Vorschau der API nennt den `chown`-Befehl, den du selbst ausführst. Die
-Oberfläche zeigt neue Ordner und den Befehl noch nicht an.
+Die Vorschau der API nennt den `chown`-Befehl nur, wo er sicher möglich ist
+(numerische, nicht gesperrte UID, ein Benutzer je Ordner, kein beschreibbarer
+Bind darüber, keine weitere Bind-Quelle darunter). Sonst gibt es keinen Befehl
+und keinen Hinweis. Die Oberfläche zeigt neue Ordner und den Befehl noch nicht
+an.
 
 **Downgrade:** Stacks mit Projektordner hält eine ältere Version für defekt
 (unbekannte Felder in `stack.json`). Entferne vorher den Projektordner und
