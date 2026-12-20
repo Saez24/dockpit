@@ -119,6 +119,9 @@ Abhängigkeiten (`sudo dnf install moby-engine docker-compose`) und dann mit `su
 
 - **Docker:** `moby-engine` (Fedora) oder `docker-ce` (Docker-Repository), nur empfohlen, nicht erzwungen. Danach ggf.
   `sudo systemctl enable --now docker`. `podman-docker` wird nicht unterstützt (kein `dockerd` hinter dem Socket).
+  Bei Docker CE installierst du zuerst Docker. Willst du sicher sein, dass `dnf` nicht Fedoras `moby-engine` dazuholt (verträgt
+  sich nicht mit Docker CE), hänge `--setopt=install_weak_deps=False` an den Installationsbefehl an. Dann fehlt auch
+  `smartmontools` (für SMART-Werte selbst installieren).
 - **Anmeldung:** Mitglieder von `wheel` (mit Verwaltungszugriff) oder `dockpit-admin` (nur ansehen). Gibt es schon ein Konto in
   `wheel`, erscheint keine Einrichtungsseite. Sonst: `sudo dockpit-helper setup-info`. Die Option „Verwaltungszugriff“ der
   Einrichtung legt auf Fedora eine Gruppe `sudo` an, die **keine** `sudo`-Rechte im System gibt (dafür: `usermod -aG wheel`).
@@ -126,6 +129,17 @@ Abhängigkeiten (`sudo dnf install moby-engine docker-compose`) und dann mit `su
   In der Zone `FedoraWorkstation` sind die Ports 1025–65535 bereits offen, Dockpit ist dort also sofort aus dem Netz erreichbar.
 - **SELinux bleibt eingeschaltet** (`enforcing`). Ablehnungen prüfen und melden: `sudo ausearch -m avc,user_avc -ts recent`,
   Domänen der Dienste: `ps -eZ | grep dockpit`.
+- **SELinux-Modul `dockpit-socket`:** Die Unit verdeckt `/run/docker.sock` vor dem Webdienst. Die Fedora-Policy erlaubt systemd
+  das für Sockets nicht (`denied { mounton }`, Status `226/NAMESPACE`). Das Paket lädt deshalb ein Modul mit genau einer Regel:
+  `allow init_t container_var_run_t:sock_file mounton`. Sie gibt keinem Dienst Zugriff auf den Socket und wird beim Entfernen
+  wieder gelöscht. Prüfen: `sudo semodule -lfull | grep dockpit`.
+- **Update von der ersten Testversion:** Wer den Workaround `/etc/systemd/system/dockpitd.service.d/fedora.conf` (leeres
+  `InaccessiblePaths=`) angelegt hat, löscht ihn **nach** dem Update, sonst bleibt die Sperre aus:
+  ```bash
+  sudo rm /etc/systemd/system/dockpitd.service.d/fedora.conf
+  sudo systemctl daemon-reload && sudo systemctl reset-failed dockpitd && sudo systemctl restart dockpit-helper dockpitd
+  systemctl show dockpitd -p InaccessiblePaths    # erwartet: -/run/docker.sock
+  ```
 - **Bind-Mounts:** `moby-engine` startet mit `--selinux-enabled`; Container dürfen Host-Ordner dann nur mit passendem Label lesen.
   Dockpit setzt keine Labels und kann Container mit `:z`/`:Z` nicht bearbeiten. Für einen **eigenen Datenordner** (nie Home,
   `/etc`, `/srv` als Ganzes) kannst du das Label selbst setzen:
