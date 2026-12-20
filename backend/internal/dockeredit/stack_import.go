@@ -133,7 +133,7 @@ func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml strin
 	if finding != nil {
 		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: []StackFinding{*finding}})
 	}
-	checked, err := s.checkStack(ctx, user, selected, info, false, adopted, nil)
+	checked, err := s.checkStack(ctx, user, selected, info, false, adopted, nil, false)
 	if err != nil {
 		return nil, stackEditErr(stackContextErr(ctx, err))
 	}

@@ -1,0 +1,287 @@
+package dockeredit
+
+// Missing bind folders of a stack are planned here and created by a
+// [StackFolderMaker] as the acting admin (spec stack-env-folders §5).
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	// MaxStackFolders bounds the folders one job creates.
+	MaxStackFolders = 64
+	// stackFolderMode is the mode of every folder the job creates.
+	stackFolderMode = "0700"
+
+	// WarnBindOwnerManual: a service runs as another user than the owner of
+	// a new folder; the preview shows the command to copy.
+	WarnBindOwnerManual = "bind_owner_manual"
+	noteFolderKept      = "folder_kept"
+
+	stackFolderForwardSeconds  = 30
+	stackFolderRollbackSeconds = 20
+)
+
+// StackFolderEntry is one folder of a job, parents before children. The
+// anchor is the existing parent of a folder whose parent is not in the list;
+// Dev and Ino are those of the created folder, zero until it is known.
+type StackFolderEntry struct {
+	Path       string `json:"path"`
+	AnchorDev  uint64 `json:"anchorDev,omitempty"`
+	AnchorIno  uint64 `json:"anchorIno,omitempty"`
+	AnchorMode uint32 `json:"anchorMode,omitempty"`
+	Dev        uint64 `json:"dev,omitempty"`
+	Ino        uint64 `json:"ino,omitempty"`
+}
+
+// StackFolderID identifies a created folder.
+type StackFolderID struct{ Dev, Ino uint64 }
+
+// ErrFolderRunOpen reports that the folder worker is not proven inactive:
+// nothing may follow, neither a check nor a rollback.
+var ErrFolderRunOpen = errors.New("folder worker not proven inactive")
+
+// StackFolderMaker creates and removes folders as the admin. Implementations
+// trust neither the user nor the paths.
+type StackFolderMaker interface {
+	// Available reports why folders cannot be created for user.
+	Available(ctx context.Context, user string) error
+	// Reserved reports whether p overlaps an approved secrets folder.
+	Reserved(p string) bool
+	// Make creates the folders and returns their identities in order.
+	Make(ctx context.Context, user string, uid uint32, folders []StackFolderEntry) ([]StackFolderID, error)
+	// Remove removes those of the folders that are empty and unchanged and
+	// returns the paths that are still there.
+	Remove(ctx context.Context, user string, uid uint32, folders []StackFolderEntry) (kept []string, err error)
+	// Settle reports whether no earlier run is still active.
+	Settle() bool
+}
+
+// StackPreviewFolder is one folder a deployment would create.
+type StackPreviewFolder struct {
+	Path     string   `json:"path"`
+	Owner    string   `json:"owner"`
+	Mode     string   `json:"mode"`
+	Services []string `json:"services"`
+	// ChownCommand hands the folder to the container user; empty if not
+	// needed or not safely possible.
+	ChownCommand string `json:"chownCommand,omitempty"`
+}
+
+// stackFolderPlan is one folder of the plan; it enters the plan digest.
+type stackFolderPlan struct {
+	StackFolderEntry
+	Services []string `json:"services"`
+	// Target reports that the folder is a bind source, not only a parent.
+	Target bool `json:"target"`
+
+	chown string
+}
+
+// folderPlanner collects the missing bind sources of one stack check.
+type folderPlanner struct {
+	env      *BindEnv
+	reserved func(string) bool
+	service  string // the service being checked
+	dirs     map[string]*stackFolderPlan
+	// pending are the folders the last missing source needs.
+	pending []stackFolderPlan
+}
+
+// missing decides whether the absent source can be created (EF-10, EF-11).
+// rule is the trust rule of the admin's home. The result stands for the
+// folder to be: the lexical bind policy of CheckBind still applies to it.
+func (p *folderPlanner) missing(source string, rule TrustRule) (WalkResult, bool) {
+	home := "/home/" + p.env.Admin
+	if !rule.HasAdmin || !strings.HasPrefix(source, home+"/") || underPath(source, home+"/bin") ||
+		strings.Contains(path.Base(source), ".") || p.reserved(source) {
+		return WalkResult{}, false
+	}
+	rule.CheckLeaf = true
+	base, err := p.env.Walker.Walk(home, rule)
+	if err != nil {
+		return WalkResult{}, false
+	}
+	var chain []string
+	dir := source
+	var anchor WalkResult
+	for {
+		chain = append(chain, dir)
+		dir = path.Dir(dir)
+		anchor, err = p.env.Walker.Walk(dir, rule)
+		if err == nil {
+			break
+		}
+		var we *WalkError
+		if dir == home || !errors.As(err, &we) || we.Code != CodeBindSourceMissing {
+			return WalkResult{}, false
+		}
+	}
+	// No mount boundary below the home; no setgid and no default ACL, which
+	// new folders would inherit.
+	if !anchor.IsDir || anchor.MntID < 0 || anchor.MntID != base.MntID || anchor.Mode&0o2000 != 0 || anchor.DefaultACL {
+		return WalkResult{}, false
+	}
+	slices.Reverse(chain)
+	added := 0
+	p.pending = p.pending[:0]
+	for i, d := range chain {
+		f := stackFolderPlan{StackFolderEntry: StackFolderEntry{Path: d}, Target: d == source}
+		if i == 0 {
+			f.AnchorDev, f.AnchorIno, f.AnchorMode = anchor.Dev, anchor.Ino, anchor.Mode
+		}
+		if p.dirs[d] == nil {
+			added++
+		}
+		p.pending = append(p.pending, f)
+	}
+	if len(p.dirs)+added > MaxStackFolders {
+		return WalkResult{}, false
+	}
+	return WalkResult{IsDir: true, MntID: anchor.MntID}, true
+}
+
+// commit takes over the pending folders for service.
+func (p *folderPlanner) commit(service string) {
+	for _, f := range p.pending {
+		have := p.dirs[f.Path]
+		if have == nil {
+			have = &f
+			p.dirs[f.Path] = have
+		}
+		have.Target = have.Target || f.Target
+		if !slices.Contains(have.Services, service) {
+			have.Services = append(have.Services, service)
+		}
+	}
+	p.pending = p.pending[:0]
+}
+
+// plan returns the folders, parents before children.
+func (p *folderPlanner) plan() []stackFolderPlan {
+	var out []stackFolderPlan
+	for _, key := range slices.Sorted(maps.Keys(p.dirs)) {
+		f := *p.dirs[key]
+		slices.Sort(f.Services)
+		out = append(out, f)
+	}
+	return out
+}
+
+var (
+	reChownID   = regexp.MustCompile(`^[1-9][0-9]*$`)
+	reChownPath = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+)
+
+// sensitiveGroups never receive a folder (EF-13).
+var sensitiveGroups = []string{"sudo", "wheel", "docker", "adm", "shadow", "disk", "dockpit"}
+
+// chownID parses a numeric ID of a user field (EF-12, A-4).
+func chownID(s string) (uint32, bool) {
+	if !reChownID.MatchString(s) {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || n == 65534 || n == 65535 || n == 4294967295 {
+		return 0, false
+	}
+	return uint32(n), true
+}
+
+// GroupProbe lists the group database. Without it no chown command with a
+// group is offered.
+type GroupProbe interface {
+	Groups() (map[string]uint32, error)
+}
+
+// chownCommand returns the command that hands dir to user ("uid[:gid]"), or
+// "" for names, the admin itself and protected IDs (EF-12, EF-13).
+func chownCommand(env *BindEnv, groups map[string]uint32, user, dir string) string {
+	u, g, hasGroup := strings.Cut(user, ":")
+	uid, ok := chownID(u)
+	if !ok || !reChownPath.MatchString(dir) {
+		return ""
+	}
+	accounts, ok := env.Accounts.(PasswdFile)
+	if !ok {
+		return ""
+	}
+	admin := accounts[env.Admin]
+	if uid == admin.UID {
+		return ""
+	}
+	for _, a := range accounts {
+		if a.UID == uid && a.UID >= env.LoginDefs.UIDMin {
+			return ""
+		}
+	}
+	owner := u
+	if hasGroup {
+		gid, ok := chownID(g)
+		if !ok || groups == nil {
+			return ""
+		}
+		for _, name := range sensitiveGroups {
+			if id, found := groups[name]; found && id == gid {
+				return ""
+			}
+		}
+		for _, a := range accounts {
+			// GID_MIN equals UID_MIN on every supported distribution.
+			if a.Name != env.Admin && a.GID == gid && gid >= env.LoginDefs.UIDMin {
+				return ""
+			}
+		}
+		owner += ":" + g
+	}
+	return "sudo chown -h " + owner + " -- '" + dir + "'"
+}
+
+// planChown sets the chown command of every target folder that exactly one
+// container user needs and that holds no other bind source (EF-14).
+func (s *Service) planChown(env *BindEnv, def *StackDefinition, images map[string]*ImageConfig, folders []stackFolderPlan) {
+	var groups map[string]uint32
+	if p, ok := s.Host.(GroupProbe); ok {
+		if g, err := p.Groups(); err == nil {
+			groups = g
+		}
+	}
+	for i := range folders {
+		f := &folders[i]
+		if !f.Target {
+			continue
+		}
+		users := map[string]bool{}
+		nested := false
+		for name, svc := range def.Services {
+			for _, m := range svc.Spec.Mounts {
+				if m.Type != "bind" {
+					continue
+				}
+				nested = nested || strings.HasPrefix(m.Source, f.Path+"/")
+				if m.Source == f.Path {
+					user := ""
+					if svc.Spec.User != nil {
+						user = *svc.Spec.User
+					}
+					if user == "" && images[name] != nil {
+						user = images[name].User
+					}
+					users[user] = true
+				}
+			}
+		}
+		if len(users) == 1 && !nested {
+			for user := range users {
+				f.chown = chownCommand(env, groups, user, f.Path)
+			}
+		}
+	}
+}

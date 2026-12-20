@@ -57,6 +57,8 @@ type workerPlan struct {
 	Changes  []plannedChange `json:"changes"`
 }
 
+func (p workerPlan) account() string { return p.User }
+
 // changePlan is the outcome of [planChanges].
 type changePlan struct {
 	// changes are in the order of execution: mkdir from the top down, then

@@ -13,6 +13,7 @@ import (
 type Account struct {
 	Name string
 	UID  uint32
+	GID  uint32
 	Home string
 }
 
@@ -55,8 +56,12 @@ func ParsePasswd(r io.Reader) (PasswdFile, error) {
 		if err != nil {
 			continue
 		}
+		gid, err := strconv.ParseUint(f[3], 10, 32)
+		if err != nil {
+			continue
+		}
 		if _, dup := out[f[0]]; !dup {
-			out[f[0]] = Account{Name: f[0], UID: uint32(uid), Home: f[5]}
+			out[f[0]] = Account{Name: f[0], UID: uint32(uid), GID: uint32(gid), Home: f[5]}
 		}
 	}
 	if err := sc.Err(); err != nil {

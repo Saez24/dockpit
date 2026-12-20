@@ -198,6 +198,9 @@ func (s *Service) stackRollbackBudget(r *StackJournal) time.Duration {
 		}
 	}
 	secs += 20*len(r.NetworksCreated) + 30*len(r.Tags)
+	if len(r.Folders) != 0 {
+		secs += stackFolderRollbackSeconds
+	}
 	return time.Duration(min(secs, StackRollbackBudgetSeconds)) * time.Second
 }
 
@@ -336,7 +339,7 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 		return nil, err
 	}
 	defer root.Close()
-	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted, nil)
+	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted, nil, true)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -354,6 +357,9 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 		return nil, err
 	}
 	fresh.ProjectDirectory, fresh.DraftSavedBy = meta.ProjectDirectory, meta.DraftSavedBy
+	if len(fresh.Folders) != 0 && meta.DraftSavedBy != user {
+		ev.DraftSavedBy = meta.DraftSavedBy
+	}
 	digest, err := fresh.digest()
 	if err != nil {
 		return nil, editErr(ErrCodeInternal, err)
@@ -440,6 +446,13 @@ func (s *Service) startStackJob(ctx context.Context, p *stackStart) (*stackJob, 
 	}
 	if slices.ContainsFunc(fresh.Networks, func(n stackNetworkPlan) bool { return n.external() }) {
 		rec.Version = journalVersionStackExternal
+	}
+	for _, f := range fresh.Folders {
+		rec.Folders = append(rec.Folders, f.StackFolderEntry)
+		ev.Folders = append(ev.Folders, f.Path)
+	}
+	if len(rec.Folders) != 0 {
+		rec.Version, rec.FolderUID = journalVersionStackFolders, fresh.FolderUID
 	}
 	for _, sp := range fresh.Services {
 		sv := StackJournalService{
@@ -969,6 +982,9 @@ func (s *Service) stackForward(ctx context.Context, j *stackJob) error {
 		}
 		return s.stackServices(ctx, j)
 	}
+	if err := s.stackMakeFolders(ctx, j); err != nil {
+		return err
+	}
 	r.Phase = StackPhaseNetworks
 	if err := s.stackJournal(r); err != nil {
 		return &stepError{step: StackPhaseNetworks, msg: msgDocker, err: err}
@@ -1010,6 +1026,47 @@ func (s *Service) stackForward(ctx context.Context, j *stackJob) error {
 		}
 	}
 	return s.stackServices(ctx, j)
+}
+
+// stackMakeFolders creates the bind folders of the plan before anything else
+// changes, writes their identities into the journal and repeats the full
+// bind check of every service that gets a new container (spec §5.2).
+func (s *Service) stackMakeFolders(ctx context.Context, j *stackJob) error {
+	r := j.rec
+	if len(r.Folders) == 0 {
+		return nil
+	}
+	fail := func(err error) error { return &stepError{step: StackStepCreateFolders, msg: msgBinds, err: err} }
+	if s.StackFolders == nil {
+		return fail(errors.New("folder maker missing"))
+	}
+	if s.interrupted() {
+		return errInterrupted
+	}
+	ids, err := s.StackFolders.Make(ctx, r.User, r.FolderUID, r.Folders)
+	if err != nil {
+		return fail(err)
+	}
+	if len(ids) != len(r.Folders) {
+		return fail(errors.New("folder identities incomplete"))
+	}
+	for i := range r.Folders {
+		r.Folders[i].Dev, r.Folders[i].Ino = ids[i].Dev, ids[i].Ino
+	}
+	if s.crashAt("folders") {
+		return errCrash
+	}
+	if err := s.stackJournal(r); err != nil {
+		return fail(err)
+	}
+	for i := range j.plan.Services {
+		if sp := &j.plan.Services[i]; sp.Action == StackActionCreate || sp.Action == StackActionReplace {
+			if err := s.stackRecheckBinds(ctx, j, sp); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // stackServices is phase services (§11.3 3).
@@ -1784,6 +1841,10 @@ func (s *Service) stackCommitFiles(r *StackJournal) error {
 func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.stackRollbackBudget(r))
 	defer cancel()
+	// Without the proof that the folder worker ended nothing may follow.
+	if len(r.Folders) != 0 && (s.StackFolders == nil || !s.StackFolders.Settle()) {
+		return nil, ErrFolderRunOpen
+	}
 	force := r.Outcome != OutcomeRollbackFailed
 	r.Phase, r.Intent = PhaseRollingBack, intentRollback
 	_ = s.stackJournal(r) // logged; the rollback is idempotent and runs anyway
@@ -1846,6 +1907,19 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 	}
 	if len(r.VolumesCreated) > 0 {
 		notes = append(notes, noteVolumesKept)
+	}
+	// Only empty folders with the identity from the journal go, never a tree.
+	if len(r.Folders) != 0 {
+		kept, err := s.StackFolders.Remove(ctx, r.User, r.FolderUID, r.Folders)
+		if errors.Is(err, ErrFolderRunOpen) {
+			return notes, err
+		}
+		if err != nil {
+			s.log().Error("stack rollback: folders not removed", "job", r.JobID, "error", err)
+		}
+		if err != nil || len(kept) != 0 {
+			notes = append(notes, noteFolderKept)
+		}
 	}
 	if s.interrupted() {
 		return notes, errInterrupted

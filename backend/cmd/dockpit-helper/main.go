@@ -55,6 +55,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == folderWorkerCommand {
 		os.Exit(folderWorker(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, secretfolder.RunWorker))
 	}
+	if len(os.Args) > 1 && os.Args[1] == stackdirWorkerCommand {
+		os.Exit(folderWorker(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, secretfolder.RunDirWorker))
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli(os.Args[1], os.Args[2:]))
 	}
@@ -156,6 +159,7 @@ func main() {
 	if edit := editService(*dockerSocket, pol, polErr, *reservedPorts, editLog); edit != nil {
 		edit.StateDir, edit.Audit = *stateDir, srv.EditAudit
 		edit.Updates = updates
+		edit.StackFolders = srv.Folders.DirMaker()
 		// Edit jobs are not cancelled on SIGTERM: they end with the process and
 		// the journal recovers them on the next start.
 		if err := edit.Start(context.Background()); err != nil {

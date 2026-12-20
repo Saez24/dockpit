@@ -42,7 +42,8 @@ func (f *fakeUnit) unavailable(_ context.Context, _ string, j *journal) error {
 func (f *fakeUnit) open() bool   { return f.stuck }
 func (f *fakeUnit) settle() bool { return !f.stuck }
 
-func (f *fakeUnit) run(ctx context.Context, p workerPlan) unitOutcome {
+func (f *fakeUnit) run(ctx context.Context, plan unitPlan) unitOutcome {
+	p := plan.(workerPlan)
 	f.plans = append(f.plans, p)
 	_, err := os.Lstat(f.e.real(pendingFile))
 	f.pending = append(f.pending, err == nil)

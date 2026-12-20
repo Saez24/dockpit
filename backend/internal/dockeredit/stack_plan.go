@@ -91,9 +91,11 @@ type stackServiceCheck struct {
 // failCode and missing describe content problems; validate reports them as
 // a result, preview as an error.
 type stackChecked struct {
-	findings []StackFinding
-	failCode string
-	missing  []StackMissingImage
+	folders   []stackFolderPlan
+	folderUID uint32
+	findings  []StackFinding
+	failCode  string
+	missing   []StackMissingImage
 
 	info     EngineInfo
 	inv      *stackInventory
@@ -171,7 +173,7 @@ func (s *Service) stackEngineInfo(ctx context.Context) (EngineInfo, error) {
 // skip the host checks; otherwise they end the check (step 9).
 // pinned names per service the image its reference stands for instead of the
 // one the tag names (stack update, container-update spec §9); nil otherwise.
-func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinition, info EngineInfo, validate bool, adopted *stackAdoption, pinned map[string]string) (*stackChecked, error) {
+func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinition, info EngineInfo, validate bool, adopted *stackAdoption, pinned map[string]string, createFolders bool) (*stackChecked, error) {
 	if def == nil || !ValidStackName(def.Name) || len(def.Order) != len(def.Services) {
 		return nil, editErr(ErrCodeInvalid, errors.New("incomplete stack definition"))
 	}
@@ -220,6 +222,9 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 		// mountinfo or the account database could not be read: the host
 		// cannot be checked, which §14 reports as stack_unsupported.
 		return nil, editErr(ErrCodeStackUnsupported, err)
+	}
+	if createFolders && s.StackFolders != nil && s.StackFolders.Available(ctx, user) == nil {
+		env.folders = &folderPlanner{env: env, reserved: s.StackFolders.Reserved, dirs: map[string]*stackFolderPlan{}}
 	}
 	volumeNames := make(map[string]bool, len(def.Volumes))
 	for _, key := range slices.Sorted(maps.Keys(def.Volumes)) {
@@ -277,6 +282,9 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 			}
 		}
 		b.ImageOverride = pinned[name]
+		if env.folders != nil {
+			env.folders.service = name
+		}
 		chk, e := s.checkSpecIn(ctx, user, b, &sv.spec, sc)
 		if e != nil {
 			if len(e.Violations) == 0 {
@@ -298,6 +306,17 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 	}
 	if fs := healthcheckFindings(def, images); len(fs) != 0 {
 		res.fail(ErrCodeStackInvalid, fs...)
+	}
+	if env.folders != nil && len(res.findings) == 0 {
+		res.folders = env.folders.plan()
+		s.planChown(env, def, images, res.folders)
+		if len(res.folders) != 0 {
+			accts, ok := env.Accounts.LookupAccount(user)
+			if ok != nil {
+				return nil, editErr(ErrCodeStackUnsupported, ok)
+			}
+			res.folderUID = accts.UID
+		}
 	}
 	return res, nil
 }
@@ -609,6 +628,9 @@ type stackPlan struct {
 	// journal; DraftSavedBy is the author of the draft (EF-7a, EF-8).
 	ProjectDirectory string `json:"projectDirectory,omitempty"`
 	DraftSavedBy     string `json:"draftSavedBy,omitempty"`
+	// Folders are the bind folders the job creates, owned by FolderUID.
+	Folders   []stackFolderPlan `json:"folders,omitempty"`
+	FolderUID uint32            `json:"folderUid,omitempty"`
 
 	// images is the §7.4 outcome per replaced service, for the audit only.
 	images map[string]imageCheck
@@ -643,6 +665,7 @@ func planStack(def *StackDefinition, revision string, c *stackChecked) (*stackPl
 		Stack: def.Name, Revision: revision, Order: slices.Clone(def.Order),
 		Profiles: slices.Clone(def.SelectedProfiles), InactiveServices: slices.Clone(def.InactiveServices),
 		Networks: c.networks.plans, Volumes: c.volumes, Orphans: []StackOrphan{}, HostNetHash: c.networks.hostHash,
+		Folders: c.folders, FolderUID: c.folderUID,
 	}
 	if p.Networks == nil {
 		p.Networks = []stackNetworkPlan{}
@@ -650,7 +673,7 @@ func planStack(def *StackDefinition, revision string, c *stackChecked) (*stackPl
 	if p.Volumes == nil {
 		p.Volumes = []stackVolumeDigest{}
 	}
-	changed := false
+	changed := len(p.Folders) != 0
 	for _, sv := range c.services {
 		hash, err := stackConfigHash(sv.name, sv.chk.built, sv.chk.imageID, sv.chk.binds)
 		if err != nil {
@@ -753,6 +776,10 @@ func stackBudget(p *stackPlan, waitSeconds int) (forward, rollback int) {
 		if !v.Exists {
 			forward += 30
 		}
+	}
+	if len(p.Folders) != 0 {
+		forward += stackFolderForwardSeconds
+		rollback += stackFolderRollbackSeconds
 	}
 	forward += 30 * len(p.Tags)
 	rollback += 30 * len(p.Tags)

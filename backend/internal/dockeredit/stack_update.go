@@ -180,7 +180,7 @@ func (s *Service) stackBase(ctx context.Context, user string, selected *StackDef
 	if b.info, err = s.stackEngineInfo(ctx); err != nil {
 		return nil, err
 	}
-	if b.checked, err = s.checkStack(ctx, user, selected, b.info, false, dep.meta.Adopted, b.pinned); err != nil {
+	if b.checked, err = s.checkStack(ctx, user, selected, b.info, false, dep.meta.Adopted, b.pinned, false); err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
 	if len(b.checked.missing) != 0 {
@@ -301,7 +301,7 @@ func (s *Service) stackTarget(ctx context.Context, user string, b *stackUpdateBa
 	if len(policy.findings) != 0 {
 		return nil, stackErr(ErrCodePolicy, nil, &StackFailure{Findings: policy.findings})
 	}
-	if t.checked, err = s.checkStack(ctx, user, b.def, b.info, false, dep.meta.Adopted, pinned); err != nil {
+	if t.checked, err = s.checkStack(ctx, user, b.def, b.info, false, dep.meta.Adopted, pinned, false); err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
 	if len(t.checked.missing) != 0 {
@@ -419,7 +419,7 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 		stacks = slices.DeleteFunc(slices.Clone(stacks), func(n string) bool { return n == name })
 		shared[tag.Ref] = SharedTag{Containers: append([]string{}, containers...), Stacks: append([]string{}, stacks...)}
 	}
-	result := s.stackUpdateResult(ctx, b, t, shared, req)
+	result := s.stackUpdateResult(ctx, user, b, t, shared, req)
 	resolved.addTo(result)
 	hidden.redact(result)
 	forward, rollback := stackBudget(t.plan, req.WaitSeconds)
@@ -489,8 +489,8 @@ func (s *Service) stackCandidates(ctx context.Context, b *stackUpdateBase, updat
 
 // stackUpdateResult is the preview response: that of a deployment plus the
 // moved tags, the image changes and the update warnings.
-func (s *Service) stackUpdateResult(ctx context.Context, b *stackUpdateBase, t *stackUpdateTarget, shared map[string]SharedTag, req *StackUpdatePreviewRequest) *StackPreviewResult {
-	r := s.stackPreviewResult(ctx, b.def, t.plan, t.checked, &StackPreviewRequest{
+func (s *Service) stackUpdateResult(ctx context.Context, user string, b *stackUpdateBase, t *stackUpdateTarget, shared map[string]SharedTag, req *StackUpdatePreviewRequest) *StackPreviewResult {
+	r := s.stackPreviewResult(ctx, user, b.def, t.plan, t.checked, &StackPreviewRequest{
 		Revision: b.rev, WaitSeconds: req.WaitSeconds, KeepBackup: req.KeepBackup,
 	})
 	for i := range r.Services {

@@ -180,6 +180,9 @@ func editTail(ev dockeredit.AuditEvent) []any {
 		attrs = append(attrs, "env_files", ev.EnvFiles, "env_files_dropped", ev.EnvFilesDropped,
 			"env_files_rejected", ev.EnvFilesRejected, "env_files_secret", ev.EnvFilesSecret)
 	}
+	if len(ev.Folders) > 0 {
+		attrs = append(attrs, "folders", ev.Folders, "folders_mode", "0700")
+	}
 	if ev.EnvFilesUI > 0 {
 		attrs = append(attrs, "env_files_ui", ev.EnvFilesUI, "env_folder_ids", ev.EnvFolderIDs)
 	}

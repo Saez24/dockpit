@@ -276,7 +276,7 @@ func TestCheckStackRefusesUnresolved(t *testing.T) {
 	f := newApplyFixture(t)
 	useEnvFile(f, "app", testEnvPath, true)
 	var failure *Error
-	if _, err := f.s.checkStack(t.Context(), f.user, f.def, EngineInfo{}, false, nil, nil); !errors.As(err, &failure) || failure.Code != ErrCodeInternal {
+	if _, err := f.s.checkStack(t.Context(), f.user, f.def, EngineInfo{}, false, nil, nil, false); !errors.As(err, &failure) || failure.Code != ErrCodeInternal {
 		t.Errorf("checkStack = %v", err)
 	}
 }

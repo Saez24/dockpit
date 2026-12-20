@@ -11,6 +11,7 @@ const (
 	StackStepNetworkCheck  = "network_check"
 	StackStepNetworkVerify = "network_verify"
 	StackStepCheckBinds    = "check_binds"
+	StackStepCreateFolders = "create_folders"
 	StackStepUnknown       = "unknown"
 )
 
@@ -39,7 +40,7 @@ func StackJobCodes() []string { return slices.Clone(stackJobCodes) }
 func StackJobSteps() []string {
 	var out []string
 	for _, l := range [][]string{stackJobIntents, stackSvcIntents, {
-		StackStepNetworkCheck, StackStepNetworkVerify, StackStepCheckBinds, StackStepUnknown,
+		StackStepNetworkCheck, StackStepNetworkVerify, StackStepCheckBinds, StackStepCreateFolders, StackStepUnknown,
 		StackPhaseNetworks, StackPhaseVolumes, StackPhaseServices,
 	}, stackRemoveIntents} {
 		for _, s := range l {
@@ -53,7 +54,7 @@ func StackJobSteps() []string {
 
 // StackJobNotes returns the notes of the status (§11.6).
 func StackJobNotes() []string {
-	return []string{noteNotRemoved, noteNotListed, noteNetworkKept, noteVolumesKept, noteImageChanged, noteVolumeKept, noteRestartFailed}
+	return []string{noteNotRemoved, noteNotListed, noteNetworkKept, noteVolumesKept, noteImageChanged, noteVolumeKept, noteRestartFailed, noteFolderKept}
 }
 
 // StackJobMessages returns the fixed messages of the status.
