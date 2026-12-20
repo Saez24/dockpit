@@ -12,6 +12,7 @@ import { DRAFT_FOREIGN_AUTHOR, MissingImage, parseFindings, parseMissingImages, 
 import { StackService } from '../../../core/api/stack.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes } from '../../../shared/format/units';
+import { StackChownCommand } from '../shared/stack-chown-command';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackPreviewSources } from '../shared/stack-preview-sources';
 import {
@@ -95,7 +96,7 @@ function valueText(v: unknown): string {
  */
 @Component({
   selector: 'app-stack-preview-dialog',
-  imports: [FormField, MatButton, MatCheckbox, MatDialogTitle, MatDialogContent, MatDialogActions, StackPreviewSources],
+  imports: [FormField, MatButton, MatCheckbox, MatDialogTitle, MatDialogContent, MatDialogActions, StackPreviewSources, StackChownCommand],
   templateUrl: './stack-preview-dialog.html',
   styleUrl: './stack-preview-dialog.scss',
 })
@@ -291,6 +292,7 @@ export class StackPreviewDialog {
     this.applying.set(true);
     this.busy(true);
     this.message.set('');
+    const chownFolders = (plan.foldersCreated ?? []).filter((f) => f.chownCommand);
     try {
       const { jobId } = await this.api.apply(this.data.name, { confirmNonce: plan.confirmNonce, confirmName: plan.confirmName });
       if (this.destroyRef.destroyed) return;
@@ -301,6 +303,7 @@ export class StackPreviewDialog {
           order: [...plan.order],
           actions: Object.fromEntries(plan.services.map((s) => [s.service, s.action])),
           compat: this.compat(),
+          ...(chownFolders.length ? { chownFolders } : {}),
         },
       });
     } catch (error) {

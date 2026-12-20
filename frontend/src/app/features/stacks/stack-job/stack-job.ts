@@ -6,6 +6,7 @@ import { StackAction, StackJobObject, StackJobStatus } from '../../../core/api/s
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { stackNoticeId, UpdateNotice } from '../../containers/update/update-notice';
+import { StackChownCommand } from '../shared/stack-chown-command';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackJobPoller } from './stack-job-poller';
 
@@ -35,7 +36,7 @@ interface Row {
  */
 @Component({
   selector: 'app-stack-job',
-  imports: [DatePipe, MatButton, RouterLink],
+  imports: [DatePipe, MatButton, RouterLink, StackChownCommand],
   templateUrl: './stack-job.html',
   styleUrl: './stack-job.scss',
 })
