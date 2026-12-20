@@ -373,6 +373,20 @@ describe('StackEditor', () => {
       expect(btn('save').getAttribute('aria-disabled')).not.toBe('true'); // Prüfen speichert nicht
     });
 
+    it('neu anzulegendes externes Netzwerk erscheint als Hinweis, nicht als Fehler', async () => {
+      type(MEDIA_YAML + '# netz\n');
+      btn('check').click();
+      http.expectOne({ method: 'POST', url: '/api/docker/stacks/media/validate' }).flush({
+        valid: true, missingImages: [],
+        findings: [{ code: 'network_external_create', path: 'networks.proxy', line: 0, column: 0 }],
+      });
+      await settle();
+      const section = el.querySelector('[data-findings]')!;
+      expect(section.textContent).toContain(t['stackFindings.network_external_create']);
+      expect(section.querySelector('li')!.classList.contains('finding-note')).toBe(true);
+      expect(section.textContent).not.toContain(t['stacks.editor.findingsNoBlock']);
+    });
+
     it('über 256 KiB: Größe rot, Speichern und Prüfen gesperrt', () => {
       type('a'.repeat(256 * 1024 + 1));
       expect(el.querySelector('#stack-yaml-status')!.classList.contains('err')).toBe(true);

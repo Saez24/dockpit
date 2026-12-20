@@ -54,7 +54,7 @@ interface PendingPull {
 }
 
 /** Befunde, die nur Hinweise sind (stack-ui-copy.md §8, Spec §14). */
-const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete']);
+const NOTE_CODES: ReadonlySet<string> = new Set(['version_obsolete', 'network_external_create']);
 /** Fehlercodes, deren Befunde den Entwurf blockieren (Rahmen `--bad`, Fokus auf die Überschrift). */
 const FINDING_ERRORS: ReadonlySet<string> = new Set(['yaml_invalid', 'stack_invalid', 'policy_violation']);
 /** Zuerst angezeigte Befunde, danach „Alle n anzeigen“. */
