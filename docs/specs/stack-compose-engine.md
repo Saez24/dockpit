@@ -11,6 +11,7 @@ Dockpit liest Compose-Dateien mit einem eigenen Parser und baut die Container se
 | C-1 | Docker Compose löst die Datei auf und stellt bereit. Der eigene Parser wird nicht weiter ausgebaut. |
 | C-2 | Riskante Optionen (z. B. `privileged`, Einbinden von `/`) **warnen**, sie blockieren nicht. |
 | C-3 | Bereitstellen mit einem Klick. Den Namen tippt man nur noch bei zerstörenden Aktionen (Entfernen, Volumes löschen). |
+| C-4 | Dockpit ist eine Portainer-Alternative als Systemdienst. Es bekommt die Rechte, die Stacks dafür brauchen: im `dockpit-helper` (root, Docker-Socket). `dockpitd` bleibt ohne Rechte. |
 
 Folge: Wer bereitstellen darf, hat praktisch root auf dem Server. Die Oberfläche sagt das. Verwaltungszugriff und Audit-Eintrag bleiben Pflicht.
 
