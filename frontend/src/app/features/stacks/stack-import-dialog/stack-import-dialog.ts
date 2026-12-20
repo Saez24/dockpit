@@ -13,6 +13,7 @@ import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { EnvFileHint } from '../shared/env-file-hint';
 import { stackErrorBody, stackErrorCode } from '../shared/stack-errors';
+import { injectStackFindingText } from '../shared/stack-finding-text';
 
 const ENV_FILE_MAX_BYTES = 64 * 1024;
 const ENV_FILES_MAX_BYTES = 256 * 1024;
@@ -78,6 +79,7 @@ export class StackImportDialog {
   private nextId = 0;
   private readonly envFiles = new Map<number, File>();
   protected readonly locale = inject(LocaleService);
+  private readonly findingTexts = injectStackFindingText();
   protected readonly file = signal<File | null>(null);
   private readonly rejectedFile = signal(false);
   protected readonly busy = signal(false);
@@ -234,7 +236,9 @@ export class StackImportDialog {
     } catch (error) {
       if (this.destroyRef.destroyed) return;
       const body = stackErrorBody(error);
-      this.findings.set(parseFindings(body['findings']) ?? []);
+      const findings = parseFindings(body['findings']) ?? [];
+      this.findingTexts.load(findings);
+      this.findings.set(findings);
       this.missingImages.set(parseMissingImages(body['missingImages']) ?? []);
       this.error.set(this.importError(error));
     } finally {
@@ -329,8 +333,7 @@ export class StackImportDialog {
     if (finding.code === 'required_missing' && finding.path.includes('.env_file')) {
       return this.locale.t('stacks.import.envFileRequired');
     }
-    const key = `stackFindings.${finding.code}`;
-    return this.locale.has(key) ? this.locale.t(key) : this.locale.t('form.invalid');
+    return this.findingTexts.text(finding);
   }
 
   private importError(error: unknown): string {
