@@ -363,6 +363,7 @@ Verträge: `docs/specs/stack-ui.md` (Design, Isabel), `docs/specs/stack-ui-copy.
 - **Projektordner und Env-Dateien** (`docs/specs/stack-env-folders.md` P1):
   - Der Editor hat das Feld „Projektordner“. `save` und `validate` senden immer den sichtbaren Wert; eine reine Änderung des Ordners gilt als ungespeichert. Der Vorschlag (Elternordner einer eigenen Freigabe plus Stack-Name, aus `secretFoldersResource`, nur mit Verwaltungszugriff und ohne gespeicherten Ordner) wird erst auf Klick ins Feld übernommen.
   - Beide Vorschauen zeigen Projektordner, Env-Dateien und aufgelöste Bind-Pfade (`shared/stack-preview-sources.ts`). Änderungen mit `kind` erscheinen ohne Werte und ohne „Anzeigen“.
+  - Die Bereitstellungs-Vorschau zeigt neue Bind-Ordner (`foldersCreated`) mit dem Besitzerbefehl zum Kopieren und der Warnung zu Host-Konto/-Gruppe (`shared/stack-chown-command.ts`); nach `applied` stehen die Befehle noch einmal im Job-Ergebnis. Der Parser nimmt nur die vollständige Befehlsform an.
   - **`draft_foreign_author`:** eigene Checkbox mit Name und Zeitpunkt zusätzlich zur Namenseingabe; jede neue Vorschau setzt sie zurück. Der Parser verlangt Warnung und Autorenangaben gemeinsam und lehnt die Warnung in der Update-Vorschau ab.
   - **Nie automatisch speichern:** `save` läuft nur über „Speichern“, Strg/Cmd+S und „Erneut versuchen“, und nur bei Änderungen. Sonst würde der Speichernde zum Autor und die Warnung entfiele (Test „B-1“).
 
