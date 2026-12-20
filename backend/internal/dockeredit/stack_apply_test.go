@@ -652,7 +652,7 @@ func TestRemoveJobNetwork(t *testing.T) {
 			f.ae.mu.Lock()
 			f.ae.calls = nil
 			f.ae.mu.Unlock()
-			note, err := f.s.removeJobNetwork(t.Context(), jobID, testStackName, tt.ref)
+			note, err := f.s.removeJobNetwork(t.Context(), jobID, testStackName, tt.ref, false)
 			if (err != nil) != tt.err || note != tt.note {
 				t.Errorf("removeJobNetwork(%q) = (%q, %v), want note %q, error %v", tt.ref, note, err, tt.note, tt.err)
 			}

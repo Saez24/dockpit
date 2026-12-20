@@ -140,6 +140,17 @@ func (s *Service) ImportStackAudited(ctx context.Context, user, name, yaml strin
 	if checked.failCode != "" {
 		return nil, stackErr(checked.failCode, nil, &StackFailure{Findings: checked.findings, MissingImages: checked.missing})
 	}
+	// An import takes over what runs; it does not accept a definition that
+	// needs a new external network first.
+	var missing []StackFinding
+	for _, n := range checked.networks.plans {
+		if n.external() {
+			missing = append(missing, StackFinding{Code: CodeNetworkExternalMissing, Path: stackResourcePath("networks", n.Key)})
+		}
+	}
+	if len(missing) != 0 {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: missing})
+	}
 	if !adopted.matches(checked.inv) {
 		return nil, editErr(ErrCodeConflict, nil)
 	}

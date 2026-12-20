@@ -219,7 +219,7 @@ func TestStackPreviewRejections(t *testing.T) {
 			f.def.Networks["default"] = StackNetwork{Name: "media_default", Driver: "bridge", IPAM: c}
 		}, ErrCodeStackInvalid, []string{CodeInvalidValue}},
 		{"missing external network", func(_ *testing.T, f *stackPlanFixture) {
-			f.def.Networks["proxy"] = StackNetwork{Name: "proxy", External: true}
+			f.def.Networks["proxy"] = StackNetwork{Name: "media_proxy", External: true}
 		}, ErrCodeStackInvalid, []string{CodeNetworkExternalMissing}},
 		{"foreign network with project name", func(t *testing.T, f *stackPlanFixture) {
 			raw, _ := json.Marshal(map[string]any{"Id": strings.Repeat("8", 64), "Name": "media_default", "Driver": "bridge", "Scope": "local"})

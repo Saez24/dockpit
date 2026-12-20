@@ -438,6 +438,9 @@ func (s *Service) startStackJob(ctx context.Context, p *stackStart) (*stackJob, 
 	if rec.ProjectDirectory != "" {
 		rec.Version = journalVersionStackDir
 	}
+	if slices.ContainsFunc(fresh.Networks, func(n stackNetworkPlan) bool { return n.external() }) {
+		rec.Version = journalVersionStackExternal
+	}
 	for _, sp := range fresh.Services {
 		sv := StackJournalService{
 			Service: sp.Service, Action: sp.Action, Phase: PhasePrepared, ContainerName: sp.ContainerName,
@@ -645,6 +648,11 @@ func auditStackEnd(ev *AuditEvent, j *stackJob) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(j.assigned)) {
 		ev.Values["networks."+name] = [2]string{"", strings.Join(j.assigned[name], ",")}
+	}
+	for _, n := range j.rec.NetworksCreated {
+		if n.External && n.ID != "" {
+			ev.Values["networks."+n.Name+".id"] = [2]string{"", n.ID}
+		}
 	}
 	StackAuditValuePaths(ev)
 }
@@ -1053,7 +1061,7 @@ func (s *Service) createStackNetwork(ctx context.Context, j *stackJob, n *stackN
 		return "", &stepError{step: stackIntentNetwork, msg: msgDocker, err: err}
 	}
 	r.Intent = stackIntentNetwork
-	r.NetworksCreated = append(r.NetworksCreated, StackJournalNetwork{Name: n.Name})
+	r.NetworksCreated = append(r.NetworksCreated, StackJournalNetwork{Name: n.Name, External: n.external()})
 	if err := s.stackJournal(r); err != nil {
 		return "", &stepError{step: stackIntentNetwork, msg: msgDocker, err: err}
 	}
@@ -1088,7 +1096,7 @@ func (s *Service) createStackNetwork(ctx context.Context, j *stackJob, n *stackN
 	// SA-1.2: remove the violating network at once; the rollback then
 	// finds it gone.
 	rc, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-	if _, rmErr := s.removeJobNetwork(rc, r.JobID, r.Stack, id); rmErr != nil {
+	if _, rmErr := s.removeJobNetwork(rc, r.JobID, r.Stack, id, n.external()); rmErr != nil {
 		s.log().Warn("stack network not removed after failed check", "job", r.JobID, "error", rmErr)
 	}
 	rcancel()
@@ -1229,10 +1237,11 @@ func stackCreatedNetworkCode(info *StackNetworkInfo, n *stackNetworkPlan, jobID,
 
 // removeJobNetwork is the only network removal (ST-29, SA-12 b): a full
 // 64-hex ID, a fresh inspect by that ID, byte-equal ID, this job's label,
-// the project label and no attached container. Anything else leaves the
+// the project label (none for an external network) and no attached
+// container. Anything else leaves the
 // network and returns the note network_kept. An invalid ID is a
 // programming error and sends no request.
-func (s *Service) removeJobNetwork(ctx context.Context, jobID, stack, id string) (string, error) {
+func (s *Service) removeJobNetwork(ctx context.Context, jobID, stack, id string, external bool) (string, error) {
 	if err := checkID(id); err != nil {
 		return "", err
 	}
@@ -1251,7 +1260,11 @@ func (s *Service) removeJobNetwork(ctx context.Context, jobID, stack, id string)
 	if err != nil {
 		return "", err
 	}
-	if info.ID != id || info.Labels[JobLabel] != jobID || info.Labels[composeProjectLabel] != stack || len(info.Containers) != 0 {
+	project := stack
+	if external {
+		project = ""
+	}
+	if info.ID != id || info.Labels[JobLabel] != jobID || info.Labels[composeProjectLabel] != project || len(info.Containers) != 0 {
 		return noteNetworkKept, nil
 	}
 	if err := engine.NetworkRemove(ctx, id); err != nil && !errors.Is(err, ErrNotFound) {
@@ -1814,14 +1827,14 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 		err := s.retrySteps(ctx, r.JobID, []rollbackStep{{name: "remove_network", fn: func(c context.Context) error {
 			id := n.ID
 			if id == "" {
-				found, err := s.findJobNetwork(c, r, n.Name)
+				found, err := s.findJobNetwork(c, r, n)
 				if err != nil || found == "" {
 					return err
 				}
 				id = found
 			}
 			var err error
-			note, err = s.removeJobNetwork(c, r.JobID, r.Stack, id)
+			note, err = s.removeJobNetwork(c, r.JobID, r.Stack, id, n.External)
 			return err
 		}}})
 		if err != nil {
@@ -1852,19 +1865,25 @@ func (s *Service) stackRollback(ctx context.Context, r *StackJournal) ([]string,
 
 // findJobNetwork is ST-35 (a): a network created by this job whose ID the
 // journal never learned. Only label matches with the intent's name count;
-// more than one match removes nothing.
-func (s *Service) findJobNetwork(ctx context.Context, r *StackJournal, name string) (string, error) {
+// more than one match removes nothing. An external network carries the job
+// label only.
+func (s *Service) findJobNetwork(ctx context.Context, r *StackJournal, want StackJournalNetwork) (string, error) {
 	engine, ok := s.Engine.(StackEngine)
 	if !ok {
 		return "", errors.New("engine without stack catalogue")
 	}
-	list, err := engine.NetworksByLabel(ctx, JobLabel+"="+r.JobID, composeProjectLabel+"="+r.Stack)
+	filters := []string{JobLabel + "=" + r.JobID}
+	project := ""
+	if !want.External {
+		filters, project = append(filters, composeProjectLabel+"="+r.Stack), r.Stack
+	}
+	list, err := engine.NetworksByLabel(ctx, filters...)
 	if err != nil {
 		return "", err
 	}
 	var ids []string
 	for _, n := range list {
-		if n.Name == name && n.Labels[JobLabel] == r.JobID && n.Labels[composeProjectLabel] == r.Stack {
+		if n.Name == want.Name && n.Labels[JobLabel] == r.JobID && n.Labels[composeProjectLabel] == project {
 			ids = append(ids, n.ID)
 		}
 	}

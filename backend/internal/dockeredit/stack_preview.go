@@ -232,10 +232,13 @@ type StackServiceImpact struct {
 	AnonymousVolumesDetached []AnonymousVolume `json:"anonymousVolumesDetached"`
 }
 
-// StackNetworkCreated is a project network that apply creates.
+// StackNetworkCreated is a network that apply creates. External marks a
+// missing external network, which belongs to no stack; its subnet comes from
+// Docker.
 type StackNetworkCreated struct {
-	Name    string   `json:"name"`
-	Subnets []string `json:"subnets"`
+	Name     string   `json:"name"`
+	Subnets  []string `json:"subnets"`
+	External bool     `json:"external"`
 }
 
 // parseStackDraft runs step 7 behind the parse slots (ST-26).
@@ -325,6 +328,13 @@ func (s *Service) validateStack(ctx context.Context, user, name, yaml, projectDi
 	result.Valid = len(checked.findings) == 0
 	for _, f := range findings {
 		result.Valid = result.Valid && f.Advisory()
+	}
+	// Notices come after Valid: they never reject the draft.
+	for _, n := range checked.networks.plans {
+		if n.external() {
+			result.Findings = append(result.Findings,
+				StackFinding{Code: CodeNetworkExternalCreate, Path: stackResourcePath("networks", n.Key)})
+		}
 	}
 	return result, nil
 }
@@ -480,7 +490,7 @@ func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, 
 	for _, n := range plan.Networks {
 		project[n.Name] = n.Project
 		if n.Create {
-			created := StackNetworkCreated{Name: n.Name, Subnets: []string{}}
+			created := StackNetworkCreated{Name: n.Name, Subnets: []string{}, External: n.external()}
 			for _, p := range n.subnets() {
 				created.Subnets = append(created.Subnets, p.String())
 			}

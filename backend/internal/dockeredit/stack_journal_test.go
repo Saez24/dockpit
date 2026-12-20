@@ -160,6 +160,7 @@ func TestParseStackUpdateJournal(t *testing.T) {
 		"attempted without":       func(r *StackJournal) { r.Tags[0].Intent = "" },
 		"attempted when prepared": func(r *StackJournal) { r.Phase = PhasePrepared },
 		"network":                 func(r *StackJournal) { r.NetworksCreated = validStackJournal().NetworksCreated },
+		"external network":        func(r *StackJournal) { r.NetworksCreated = []StackJournalNetwork{{Name: "proxy", External: true}} },
 		"volume":                  func(r *StackJournal) { r.VolumesCreated = []string{"media_data"} },
 		"create action": func(r *StackJournal) {
 			r.Services[0].Action, r.Services[0].OldID, r.Services[0].OldName, r.Services[0].BackupName = StackActionCreate, "", "", ""
