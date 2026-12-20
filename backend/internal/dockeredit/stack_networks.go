@@ -353,7 +353,7 @@ func (s *Service) planStackNetwork(ctx context.Context, stack, key string, n Sta
 // stacks.mu.
 func (s *Service) externalNetworkCreatable(stack, name string) (bool, error) {
 	switch {
-	case name == "bridge" || name == "host" || name == "none":
+	case name == "bridge" || name == "host" || name == "none" || name == "default":
 		return false, nil
 	case reNetworkIDLike.MatchString(name), strings.HasPrefix(name, stack+"_"):
 		return false, nil

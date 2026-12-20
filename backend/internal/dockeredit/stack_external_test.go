@@ -21,6 +21,7 @@ func TestExternalNetworkCreatable(t *testing.T) {
 		{"bridge", false},
 		{"host", false},
 		{"none", false},
+		{"default", false},
 		{"0123456789ab", false},
 		{strings.Repeat("a", 64), false},
 		{testStackName + "_back", false},
@@ -114,4 +115,39 @@ func TestStackApplyExternalNetworkUndone(t *testing.T) {
 			}
 		})
 	})
+}
+
+// An external entry needs journal version 9; an older helper must not read it.
+func TestStackJournalExternalVersion(t *testing.T) {
+	r := validStackJournal()
+	r.NetworksCreated[0].External = true
+	if r.validate() == nil {
+		t.Error("external network accepted with version 3")
+	}
+	r.Version = journalVersionStackExternal
+	if err := r.validate(); err != nil {
+		t.Errorf("version 9: %v", err)
+	}
+}
+
+// A network with an attached container stays.
+func TestRemoveJobNetworkExternal(t *testing.T) {
+	f := newApplyFixture(t)
+	jobID, id := strings.Repeat("J", 22), strings.Repeat("1", 64)
+	for _, tt := range []struct {
+		labels  map[string]string
+		removed bool
+	}{
+		{map[string]string{JobLabel: jobID}, true},
+		{map[string]string{JobLabel: jobID, composeProjectLabel: testStackName}, false},
+		{map[string]string{}, false},
+	} {
+		f.ae.nets["proxy"] = &StackNetworkInfo{ID: id, Name: "proxy", Driver: "bridge", Labels: tt.labels}
+		if _, err := f.s.removeJobNetwork(t.Context(), jobID, testStackName, id, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, left := f.ae.nets["proxy"]; left == tt.removed {
+			t.Errorf("labels %v: left = %v", tt.labels, left)
+		}
+	}
 }
