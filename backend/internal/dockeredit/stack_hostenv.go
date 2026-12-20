@@ -431,6 +431,13 @@ func readHostEnvFile(g *hostEnvGuard, t hostEnvTarget) (string, error) {
 	var owner *SecretOwner
 	if t.secret {
 		var ok bool
+		// EF-7b: another user's root is refused before anything below it is
+		// looked at, so the answer does not tell which directories exist.
+		if t.onlyActor != "" {
+			if o, ok := secretChain(g, root, t.base, "."); ok && o != nil && o.Name != t.onlyActor {
+				return "", ErrHostEnvOutside
+			}
+		}
 		if owner, ok = secretChain(g, root, t.base, t.name); !ok {
 			return "", ErrHostEnvRejected
 		}

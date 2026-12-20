@@ -381,4 +381,8 @@ func TestReadSecretEnvOwnerRoot(t *testing.T) {
 	if file, err := r.ReadSecret(t.Context(), "anna", target); !errors.Is(err, ErrHostEnvOutside) || file.Contents != "" {
 		t.Errorf("other admin = %+v, %v", file, err)
 	}
+	// A missing subdirectory must not look different to another admin.
+	if _, err := r.ReadSecret(t.Context(), "anna", filepath.Join(secrets, "nope", "a.env")); !errors.Is(err, ErrHostEnvOutside) {
+		t.Errorf("other admin, missing subdirectory = %v", err)
+	}
 }
