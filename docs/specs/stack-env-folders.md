@@ -1,6 +1,6 @@
 # Spezifikation: Stacks mit Secrets-Ordner, Projektordner, Bind-Ordnern und externen Netzwerken
 
-Status: **Entwurf (Lars, 2026-12-20).** Nichts umgesetzt. E-1 bis E-6 vom Nutzer wie empfohlen entschieden (2026-12-20). Review Elena (2026-12-20) eingearbeitet (H-1 bis H-4, M-1 bis M-6, Niedrig); **H-1 bis H-4 zur erneuten Prüfung**, erst dann beginnt P1. P2 darf mit Auflage M-6 beginnen. **Stand:** P1 Backend umgesetzt (Branch `feature/stack-env-folders`). Umsetzung: Gregor (Go), Kilian (Angular), Jelena (Texte), Isabel (Gestaltung), Lukas (Doku), Lars (Paketierung).
+Status: **Entwurf (Lars, 2026-12-20).** Nichts umgesetzt. E-1 bis E-6 vom Nutzer wie empfohlen entschieden (2026-12-20). Review Elena (2026-12-20) eingearbeitet (H-1 bis H-4, M-1 bis M-6, Niedrig); H-1 bis H-4 in der Nachprüfung erledigt (Auflagen am Ende). **Stand:** P1 umgesetzt und gemergt (PR #75), P2 Backend umgesetzt (Branch `feature/stack-external-networks`). Umsetzung: Gregor (Go), Kilian (Angular), Jelena (Texte), Isabel (Gestaltung), Lukas (Doku), Lars (Paketierung).
 
 Bezug: [stack-apply.md](stack-apply.md) (§4, §7.5.1, §10, §11), [stack-folders.md](stack-folders.md) (Freigaben, transiente Unit), [container-edit.md](container-edit.md) §5.2 (Bind-Policy), `linux-standards` §1, §4, §9, `security-standards` §14.
 
