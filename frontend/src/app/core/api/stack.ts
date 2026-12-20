@@ -120,6 +120,8 @@ const ENV_SOURCES: readonly string[] = ['project', 'ui', 'policy'];
 /** Grenze der Liste gelesener Env-Dateien (docs/API.md „Stacks“, SF-20). */
 const MAX_ENV_FILES = 512;
 const MAX_FOLDERS = 64;
+/** Der ganze Befehl, nicht nur Anfang und Ende: Zeichen wie beim Helper (`reChownID`, `reChownPath`). */
+const CHOWN_COMMAND = /^sudo chown -h [1-9][0-9]*(?::[1-9][0-9]*)? -- '(\/home\/[A-Za-z0-9._/-]+)'$/;
 
 /** Beim Import vom Host gelesene Env-Datei; `name` ist relativ, nie ein Inhalt. */
 export interface StackEnvFile {
@@ -498,8 +500,7 @@ function isPreviewFolder(v: unknown): v is StackPreviewFolder {
   if (!isObj(v) || !isText(v['path'], 4096) || !v['path'].startsWith('/home/') || !isText(v['owner'], 64) || v['mode'] !== '0700'
     || !listOf(v['services'], MAX_SERVICES, (s): s is string => isService(s))) return false;
   const command = v['chownCommand'];
-  return (command === undefined || (isText(command, 4096) && !/[\u0000-\u001f\u007f-\u009f]/.test(command)
-      && command.startsWith('sudo chown -h ') && command.endsWith(` -- '${v['path']}'`)))
+  return (command === undefined || (isText(command, 4096) && CHOWN_COMMAND.exec(command)?.[1] === v['path']))
     && isOptionalName(v['chownAccount']) && isOptionalName(v['chownGroup']);
 }
 

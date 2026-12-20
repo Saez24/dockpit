@@ -115,7 +115,7 @@ describe('Vorschau: fremder Autor', () => {
     const folder = { path: '/home/ops/data', owner: 'ops', mode: '0700', services: ['db'] };
     const chownCommand = "sudo chown -h 999 -- '/home/ops/data'";
     expect(parseStackPreview({ ...base, foldersCreated: [{ ...folder, chownCommand }] }, 'media').foldersCreated).toHaveLength(1);
-    for (const bad of [{ chownCommand: 'rm -rf /' }, { chownCommand: "sudo chown -h 999 -- '/etc'" }, { mode: '0777' }, { path: '/etc' }]) {
+    for (const bad of [{ chownCommand: 'rm -rf /' }, { chownCommand: "sudo chown -h ; id -- '/home/ops/data'" }, { chownCommand: "sudo chown -h 999 -- '/etc'" }, { mode: '0777' }, { path: '/etc' }]) {
       expect(() => parseStackPreview({ ...base, foldersCreated: [{ ...folder, ...bad }] }, 'media')).toThrow();
     }
   });
