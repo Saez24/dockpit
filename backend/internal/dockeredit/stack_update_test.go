@@ -832,3 +832,21 @@ func FuzzDecodeStackUpdatePreview(f *testing.F) {
 		}
 	})
 }
+
+// A backup kept by an earlier apply must not block a stack update.
+func TestStackUpdateAfterKeepBackup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newStackUpdateFixture(t, nil)
+		db := f.def.Services["db"]
+		db.Spec.Env = []EnvVar{{"TZ", "UTC"}}
+		f.def.Services["db"] = db
+		f.save(t, testStackYAML+"# second\n")
+		f.applyKeep(t)
+		if list, err := f.s.store().backups(); err != nil || len(list) != 1 {
+			t.Fatalf("backups = %+v, %v", list, err)
+		}
+		if _, err := f.updatePreview(t, stackUpdateReq()); err != nil {
+			t.Fatalf("update preview with a kept backup: %v", errText(err))
+		}
+	})
+}

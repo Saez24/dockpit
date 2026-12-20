@@ -28,17 +28,13 @@ func (s *Service) readStackInventoryWithAdoption(ctx context.Context, name strin
 	if !ok {
 		return nil, editErr(ErrCodeDockerUnavailable, nil)
 	}
-	var backups map[string]string
-	if adopted != nil {
-		backups = s.stackBackupNames()
-	}
+	backups := s.stackBackupNames()
 	containers, err := scanStackResourcesWithAdoption(ctx, name, engine.ContainersByLabel, func(row StackContainer) (string, map[string]string) {
 		return row.ID, row.Labels
 	}, func(row StackContainer) bool {
 		return discover || (adopted != nil && adopted.Containers[row.Labels[composeServiceLabel]] == row.ID)
 	}, func(row StackContainer) bool {
-		return backups[row.ID] != "" && backups[row.ID] == stackContainerName(row) &&
-			(row.State == "exited" || row.State == "created")
+		return keptStackBackup(backups, row)
 	}, discover)
 	if err != nil {
 		return nil, err
@@ -70,8 +66,14 @@ func (s *Service) readStackInventoryWithAdoption(ctx context.Context, name strin
 	return &stackInventory{containers: byService, networks: networks, volumes: volumes}, nil
 }
 
+// stackBackupNames maps the IDs in backups.json to their names. Without a
+// readable list it returns nil, so that no container is hidden.
 func (s *Service) stackBackupNames() map[string]string {
-	entries, err := s.store().backups()
+	st := s.store()
+	if st == nil {
+		return nil
+	}
+	entries, err := st.backups()
 	if err != nil {
 		return nil
 	}
@@ -80,6 +82,14 @@ func (s *Service) stackBackupNames() map[string]string {
 		names[entry.BackupID] = entry.BackupName
 	}
 	return names
+}
+
+// keptStackBackup reports whether row is a stopped container whose ID and
+// name are both listed in backups. It carries the labels of the service it
+// replaced but no longer belongs to the stack.
+func keptStackBackup(backups map[string]string, row StackContainer) bool {
+	return backups[row.ID] != "" && backups[row.ID] == stackContainerName(row) &&
+		(row.State == "exited" || row.State == "created")
 }
 
 func scanStackResources[T any](ctx context.Context, name string, list func(context.Context, ...string) ([]T, error), identity func(T) (string, map[string]string)) ([]T, error) {
