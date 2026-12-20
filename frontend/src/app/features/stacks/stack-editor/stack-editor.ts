@@ -197,9 +197,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
   private readonly discardRefused = signal(false);
   protected readonly canDiscard = computed(() => {
     const meta = this.meta();
-    // Nach dem Entfernen blockiert eine verbliebene Übernahme das Verwerfen nicht mehr (stack-remove.md §8).
-    return !this.create && !!meta?.hasDraft && !meta.deployed && (!meta.imported || meta.lastOutcome === 'removed')
-      && !meta.broken && !this.discardRefused();
+    // Eine Übernahme blockiert nicht (stack-remove.md §8); mit Containern antwortet der Server `stack_deployed`.
+    return !this.create && !!meta?.hasDraft && !meta.deployed && !meta.broken && !this.discardRefused();
   });
   /** Alles, was Ressourcen haben kann: bereitgestellt, übernommen oder schon einmal ausgeführt. */
   protected readonly canRemove = computed(() => {

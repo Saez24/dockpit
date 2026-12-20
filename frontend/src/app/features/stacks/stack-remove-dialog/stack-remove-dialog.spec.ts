@@ -123,6 +123,36 @@ describe('StackRemoveDialog', () => {
     expect(el.querySelector('[data-removed]')!.textContent).toContain('media_data');
   });
 
+  it('nennt mit Volume-Häkchen, dass auch kein Volume gelöscht werden darf', async () => {
+    removePreview.mockRejectedValue(httpError(422, 'no_changes'));
+    await open(null);
+    checkbox().click();
+    await settle();
+    expect(el.querySelector('[data-nothing]')!.textContent).toContain(de['stacks.remove.nothingWithVolumes']);
+  });
+
+  it('leert die Eingabe nach jedem Neuladen, auch nach busy', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      remove.mockRejectedValue(httpError(409, 'busy'));
+      removePreview.mockResolvedValue({ ...REMOVE_PREVIEW, confirmNonce: 'nnnnnnnnnnnnnnnnnnnnnn' });
+      await open();
+      type('media');
+      submit().click();
+      await settle();
+      expect(input().value).toBe('media');
+      await vi.advanceTimersByTimeAsync(3000);
+      fixture.detectChanges();
+      el.querySelector<HTMLButtonElement>('[data-action="reload"]')!.click();
+      await settle();
+      expect(removePreview).toHaveBeenCalledOnce();
+      expect(input().value).toBe('');
+      expect(submit().disabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('lädt nach conflict die Vorschau neu', async () => {
     remove.mockRejectedValue(httpError(409, 'conflict'));
     removePreview.mockResolvedValue({ ...REMOVE_PREVIEW, confirmNonce: 'nnnnnnnnnnnnnnnnnnnnnn' });

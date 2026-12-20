@@ -114,6 +114,10 @@ export class StackRemoveDialog {
     this.startExpiry(this.data.preview);
   }
 
+  protected nothingText(): string {
+    return this.locale.t(this.deleteVolumes() ? 'stacks.remove.nothingWithVolumes' : 'stacks.remove.nothing');
+  }
+
   protected warningText(code: StackRemoveWarning): string {
     if (code === 'references_unchecked') {
       const names = this.p()?.uncheckedStacks ?? [];
@@ -217,12 +221,14 @@ export class StackRemoveDialog {
     if (this.destroyRef.destroyed) return false;
     this.busy(false);
     this.p.set(next);
+    // Neue Nonce, neue Bestätigung: auch nach abgelaufener Nonce oder `busy`.
+    this.model.set({ typed: '' });
     this.stale.set(false);
     this.retry.stop();
     this.callsOpen.set(false);
     this.startExpiry(next);
     this.message.set(next ? hint : '');
-    if (keepCheckboxFocus) this.live.set(this.locale.t(next ? 'stacks.preview.refreshed' : 'stacks.remove.nothing'));
+    if (keepCheckboxFocus) this.live.set(next ? this.locale.t('stacks.preview.refreshed') : this.nothingText());
     else this.focusAfterRender(next ? '#sp-name' : '#sr-nothing');
     return true;
   }

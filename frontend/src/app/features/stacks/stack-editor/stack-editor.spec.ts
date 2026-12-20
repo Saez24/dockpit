@@ -439,9 +439,9 @@ describe('StackEditor', () => {
       expect(btn('discard')).toBeNull();
     });
 
-    it('blendet die Aktion für importierte Stacks vor der ersten Bereitstellung aus', async () => {
-      await open('media', { ...MEDIA_DETAIL, deployed: null, imported: true });
-      expect(btn('discard')).toBeNull();
+    it('bietet die Aktion auch für importierte, nicht bereitgestellte Stacks an', async () => {
+      await open('media', { ...MEDIA_DETAIL, deployed: null, imported: true, lastOutcome: '' });
+      expect(btn('discard')).not.toBeNull();
       expect(el.querySelector('.marks')?.textContent).toContain(t['stacks.list.imported']);
     });
   });
