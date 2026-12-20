@@ -325,6 +325,12 @@ Auch ein neuer Stack aus dem Editor darf `env_file` (Langform mit
 2. Trage beim Stack den **Projektordner** ein, an dem relative Pfade hängen.
 3. Vorschau prüfen und bereitstellen.
 
+**Wer liest was:** Eine Oberflächen-Freigabe gilt nur für den Admin, der sie
+angelegt hat. Eine `secretRoots`-Wurzel eines `secretRootOwners`-Benutzers gilt
+nur für diesen Benutzer. Eine durchgehend root gehörende `secretRoots`-Wurzel
+gilt dagegen **für alle Admins**: Jeder kann ihre Env-Dateien über einen Stack
+verwenden, auch Dateien darin, die `<benutzer>:<benutzer> 0600` gehören.
+
 Dockpit liest die Dateien bei jeder Vorschau und Bereitstellung neu; eine
 geänderte Datei wirkt also beim nächsten Bereitstellen. Die Werte stehen nicht
 im Entwurf, aber wie bei `docker compose` in der Konfiguration der Container
@@ -523,7 +529,7 @@ Paketlebenszyklus steht aus.
 
 ### Secrets-Ordner aus der Oberfläche: `allowUiSecretRoots`
 
-Zusätzlich zu `secretRoots` kann ein Admin Ordner im eigenen Home für den Import von `env_file`-Dateien freigeben, ohne die Policy zu ändern und ohne den Helper neu zu starten. Eine solche Freigabe gilt nur für Importe dieses Admins. Der Schalter dafür steht in `/etc/dockpit/container-policy.json`, die ausgelieferte Policy enthält:
+Zusätzlich zu `secretRoots` kann ein Admin Ordner im eigenen Home für den Import von `env_file`-Dateien freigeben, ohne die Policy zu ändern und ohne den Helper neu zu starten. Eine solche Freigabe gilt nur für diesen Admin, beim Import und im Editor. Der Schalter dafür steht in `/etc/dockpit/container-policy.json`, die ausgelieferte Policy enthält:
 
 ```json
 "allowUiSecretRoots": true
@@ -541,7 +547,7 @@ Unter **Stacks** gibt es dafür den Bereich „Secrets-Ordner“ (nur mit Verwal
 2. **Prüfen** liest keine Dateiinhalte und ändert nichts. Die Befunde nennen, was die Freigabe verhindert. Zu manchen gibt es Befehle zum Kopieren; Dockpit führt sie nie aus. Prüfe jeden vor dem Ausführen, besonders solche mit `sudo`.
 3. **Freigeben** und den Pfad zur Bestätigung eingeben. Höchstens 4 Freigaben je Admin, 16 insgesamt.
 
-Die Freigabe wirkt ab dem nächsten Import, nur für die eigenen Importe und nur für die Langform mit `format: raw` (siehe [Import mit `env_file`](#import-mit-env_file-und-secretroots)). Voraussetzungen am Konto: Mitglied von `sudo` oder `wheel`, UID 1000 bis 65533, Home `/home/<name>`, `fs.protected_hardlinks=1`.
+Die Freigabe wirkt ab dem nächsten Import bzw. der nächsten Vorschau, nur für die eigenen und nur für die Langform mit `format: raw` (siehe [Import mit `env_file`](#import-mit-env_file-und-secretroots)). Voraussetzungen am Konto: Mitglied von `sudo` oder `wheel`, UID 1000 bis 65533, Home `/home/<name>`, `fs.protected_hardlinks=1`.
 
 #### Anlegen und Rechte korrigieren
 
