@@ -119,6 +119,7 @@ export type StackEnvSource = 'project' | 'ui' | 'policy';
 const ENV_SOURCES: readonly string[] = ['project', 'ui', 'policy'];
 /** Grenze der Liste gelesener Env-Dateien (docs/API.md „Stacks“, SF-20). */
 const MAX_ENV_FILES = 512;
+const MAX_FOLDERS = 64;
 
 /** Beim Import vom Host gelesene Env-Datei; `name` ist relativ, nie ein Inhalt. */
 export interface StackEnvFile {
@@ -183,6 +184,19 @@ export interface StackPreviewBind {
   path: string;
 }
 
+/** Fehlender Bind-Ordner, den die Bereitstellung als handelnder Admin anlegt (stack-env-folders.md §5). */
+export interface StackPreviewFolder {
+  path: string;
+  owner: string;
+  mode: string;
+  services: string[];
+  /** Nur wenn ein Dienst mit anderer UID läuft; Dockpit führt ihn nie aus. */
+  chownCommand?: string;
+  /** Host-Konto bzw. -Gruppe hinter den IDs des Befehls (EF-13). */
+  chownAccount?: string;
+  chownGroup?: string;
+}
+
 /** Warnung EF-7a: Sie verlangt eine eigene Bestätigung. */
 export const DRAFT_FOREIGN_AUTHOR = 'draft_foreign_author';
 
@@ -229,6 +243,7 @@ export interface StackPreview {
   projectDirectory?: string;
   envFiles?: StackPreviewEnvFile[];
   relativeBinds?: StackPreviewBind[];
+  foldersCreated?: StackPreviewFolder[];
   /** Nur zusammen mit der Warnung `draft_foreign_author`. */
   draftSavedBy?: string;
   draftSavedAt?: string;
@@ -476,6 +491,18 @@ function isPreviewBind(v: unknown): v is StackPreviewBind {
   return isObj(v) && isService(v['service']) && isText(v['target'], 4096) && isText(v['path'], 4096);
 }
 
+const isOptionalName = (v: unknown): boolean => v === undefined || isText(v, 64);
+
+/** Ein Befehl zum Kopieren wird nur in genau der Form `sudo chown -h … -- '<path>'` angezeigt. */
+function isPreviewFolder(v: unknown): v is StackPreviewFolder {
+  if (!isObj(v) || !isText(v['path'], 4096) || !v['path'].startsWith('/home/') || !isText(v['owner'], 64) || v['mode'] !== '0700'
+    || !listOf(v['services'], MAX_SERVICES, (s): s is string => isService(s))) return false;
+  const command = v['chownCommand'];
+  return (command === undefined || (isText(command, 4096) && !/[\u0000-\u001f\u007f-\u009f]/.test(command)
+      && command.startsWith('sudo chown -h ') && command.endsWith(` -- '${v['path']}'`)))
+    && isOptionalName(v['chownAccount']) && isOptionalName(v['chownGroup']);
+}
+
 /** Warnung und Autorenangaben nur gemeinsam; sonst ließe sich die Bestätigung nicht verlangen. */
 function isForeignAuthorConsistent(v: Obj): boolean {
   const foreign = Array.isArray(v['warnings']) && v['warnings'].includes(DRAFT_FOREIGN_AUTHOR);
@@ -520,6 +547,7 @@ export function parseStackPreview(v: unknown, name: string): StackPreview {
     && isDirectory(v['projectDirectory'])
     && listOf(v['envFiles'] ?? [], MAX_ENV_FILES, isPreviewEnvFile)
     && listOf(v['relativeBinds'] ?? [], MAX_ENV_FILES, isPreviewBind)
+    && listOf(v['foldersCreated'] ?? [], MAX_FOLDERS, isPreviewFolder)
     && isForeignAuthorConsistent(v);
   if (!ok) throw new StackResponseError();
   const p = v as unknown as Partial<StackPreview> & StackPreview;

@@ -111,6 +111,15 @@ describe('Vorschau: fremder Autor', () => {
   };
   const author = { draftSavedBy: 'other', draftSavedAt: '2026-12-19T10:00:00Z' };
 
+  it('nimmt neue Ordner nur mit einem Befehl der erwarteten Form an', () => {
+    const folder = { path: '/home/ops/data', owner: 'ops', mode: '0700', services: ['db'] };
+    const chownCommand = "sudo chown -h 999 -- '/home/ops/data'";
+    expect(parseStackPreview({ ...base, foldersCreated: [{ ...folder, chownCommand }] }, 'media').foldersCreated).toHaveLength(1);
+    for (const bad of [{ chownCommand: 'rm -rf /' }, { chownCommand: "sudo chown -h 999 -- '/etc'" }, { mode: '0777' }, { path: '/etc' }]) {
+      expect(() => parseStackPreview({ ...base, foldersCreated: [{ ...folder, ...bad }] }, 'media')).toThrow();
+    }
+  });
+
   it('nimmt Warnung und Autorenangaben nur gemeinsam an (fail-closed)', () => {
     expect(parseStackPreview({ ...base, warnings: ['draft_foreign_author'], ...author }, 'media').draftSavedBy).toBe('other');
     expect(() => parseStackPreview({ ...base, warnings: ['draft_foreign_author'] }, 'media')).toThrow();

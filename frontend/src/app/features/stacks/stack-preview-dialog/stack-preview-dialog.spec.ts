@@ -211,6 +211,22 @@ describe('StackPreviewDialog', () => {
     await outcome;
   });
 
+  it('zeigt neue Ordner mit Befehl und Kontowarnung und reicht sie an den Job weiter', async () => {
+    const folder = {
+      path: '/home/ops/volumes/db', owner: 'ops', mode: '0700', services: ['db'],
+      chownCommand: "sudo chown -h 999:999 -- '/home/ops/volumes/db'", chownAccount: 'postgres',
+    };
+    await open(preview({ foldersCreated: [folder], warnings: ['bind_owner_manual'] }));
+    const list = dialog().querySelector('[data-folders]')!.textContent!;
+    for (const part of [folder.path, folder.chownCommand, 'postgres', '0700']) expect(list).toContain(part);
+    expect(dialog().querySelector('[data-chown-group]')).toBeNull();
+    expect(text()).toContain(de['stacks.warning.bind_owner_manual']);
+    await type(NAME);
+    button('apply').click();
+    http.expectOne(`${URL}/apply`).flush({ jobId: JOB_ID });
+    expect(await outcome).toMatchObject({ kind: 'started', plan: { chownFolders: [folder] } });
+  });
+
   it('zeigt Env-Dateien, aufgelöste Binds und zurückgehaltene Änderungen ohne Werte', async () => {
     await open(preview({
       projectDirectory: '/home/ops/compose/media',

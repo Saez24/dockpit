@@ -44,6 +44,22 @@
 
     <app-stack-preview-sources [preview]="p()" />
 
+    @if (p().foldersCreated?.length) {
+      <h3>{{ locale.t('stacks.preview.foldersHeading') }}</h3>
+      <p>{{ locale.t('stacks.preview.foldersHelp') }}</p>
+      <ul data-folders>
+        @for (folder of p().foldersCreated; track folder.path) {
+          <li><code>{{ folder.path }}</code>
+            <div class="muted">{{ locale.format('stacks.preview.folderMeta', { owner: folder.owner, mode: folder.mode, services: folder.services.join(', ') }) }}</div>
+            @if (folder.chownCommand) {
+              <p>{{ locale.t('stacks.preview.folderChown') }}</p>
+              <app-stack-chown-command [folder]="folder" />
+            }
+          </li>
+        }
+      </ul>
+    }
+
     @if (p().order.length) {
       <h3>{{ locale.t('stacks.preview.orderHeading') }}</h3>
       <ol class="order mono" data-order>
