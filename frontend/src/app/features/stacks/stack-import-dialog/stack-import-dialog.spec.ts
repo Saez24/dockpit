@@ -46,6 +46,30 @@ describe('StackImportDialog', () => {
     element.querySelector<HTMLButtonElement>('[data-action="secret-folders"]')!.click();
     expect(close).toHaveBeenCalledWith('folders');
   });
+
+  it('zeigt für Codes ohne stackFindings-Text den Katalogtext', async () => {
+    const importCompose = vi.fn().mockRejectedValue(new HttpErrorResponse({
+      status: 422,
+      error: { error: 'policy_violation', findings: [
+        { code: 'bind_source_missing', path: 'services.app.mounts[/app/media]', line: 0, column: 0 },
+        { code: 'bind_untrusted_path', path: 'services.app.mounts[/app/data]', line: 0, column: 0 },
+      ] },
+    }));
+    await configure(importCompose, [
+      { provide: MAT_DIALOG_DATA, useValue: { project: 'media' } },
+      { provide: MatDialogRef, useValue: { close: vi.fn() } },
+    ]);
+    const fixture = TestBed.createComponent(StackImportDialog);
+    const element = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+    submitFile(element);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(element.textContent).toContain(de['edit.validation.mount.bind.missing']);
+      expect(element.textContent).toContain(de['edit.validation.mount.bind.untrustedPath']);
+    });
+    expect(element.textContent).not.toContain(de['form.invalid']);
+  });
 });
 
 const REVISION = 'a'.repeat(43);

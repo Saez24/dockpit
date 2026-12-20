@@ -1,4 +1,5 @@
 import de from '../../../i18n/de.json';
+import { violationMessage } from '../../features/containers/edit/edit-spec.validators';
 
 /**
  * Statischer Abgleich: Jeder im Code verwendete i18n-Schlüssel muss in de.json stehen,
@@ -17,6 +18,14 @@ const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cw
 const APP_DIR = `${cwd}/src/app`;
 const API_DOC = `${cwd}/../docs/API.md`;
 const STACK_SPEC = `${cwd}/../docs/specs/stack-apply.md`;
+const GO_DIR = `${cwd}/../backend/internal`;
+
+/** Codes, die in Stack-Befunden nie ankommen: nur Container-Normalisierung bzw. als HTTP-Fehler gemeldet. */
+const NOT_A_STACK_FINDING = new Set([
+  'compose_managed', 'swarm_managed', 'unsupported_field', 'privileged', 'masked_paths_modified',
+  'network_mode_forbidden', 'namespace_forbidden', 'sysctls_forbidden', 'runtime_forbidden',
+  'device_requests_forbidden', 'edit_in_progress', 'state_other', 'rate_limited',
+]);
 
 const KEY_PATTERNS = [
   /\b(?:locale|this)\.(?:t|format)\(\s*'([^']+)'/g, // locale.t('a.b'), this.locale.format('a.b', …)
@@ -94,6 +103,33 @@ describe('i18n-Schlüssel', () => {
     const codes = [...catalog.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((m) => m[1]);
     expect(codes.length).toBeGreaterThan(50);
     expect(codes.filter((c) => !Object.hasOwn(dict, `stackFindings.${c}`))).toEqual([]);
+  });
+
+  it('jeder Befundcode aus den Go-Quellen hat einen stackFindings.<code>- oder Katalogtext', () => {
+    const goFiles = (dir: string, name: RegExp) => fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => name.test(e.name) && !e.name.endsWith('_test.go'))
+      .map((e) => fs.readFileSync(`${dir}/${e.name}`, 'utf8'));
+    // `name_in_use` steht in service.go zwischen Fehlercodes, die keine Befunde sind.
+    const codes = new Set<string>(['name_in_use']);
+    for (const text of goFiles(`${GO_DIR}/dockeredit`, /^(violation|network|stack_networks|stack_plan)\.go$/)) {
+      for (const m of text.matchAll(/^\s*Code\w+\s*=\s*"([a-z_]+)"/gm)) codes.add(m[1]);
+    }
+    const sources = [...goFiles(`${GO_DIR}/stackspec`, /\.go$/), ...goFiles(`${GO_DIR}/dockeredit`, /^stack.*\.go$/)];
+    for (const text of sources) {
+      for (const m of text.matchAll(/(?:\b(?:add|invalid)\(|\bCode:\s*)"([a-z_]+)"/g)) codes.add(m[1]);
+    }
+    for (const c of ['bind_untrusted_path', 'ip_conflict', 'network_unknown', 'volume_key_invalid']) {
+      expect(codes.has(c), c).toBe(true);
+    }
+    // Katalogtext: Stack-Pfade (`services.<name>.…`) treffen keine pfadabhängige Zuordnung,
+    // ein Text mit offenem Platzhalter oder `form.invalid` zählt nicht.
+    const inCatalog = (code: string) => {
+      const { key, params = {} } = violationMessage({ code, path: '' });
+      const text = (dict as Record<string, string>)[key];
+      return key !== 'form.invalid' && text !== undefined && [...text.matchAll(/\{(\w+)\}/g)].every((m) => m[1] in params);
+    };
+    expect([...codes].filter((c) => !NOT_A_STACK_FINDING.has(c) && !Object.hasOwn(dict, `stackFindings.${c}`) && !inCatalog(c)))
+      .toEqual([]);
   });
 
   it('jeder neue Stack-Fehlercode aus stack-apply.md §14 hat einen errors.<code>-Text', () => {

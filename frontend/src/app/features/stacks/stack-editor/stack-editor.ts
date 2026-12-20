@@ -21,6 +21,7 @@ import { PullHost } from '../../containers/pull/pull-host';
 import { EnvFileHint } from '../shared/env-file-hint';
 import { stackErrorBody, stackErrorCode, stackRetrySeconds } from '../shared/stack-errors';
 import { stackRemoveErrorText } from '../shared/stack-remove-errors';
+import { injectStackFindingText } from '../shared/stack-finding-text';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackJob } from '../stack-job/stack-job';
 import { StackJobPoller } from '../stack-job/stack-job-poller';
@@ -81,9 +82,6 @@ class LiveRegion {
     this.message.set(this.flip ? text : `${text} `);
   }
 }
-
-/** Texte der Befund-Codes aus `violation.go`: Katalog der Bearbeiten-Seite, erst bei Bedarf geladen. */
-type ViolationMessage = (v: { code: string; path: string }) => { key: string; params?: Record<string, string | number> };
 
 /**
  * Stack-Editor `/stacks/:name` und Neuanlage `/stacks/new` (Routendaten `mode: 'create'`),
@@ -173,7 +171,7 @@ export class StackEditor implements OnInit, LeaveGuarded {
   protected readonly visibleFindings = computed(() =>
     this.showAllFindings() ? this.findings() : this.findings().slice(0, FINDINGS_PAGE));
   protected readonly findingErrors = computed(() => this.findings().filter((f) => !NOTE_CODES.has(f.code)).length);
-  private readonly violationMessage = signal<ViolationMessage | null>(null);
+  private readonly findingTexts = injectStackFindingText();
   protected readonly missingImages = signal<MissingImage[]>([]);
   protected readonly pullRequest = signal<PendingPull | null>(null);
   protected readonly pulling = signal(false);
@@ -856,24 +854,11 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.findingsBlocking.set(blocking && findings.some((f) => !NOTE_CODES.has(f.code)));
     this.findingsBase.set(findings.length ? base : null);
     this.showAllFindings.set(false);
-    if (findings.some((f) => !this.locale.has(`stackFindings.${f.code}`)) && !this.violationMessage()) {
-      void import('../../containers/edit/edit-spec.validators').then(
-        (m) => { if (!this.destroyRef.destroyed) this.violationMessage.set(m.violationMessage); },
-        () => undefined,
-      );
-    }
+    this.findingTexts.load(findings);
   }
 
-  /** Text eines Befunds: `stackFindings.<code>`, sonst Katalog aus `violation.go`, sonst generisch. Nie der rohe Code. */
   protected findingText(f: StackFinding): string {
-    const key = `stackFindings.${f.code}`;
-    if (this.locale.has(key)) return this.locale.t(key);
-    const message = this.violationMessage();
-    if (message) {
-      const m = message({ code: f.code, path: f.path });
-      if (this.locale.has(m.key)) return this.locale.format(m.key, m.params);
-    }
-    return this.locale.t('form.invalid');
+    return this.findingTexts.text(f);
   }
 
   protected isNote(f: StackFinding): boolean {
