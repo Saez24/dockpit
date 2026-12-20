@@ -26,7 +26,7 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 - Anmelden dürfen Mitglieder der Gruppen `dockpit-admin` oder `sudo` (mit Linux-Passwort). **root kann sich bewusst nicht anmelden.**
 - Ohne Zusatzrechte ist der Zugriff **eingeschränkt** (ansehen). Für ändernde Aktionen schaltet man oben rechts
   **„Verwaltungszugriff“** per erneuter Passworteingabe frei: Container starten, stoppen, neu starten, bearbeiten, anlegen und
-  entfernen, Images laden sowie Stack-Entwürfe öffnen, speichern, importieren, bereitstellen und verwerfen.
+  entfernen, Images laden sowie Stack-Entwürfe öffnen, speichern, importieren, bereitstellen, entfernen und verwerfen.
   Benutzer, Freigaben und Updates verwaltest du mit Cockpit.
   Das dürfen nur Mitglieder der Gruppe `sudo` (oder `wheel`). Der Zugriff endet nach 15 Minuten Inaktivität, spätestens nach
   60 Minuten oder per Klick.
@@ -462,6 +462,31 @@ kommen `env_files_ui` (Anzahl) und `env_folder_ids` (Ordner-`id`) hinzu.
   ```bash
   sysctl fs.protected_hardlinks   # erwartet: 1
   ```
+
+### Stack entfernen
+
+**Stack entfernen** stoppt und löscht die Container des Stacks und seine
+Netzwerke. Volumes bleiben, außer du wählst sie ausdrücklich ab. Gelöscht werden
+dann nur eigene oder übernommene lokale Volumes; externe, fremd genutzte und
+veränderte bleiben. Bind-Verzeichnisse und Images rührt Dockpit nie an. Die
+Vorschau nennt jedes Objekt, bestätigt wird mit dem Stack-Namen. Der Entwurf
+bleibt erhalten; verwerfen kannst du ihn danach gesondert.
+
+Bricht das Entfernen ab (Fehler oder Neustart des Helpers), bleibt ein Rest.
+Der Helper löscht nach einem Neustart nichts von selbst weiter. Öffne die
+Vorschau erneut, sie plant nur den Rest.
+
+**Vor einem Downgrade** prüfen:
+
+- Kein Entfernen darf offen sein. Ein älterer Helper kann das Journal
+  (`stack-<jobId>.json`, Version 6) nicht lesen und meldet `busy`. Lass den Job
+  mit der aktuellen Version zu Ende laufen (Helper neu starten).
+- Stacks mit `lastOutcome` `removed` oder `remove_partial` in `stack.json` hält
+  eine ältere Version für defekt (`stack_storage_invalid`). Stelle sie vorher
+  neu bereit oder verwirf sie.
+- Dasselbe gilt für **übernommene** Stacks, deren Container entfernt wurden,
+  solange noch übernommene Netzwerke oder Volumes eingetragen sind. Neu
+  bereitstellen reicht hier nicht: Entferne den Stack und verwirf ihn.
 
 Der Helper speichert Entwürfe und den zuletzt bereitgestellten Stand unter
 `/var/lib/dockpit-helper/stacks/`. `apt remove dockpit` erhält die Stack-Daten

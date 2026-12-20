@@ -112,8 +112,10 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/stacks/{name}/validate` | Verwaltungszugriff | Stacks: YAML prüfen, ohne zu speichern |
 | `POST /api/docker/stacks/{name}/preview` | Verwaltungszugriff | Stacks: Vorschau des gespeicherten Entwurfs mit Nonce |
 | `POST /api/docker/stacks/{name}/apply` | Verwaltungszugriff | Stacks: Bereitstellung als Job starten |
-| `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | Stacks: Verwerfen eines nie bereitgestellten Entwurfs prüfen, Nonce |
-| `POST /api/docker/stacks/{name}/discard` | Verwaltungszugriff | Stacks: nie bereitgestellten Entwurf verwerfen |
+| `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | Stacks: Verwerfen eines nicht bereitgestellten Entwurfs prüfen, Nonce |
+| `POST /api/docker/stacks/{name}/discard` | Verwaltungszugriff | Stacks: nicht bereitgestellten Entwurf verwerfen |
+| `POST /api/docker/stacks/{name}/remove/preview` | Verwaltungszugriff | Stacks: Entfernen planen, Nonce ([Abschnitt](#stack-entfernen)) |
+| `POST /api/docker/stacks/{name}/remove` | Verwaltungszugriff | Stacks: Entfernen als Job starten |
 | `POST /api/docker/stacks/{name}/update/preview` | Verwaltungszugriff | Stack-Update: Vorschau mit Nonce ([Abschnitt](#stack-aktualisieren)) |
 | `POST /api/docker/stacks/{name}/update/apply` | Verwaltungszugriff | Stack-Update: Job starten |
 | `GET /api/docker/stack-jobs/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Stacks: Jobstatus |
@@ -606,8 +608,10 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 | `POST /api/docker/stacks/{name}/import` | Verwaltungszugriff | ≤ 1600 KiB, `{"yaml": "<≤ 256 KiB>"}` | `200 {"revision", "findings", "envFiles", "envFilesTruncated"}` (unten) |
 | `POST /api/docker/stacks/{name}/preview` | Verwaltungszugriff | ≤ 1 KiB, `{"revision": "<43>", "waitSeconds": 10…120, "keepBackup": false, "profiles": ["migration"]}` | `200` Vorschau mit Nonce |
 | `POST /api/docker/stacks/{name}/apply` | Verwaltungszugriff | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<name>"}` | `202 {"jobId"}` |
-| `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | **kein Body** | `200 {"name", "revision", "size", "savedAt", "savedBy", "confirmNonce", "expiresAt"}` |
+| `POST /api/docker/stacks/{name}/discard/preview` | Verwaltungszugriff | **kein Body** | `200 {"name", "revision", "size", "savedAt", "savedBy", "confirmNonce", "expiresAt", "volumes", "warnings"}` |
 | `POST /api/docker/stacks/{name}/discard` | Verwaltungszugriff | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<name>"}` | `204` ohne Body |
+| `POST /api/docker/stacks/{name}/remove/preview` | Verwaltungszugriff | ≤ 1 KiB, `{"deleteVolumes": false}` | `200` Plan und Nonce ([Stack entfernen](#stack-entfernen)) |
+| `POST /api/docker/stacks/{name}/remove` | Verwaltungszugriff | ≤ 1 KiB, `{"confirmNonce": "<22>", "confirmName": "<name>"}` | `202 {"jobId"}` |
 | `GET /api/docker/stack-jobs/{jobId}` | Verwaltungszugriff **ohne Verlängerung** | – | `200` Jobstatus |
 
 **Bodies:** `Content-Type: application/json` (sonst `415`), genau ein JSON-Wert, keine unbekannten Felder, keine doppelten Schlüssel, gültiges UTF-8. Das YAML-Feld darf höchstens 256 KiB lang sein (nach dem Dekodieren). Verstöße → `400 invalid_input`. `waitSeconds` außerhalb 10…120 → `422 invalid_input` mit `findings: [{"code":"invalid_value","path":"request"}]`.
@@ -660,7 +664,7 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 
 - Nur Namen, Zustände, Anzahlen und Image-Referenzen; keine IDs, Ports, Mounts, Labels oder Env (E7). `dockerUnavailable` fehlt, wenn Docker erreichbar war; sonst haben alle Stacks `services: []`.
 - `imported: true` kennzeichnet einen übernommenen Stack. Vor seiner ersten Bereitstellung durch Dockpit ist `deployed: false`; die Statusliste zeigt die übernommenen Dienste bereits an.
-- `state` ∈ `ok`, `broken`. `lastOutcome` ∈ leer, `applied`, `rolled_back`, `rollback_failed`, `interrupted`. Dienst-`state` ∈ `running`, `exited`, `created`, `paused`, `restarting`, `removing`, `dead`, `missing`; `health` ∈ `healthy`, `unhealthy`, `starting`, `none`; `sync` ∈ `in_sync`, `drift`, `unknown`. `image` ist leer, wenn nur eine lokale Image-ID bekannt ist.
+- `state` ∈ `ok`, `broken`. `lastOutcome` ∈ leer, `applied`, `rolled_back`, `rollback_failed`, `interrupted`, `removed`, `remove_partial`. Dienst-`state` ∈ `running`, `exited`, `created`, `paused`, `restarting`, `removing`, `dead`, `missing`; `health` ∈ `healthy`, `unhealthy`, `starting`, `none`; `sync` ∈ `in_sync`, `drift`, `unknown`. `image` ist leer, wenn nur eine lokale Image-ID bekannt ist.
 - Höchstens 64 Stacks, 16 Dienste je Stack, 64 `unmanagedProjects` (Compose-Projektnamensregel RM-4).
 
 **Entwurf (`GET /api/docker/stacks/{name}`):** Bei übernommenen Stacks enthält die Antwort zusätzlich `imported: true`. `{"name", "draft": {"yaml", "revision", "savedAt", "savedBy"}, "deployed": {"revision", "deployedAt", "deployedBy"} | null, "draftDiffersFromDeployed", "state", "lastOutcome"}`. Das bereitgestellte YAML wird nicht geliefert. `draft` kann bei `state: "broken"` fehlen. Der Entwurf kann Geheimnisse enthalten: Er bleibt im Speicher der Editor-Komponente, nie in `localStorage`, URL oder globalem Store (E5). `dockpitd` prüft das YAML der Antwort (gültiges UTF-8, ≤ 256 KiB), sonst `502 docker_error`.
@@ -680,7 +684,7 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 }
 ```
 
-- `kind` ∈ `stack` (Bereitstellen), `stack_update` ([Stack aktualisieren](#stack-aktualisieren)).
+- `kind` ∈ `stack` (Bereitstellen), `stack_update` ([Stack aktualisieren](#stack-aktualisieren)), `stack_remove` ([Stack entfernen](#stack-entfernen), mit eigenen Werten).
 - `phase` ∈ `prepared`, `networks`, `volumes`, `retag` (nur Update), `services`, `committing`, `committed`, `rolling_back`. `outcome` ∈ `null`, `applied`, `rolled_back`, `rollback_failed`, `interrupted`. Dienst-`phase` wie beim Bearbeiten, zusätzlich `rolled_back`.
 - `step` (fehlgeschlagener Schritt, sonst leer oder fehlend) aus festem Katalog: `network_create`, `volume_create`, `service`, `commit_backups`, `commit_deployed`, `commit_metadata`, `commit`, `rollback`, `disable_restart`, `stop_old`, `rename_old`, `create_new`, `start_new`, `start_existing`, `verify_new`, `network_check`, `network_verify`, `check_binds`, `retag`, `unknown`, außerdem `networks`, `volumes`, `services` (Journal beim Phasenwechsel nicht schreibbar). `code` ∈ leer, `stack_storage_invalid`, `timeout`, `network_subnet_overlap`, `network_subnet_host_overlap`, `network_subnet_not_private`, `network_ipv6_requires_subnet`, `network_config_changed`, `invalid_value`. `notes` ⊂ `backup_not_removed`, `backup_not_listed`, `network_kept`, `volumes_created_kept`, `image_changed`. `message` ist ein fester deutscher Text. Bei Laufzeitfehlern zusätzlich `exitCode` und `lastState` (`created`, `exited`, `restarting`, `unhealthy`).
 - **Polling:** Die Oberfläche fragt jede Sekunde ab. Die Abfrage **verlängert den Verwaltungszugriff nicht** (IP-1). Läuft er ab (15 min ohne ändernde Aktion), antwortet die Route `403 elevation_required`, ohne den Helper zu fragen; lehnt der Helper die Freigabe ab, verwirft `dockpitd` sie lokal und antwortet ebenso. Die Oberfläche **beendet dann das Polling** und zeigt „Verwaltungszugriff abgelaufen“ (D4-3). Der Job läuft im Helper weiter; nach erneuter Erhöhung kann der Status wieder abgefragt werden, solange der Helper ihn aufbewahrt (16 Jobs, 1 h).
@@ -704,7 +708,7 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 | 409 | `stack_state_ambiguous` | Projekt nicht eindeutig bestimmbar: mehrere Container je Dienst, oder beim Import ein Container-Label `working_dir`, dem nicht zu trauen ist (Image trägt dasselbe Label oder ist nicht prüfbar) |
 | 409 | `stack_service_state` | Dienst ist `paused`, `restarting`, `removing` oder `dead`; zusätzlich `service` und `state` |
 | 409 | `stack_storage_invalid` | Ablage des Stacks unbrauchbar |
-| 409 | `stack_deployed` | Verwerfen eines bereitgestellten Stacks oder eines Stacks mit Docker-Ressourcen |
+| 409 | `stack_deployed` | Verwerfen eines bereitgestellten Stacks oder eines Stacks mit Containern oder Netzwerken |
 | 409 | `busy`, `conflict`, `port_in_use`, `edit_in_progress` | anderer Vorgang läuft (`busy` mit `Retry-After: 2`), Plan hat sich geändert, Port belegt, Container gesperrt |
 | 422 | `yaml_invalid`, `stack_invalid` | Struktur- bzw. Inhaltsfehler, mit `findings` (Befundcode `env_file_outside_project`: `env_file` eines Dienstes ohne Container liegt weder im Projektordner noch unter einer wirksamen Oberflächen-Freigabe oder `secretRoots`-Wurzel) |
 | 422 | `stack_limit`, `stack_unsupported` | mehr als 64 Stacks bzw. Docker-API < 1.44, Rootless oder Netlink nicht lesbar |
@@ -719,6 +723,49 @@ Compose-Stacks anlegen, prüfen und bereitstellen (Meilenstein 0.5, Phase D). Sp
 Fehler haben die Form `{"error":"<code>"}` plus die genannten Zusatzfelder; es gibt keine `message`. Das Frontend verzweigt nur über `error` (Texte `errors.<code>` in `de.json`).
 
 **Audit:** `dockpitd` schreibt `docker_stack_get`, `docker_stack_save`, `docker_stack_validate`, `docker_stack_preview`, `docker_stack_apply_start`, `docker_stack_apply_end`, `docker_stack_discard_preview` und `docker_stack_discard` mit Benutzer, Request-ID, Stack-Name (nur nach der Namensprüfung), `outcome` (`success`, `denied`, `invalid`, `policy_violation`, `conflict`, `busy`, `rate_limited`, `unavailable`, `budget_exceeded`, `discarded`, bei `apply_end` `applied`, `rolled_back`, `rollback_failed`, `interrupted`), `revision`/`deployed_revision` und Befunden als `codes` und `paths`. `preview` protokolliert je Dienst Aktion, Container und Image sowie die geänderten Pfade (Werte nur, wo sie nicht sensibel sind), angelegte Netzwerke mit Subnetzen und Volumes. `apply_start` trägt die Job-ID. `apply_end` schreibt `dockpitd` einmal je Job, sobald eine Statusabfrage einen Endzustand sieht, mit `job`, `outcome`, `step` (`<dienst>:<schritt>`), `codes` und `note`; Container-IDs, zugeteilte Subnetze und Dauer stehen im `helper_docker_stack_apply_end` des Helpers, der unabhängig vom Polling immer geschrieben wird. Statusabfragen selbst werden nicht protokolliert. Beim Import schreibt der Helper in `helper_docker_stack_import` zusätzlich `env_files` (Namen der vom Host gelesenen Env-Dateien, relativ zum Projektordner bzw. zur `secretRoots`-Wurzel; ohne Dateien aus Oberflächen-Freigaben; über den Projektordner gelesene Dateien erscheinen auch dann, wenn sie zugleich in einem freigegebenen Ordner liegen), `env_files_secret` (Anzahl der aus einer `secretRoots`-Wurzel oder Oberflächen-Freigabe gelesenen Dateien), `env_files_dropped` und `env_files_rejected` (jeweils Anzahl), bei Dateien aus Oberflächen-Freigaben außerdem `env_files_ui` (Anzahl) und `env_folder_ids` (Ordner-`id`); Host-Pfade und Dateiinhalte erscheinen nie. **Nie** im Audit oder Log: YAML, Env- und Labelwerte, `command`, `entrypoint`, `healthcheck.test`, Token, Nonces.
+
+### Stack entfernen
+
+Entfernt einen bereitgestellten oder übernommenen Stack. Spec: [stack-remove.md](specs/stack-remove.md). Zugriff, Bodyregeln, Projektion und Fehlerform wie bei den [Stacks](#stacks). Der Client schickt nur Name, `deleteVolumes`, Nonce und Bestätigung.
+
+**Vorschau (`POST /api/docker/stacks/{name}/remove/preview`, `200`):**
+
+```json
+{
+  "name": "media", "deleteVolumes": false,
+  "containers": [{ "service": "app", "name": "media-app-1", "class": "dockpit", "state": "running", "stopTimeout": 10 }],
+  "networks": [{ "name": "media_default", "remove": true, "reason": "" }],
+  "volumes": [{ "name": "media_data", "remove": false, "reason": "keep" }],
+  "warnings": ["container_data_lost"],
+  "uncheckedStacks": ["other"],
+  "calls": ["POST /v1.44/containers/<id>/stop?t=10"],
+  "estimatedSeconds": 85, "confirmNonce": "…", "expiresAt": "…"
+}
+```
+
+- `containers` in Stopp-Reihenfolge. `class` ∈ `backup`, `dockpit`, `adopted`, `recreated`, `unrelated` (`unrelated` bleibt stehen). `image` und `workingDir` nur bei `recreated`. `state` ∈ `created`, `running`, `paused`, `restarting`, `removing`, `exited`, `dead`, `other`. `service` kann leer sein, `name` nur bei `unrelated`.
+- `reason` ist bei `remove: true` leer, sonst ∈ `keep`, `external`, `in_use`, `not_owned`, `definition_unreadable`.
+- `warnings` ⊂ `recreated_containers`, `unrelated_containers`, `anonymous_volumes_orphaned`, `network_namespace_dependents`, `draft_differs_deployed`, `volumes_data_loss`, `imported_volumes_block_name`, `references_unchecked`, `container_data_lost`.
+- `uncheckedStacks` fehlt, wenn alle Definitionen lesbar waren.
+- `calls` enthält nur Stoppen, `DELETE` von Containern (`force=false&v=false`), Netzwerken und Volumes (`force=false`).
+
+**Ausführen (`POST …/remove`):** `202 {"jobId"}`. Der Plan wird neu berechnet; weicht er ab, `409 conflict`.
+
+**Jobstatus:** `kind: "stack_remove"`, `services: []`, dazu `objects: [{"kind": "container|network|volume", "name", "result"}]`. `result` ∈ leer (offen), `removed`, `already_gone`, `kept`, `failed`. `phase` ∈ `prepared`, `stopping`, `removing`, `committing`, `committed`. `outcome` ∈ `null`, `removed`, `remove_partial`, `rolled_back`, `interrupted`. `step` ∈ leer, `stop`, `container_remove`, `network_remove`, `volume_remove`, `commit`. `notes` ⊂ `network_kept`, `volume_kept`, `restart_failed`. Nach `remove_partial` plant eine neue Vorschau nur den Rest.
+
+**Fehler** wie bei den [Stacks](#stacks). Bedeutung hier:
+
+| `error` | beim Entfernen |
+|---|---|
+| `stack_name_foreign` | nie bereitgestellt, nicht übernommen, nur fremde Ressourcen |
+| `no_changes` | nichts zu entfernen |
+| `stack_state_ambiguous` | widersprüchliche Labels, Swarm, mehr als 48 Container, 8 Netzwerke oder 32 Volumes, unbrauchbarer Containername |
+| `stack_service_state` | ein zu entfernender Container ist `paused` oder `removing` |
+| `stack_budget_exceeded` | geschätzte Dauer über 45 min |
+
+**Verwerfen danach:** `discard` ist erlaubt, sobald kein `deployed.yaml`, keine `deployedRevision`, kein offenes Journal und keine Container oder Netzwerke mit den Labels des Stacks mehr da sind. Volumes und eine Übernahme blockieren nicht: Die Vorschau listet sie in `volumes`, `warnings` enthält `imported_volumes_block_name`, wenn eines davon ohne Dockpit-Label den Namen für eine neue Bereitstellung blockiert.
+
+**Audit:** `docker_stack_remove_preview`, `docker_stack_remove_start`, `docker_stack_remove_end` (nicht `apply_end`), im Helper mit Präfix `helper_`, dazu `…_remove_denied` und `…_remove_recover`. Je Objekt ein Eintrag `containers.<name>`, `networks.<name>`, `volumes.<name>` in `values` (Klasse bzw. Aktion, am Ende Ergebnis). Große Stacks verteilen sich auf mehrere Ereignisse desselben Jobs, nichts wird gekürzt. `helper_docker_stack_remove_start` steht vor dem ersten Docker-Aufruf im Log.
 
 ### Secrets-Ordner
 
