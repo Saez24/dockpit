@@ -18,6 +18,7 @@ import { WARNING_LABELS } from '../../containers/edit/edit-warnings';
 import { imageChangeRows } from '../../containers/update/image-change-rows';
 import { stackNoticeId, UpdateNotice } from '../../containers/update/update-notice';
 import type { StackJobPlan } from '../shared/stack-job-plan';
+import { StackPreviewSources } from '../shared/stack-preview-sources';
 import { StackPullChain } from '../stack-pull-chain/stack-pull-chain';
 import { StackUpdateErrorInfo, stackUpdateErrorInfo } from './stack-update-errors';
 
@@ -54,7 +55,7 @@ const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
  */
 @Component({
   selector: 'app-stack-update-dialog',
-  imports: [DatePipe, FormField, StackPullChain, MatDialogTitle, MatDialogContent, MatDialogActions],
+  imports: [DatePipe, FormField, StackPreviewSources, StackPullChain, MatDialogTitle, MatDialogContent, MatDialogActions],
   styleUrls: ['../../containers/update/update-dialog.scss', './stack-update-dialog.scss'],
   template: `
     <h2 mat-dialog-title id="su-title" tabindex="-1">{{ locale.format('update.stack.title', { name: data.name }) }}</h2>
@@ -115,10 +116,22 @@ const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
               </section>
             }
 
+            <app-stack-preview-sources [preview]="plan" />
+
             <h3>{{ locale.t('stacks.list.colServices') }}</h3>
             @for (s of services(); track s.service) {
               <section class="svc" [attr.data-service]="s.service" [attr.aria-labelledby]="'su-svc-' + s.service">
                 <h4 [id]="'su-svc-' + s.service"><span class="mono">{{ s.service }}</span> · {{ actionLabel(s) }}</h4>
+                @if (withheldChanges(s); as withheld) {
+                  @if (withheld.length) {
+                    <ul data-env-changes>
+                      @for (change of withheld; track change.path) {
+                        @let kindKey = 'stacks.preview.changeKind.' + change.kind;
+                        <li><code>{{ change.path }}</code> {{ locale.t(kindKey) }}</li>
+                      }
+                    </ul>
+                  }
+                }
                 @if (s.action === 'replace') {
                   <ul data-impact>
                     <li>{{ locale.t(s.impact?.downtime ? 'update.stack.downtime' : 'update.stack.noDowntime') }}</li>
@@ -267,6 +280,11 @@ export class StackUpdateDialog {
 
   protected actionLabel(s: StackUpdateService): string {
     return this.locale.t(`stacks.action.${s.action}`);
+  }
+
+  /** Env-Änderungen ohne Werte (EF-6a). */
+  protected withheldChanges(s: StackUpdateService) {
+    return (s.changes ?? []).filter((c) => !!c.kind);
   }
 
   protected short(id: string): string {

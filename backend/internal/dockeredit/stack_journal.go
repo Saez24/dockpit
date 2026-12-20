@@ -41,10 +41,15 @@ const (
 	// journalVersionStackUpdate is the version of a stack update journal; an
 	// older helper keeps it as foreign and answers busy.
 	journalVersionStackUpdate = 5
-	maxStackJobTags           = 16
-	maxStackJobNetworks       = 8
-	maxStackJobVolumes        = 32
-	stackJournalFileTmpl      = "stack-%s.json"
+	// journalVersionStackDir and journalVersionStackUpdateDir are the same
+	// journals with a project directory (stack env folders spec, A-3). Without
+	// one, the versions 3 and 5 are still written.
+	journalVersionStackDir       = 7
+	journalVersionStackUpdateDir = 8
+	maxStackJobTags              = 16
+	maxStackJobNetworks          = 8
+	maxStackJobVolumes           = 32
+	stackJournalFileTmpl         = "stack-%s.json"
 )
 
 var (
@@ -85,7 +90,10 @@ type StackJournal struct {
 	Services         []StackJournalService `json:"services"`
 	Profiles         []string              `json:"profiles,omitempty"`
 	InactiveServices []string              `json:"inactiveServices,omitempty"`
-	// Tags are the tags a stack update moves; version 5 only.
+	// ProjectDirectory is the one the apply check used (version 7: the
+	// draft's, committed as deployed; version 8: the deployed one).
+	ProjectDirectory string `json:"projectDirectory,omitempty"`
+	// Tags are the tags a stack update moves; versions 5 and 8 only.
 	Tags []StackJournalTag `json:"tags,omitempty"`
 
 	// Removal holds the objects of a stack removal (version 6); it has its
@@ -144,8 +152,13 @@ func (r *StackJournal) fileName() string {
 
 // stackJournalKind reports whether version and kind belong together.
 func stackJournalKind(version int, kind string) bool {
-	return version == journalVersionStack && kind == KindStack || version == journalVersionStackUpdate && kind == KindStackUpdate ||
-		version == journalVersionStackRemove && kind == KindStackRemove
+	switch version {
+	case journalVersionStack, journalVersionStackDir:
+		return kind == KindStack
+	case journalVersionStackUpdate, journalVersionStackUpdateDir:
+		return kind == KindStackUpdate
+	}
+	return version == journalVersionStackRemove && kind == KindStackRemove
 }
 
 // validate checks every field against its whitelist (M-1/M-2 by analogy).
@@ -157,10 +170,13 @@ func (r *StackJournal) validate() error {
 	switch {
 	case r.Removal != nil:
 		return bad("containers")
-	case r.Version != journalVersionStack && r.Version != journalVersionStackUpdate:
+	case !slices.Contains([]int{journalVersionStack, journalVersionStackUpdate, journalVersionStackDir, journalVersionStackUpdateDir}, r.Version):
 		return bad("version")
 	case !stackJournalKind(r.Version, r.Kind):
 		return bad("kind")
+	case (r.Version == journalVersionStackDir || r.Version == journalVersionStackUpdateDir) != (r.ProjectDirectory != ""),
+		r.ProjectDirectory != "" && !ValidProjectDirectory(r.ProjectDirectory):
+		return bad("projectDirectory")
 	case !reJobID.MatchString(r.JobID):
 		return bad("jobId")
 	case !reActor.MatchString(r.User):
@@ -223,7 +239,7 @@ func (r *StackJournal) validate() error {
 	return r.validateUpdate()
 }
 
-// validateUpdate rejects every cross combination of version 3 and 5.
+// validateUpdate rejects every cross combination of apply and update.
 func (r *StackJournal) validateUpdate() error {
 	bad := badJournal
 	retagged := r.Phase == StackPhaseRetag || r.Intent == intentRetag

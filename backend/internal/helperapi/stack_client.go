@@ -56,13 +56,16 @@ func (e *StackFailure) Error() string {
 
 // StackSaveBody is the body of save as dockpitd forwards it.
 type StackSaveBody struct {
-	YAML         string `json:"yaml"`
-	BaseRevision string `json:"baseRevision"`
+	YAML             string  `json:"yaml"`
+	BaseRevision     string  `json:"baseRevision"`
+	ProjectDirectory *string `json:"projectDirectory,omitempty"`
 }
 
 // StackValidateBody is the body of validate as dockpitd forwards it.
 type StackValidateBody struct {
 	YAML string `json:"yaml"`
+	// ProjectDirectory is sent by validate only; import rejects it.
+	ProjectDirectory string `json:"projectDirectory,omitempty"`
 }
 
 // StackSaveResult is the answer of save.

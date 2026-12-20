@@ -167,8 +167,8 @@ func main() {
 		srv.StackParse, edit.StackParse, edit.StackAcquire = gate.Findings, gate.Definition, gate.Acquire
 		srv.StackPrepare = stackspec.Prepare
 		edit.StackPrepareImported = stackspec.PrepareImported
-		// Sole host file access of the import path; see dockeredit.NewHostEnvReader.
-		edit.StackReadHostEnv = dockeredit.NewHostEnvReader(editLog, trustedSecretRoots, owners,
+		// Sole host file access of import and editor; see dockeredit.NewHostEnvReaders.
+		edit.StackReadHostEnv, edit.StackReadSecretEnv = dockeredit.NewHostEnvReaders(editLog, trustedSecretRoots, owners,
 			dockeredit.LookupUser, elevateAuthorize, srv.Folders.Release)
 		// SIGTERM: a stack apply job finishes its current Docker call and
 		// starts no new step; its journal stays (stack spec §11.8).

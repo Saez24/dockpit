@@ -112,6 +112,9 @@ type Service struct {
 	StackPrepareImported func(context.Context, []byte, string, map[string]*Inspect, ProjectEnvReader) ([]byte, []StackEnvFile, []StackFinding)
 	// StackReadHostEnv reads one env file from the host (see ReadHostEnvFile).
 	StackReadHostEnv HostEnvReader
+	// StackReadSecretEnv reads env_file for drafts of the editor; nil means
+	// that no folder is approved.
+	StackReadSecretEnv SecretEnvReader
 	// StackAcquire takes a parse slot for the apply check (SA-8.1); nil
 	// answers stack_unavailable on apply.
 	StackAcquire StackParseAcquirer
@@ -504,6 +507,12 @@ type AuditEvent struct {
 	// EnvFilesSecret is how many of the files came from a secret root
 	// (source=secret) rather than the project directory; a count only.
 	EnvFilesSecret int `json:",omitempty"`
+	// ProjectDirectory is the project directory of a stack operation, for
+	// save also the previous one (EF-9). DraftSavedBy names another admin who
+	// wrote the draft whose plan reads the actor's folders (EF-7a).
+	ProjectDirectory    string `json:",omitempty"`
+	ProjectDirectoryOld string `json:",omitempty"`
+	DraftSavedBy        string `json:",omitempty"`
 	// AdjustmentPaths are the paths of the server-side adjustments of
 	// preview and apply_start, bounded by [AdjustmentAuditPaths]. Their
 	// values are never recorded (S-2); AdjustmentsDropped counts the paths

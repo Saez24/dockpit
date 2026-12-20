@@ -211,6 +211,8 @@ func (ev *AuditEvent) boundScalars() {
 		{&ev.Name, maxAuditNameLen}, {&ev.BackupName, maxAuditNameLen},
 		{&ev.ImageOld, maxAuditImageLen}, {&ev.ImageNew, maxAuditImageLen}, {&ev.Ref, maxAuditImageLen},
 		{&ev.RemoteDigest, maxAuditIDLen}, {&ev.ImageIDTag, maxAuditIDLen},
+		{&ev.ProjectDirectory, maxProjectDirectory}, {&ev.ProjectDirectoryOld, maxProjectDirectory},
+		{&ev.DraftSavedBy, maxAuditUserLen},
 	} {
 		*f.s = clean(*f.s, f.n)
 	}
@@ -309,6 +311,7 @@ func (ev *AuditEvent) encodedSize() int {
 		ev.Step, ev.Note, ev.Name, ev.BackupName, ev.ImageOld, ev.ImageNew,
 		ev.Kind, ev.DuplicateOfClaimed, ev.Action, ev.Severity,
 		ev.Ref, ev.RemoteDigest, ev.ImageIDTag,
+		ev.ProjectDirectory, ev.ProjectDirectoryOld, ev.DraftSavedBy,
 	} {
 		n += jsonStringLen(s)
 	}

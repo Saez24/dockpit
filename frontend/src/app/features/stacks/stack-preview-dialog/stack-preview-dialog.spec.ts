@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ApplicationRef, Injector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MATERIAL_ANIMATIONS } from '@angular/material/core';
+import { MatDialog } from '@angular/material/dialog';
 import de from '../../../../i18n/de.json';
 import { StackPreview } from '../../../core/api/stack';
 import { JOB_ID, REV_A } from '../../../core/api/stack.fixtures';
@@ -174,5 +175,53 @@ describe('StackPreviewDialog', () => {
     http.expectOne(`${URL}/preview`).flush(preview({ confirmNonce: NEXT_NONCE }));
     await stable();
     expect(button('apply').disabled).toBe(false);
+  });
+
+  it('verlangt bei fremdem Autor eine eigene Bestätigung; jede neue Vorschau setzt sie zurück', async () => {
+    const foreign = { warnings: ['draft_foreign_author'], draftSavedBy: 'mallory', draftSavedAt: '2026-12-19T10:00:00Z' };
+    await open(preview(foreign));
+    const box = () => dialog().querySelector<HTMLInputElement>('[data-option="foreign-author"] input')!;
+    expect(dialog().querySelector('[data-important="foreign"]')!.textContent).toContain('mallory');
+    expect(dialog().querySelector('[data-option="foreign-author"]')!.textContent).toContain('mallory');
+    await type(NAME);
+    expect(button('apply').disabled).toBe(true);
+    dialog().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    http.expectNone(`${URL}/apply`);
+    box().click();
+    await stable();
+    expect(button('apply').disabled).toBe(false);
+
+    checkbox().click();
+    await stable();
+    http.expectOne(`${URL}/preview`).flush(preview({ ...foreign, keepBackup: true, confirmNonce: NEXT_NONCE }));
+    await stable();
+    expect(box().checked).toBe(false);
+    expect(button('apply').disabled).toBe(true);
+    TestBed.inject(MatDialog).closeAll();
+    await outcome;
+  });
+
+  it('zeigt Env-Dateien, aufgelöste Binds und zurückgehaltene Änderungen ohne Werte', async () => {
+    await open(preview({
+      projectDirectory: '/home/ops/compose/media',
+      envFiles: [{ service: 'db', image: 'postgres:16', path: '/home/ops/compose/secrets/db.env', source: 'ui' }],
+      relativeBinds: [{ service: 'db', target: '/data', path: '/home/ops/volumes/db' }],
+      services: [{
+        service: 'db', containerName: 'media-db-1', action: 'replace', image: 'postgres:16',
+        changes: [{ path: 'env.TOKEN', old: '', new: '', sensitive: true, kind: 'removed' }],
+        adjustments: [{ path: 'env.LANG', old: '', new: '', sensitive: true }],
+      }],
+    }));
+    const files = dialog().querySelector('[data-env-files]')!.textContent!;
+    for (const part of ['db', 'postgres:16', '/home/ops/compose/secrets/db.env', de['stacks.preview.envSource.ui']]) {
+      expect(files).toContain(part);
+    }
+    expect(dialog().querySelector('[data-binds]')!.textContent).toContain('/home/ops/volumes/db');
+    expect(dialog().querySelector('[data-env-visible]')).not.toBeNull();
+    expect(dialog().querySelector('[data-kind]')!.textContent).toBe(de['stacks.preview.changeKind.removed']);
+    expect(dialog().querySelector('[data-withheld]')).not.toBeNull();
+    expect(button('reveal')).toBeNull();
+    TestBed.inject(MatDialog).closeAll();
+    await outcome;
   });
 });

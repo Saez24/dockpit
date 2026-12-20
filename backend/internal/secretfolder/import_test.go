@@ -41,7 +41,7 @@ func TestImportAbsoluteEnvFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			read := dockeredit.NewHostEnvReader(nil, nil, nil, nil, nil, e.s.Release)
+			read, _ := dockeredit.NewHostEnvReaders(nil, nil, nil, nil, nil, e.s.Release)
 			bound := func(ctx context.Context, dir, name string) (dockeredit.HostEnvFile, error) {
 				return read(ctx, tt.actor, dir, name)
 			}

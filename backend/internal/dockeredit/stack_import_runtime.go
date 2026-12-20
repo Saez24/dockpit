@@ -12,7 +12,12 @@ import (
 // env files read for that are returned for the import preview.
 func (s *Service) parseImportedStack(ctx context.Context, actor, name string, raw []byte, readLog *hostEnvAudit) ([]byte, *StackDefinition, []StackFinding, map[string]*Inspect, []StackEnvFile, error) {
 	def, findings, err := s.parseStackDraft(ctx, raw, name)
-	if err != nil || def != nil || s.StackPrepareImported == nil || !slices.ContainsFunc(findings, requiresComposeContext) {
+	unresolved := def != nil && def.Unresolved
+	needsContext := unresolved || def == nil && slices.ContainsFunc(findings, requiresComposeContext)
+	if err != nil || !needsContext || s.StackPrepareImported == nil {
+		if unresolved {
+			def, findings = nil, unresolvedFindings(def)
+		}
 		return raw, def, findings, nil, nil, err
 	}
 	snapshots, err := s.snapshotStackImport(ctx, name)
@@ -30,6 +35,9 @@ func (s *Service) parseImportedStack(ctx context.Context, actor, name string, ra
 		return nil, nil, findings, nil, nil, nil
 	}
 	def, findings, err = s.parseStackDraft(ctx, prepared, name)
+	if def != nil && def.Unresolved {
+		def, findings = nil, unresolvedFindings(def)
+	}
 	return prepared, def, findings, snapshots, envFiles, err
 }
 
@@ -55,37 +63,57 @@ func loggedHostEnvReader(read HostEnvReader, actor string, log *hostEnvAudit) Pr
 	}
 	return func(ctx context.Context, projectDir, rel string) (HostEnvFile, error) {
 		file, err := read(ctx, actor, projectDir, rel)
-		if log == nil {
-			return file, err
-		}
-		if in := file.Inactive; in != nil && !slices.ContainsFunc(log.inactive,
-			func(o InactiveRelease) bool { return o.ID == in.ID }) {
-			log.inactive = append(log.inactive, *in)
-		}
-		switch {
-		case err == nil:
-			// Of a UI release only the count and the folder id are audited.
-			if file.FolderID == "" {
-				log.files = append(log.files, file.Name)
-			}
-			if file.Secret {
-				log.secret++
-			}
-			if file.FolderID != "" {
-				log.ui++
-				if !slices.Contains(log.folderIDs, file.FolderID) {
-					log.folderIDs = append(log.folderIDs, file.FolderID)
-				}
-			}
-		case ctx.Err() == nil:
-			log.rejected++
+		if log != nil {
+			log.record(ctx, file, err)
 		}
 		return file, err
 	}
 }
 
+// record adds the outcome of one read.
+func (log *hostEnvAudit) record(ctx context.Context, file HostEnvFile, err error) {
+	if in := file.Inactive; in != nil && !slices.ContainsFunc(log.inactive,
+		func(o InactiveRelease) bool { return o.ID == in.ID }) {
+		log.inactive = append(log.inactive, *in)
+	}
+	switch {
+	case err == nil:
+		// Of a UI release only the count and the folder id are audited.
+		if file.FolderID == "" {
+			log.files = append(log.files, file.Name)
+		}
+		if file.Secret {
+			log.secret++
+		}
+		if file.FolderID != "" {
+			log.ui++
+			if !slices.Contains(log.folderIDs, file.FolderID) {
+				log.folderIDs = append(log.folderIDs, file.FolderID)
+			}
+		}
+	case ctx.Err() == nil:
+		log.rejected++
+	}
+}
+
 func requiresComposeContext(f StackFinding) bool {
-	return f.Code == "bind_relative" || f.Code == "key_unsupported" && strings.HasSuffix(f.Path, ".env_file")
+	// The import also accepts env_file forms the editor parser rejects.
+	return f.Code == "bind_relative" || strings.Contains(f.Path, ".env_file")
+}
+
+// unresolvedFindings names what the import could not resolve.
+func unresolvedFindings(def *StackDefinition) []StackFinding {
+	var out []StackFinding
+	for _, name := range def.Order {
+		svc := def.Services[name]
+		for _, r := range svc.EnvFiles {
+			out = append(out, StackFinding{Code: "key_unsupported", Path: r.Path, Line: r.Line, Column: r.Column, Service: name})
+		}
+		for _, b := range svc.RelativeBinds {
+			out = append(out, StackFinding{Code: "bind_relative", Path: b.Path, Line: b.Line, Column: b.Column, Service: name})
+		}
+	}
+	return out
 }
 
 func isPrimaryComposeContainer(labels map[string]string) bool {

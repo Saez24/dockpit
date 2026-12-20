@@ -63,21 +63,25 @@ func (f StackFinding) Advisory() bool { return f.Code == "version_obsolete" }
 type StackSaveRequest struct {
 	YAML         string
 	BaseRevision string
+	// ProjectDirectory is nil to keep the stored one and "" to remove it.
+	ProjectDirectory *string
 }
 
 // DecodeStackSave strictly reads the save body without parsing YAML.
 func DecodeStackSave(r io.Reader) (*StackSaveRequest, error) {
 	var wire struct {
-		YAML         *string `json:"yaml"`
-		BaseRevision string  `json:"baseRevision"`
+		YAML             *string `json:"yaml"`
+		BaseRevision     string  `json:"baseRevision"`
+		ProjectDirectory *string `json:"projectDirectory"`
 	}
 	if err := decodeStrict(r, MaxStackSaveBody, &wire); err != nil {
 		return nil, err
 	}
-	if wire.YAML == nil || wire.BaseRevision != "" && !reStackRevision.MatchString(wire.BaseRevision) {
+	if wire.YAML == nil || wire.BaseRevision != "" && !reStackRevision.MatchString(wire.BaseRevision) ||
+		wire.ProjectDirectory != nil && len(*wire.ProjectDirectory) > maxStackBodyDirectory {
 		return nil, fmt.Errorf("%w: stack save fields", ErrSpec)
 	}
-	return &StackSaveRequest{YAML: *wire.YAML, BaseRevision: wire.BaseRevision}, nil
+	return &StackSaveRequest{YAML: *wire.YAML, BaseRevision: wire.BaseRevision, ProjectDirectory: wire.ProjectDirectory}, nil
 }
 
 // stackRate limits each user's requests in a rolling one-minute interval.
@@ -140,6 +144,8 @@ type StackDeployment struct {
 	DeployedAt time.Time `json:"deployedAt"`
 	DeployedBy string    `json:"deployedBy"`
 	Profiles   []string  `json:"profiles,omitempty"`
+	// ProjectDirectory is the one the deployment used.
+	ProjectDirectory string `json:"projectDirectory,omitempty"`
 }
 
 // StackDetails is the elevated response for one stack.
@@ -152,6 +158,7 @@ type StackDetails struct {
 	DraftDiffersFromDeployed bool             `json:"draftDiffersFromDeployed"`
 	State                    string           `json:"state"`
 	LastOutcome              string           `json:"lastOutcome"`
+	ProjectDirectory         string           `json:"projectDirectory,omitempty"`
 }
 
 // GetStack returns the draft only if its file passes the storage checks.
@@ -182,11 +189,13 @@ func (s *Service) GetStack(name string) (*StackDetails, error) {
 	}
 	if meta != nil {
 		result.Imported = meta.Adopted != nil
+		result.ProjectDirectory = meta.ProjectDirectory
 		if result.Draft != nil {
 			result.Draft.SavedAt, result.Draft.SavedBy = meta.DraftSavedAt, meta.DraftSavedBy
 		}
 		if meta.DeployedAt != nil {
-			result.Deployed = &StackDeployment{Revision: meta.DeployedRevision, DeployedAt: *meta.DeployedAt, DeployedBy: meta.DeployedBy, Profiles: meta.DeployedProfiles}
+			result.Deployed = &StackDeployment{Revision: meta.DeployedRevision, DeployedAt: *meta.DeployedAt, DeployedBy: meta.DeployedBy, Profiles: meta.DeployedProfiles,
+				ProjectDirectory: meta.DeployedProjectDirectory}
 		}
 		result.LastOutcome = meta.LastOutcome
 	}
@@ -224,6 +233,13 @@ func (s *Service) observeStack(name string, err error) {
 // SaveStack stores a structurally parsed draft. Host checks are deferred
 // to preview. Call BeginStackSave before invoking the parser.
 func (s *Service) SaveStack(ctx context.Context, user, name string, req *StackSaveRequest) (revision, deployedRevision string, err error) {
+	return s.SaveStackAudited(ctx, user, name, req, nil)
+}
+
+// SaveStackAudited is [Service.SaveStack]; ev (may be nil) receives the old
+// and new project directory, because the YAML revision does not change with
+// it (EF-9).
+func (s *Service) SaveStackAudited(ctx context.Context, user, name string, req *StackSaveRequest, ev *AuditEvent) (revision, deployedRevision string, err error) {
 	if !s.StackAvailable() {
 		return "", "", editErr(ErrCodeStackUnavailable, nil)
 	}
@@ -232,6 +248,9 @@ func (s *Service) SaveStack(ctx context.Context, user, name string, req *StackSa
 	}
 	if len(req.YAML) > maxStackYAML || !utf8.ValidString(req.YAML) {
 		return "", "", editErr(ErrCodeYAMLInvalid, nil)
+	}
+	if dir := req.ProjectDirectory; dir != nil && *dir != "" && !s.projectDirectoryAllowed(*dir) {
+		return "", "", stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: []StackFinding{projectDirectoryFinding()}})
 	}
 	st := s.stacks
 	if req.BaseRevision == "" {
@@ -259,7 +278,16 @@ func (s *Service) SaveStack(ctx context.Context, user, name string, req *StackSa
 	}
 	defer root.Close()
 	raw := []byte(req.YAML)
+	// Every save, also one that only moves the project directory, makes the
+	// actor the author (EF-7a).
 	meta.DraftRevision, meta.DraftSavedAt, meta.DraftSavedBy = stackRevision(raw), now, user
+	previous := meta.ProjectDirectory
+	if req.ProjectDirectory != nil {
+		meta.ProjectDirectory = *req.ProjectDirectory
+	}
+	if ev != nil {
+		ev.ProjectDirectoryOld, ev.ProjectDirectory = previous, meta.ProjectDirectory
+	}
 	if err := writeStackDraft(root, meta, raw); err != nil {
 		s.observeStack(name, err)
 		return "", "", editErr(ErrCodeStackStorage, err)
