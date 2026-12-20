@@ -1195,3 +1195,103 @@ func TestStackTamperedFilesAreStorageFaults(t *testing.T) {
 		})
 	}
 }
+
+// A kept backup carries the same labels as its service; the next preview,
+// the status and a further apply must not count it.
+func TestStackAfterKeepBackup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newApplyFixture(t)
+		appOld := f.deployFirst(t)
+		f.applyKeep(t)
+
+		// The inventory is unambiguous again: nothing differs.
+		if _, err := f.preview(t); !isCode(err, ErrCodeNoChanges) {
+			t.Fatalf("preview with a kept backup = %v, want no_changes", err)
+		}
+		st, err := f.s.StatusStack(t.Context(), testStackName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.OrphanedServices != 0 {
+			t.Errorf("orphaned = %d, want 0", st.OrphanedServices)
+		}
+		for _, sv := range st.Services {
+			if sv.State != "running" {
+				t.Errorf("status of %s = %q, want running", sv.Service, sv.State)
+			}
+		}
+
+		app := f.def.Services["app"]
+		app.Spec.Env = []EnvVar{{"TZ", "Europe/Berlin"}}
+		f.def.Services["app"] = app
+		f.save(t, testStackYAML+"# third\n")
+		f.applyKeep(t)
+		list, err := f.s.store().backups()
+		if err != nil || len(list) != 2 || f.ae.view(appOld) == nil {
+			t.Fatalf("backups = %+v, %v", list, err)
+		}
+		if _, err := f.preview(t); !isCode(err, ErrCodeNoChanges) {
+			t.Fatalf("preview with two kept backups = %v, want no_changes", err)
+		}
+	})
+}
+
+// Only a stopped container whose ID and name are both in backups.json is
+// hidden from the inventory.
+func TestStackKeepBackupStaysStrict(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		edit func(t *testing.T, f *applyFixture, id string)
+	}{
+		{"running", func(t *testing.T, f *applyFixture, id string) {
+			if err := f.ae.ContainerStart(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"renamed", func(t *testing.T, f *applyFixture, id string) {
+			if err := f.ae.ContainerRename(t.Context(), id, "other"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"not listed", func(_ *testing.T, f *applyFixture, id string) { f.s.dropBackup(id) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newApplyFixture(t)
+				appOld := f.deployFirst(t)
+				f.applyKeep(t)
+				tt.edit(t, f, appOld)
+				if _, err := f.preview(t); !isCode(err, ErrCodeStackAmbiguous) {
+					t.Errorf("preview = %v, want %s", err, ErrCodeStackAmbiguous)
+				}
+				time.Sleep(3 * time.Second) // status cache
+				st, err := f.s.StatusStack(t.Context(), testStackName)
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(st.Services, func(s StackServiceStatus) bool { return s.Service == "app" })
+				if i < 0 || st.Services[i].State != "missing" {
+					t.Errorf("status = %+v, want app ambiguous (missing)", st.Services)
+				}
+			})
+		})
+	}
+}
+
+// applyKeep previews with keepBackup, applies and waits for success.
+func (f *applyFixture) applyKeep(t *testing.T) {
+	t.Helper()
+	res, err := f.s.PreviewStack(t.Context(), f.user, testGrant, testStackName, &StackPreviewRequest{Revision: f.rev, WaitSeconds: 30, KeepBackup: true})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	jobID, _, err := f.apply(t, res.ConfirmNonce)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	f.s.Wait()
+	st, err := f.s.StackJobStatus(f.user, jobID)
+	if err != nil || *st.Outcome != OutcomeApplied {
+		t.Fatalf("apply status = %+v, %v", st, err)
+	}
+}
