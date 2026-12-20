@@ -1,6 +1,6 @@
 # Spezifikation: Stacks mit Secrets-Ordner, Projektordner, Bind-Ordnern und externen Netzwerken
 
-Status: **Entwurf (Lars, 2026-12-20).** Nichts umgesetzt. Offen: Entscheidungen des Nutzers (§11) und Freigabe durch Elena (§8). Umsetzung: Gregor (Go), Kilian (Angular), Jelena (Texte), Isabel (Gestaltung), Lukas (Doku), Lars (Paketierung).
+Status: **Entwurf (Lars, 2026-12-20).** Nichts umgesetzt. E-1 bis E-6 vom Nutzer wie empfohlen entschieden (2026-12-20). Review Elena (2026-12-20) eingearbeitet (H-1 bis H-4, M-1 bis M-6, Niedrig); **H-1 bis H-4 zur erneuten Prüfung**, erst dann beginnt P1. P2 darf mit Auflage M-6 beginnen. Umsetzung: Gregor (Go), Kilian (Angular), Jelena (Texte), Isabel (Gestaltung), Lukas (Doku), Lars (Paketierung).
 
 Bezug: [stack-apply.md](stack-apply.md) (§4, §7.5.1, §10, §11), [stack-folders.md](stack-folders.md) (Freigaben, transiente Unit), [container-edit.md](container-edit.md) §5.2 (Bind-Policy), `linux-standards` §1, §4, §9, `security-standards` §14.
 
@@ -42,7 +42,8 @@ Ablauf für den Nutzer: Secrets-Ordner einmal freigeben, YAML einfügen, Projekt
 | Werte beim Speichern in den Entwurf schreiben | Env-Datei, `compose.yaml`, `deployed.yaml`, Container | jeder Admin mit Verwaltungszugriff liest sie über `get`; umgeht die Admin-Bindung der Freigabe (N-5); Änderungen der Datei wirken nicht |
 | **Verweis behalten, bei Vorschau und Bereitstellen lesen (empfohlen)** | Env-Datei, Container | Entwurf bleibt wie geschrieben; geänderte Datei wirkt beim nächsten Bereitstellen |
 
-- **EF-6** Der Entwurf bleibt byte-gleich. Werte stehen nie in `compose.yaml`, `deployed.yaml`, `stack.json`, Journal, Audit, Log, Befund oder API-Antwort. Sie leben nur im Arbeitsspeicher eines Aufrufs bzw. des Apply-Jobs.
+- **EF-6** Der Entwurf bleibt byte-gleich. Werte stehen nie in `compose.yaml`, `deployed.yaml`, `stack.json`, Journal, Audit, Log, Befund oder API-Antwort. Sie leben nur im Arbeitsspeicher eines Aufrufs bzw. des Apply-Jobs. Das gilt für **im Editor gespeicherte** Entwürfe. Importierte Entwürfe enthalten die beim Import aufgelösten Werte weiterhin (`stack_import.go`), `get` zeigt sie jedem Admin mit Verwaltungszugriff.
+- **EF-6a** In Vorschau und Update-Vorschau leert der Helper `old` und `new` jeder `env.*`-Änderung und Anpassung von Diensten mit `env_file` (alle Env-Pfade des Dienstes, nicht nur die aus der Datei). Name, `sensitive` und die Art (neu, geändert, entfernt) bleiben; dafür bekommt `Change` ein eigenes Feld `kind`, weil zwei leere Werte die Art nicht mehr zeigen. Der Plan-Digest rechnet weiter mit den echten Werten. Variablennamen erscheinen in `changes` und in den Audit-Pfaden, Werte nie.
 - **Sichtbar bleiben** die Werte in der Konfiguration des Containers: für root, die Gruppe `docker` und Admins mit Verwaltungszugriff (Inspect, Bearbeiten-Ansicht). Das ist bei `docker compose` ebenso. Die Oberfläche sagt das.
 - Der `config-hash` enthält die Werte. Eine geänderte Datei ergibt in der Vorschau `replace`. Liste und Status lesen keine Dateien und zeigen die Änderung nicht an.
 
@@ -53,29 +54,33 @@ Ablauf für den Nutzer: Secrets-Ordner einmal freigeben, YAML einfügen, Projekt
 - Alle Prüfungen aus stack-folders (Kette, Eigentümer, Modus, ACL, `Nlink == 1`, Größen) und die Grenzen aus §7.5.1 (32 Dateien, 64 KiB je Datei, 256 KiB, 5 s) gelten unverändert. `environment` überschreibt `env_file`; höchstens 256 Einträge je Dienst.
 - `required: false` und Datei fehlt: übersprungen. Fehlende Freigabe ist kein „fehlt“, sondern `env_file_outside_project`.
 - Gleiches Konto, gleiche Freigabe: Stellt ein anderer Admin den Stack bereit, braucht er eine eigene. Sonst Befund, kein Lesen.
+- **EF-7a** Entwürfe gehören allen Admins, gelesen wird mit der Freigabe des Handelnden. Deshalb zeigt die Vorschau je Env-Datei den **absoluten Pfad** und die empfangenden Dienste mit Image. Wurde der Entwurf oder der Projektordner zuletzt von einem anderen Admin gespeichert (`draftSavedBy`) und liest die Vorschau Freigaben des Akteurs oder legt sie Ordner in seinem Home an, trägt sie die Warnung `draft_foreign_author` mit Name und Zeitpunkt. Die Oberfläche verlangt dafür eine eigene Bestätigung; das Audit hält `draft_saved_by` fest. `draftSavedBy` gehört in den Plan-Digest. Eine reine Änderung des Projektordners setzt `draftSavedBy` ebenfalls.
+- **EF-7b** (`secretRoots`) Über den Editor (Prüfen, Vorschau, Bereitstellen, Update) gilt eine `secretRoots`-Wurzel, deren Kette einem `secretRootOwners`-Benutzer gehört, **nur für diesen Benutzer** (`secretChain` liefert den Eigentümer; er muss der Akteur sein). Wurzeln, die durchgehend root gehören, gelten für alle Admins; `INSTALL.md` und der Policy-Kommentar sagen das. Der Import bleibt unverändert.
 
 ### 3.3 Wege
 
 | Weg | Liest Dateien |
 |---|---|
-| `save`, `get`, `discard`, `list`, `status`, Entfernen | nein; `env_file` wird nur syntaktisch geprüft |
+| `save`, `get`, `discard`, `list`, `status`, Entfernen | nein; Modus *strukturell* (EF-6b) |
 | `validate`, `preview` | ja |
 | `apply` (synchroner Prüfschritt) | ja, neu; Plan-Digest weicht ab → `409`, neue Vorschau. Der Job nutzt nur diesen Plan und liest nicht erneut |
 | Stack-Update (Images) | ja, für `deployed.yaml` mit `deployedProjectDirectory`; abweichende Werte → `stack_out_of_sync` (bestehend) |
-| Recovery, Rollback | nein (alte Container werden per ID wiederhergestellt) |
+| Recovery, Rollback | nein (alte Container werden per ID wiederhergestellt; sie parsen keine Definition) |
 
-Umsetzungshinweise für Gregor: Der Parser nimmt einen Kontext (`Projektordner`, `Leser` oder `nil`) und führt die Werte in die Definition zusammen, ohne YAML neu zu schreiben. Dateilesen belegt keinen der zwei Parse-Plätze (ST-26). Ein belegter Lese-Platz ergibt `429`, nicht wie heute `invalid_value`.
+- **EF-6b** `save`, `get`, `list`, `status`, Verwerfen und Entfernen parsen im Modus **strukturell**: `env_file` und relative Bind-Quellen sind gültig, die externen Netzwerke und Volumes werden vollständig geliefert. Eine so erzeugte Definition ist als `unresolved` markiert; `checkStack` lehnt sie ab (fail closed), damit nie ohne die Env-Werte bereitgestellt wird. Sonst verlöre „Stack entfernen“ eines anderen Stacks die `external`-Verweise und löschte dessen Volume.
 
-**Vorschau:** neues Feld `envFiles[]` wie beim Import (`service`, `name` relativ zur Wurzel, `source`), nie Inhalte oder Namen von Variablenwerten.
+Umsetzungshinweise für Gregor: `StackParser` (`stack_definition.go`) kennt heute weder Akteur noch Projektordner; er bekommt einen Kontext (`Akteur`, `Projektordner`, `Leser` oder `nil`) an allen Aufrufstellen (`stack_preview`, `stack_executor`, `stack_update`) und führt die Werte in die Definition zusammen, ohne YAML neu zu schreiben. **Der Projektordner wird beim Prüfschritt einmal gelesen, in Plan-Digest und Journal aufgenommen und nur von dort committet.** Env-Dateien werden nie unter `stacks.mu` gelesen (sonst blockiert ein hängendes Dateisystem alle Stack-Operationen). Dateilesen belegt keinen der zwei Parse-Plätze (ST-26). Ein belegter Lese-Platz ergibt `429`, nicht wie heute `invalid_value`.
 
-**Audit** (`preview`, `apply`, Update): `env_files_secret`, `env_files_ui`, `env_folder_ids`, `env_files_rejected`. Keine Dateinamen aus Oberflächen-Freigaben (A-1).
+**Vorschau:** neues Feld `envFiles[]` (`service`, `image`, absoluter `path`, `source`), nie Inhalte (EF-7a).
+
+**Audit** (`validate`, `preview`, `apply`, Update): `env_files_secret`, `env_files_ui`, `env_folder_ids`, `env_files_rejected` und `release_inactive` (heute nur beim Import); `preview` und `apply` zusätzlich `projectDirectory`. Keine Dateinamen aus Oberflächen-Freigaben (A-1).
 
 ## 4. (b) Projektordner ohne Container
 
 Ohne Container gibt es kein Label `working_dir`. Die Compose-Datei selbst liest der Helper weiterhin nie vom Host.
 
 - **EF-8** Der Stack bekommt das Feld **Projektordner** (absoluter Pfad). `save` nimmt es optional an, `stack.json` speichert `projectDirectory`, der Commit von Apply zusätzlich `deployedProjectDirectory`.
-- **EF-9** Regeln: absolut und sauber, gültige Zeichen, nicht in der Denylist, unter `/home/<benutzer>/` (mindestens ein Segment darunter, keine Punkt-Segmente) oder unter einer `bindRoots`-Wurzel. Er wird **nie geöffnet**; er dient nur der Pfadrechnung.
+- **EF-9** Regeln (bei jedem Laden aus `stack.json` erneut geprüft; `validate` nimmt das Feld mit derselben Prüfung an; `save` auditiert alt und neu, weil sich die YAML-Revision dabei nicht ändert): absolut und sauber, gültige Zeichen, nicht in der Denylist, unter `/home/<benutzer>/` (mindestens ein Segment darunter, keine Punkt-Segmente) oder unter einer `bindRoots`-Wurzel. Er wird **nie geöffnet**; er dient nur der Pfadrechnung.
 - Die Oberfläche schlägt ihn vor: Elternordner der Freigabe plus Stack-Name (Freigabe `/home/saez/compose/secrets`, Stack `webapps` → `/home/saez/compose/webapps`). Gespeichert wird nur, was sichtbar im Feld steht.
 - Relative Bind-Quellen werden `path.Join(Projektordner, source)` und danach unverändert nach der Bind-Policy geprüft. `~` bleibt `bind_relative`.
 - Die Vorschau zeigt die **aufgelösten absoluten Pfade**. Im Ausgangsfall führt `../../volumes/webapps` nach `/home/saez/volumes/webapps`, nicht unter `compose/`.
@@ -90,6 +95,7 @@ Ein fehlendes Ziel (`bind_source_missing`) wird nur dann zum Planpunkt `foldersC
 
 - **EF-10** Mount vom Typ `bind`, **nicht** `read_only`, nicht das Gerät eines Volumes.
 - **EF-11** Ziel unter dem Home des handelnden Admins, ohne Punkt-Segmente, ohne Überschneidung mit einer Freigabe oder `secretRoots`-Wurzel (in einen Secrets-Ordner legt kein Container Dateien).
+- `/home/<admin>/bin` und alles darunter wird weder angelegt noch übergeben (Debians `~/.profile` nimmt es in den `PATH`; ein Container könnte dort ein falsches `sudo` ablegen).
 - Der letzte Name enthält keinen Punkt (sonst vermutlich eine Datei wie `nginx.conf`).
 - Alle vorhandenen Vorfahren bestehen die Vertrauensregel der Bind-Prüfung (Admin oder root, nicht für g/o schreibbar, kein Symlink, kein ACL-Schreibrecht, keine Mountgrenze unterhalb des Homes); der nächste vorhandene trägt weder setgid noch Default-ACL.
 - Die lexikalische Bind-Policy (Denylist, `bindRoots`) besteht für den vollen Zielpfad.
@@ -103,7 +109,12 @@ Zwischenordner erhalten `0700`, der Zielordner `0700` (mit Besitzerwechsel nach 
 
 Wie stack-folders §7: transiente Unit mit `User=<admin>`, gleiche Eigenschaften und gleiches Protokoll wie dort §7.2, fester Name `dockpit-stackdir.service`, Programm `/usr/bin/dockpit-helper stackdir-worker`, Plan über stdin. Der Worker öffnet ab dem Home mit `openat2` (`RESOLVE_BENEATH|NO_SYMLINKS|NO_XDEV|NO_MAGICLINKS`), vergleicht `dev`/`ino`/Modus des nächsten Vorfahren mit dem Plan, legt mit `mkdirat` an („existiert schon“ ist eine Abweichung) und setzt den Modus mit `fchmod` auf dem Deskriptor. Die Helper-Unit bleibt unverändert.
 
-**Ablauf im Job** (vor jedem Stopp eines alten Containers): Plan ins Journal (neue Journalversion) → Ordner anlegen → Identitäten ins Journal → Besitzer (§6) → **volle** Bind-Prüfung durch den Helper → weiter wie bisher.
+- Protokoll wie stack-folders §7 **einschließlich des Inaktiv-Nachweises nach §7.6** (`secretfolder/unit.go`, `settle`): ohne Nachweis weder Rollback noch nächster Schritt.
+- Die Recovery prüft Konto und UID des Journal-Benutzers neu, bevor sie die Unit als dieser startet.
+- Die Laufzeit beider Units geht in `stackBudget` ein.
+- Jeder neu angelegte Zwischenordner wird vor dem nächsten `mkdirat` per `openat2` neu geöffnet und auf den Eigentümer geprüft.
+
+**Ablauf im Job** (vor jedem Stopp eines alten Containers): Plan ins Journal (neue Journalversion, ab 7; 1 bis 6 sind belegt) → Ordner anlegen → Identitäten ins Journal → Besitzer (§6) → **volle** Bind-Prüfung durch den Helper → weiter wie bisher.
 
 **Rollback und Recovery:** `rmdir` durch denselben Worker, tiefste zuerst, nur im Journal genannte Ordner mit gleicher `dev`/`ino`, nur wenn leer. Kein rekursives Löschen. Sonst bleibt der Ordner, Hinweis `folder_kept`. Nach dem Commit bleiben Ordner; „Stack entfernen“ löscht sie nie.
 
@@ -125,8 +136,8 @@ Ein Dienst mit `user: "99:100"` kann in einen Ordner des Admins (`0700`) nicht s
 
 Ohne diesen Schritt (Phase P4) zeigt die Vorschau die Warnung `bind_owner_manual` mit Befehl.
 
-- **EF-12** Ziel-UID/GID: aus `user:` des Dienstes, sonst aus `User` der Image-Konfiguration, **nur numerisch**. Namen → keine Änderung, Warnung. Ohne GID bleibt die Gruppe. `PUID`/`PGID` werden nicht ausgewertet.
-- **EF-13** Verboten: UID 0; UID eines anderen Anmeldekontos (ab `UID_MIN`) oder des Dockpit-Dienstbenutzers; GID 0 und die GIDs von `sudo`, `wheel`, `docker`, `adm`, `shadow`, `disk`, der Dockpit- und `--elevate-groups`-Gruppen. Gehört die UID/GID einem Host-Konto oder einer Gruppe, nennt die Vorschau den Namen.
+- **EF-12** Ziel-UID/GID: aus `user:` des Dienstes, sonst aus `User` der Image-Konfiguration, **nur numerisch** und streng nach `^[1-9][0-9]*$`. Namen → keine Änderung, Warnung. Ohne GID bleibt die Gruppe. `PUID`/`PGID` werden nicht ausgewertet.
+- **EF-13** Verboten: UID 0; UID eines anderen Anmeldekontos (ab `UID_MIN`) oder des Dockpit-Dienstbenutzers; GID 0 und die GIDs von `sudo`, `wheel`, `docker`, `adm`, `shadow`, `disk`, der Dockpit- und `--elevate-groups`-Gruppen; GIDs ab `GID_MIN`, die Primärgruppe eines anderen Anmeldekontos sind; UID und GID `65534`, `65535` und `4294967295` (bei `chown` „unverändert“). Host-Systemkonten (UID 1 bis `UID_MIN`−1, etwa `www-data`) bleiben erlaubt, mit sichtbarer Warnung; gehört die UID/GID einem Host-Konto oder einer Gruppe, nennt die Vorschau den Namen (GID 100 ist auf Debian `users`). `bind_owner_manual` gibt für gesperrte IDs **keinen** `sudo chown`-Befehl aus.
 - **EF-14** Kein Besitzerwechsel, wenn unter dem Ordner eine weitere Bind-Quelle des Stacks liegt (die Bind-Prüfung verlangt Admin oder root als Besitzer der Vorfahren) oder wenn Dienste mit verschiedenen Benutzern denselben Ordner nutzen.
 - **EF-15** Nur Ordner, die dieser Job angelegt hat. Nie vorhandene, nie rekursiv.
 
@@ -136,19 +147,32 @@ Ohne diesen Schritt (Phase P4) zeigt die Vorschau die Warnung `bind_owner_manual
 /usr/bin/systemd-run --no-ask-password --unit=dockpit-stackown --quiet --wait --collect --pipe \
   -p NoNewPrivileges=yes \
   -p "CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH" \
-  -p ProtectSystem=strict -p ProtectHome=tmpfs -p BindPaths=/home/<admin> \
+  -p ProtectSystem=strict \
+  -p ProtectHome=tmpfs \
+  -p BindPaths=/home/<admin> \
   -p PrivateTmp=yes -p PrivateDevices=yes -p PrivateNetwork=yes \
   -p RestrictAddressFamilies= \
-  -p InaccessiblePaths=-/run/docker.sock -p InaccessiblePaths=-/run/dockpit \
+  -p InaccessiblePaths=-/run/docker.sock \
+  -p InaccessiblePaths=-/run/dockpit \
+  -p ProtectProc=invisible \
+  -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes \
+  -p ProtectControlGroups=yes -p ProtectClock=yes -p ProtectHostname=yes \
+  -p RestrictNamespaces=yes -p RestrictRealtime=yes \
+  -p LockPersonality=yes -p MemoryDenyWriteExecute=yes \
+  -p SystemCallArchitectures=native \
   -p SystemCallFilter=@system-service \
   -p "SystemCallFilter=~@privileged @resources @aio" \
   -p SystemCallFilter=@chown \
+  -p SystemCallFilter=~open_by_handle_at \
   -p SystemCallErrorNumber=EPERM \
+  -p UMask=0077 -p TasksMax=32 -p MemoryMax=128M \
   -p RuntimeMaxSec=10 -p TimeoutStopSec=3 \
   -- /usr/bin/dockpit-helper stackdir-owner
 ```
 
-Die übrigen Härtungen wie stack-folders §7.2 (auch ohne `RestrictSUIDSGID=`, wegen `openat2`). `@chown` steht nach dem Ausschluss von `@privileged`, weil diese Gruppe ihn enthält; auf der VM zu belegen. Abweichende Socket-Pfade werden wie dort gesperrt.
+Ein **Golden-Test** hält diese argv vollständig fest; abweichende Socket-Pfade werden wie in stack-folders §7.2 zusätzlich gesperrt, leere Umgebung und Ausgabegrenzen wie dort. Ohne `RestrictSUIDSGID=` (wegen `openat2`). `@chown` steht nach dem Ausschluss von `@privileged`, weil diese Gruppe ihn enthält. `open_by_handle_at` ist zusätzlich gesperrt, weil `CAP_DAC_READ_SEARCH` den Aufruf sonst ermöglicht. **Auf der VM zu belegen:** `fchown` geht, `open_by_handle_at` scheitert.
+
+**Der root-Worker vertraut dem Plan nicht:** Er lehnt UID/GID 0 und die Sperrliste aus EF-13 selbst ab und prüft den Admin-Namen wie `folder-worker` (nie root). **Die Recovery wiederholt nie ein `chown`.**
 
 Je Objekt: mit `openat2` (wie §5.2) öffnen, `fstat`: Verzeichnis, gleiche `dev`/`ino`, Besitzer = Admin, Modus genau `0750`, leer. Erst wenn **alle** passen, `fchown` auf dem Deskriptor. Danach prüft der Helper jedes Objekt selbst.
 
@@ -158,6 +182,8 @@ Je Objekt: mit `openat2` (wie §5.2) öffnen, `fstat`: Verzeichnis, gleiche `dev
 
 - **EF-16** Fehlt ein `external`-Netzwerk, wird es zum Planpunkt `networksCreated` mit `external: true`. Docker-Aufruf: Name wie im YAML, Treiber `bridge`, IPv4, Subnetz aus Dockers Pool, **keine** Optionen, nicht `internal`. Danach ST-20 Regel 8 (privat, keine Überschneidung), sonst entfernen und Rollback.
 - Nicht angelegt (Befund bleibt): Namen `bridge`, `host`, `none`; Namen, die mit `<vorhandener Stack>_` beginnen.
+- Nicht angelegt werden außerdem Namen, die wie eine ID aussehen (`^[0-9a-f]{12,64}$`), weil Docker ID-Präfixe auflöst.
+- `StackJournalNetwork` bekommt das Merkmal `external` und eine neue Journalversion; sonst sucht die Recovery mit Projektlabel und ein älterer Helper deutet den Eintrag falsch. Ein Netz, das nach dem Anlegen ohne gespeicherte ID zurückbleibt, wird über das Job-Label gefunden.
 - **EF-17** Kein Compose- und kein Stack-Label, nur `io.dockpit.edit.job=<jobId>`. Das Netzwerk gehört keinem Stack: „Stack entfernen“ lässt es stehen. Rollback und Recovery entfernen es nur per voller ID, mit passendem Job-Label und ohne Container (ST-29 ohne Projektlabel, eigene Suchabfrage).
 - Kein automatischer Alias (ST-23 unverändert). Container erreichen sich dort über den Containernamen.
 - Vorschau-Hinweis: „Neues, leeres Netzwerk. Dienste anderer Stacks (z. B. Datenbank) sind erst nach ihrem Beitritt erreichbar. Das Netzwerk hat Zugang nach außen.“
@@ -190,6 +216,12 @@ Elena zeichnet jede Operation und beide transienten Units ab.
 | EF-T-9 | Inode oder Inhalt vor `chown` geändert → nichts geändert (VM) |
 | EF-T-10 | externes Netz fehlt → angelegt; Rollback entfernt nur das leere eigene; Stack entfernen lässt es stehen |
 | EF-T-11 | Stack-Update mit `env_file`: unverändert läuft, geänderte Datei → `stack_out_of_sync` |
+| EF-T-12 | Antworten von `preview` und `update/preview` enthalten keinen Env-Wert (`changes`, `adjustments`, `create` und `replace`); geänderter Wert ändert den Plan-Digest |
+| EF-T-13 | Admin B, Freigabe von Admin A → nichts gelesen; fremde Policy-Wurzel mit Owner A → nichts gelesen; Entwurf von B, Vorschau von A → `draft_foreign_author` |
+| EF-T-14 | Volume, das ein Stack mit `env_file` und relativem Bind als `external` führt, bleibt beim Entfernen eines anderen Stacks erhalten; `unresolved` wird von `checkStack` abgelehnt |
+| EF-T-15 | Projektordner während des Jobs neu gespeichert → Commit und Recovery behalten den Wert aus dem Journal |
+| EF-T-16 | `~/bin` wird weder angelegt noch übergeben; fremde private GID, `65534`, `4294967295`, führende Null → kein `chown`, kein Befehl |
+| EF-T-17 | Netzname wie eine ID → Befund; Absturz nach dem Anlegen ohne ID → über Job-Label entfernt |
 
 ## 10. Phasen
 
