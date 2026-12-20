@@ -145,6 +145,7 @@ func (s *Service) loadStackList(ctx context.Context) (StackList, error) {
 			projectContainers[name] = append(projectContainers[name], ct)
 		}
 	}
+	backups := s.stackBackupNames()
 	st := s.stacks
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -160,7 +161,10 @@ func (s *Service) loadStackList(ctx context.Context) (StackList, error) {
 			continue
 		}
 		managed[name] = true
-		result.Stacks = append(result.Stacks, st.stackStatus(name, projectContainers[name], dockerErr == nil))
+		rows := slices.DeleteFunc(projectContainers[name], func(ct StackContainer) bool {
+			return keptStackBackup(backups, ct)
+		})
+		result.Stacks = append(result.Stacks, st.stackStatus(name, rows, dockerErr == nil))
 	}
 	slices.SortFunc(result.Stacks, func(a, b StackStatus) int { return strings.Compare(a.Name, b.Name) })
 	for name, rows := range projectContainers {
