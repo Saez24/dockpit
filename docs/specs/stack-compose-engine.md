@@ -26,15 +26,27 @@ Meldungen nennen Dienst, Schlüssel und Zeile im Klartext.
 - `docker compose config --format json` läuft als handelnder Admin, nicht als root, ohne Docker-Socket.
 - Der Helper prüft das aufgelöste Modell (Warnungen nach C-2) und startet `docker compose up` mit fester Argumentliste, absolutem Pfad, ohne Shell. Kein freies Kommando.
 - Das aufgelöste Modell enthält Geheimnisse: nie loggen, nicht ins Audit, Dateien nur `0600`.
-- Das Compose-Plugin wird Paket-Abhängigkeit.
+- Compose v2 wird Paket-Abhängigkeit. Paketname (`docker-compose-plugin` bei docker-ce, `docker-compose` bei Debian) und Mindestversion legt der Probelauf fest, auch für Debian 12.
 
 ## Was wegfällt
 Rückbau bei Fehlern mit Journal, Vorschau je Änderung, Ordnerfreigaben für `env_file` und vermutlich große Teile von P1 bis P3. Entfernt wird erst, wenn der neue Weg läuft.
 
+## Vorgaben aus dem Review (Elena, 2026-12-20)
+- `provider:`-Dienste werden abgelehnt (Programm auf dem Host, unter dem Helper als root). `build:` wird abgelehnt, `up` läuft mit `--no-build`.
+- `include`/`extends` aus `oci://` oder Git sind abgeschaltet.
+- Compose bekommt eine leere, feste Umgebung. Den Projektnamen setzt der Helper (`-p`), `name:` der Datei zählt nicht. Klären, ob `.env` automatisch gelesen wird.
+- `up` erhält genau das geprüfte Modell, nie erneut die Originaldateien; `$` darf nicht zweimal interpoliert werden. root liest nichts, was der Admin nicht lesen darf.
+- `/run/dockpit` und `/var/lib/dockpit*` bleiben für Stacks gesperrt (Ausnahme von C-2).
+- Warnliste mindestens: `privileged`, `use_api_socket`, `devices`, `cap_add`, `pid`/`network`/`ipc: host`, `security_opt`, Volumes mit Bind-Optionen, Binds. Nicht bewertete Schlüssel sichtbar melden.
+- `up` nie mit `--remove-orphans` oder `-V`.
+- Entwurf eines anderen Admins: eigene Bestätigung, an die Revision gebunden.
+- Der Helper prüft den Verwaltungszugriff selbst.
+- Live-Ausgabe nur für erhöhte Admins, begrenzt, ohne ANSI-Folgen, nie ins Log. Festlegen: Ablage der Variablen (root, `0600`), ob die API sie zurückgibt, wann das aufgelöste Modell gelöscht wird.
+- Audit: Akteur, Stack, Hash des Modells, Warnungen, Images, Ergebnis, ohne Werte.
+
 ## Offen für die Spezifikation
 - Liest `config` als Admin alle Dateien (`env_file`, `include`, `extends`) nur mit dessen Rechten?
 - `up` läuft mit root: Was bedeutet das für `secrets: file:` und Binds, die der Admin selbst nicht lesen darf? Was passiert, wenn sich Dateien zwischen `config` und `up` ändern?
-- Entwurf eines anderen Admins: Reicht ein Hinweis?
 - Übernahme der bisherigen Dockpit-Stacks.
 - `build:` (vorerst nicht vorgesehen).
 - Rückweg bei Fehlern, mindestens „vorherigen Stand erneut bereitstellen“.
@@ -45,4 +57,4 @@ Rückbau bei Fehlern mit Journal, Vorschau je Änderung, Ordnerfreigaben für `e
 2. Spezifikation, Review Elena.
 3. Backend, 4. Oberfläche, 5. alten Code entfernen. Je ein eigener PR.
 
-P4 und die offenen Stack-Punkte ruhen bis dahin.
+P4 und die offenen Stack-Punkte ruhen bis dahin. Wird vorher released, gelten für den alten Weg die Punkte „vor Release“ (N-1, VM-Nachweise) weiter.
