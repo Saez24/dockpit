@@ -246,3 +246,12 @@ Nachzuziehen: stack-apply §4 und §7.5.1, stack-folders SF-1 und SF-20, `INSTAL
 | E-4 | Ordner für Volumes ohne eigene Freigabe anlegen (nur in deinem Home)? | Ja | Kein Extra-Schritt; du siehst jeden Ordner vorher und bestätigst. Außerhalb deines Homes bekommst du nur Befehle. |
 | E-5 | Darf Dockpit mit root-Rechten neue, leere Ordner dem Container-Benutzer (z. B. 99:100) übergeben? | Ja (P4) | Container können sofort schreiben. Du selbst kommst an diese Ordner dann nur mit `sudo`. Bei Nein kopierst du je Ordner einen Befehl. |
 | E-6 | Fehlende externe Netzwerke automatisch anlegen? | Ja | Netze entstehen als normale Netze mit Internetzugang und bleiben beim Entfernen des Stacks bestehen. Abgeschottete Netze legst du selbst an. |
+
+## Auflagen aus Elenas Nachprüfung (2026-12-20, verbindlich)
+
+P1 und P2 sind freigegeben, P3 nach P1, P4 nach P3. Abnahme der Operationen und transienten Units am Code.
+
+- **A-1 (zu EF-6a):** Gilt für Dienste, die im Entwurf **oder im bereitgestellten Stand** `env_file` haben.
+- **A-2 (zu EF-7a):** Die Warnung `draft_foreign_author` erscheint auch, wenn die Vorschau eine `secretRoots`-Wurzel liest, die nur für den Akteur gilt. EF-T-13 um diesen Fall ergänzen.
+- **A-3 (zu §3.3):** Nach dem erneuten Sperren von `stacks.mu` Revision, `draftSavedBy` und Projektordner vergleichen; bei Abweichung `409`, vor jedem Journal-Eintrag. Stack-Apply- und Update-Journale mit Projektordner erhalten schon in P1 neue Versionen ab 7. Beim Update stammt der Wert aus `deployedProjectDirectory`, nie aus dem Entwurfsfeld.
+- **A-4 (zu EF-12):** IDs mit `strconv.ParseUint(s, 10, 32)` lesen; Überlauf → keine Änderung, kein Befehl. Der root-Worker prüft dasselbe. EF-T-16 um `4294967296` ergänzen.
