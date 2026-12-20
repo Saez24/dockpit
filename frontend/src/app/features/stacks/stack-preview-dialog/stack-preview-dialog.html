@@ -153,6 +153,7 @@
           <li><span class="mono">{{ n.name }}</span>
             @for (sub of n.subnets; track sub) { · {{ locale.format('stacks.preview.subnet', { subnet: sub }) }} }
             @empty { · {{ locale.t('stacks.preview.subnetAuto') }} }
+            @if (n.external) { <p data-external-network>{{ locale.t('stacks.preview.networkExternal') }}</p> }
           </li>
         }
       </ul>

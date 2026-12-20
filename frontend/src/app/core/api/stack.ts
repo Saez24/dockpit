@@ -220,7 +220,8 @@ export interface StackPreview {
   inactiveServices?: string[];
   estimatedSeconds: number;
   budgetSeconds: number;
-  networksCreated: { name: string; subnets: string[] }[];
+  /** `external`: fehlendes externes Netzwerk, gehört keinem Stack. */
+  networksCreated: { name: string; subnets: string[]; external?: boolean }[];
   volumesCreated: string[];
   orphanedServices: { service: string; containerId: string; name: string }[];
   warnings: string[];
