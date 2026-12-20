@@ -746,7 +746,7 @@ Entfernt einen bereitgestellten oder übernommenen Stack. Spec: [stack-remove.md
 - `containers` in Stopp-Reihenfolge. `class` ∈ `backup`, `dockpit`, `adopted`, `recreated`, `unrelated` (`unrelated` bleibt stehen). `image` und `workingDir` nur bei `recreated`. `state` ∈ `created`, `running`, `paused`, `restarting`, `removing`, `exited`, `dead`, `other`. `service` kann leer sein, `name` nur bei `unrelated`.
 - `reason` ist bei `remove: true` leer, sonst ∈ `keep`, `external`, `in_use`, `not_owned`, `definition_unreadable`.
 - `warnings` ⊂ `recreated_containers`, `unrelated_containers`, `anonymous_volumes_orphaned`, `network_namespace_dependents`, `draft_differs_deployed`, `volumes_data_loss`, `imported_volumes_block_name`, `references_unchecked`, `container_data_lost`.
-- `uncheckedStacks` fehlt, wenn alle Definitionen lesbar waren.
+- `uncheckedStacks` fehlt, wenn alle Definitionen lesbar waren. Netzwerke, die ein anderer Stack als `external` nennt, bleiben auch ohne `deleteVolumes` (`reason: external`); `references_unchecked` kann deshalb auch ohne die Wahl erscheinen.
 - `calls` enthält nur Stoppen, `DELETE` von Containern (`force=false&v=false`), Netzwerken und Volumes (`force=false`).
 
 **Ausführen (`POST …/remove`):** `202 {"jobId"}`. Der Plan wird neu berechnet; weicht er ab, `409 conflict`.

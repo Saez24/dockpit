@@ -82,7 +82,7 @@ Gesucht wird wie ST-30 über `com.docker.compose.project=<name>` und `io.dockpit
 - Von keinem verbleibenden Container gemountet (ungefilterte Liste, `Mounts[].Name`). Sonst bleibt es mit Grund `in_use`.
 - Volumes mit nur dem Projektlabel und ohne Übernahme werden nie gelöscht (`not_owned`).
 
-**Verweise anderer Dockpit-Stacks:** Bei `deleteVolumes` werden auch `compose.yaml` und `deployed.yaml` aller anderen Stacks geparst (höchstens 64, ein Parse-Platz, im Vorschaubudget). Ein dort als `external` genanntes Volume oder Netzwerk bleibt mit Grund `external`. Lässt sich eine dieser Dateien nicht parsen oder reicht das Budget nicht, erscheint die Warnung `references_unchecked` mit den betroffenen Stacknamen. Restrisiko: Verweise aus Compose-Projekten außerhalb von Dockpit werden nicht erkannt.
+**Verweise anderer Dockpit-Stacks:** Auch `compose.yaml` und `deployed.yaml` aller anderen Stacks werden geparst (höchstens 64, ein Parse-Platz, im Vorschaubudget), sobald Netzwerke zur Wahl stehen oder `deleteVolumes` gesetzt ist. Ein dort als `external` genanntes **Netzwerk** bleibt immer mit Grund `external`, ein dort genanntes **Volume** nur bei `deleteVolumes` (ohne die Wahl bleiben Volumes ohnehin, Grund `keep`). Lässt sich eine dieser Dateien nicht parsen oder reicht das Budget nicht, erscheint die Warnung `references_unchecked` mit den betroffenen Stacknamen. Restrisiko: Verweise aus Compose-Projekten außerhalb von Dockpit werden nicht erkannt.
 
 ## 4. Vorschau
 

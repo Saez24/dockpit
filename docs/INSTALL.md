@@ -466,9 +466,10 @@ kommen `env_files_ui` (Anzahl) und `env_folder_ids` (Ordner-`id`) hinzu.
 ### Stack entfernen
 
 **Stack entfernen** stoppt und löscht die Container des Stacks und seine
-Netzwerke. Volumes bleiben, außer du wählst sie ausdrücklich ab. Gelöscht werden
-dann nur eigene oder übernommene lokale Volumes; externe, fremd genutzte und
-veränderte bleiben. Bind-Verzeichnisse und Images rührt Dockpit nie an. Die
+Netzwerke. Volumes bleiben. Nur wenn du „Volumes dieses Stacks löschen“
+ankreuzt, werden eigene oder übernommene lokale Volumes samt ihren Daten
+gelöscht; externe, fremd genutzte und veränderte bleiben auch dann. Netzwerke,
+die ein anderer Stack als `external` nennt, bleiben ebenfalls. Bind-Verzeichnisse und Images rührt Dockpit nie an. Die
 Vorschau nennt jedes Objekt, bestätigt wird mit dem Stack-Namen. Der Entwurf
 bleibt erhalten; verwerfen kannst du ihn danach gesondert.
 
