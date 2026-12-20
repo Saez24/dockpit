@@ -468,7 +468,7 @@ Die Meldungen nennen keine Serverpfade und keine Kontodaten. Details stehen nur 
 | edit.validation.mount.bind.missing | Dieser Pfad existiert auf dem Server nicht. | `bind_source_missing` |
 | edit.validation.mount.bind.type | Dieser Pfad ist kein Ordner und keine normale Datei. | `bind_source_type` |
 | edit.validation.mount.bind.symlink | Der Pfad darf keine Verknüpfung sein. Gib den echten Pfad an. | `bind_symlink` |
-| edit.validation.mount.bind.untrustedPath | Der Pfad hat unsichere Besitzrechte. Wähle einen anderen Ordner. | `bind_untrusted_path` |
+| edit.validation.mount.bind.untrustedPath | Ein Ordner oberhalb dieses Pfads ist nicht sicher: Er muss root gehören (in deinem Home auch dir) und darf weder für Gruppe oder andere noch per ACL beschreibbar sein. | `bind_untrusted_path` |
 | edit.validation.mount.bind.notUnderRoot | Nur freigegebene Ordner lassen sich einbinden. | `bind_not_under_root` |
 | edit.validation.mount.bind.denied | Dieser Ordner ist für Mounts gesperrt. | `bind_denied` |
 | edit.validation.mount.bind.deniedSubmount | Ein Unterordner dieses Pfads ist gesperrt. | `bind_denied_submount` |
