@@ -104,6 +104,16 @@ describe('StackPreviewDialog', () => {
     expect(text()).not.toContain(SECRET);
   });
 
+  it('erklärt nur beim neu angelegten externen Netzwerk, was es bedeutet', async () => {
+    await open(preview({ networksCreated: [
+      { name: 'media_default', subnets: ['10.50.1.0/24'], external: false },
+      { name: 'proxy', subnets: [], external: true },
+    ] }));
+    const hints = Array.from(dialog().querySelectorAll('[data-external-network]'));
+    expect(hints.map((hint) => hint.textContent)).toEqual([de['stacks.preview.networkExternal']]);
+    expect(hints[0].closest('li')?.textContent).toContain('proxy');
+  });
+
   it('holt für Sicherungen eine neue Nonce, maskiert erneut und übernimmt nur den exakten Namen', async () => {
     await open();
     await type('media ');
