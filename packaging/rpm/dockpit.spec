@@ -8,7 +8,7 @@
 
 Name:           dockpit
 Version:        %{pkgversion}
-Release:        0.1.experimental.fc45
+Release:        0.2.experimental.fc45
 Summary:        Web-Oberfläche für Docker und Systemauslastung
 License:        Apache-2.0 AND MIT
 URL:            https://github.com/Saez24/dockpit
@@ -19,6 +19,9 @@ Requires:       pam
 Requires:       shadow-utils
 Requires:       /usr/bin/passwd
 Requires:       systemd
+# semodule für dockpit-socket.cil
+Requires(post): policycoreutils
+Requires(postun): policycoreutils
 # Docker nicht erzwingen: moby-engine (Fedora) oder docker-ce (Docker-Repository).
 Recommends:     (moby-engine or docker-ce)
 Recommends:     (docker-compose or docker-compose-plugin)
@@ -43,6 +46,7 @@ cp -a %{stage}/. %{buildroot}/
 %dir %attr(0755,root,root) /etc/dockpit
 %config(noreplace) %attr(0644,root,root) /etc/dockpit/container-policy.json
 /usr/share/dockpit
+%%attr(0644,root,root) /usr/share/selinux/packages/dockpit-socket.cil
 /usr/share/doc/dockpit
 %attr(0644,root,root) /usr/share/man/man8/dockpitd.8.gz
 %attr(0644,root,root) /usr/share/man/man8/dockpit-helper.8.gz
@@ -68,6 +72,12 @@ if [ -n "$extra" ]; then
     echo "Hinweis: Benutzer dockpit ist Mitglied zusätzlicher Gruppen: $extra" >&2
     echo "  Dockpit benötigt keine davon. Entfernen mit: gpasswd -d dockpit GRUPPE" >&2
 fi
+# Erlaubt systemd, den Docker-Socket für dockpitd zu verdecken (siehe die Datei).
+# SELinux bleibt eingeschaltet. -X 200: Priorität für Pakete.
+if [ -x /usr/sbin/semodule ] && [ -d /etc/selinux/targeted ]; then
+    /usr/sbin/semodule -X 200 -i /usr/share/selinux/packages/dockpit-socket.cil ||
+        echo "Hinweis: SELinux-Modul dockpit-socket nicht geladen - dockpitd startet dann nicht (226/NAMESPACE)." >&2
+fi
 # Fedora-Konvention: kein automatisches Aktivieren, nur die Presets anwenden.
 if [ "$1" -eq 1 ]; then
     systemctl --no-reload preset %{units} >/dev/null 2>&1 || :
@@ -92,6 +102,9 @@ fi
 exit 0
 
 %postun
+if [ "$1" -eq 0 ] && [ -x /usr/sbin/semodule ] && [ -d /etc/selinux/targeted ]; then
+    /usr/sbin/semodule -X 200 -r dockpit-socket >/dev/null 2>&1 || :
+fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     if [ "$1" -ge 1 ]; then systemctl try-restart %{units} >/dev/null 2>&1 || :; fi

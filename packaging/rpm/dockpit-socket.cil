@@ -1,0 +1,8 @@
+; Nur Fedora. dockpitd.service (und die transiente dockpit-folder.service)
+; verdecken /run/docker.sock mit InaccessiblePaths=. Dafür mountet systemd
+; (init_t) über den Socket, was die targeted-Policy nur für Dateien und
+; Verzeichnisse erlaubt: Ohne diese Regel startet dockpitd mit 226/NAMESPACE.
+; Die Regel gibt keinem Dienst Zugriff auf den Socket.
+; "optional": ohne container-selinux ruht sie, statt die Installation zu stören.
+(optional dockpit_hide_docker_socket
+    (allow init_t container_var_run_t (sock_file (mounton))))
