@@ -348,6 +348,127 @@ describe('authInterceptor mit AuthService: abgelehnte Erhöhung', () => {
     await expect(auth.requestElevation()).resolves.toBe(true);
     ctrl.expectNone(url);
   });
+
+  const logout = async (status = 204) => {
+    const done = auth.logout();
+    done.catch(() => undefined);
+    ctrl.expectOne('/api/auth/logout').flush(null, { status, statusText: String(status) });
+    await done.catch(() => undefined);
+    // Refresh nach dem Logout-POST: seine Antwort mit dem alten Stand kommt zu spät.
+    ctrl.match('/api/auth/me').forEach((r) => r.flush(me()));
+    await tick();
+  };
+  const login = async () => {
+    const done = auth.login('admin', 'geheim');
+    ctrl.expectOne('/api/auth/login').flush(me());
+    await done;
+    ctrl.match('/api/auth/me').forEach((r) => r.flush(me()));
+  };
+
+  it.each([204, 500])('Abmelden (Status %i) schließt den Dialog und löst Wartende ab', async (status) => {
+    const result = post();
+    reject();
+    await tick();
+    expect(auth.dialogOpen()).toBe(true);
+    await logout(status);
+    expect(auth.dialogOpen()).toBe(false);
+    expect(auth.user()).toBeNull();
+    await expect(result).rejects.toMatchObject({ status: 403 });
+    ctrl.expectNone(url);
+  });
+
+  it.each([204, 500])('Abmelden (Status %i) vergisst die Ablehnung', async (status) => {
+    auth.rejectElevation();
+    await logout(status);
+    // Sitzung ohne neues Login wieder da (z. B. Abmelden serverseitig gescheitert).
+    const probed = auth.probe();
+    ctrl.expectOne('/api/auth/me').flush(me());
+    await probed;
+    await expect(auth.requestElevation()).resolves.toBe(true);
+    expect(dialogs).toHaveLength(0);
+  });
+
+  it.each(['logout', 'expire', 'nur Login'])(
+    'späte Ablehnung aus früherer Sitzung (%s): keine Wiederholung, kein Dialog', async (end) => {
+      const result = post();
+      const request = ctrl.expectOne(url);
+      if (end === 'logout') await logout();
+      if (end === 'expire') auth.expire();
+      await login();
+      reject(request);
+      await tick();
+      ctrl.expectNone(url);
+      expect(dialogs).toHaveLength(0);
+      await expect(result).rejects.toMatchObject({ status: 403 });
+      await expect(auth.requestElevation()).resolves.toBe(true);
+    });
+
+  it.each([
+    ['refresh', '/api/auth/me', () => auth.refresh()],
+    ['probe', '/api/auth/me', () => auth.probe()],
+    ['elevate', '/api/auth/elevate', () => auth.elevate('geheim')],
+    ['dropElevation', '/api/auth/drop-elevation', () => auth.dropElevation()],
+  ] as const)('späte Antwort von %s überschreibt die neue Sitzung nicht', async (_name, path, call) => {
+    const pending = call();
+    const request = ctrl.expectOne(path);
+    await logout();
+    await login();
+    request.flush({ ...me(), user: 'alt' });
+    await pending;
+    expect(auth.user()).toBe('admin'); // vor dem Refresh prüfen, der den Fehler überdecken würde
+    ctrl.match('/api/auth/me').forEach((r) => r.flush(me())); // Refresh nach dem POST
+    await tick();
+  });
+
+  it('späte Antwort von elevate bestätigt den Dialog der neuen Sitzung nicht', async () => {
+    const pending = auth.elevate('geheim');
+    const request = ctrl.expectOne('/api/auth/elevate');
+    auth.expire();
+    await login();
+    const result = post();
+    reject();
+    await tick();
+    request.flush(me());
+    await pending;
+    ctrl.match('/api/auth/me').forEach((r) => r.flush(me())); // Refresh nach dem POST
+    await tick();
+    expect(auth.dialogOpen()).toBe(true);
+    ctrl.expectNone(url);
+    dialogs[0].next(false);
+    await expect(result).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('späte 401 von probe aus früherer Sitzung meldet nicht „unauthorized“', async () => {
+    const pending = auth.probe();
+    const request = ctrl.expectOne('/api/auth/me');
+    auth.expire();
+    await login();
+    request.flush({ error: 'unauthorized' }, { status: 401, statusText: 'Unauthorized' });
+    await expect(pending).resolves.toBe('unreachable');
+  });
+
+  it('späte Antwort wiederholt nicht, während ein neuer Dialog offen ist', async () => {
+    const early = post();
+    const late = post();
+    const [first, second] = ctrl.match(url);
+    reject(first);
+    await tick();
+    await enterPassword();
+    ctrl.expectOne(url).flush({});
+    ctrl.expectOne('/api/auth/me').flush(me());
+    await early;
+    auth.rejectElevation(); // Server hat die Erhöhung erneut verworfen
+    const asked = auth.requestElevation();
+    await tick();
+    expect(dialogs).toHaveLength(2);
+    reject(second);
+    await tick();
+    ctrl.expectNone(url);
+    await expect(late).rejects.toMatchObject({ status: 403 });
+    expect(auth.dialogOpen()).toBe(true);
+    dialogs[1].next(false);
+    await expect(asked).resolves.toBe(false);
+  });
 });
 
 describe('isOwnApi', () => {

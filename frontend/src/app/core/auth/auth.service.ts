@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, Injector, computed, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { Observable, firstValueFrom } from 'rxjs';
 import { createCountdown } from '../api/retry-after';
 import { ELEVATE_DIALOG_LOADER, ElevateDialogHandle } from './elevate-dialog-loader';
 
@@ -30,6 +30,8 @@ export class AuthService {
   private renewing = false;
   /** Zählt beendete Erhöhungsentscheidungen (Dialog, Abmeldung), siehe `elevationRound()`. */
   private round = 0;
+  /** Erste Runde der laufenden Sitzung; kennzeichnet zugleich die Sitzung für späte Antworten. */
+  private sessionStart = 0;
 
   readonly user = computed(() => this.state()?.user ?? null);
   readonly csrf = computed(() => this.state()?.csrfToken ?? '');
@@ -55,14 +57,14 @@ export class AuthService {
   async restore(): Promise<boolean> {
     if (!this.checked) {
       this.checked = true;
-      try { this.state.set(await firstValueFrom(this.http.get<Me>('/api/auth/me'))); } catch { /* nicht angemeldet */ }
+      try { await this.adopt(this.http.get<Me>('/api/auth/me')); } catch { /* nicht angemeldet */ }
     }
     return this.state() !== null;
   }
 
   /** Holt den aktuellen Stand (z. B. verlängerte Erhöhung nach einer Aktion). */
   async refresh() {
-    try { this.state.set(await firstValueFrom(this.http.get<Me>('/api/auth/me'))); this.now.set(Date.now()); } catch { /* ignorieren */ }
+    try { await this.adopt(this.http.get<Me>('/api/auth/me')); this.now.set(Date.now()); } catch { /* ignorieren */ }
   }
 
   /**
@@ -70,26 +72,44 @@ export class AuthService {
    * Aufbau eines Streams fehlgeschlagen ist (EventSource liefert keinen Status).
    */
   async probe(): Promise<'ok' | 'unauthorized' | 'unreachable'> {
+    const session = this.sessionStart;
     try {
-      this.state.set(await firstValueFrom(this.http.get<Me>('/api/auth/me')));
+      if (!(await this.adopt(this.http.get<Me>('/api/auth/me')))) return 'unreachable';
       this.now.set(Date.now());
       return 'ok';
     } catch (e) {
-      return e instanceof HttpErrorResponse && e.status === 401 ? 'unauthorized' : 'unreachable';
+      // Ein 401 aus einer früheren Sitzung sagt nichts über die neue.
+      return session === this.sessionStart && e instanceof HttpErrorResponse && e.status === 401 ? 'unauthorized' : 'unreachable';
     }
   }
 
   async login(username: string, password: string) {
-    this.state.set(await firstValueFrom(this.http.post<Me>('/api/auth/login', { username, password })));
-    this.rejected = false;
+    const me = await firstValueFrom(this.http.post<Me>('/api/auth/login', { username, password }));
+    this.expire(); // alles aus einer früheren Sitzung verwerfen
+    this.state.set(me);
     this.checked = true;
   }
 
   async logout() {
-    try { await firstValueFrom(this.http.post('/api/auth/logout', null)); } finally { this.state.set(null); }
+    try { await firstValueFrom(this.http.post('/api/auth/logout', null)); } finally { this.expire(); }
   }
 
-  expire() { this.state.set(null); this.rejected = false; this.closeDialog(false); }
+  /** Beendet die Sitzung im Client: Dialog schließen, Wartende ablehnen, neue Sitzung zählen. */
+  expire() {
+    this.state.set(null);
+    this.rejected = false;
+    this.closeDialog(false);
+    this.sessionStart = this.round;
+  }
+
+  /** Übernimmt die Antwort nur, wenn die Sitzung seit dem Absenden nicht gewechselt hat. */
+  private async adopt(request: Observable<Me>): Promise<boolean> {
+    const session = this.sessionStart;
+    const me = await firstValueFrom(request);
+    if (session !== this.sessionStart) return false;
+    this.state.set(me);
+    return true;
+  }
 
   // ---- Verwaltungszugriff ----
 
@@ -126,24 +146,28 @@ export class AuthService {
    * Wie `rejectElevation`, fragt aber sofort neu nach dem Passwort. Liefert `true`, wenn die
    * Anfrage wiederholt werden soll; bei Abbruch gilt die Erhöhung als beendet.
    * Wurde seit dem Absenden schon entschieden, gilt dieses Ergebnis ohne zweiten Dialog.
+   * Nicht wiederholt wird, wenn die Anfrage aus einer früheren Sitzung stammt oder
+   * inzwischen ein neuer Dialog offen ist.
    */
   renewElevation(sentIn: number): Promise<boolean> {
-    if (sentIn !== this.round) return Promise.resolve(this.elevated());
+    if (sentIn !== this.round) {
+      return Promise.resolve(sentIn >= this.sessionStart && !this.dialogOpen() && this.elevated());
+    }
     this.rejected = true;
     this.renewing = true;
     return this.requestElevation();
   }
 
   async elevate(password: string) {
-    this.state.set(await firstValueFrom(this.http.post<Me>('/api/auth/elevate', { password })));
+    // Späte Antwort: darf auch den Dialog der neuen Sitzung nicht bestätigen.
+    if (!(await this.adopt(this.http.post<Me>('/api/auth/elevate', { password })))) return;
     this.now.set(Date.now());
     this.rejected = false;
     this.closeDialog(true);
   }
 
   async dropElevation() {
-    this.state.set(await firstValueFrom(this.http.post<Me>('/api/auth/drop-elevation', null)));
-    this.rejected = false;
+    if (await this.adopt(this.http.post<Me>('/api/auth/drop-elevation', null))) this.rejected = false;
   }
 
   /** Schließt den Dialog (falls offen) und löst alle wartenden Anfragen mit `ok` auf. */
