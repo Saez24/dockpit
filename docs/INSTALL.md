@@ -327,7 +327,7 @@ Auch ein neuer Stack aus dem Editor darf `env_file` (Langform mit
 
 **Wer liest was:** Eine Oberflächen-Freigabe gilt nur für den Admin, der sie
 angelegt hat. Eine `secretRoots`-Wurzel eines `secretRootOwners`-Benutzers gilt
-nur für diesen Benutzer. Eine durchgehend root gehörende `secretRoots`-Wurzel
+nur für diesen Benutzer (beim Import gilt diese Einschränkung nicht). Eine durchgehend root gehörende `secretRoots`-Wurzel
 gilt dagegen **für alle Admins**: Jeder kann ihre Env-Dateien über einen Stack
 verwenden, auch Dateien darin, die `<benutzer>:<benutzer> 0600` gehören.
 
