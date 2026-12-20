@@ -82,6 +82,7 @@ type SummaryMount struct {
 	Type   string `json:"Type"`
 	Name   string `json:"Name"`
 	Source string `json:"Source"`
+	RW     bool   `json:"RW"`
 }
 
 // Engine is the closed set of Docker Engine API calls of the edit flow

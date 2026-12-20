@@ -28,6 +28,14 @@ type dirPlan struct {
 
 func (p dirPlan) account() string { return p.User }
 
+// validDirPath reports whether p may be created below home: no punctuation
+// trick and no dot segment; ~/bin is on the PATH. The planner and the worker
+// share this rule.
+func validDirPath(home, p string) bool {
+	rel, below := strings.CutPrefix(p, home+"/")
+	return below && ValidPath(rel) && rel != "bin" && !strings.HasPrefix(rel, "bin/")
+}
+
 func (p dirPlan) validate() error {
 	switch {
 	case !dockeredit.ValidSecretOwnerName(p.User):
@@ -40,9 +48,7 @@ func (p dirPlan) validate() error {
 	home := homeOf(p.User)
 	seen := map[string]bool{}
 	for i, f := range p.Folders {
-		rel, below := strings.CutPrefix(f.Path, home+"/")
-		// No punctuation trick and no dot segment; ~/bin is on the PATH.
-		if !below || !ValidPath(rel) || rel == "bin" || strings.HasPrefix(rel, "bin/") || seen[f.Path] {
+		if !validDirPath(home, f.Path) || seen[f.Path] {
 			return fmt.Errorf("plan: folder %d: invalid path", i)
 		}
 		seen[f.Path] = true

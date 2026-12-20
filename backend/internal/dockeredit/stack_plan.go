@@ -224,7 +224,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 		return nil, editErr(ErrCodeStackUnsupported, err)
 	}
 	if createFolders && s.StackFolders != nil && s.StackFolders.Available(ctx, user) == nil {
-		env.folders = &folderPlanner{env: env, reserved: s.StackFolders.Reserved, dirs: map[string]*stackFolderPlan{}}
+		env.folders = &folderPlanner{env: env, maker: s.StackFolders, dirs: map[string]*stackFolderPlan{}}
 	}
 	volumeNames := make(map[string]bool, len(def.Volumes))
 	for _, key := range slices.Sorted(maps.Keys(def.Volumes)) {
@@ -309,7 +309,7 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 	}
 	if env.folders != nil && len(res.findings) == 0 {
 		res.folders = env.folders.plan()
-		s.planChown(env, def, images, res.folders)
+		s.planChown(env, def, images, sc.containers, res.folders)
 		if len(res.folders) != 0 {
 			accts, ok := env.Accounts.LookupAccount(user)
 			if ok != nil {

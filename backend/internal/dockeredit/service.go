@@ -122,6 +122,9 @@ type Service struct {
 	// StackFolders creates missing bind folders of a stack; nil leaves them
 	// as findings.
 	StackFolders StackFolderMaker
+	// ProtectedGroups are the groups that grant access to Dockpit; no folder
+	// is offered to them (EF-13).
+	ProtectedGroups []string
 
 	// Updates is the update check (container-update spec §7.1). Nil answers
 	// update_check_disabled.

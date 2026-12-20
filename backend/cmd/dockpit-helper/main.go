@@ -160,6 +160,7 @@ func main() {
 		edit.StateDir, edit.Audit = *stateDir, srv.EditAudit
 		edit.Updates = updates
 		edit.StackFolders = srv.Folders.DirMaker()
+		edit.ProtectedGroups = slices.Concat(allowed, elevate)
 		// Edit jobs are not cancelled on SIGTERM: they end with the process and
 		// the journal recovers them on the next start.
 		if err := edit.Start(context.Background()); err != nil {

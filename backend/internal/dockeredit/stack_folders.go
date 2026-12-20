@@ -53,6 +53,8 @@ var ErrFolderRunOpen = errors.New("folder worker not proven inactive")
 type StackFolderMaker interface {
 	// Available reports why folders cannot be created for user.
 	Available(ctx context.Context, user string) error
+	// Creatable reports whether the worker accepts p as a folder of user.
+	Creatable(user, p string) bool
 	// Reserved reports whether p overlaps an approved secrets folder.
 	Reserved(p string) bool
 	// Make creates the folders and returns their identities in order.
@@ -73,6 +75,10 @@ type StackPreviewFolder struct {
 	// ChownCommand hands the folder to the container user; empty if not
 	// needed or not safely possible.
 	ChownCommand string `json:"chownCommand,omitempty"`
+	// ChownAccount and ChownGroup name the host account and group that the
+	// IDs of the command belong to; the UI warns about them (EF-13).
+	ChownAccount string `json:"chownAccount,omitempty"`
+	ChownGroup   string `json:"chownGroup,omitempty"`
 }
 
 // stackFolderPlan is one folder of the plan; it enters the plan digest.
@@ -82,15 +88,18 @@ type stackFolderPlan struct {
 	// Target reports that the folder is a bind source, not only a parent.
 	Target bool `json:"target"`
 
-	chown string
+	chown chownPlan
 }
+
+// chownPlan is the offered command and the host names behind its IDs.
+type chownPlan struct{ command, account, group string }
 
 // folderPlanner collects the missing bind sources of one stack check.
 type folderPlanner struct {
-	env      *BindEnv
-	reserved func(string) bool
-	service  string // the service being checked
-	dirs     map[string]*stackFolderPlan
+	env     *BindEnv
+	maker   StackFolderMaker
+	service string // the service being checked
+	dirs    map[string]*stackFolderPlan
 	// pending are the folders the last missing source needs.
 	pending []stackFolderPlan
 }
@@ -101,7 +110,8 @@ type folderPlanner struct {
 func (p *folderPlanner) missing(source string, rule TrustRule) (WalkResult, bool) {
 	home := "/home/" + p.env.Admin
 	if !rule.HasAdmin || !strings.HasPrefix(source, home+"/") || underPath(source, home+"/bin") ||
-		strings.Contains(path.Base(source), ".") || p.reserved(source) {
+		strings.Contains(path.Base(source), ".") || !p.maker.Creatable(p.env.Admin, source) ||
+		p.maker.Reserved(source) {
 		return WalkResult{}, false
 	}
 	rule.CheckLeaf = true
@@ -181,7 +191,7 @@ var (
 )
 
 // sensitiveGroups never receive a folder (EF-13).
-var sensitiveGroups = []string{"sudo", "wheel", "docker", "adm", "shadow", "disk", "dockpit"}
+var sensitiveGroups = []string{"sudo", "wheel", "docker", "adm", "shadow", "disk", "dockpit", "dockpit-admin"}
 
 // chownID parses a numeric ID of a user field (EF-12, A-4).
 func chownID(s string) (uint32, bool) {
@@ -202,60 +212,93 @@ type GroupProbe interface {
 }
 
 // chownCommand returns the command that hands dir to user ("uid[:gid]"), or
-// "" for names, the admin itself and protected IDs (EF-12, EF-13).
-func chownCommand(env *BindEnv, groups map[string]uint32, user, dir string) string {
+// nothing for names, the admin itself and protected IDs (EF-12, EF-13).
+// protected are the further groups of this host that grant rights.
+func chownCommand(env *BindEnv, groups map[string]uint32, protected []string, user, dir string) chownPlan {
+	var none chownPlan
 	u, g, hasGroup := strings.Cut(user, ":")
 	uid, ok := chownID(u)
 	if !ok || !reChownPath.MatchString(dir) {
-		return ""
+		return none
 	}
 	accounts, ok := env.Accounts.(PasswdFile)
-	if !ok {
-		return ""
+	if !ok || uid == accounts[env.Admin].UID {
+		return none
 	}
-	admin := accounts[env.Admin]
-	if uid == admin.UID {
-		return ""
-	}
-	for _, a := range accounts {
-		if a.UID == uid && a.UID >= env.LoginDefs.UIDMin {
-			return ""
+	var out chownPlan
+	for _, name := range slices.Sorted(maps.Keys(accounts)) {
+		if a := accounts[name]; a.UID == uid {
+			if a.UID >= env.LoginDefs.UIDMin || serviceAccounts[a.Name] {
+				return none
+			}
+			out.account = a.Name
 		}
 	}
 	owner := u
 	if hasGroup {
 		gid, ok := chownID(g)
 		if !ok || groups == nil {
-			return ""
+			return none
 		}
-		for _, name := range sensitiveGroups {
-			if id, found := groups[name]; found && id == gid {
-				return ""
+		for _, name := range slices.Sorted(maps.Keys(groups)) {
+			if groups[name] != gid {
+				continue
 			}
+			if slices.Contains(sensitiveGroups, name) || slices.Contains(protected, name) {
+				return none
+			}
+			out.group = name
 		}
 		for _, a := range accounts {
 			// GID_MIN equals UID_MIN on every supported distribution.
 			if a.Name != env.Admin && a.GID == gid && gid >= env.LoginDefs.UIDMin {
-				return ""
+				return none
 			}
 		}
 		owner += ":" + g
 	}
-	return "sudo chown -h " + owner + " -- '" + dir + "'"
+	out.command = "sudo chown -h " + owner + " -- '" + dir + "'"
+	return out
+}
+
+// writableBinds lists the host paths a container can write to: those of the
+// definition and of every existing container.
+func writableBinds(def *StackDefinition, containers []ContainerSummary) []string {
+	var out []string
+	for _, svc := range def.Services {
+		for _, m := range svc.Spec.Mounts {
+			if m.Type == "bind" && !m.ReadOnly {
+				out = append(out, m.Source)
+			}
+		}
+	}
+	for _, c := range containers {
+		for _, m := range c.Mounts {
+			if m.Type == "bind" && m.RW {
+				out = append(out, m.Source)
+			}
+		}
+	}
+	return out
 }
 
 // planChown sets the chown command of every target folder that exactly one
-// container user needs and that holds no other bind source (EF-14).
-func (s *Service) planChown(env *BindEnv, def *StackDefinition, images map[string]*ImageConfig, folders []stackFolderPlan) {
+// container user needs, that holds no other bind source (EF-14) and that lies
+// below no writable one: there a container could swap a parent for a symlink
+// before the admin runs the command.
+func (s *Service) planChown(env *BindEnv, def *StackDefinition, images map[string]*ImageConfig, containers []ContainerSummary, folders []stackFolderPlan) {
 	var groups map[string]uint32
 	if p, ok := s.Host.(GroupProbe); ok {
 		if g, err := p.Groups(); err == nil {
 			groups = g
 		}
 	}
+	writable := writableBinds(def, containers)
 	for i := range folders {
 		f := &folders[i]
-		if !f.Target {
+		if !f.Target || slices.ContainsFunc(writable, func(src string) bool {
+			return src != f.Path && underPath(f.Path, src)
+		}) {
 			continue
 		}
 		users := map[string]bool{}
@@ -280,7 +323,7 @@ func (s *Service) planChown(env *BindEnv, def *StackDefinition, images map[strin
 		}
 		if len(users) == 1 && !nested {
 			for user := range users {
-				f.chown = chownCommand(env, groups, user, f.Path)
+				f.chown = chownCommand(env, groups, s.ProtectedGroups, user, f.Path)
 			}
 		}
 	}

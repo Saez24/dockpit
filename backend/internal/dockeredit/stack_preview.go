@@ -506,9 +506,9 @@ func (s *Service) stackPreviewResult(ctx context.Context, user string, def *Stac
 	}
 	for _, f := range plan.Folders {
 		r.FoldersCreated = append(r.FoldersCreated, StackPreviewFolder{
-			Path: f.Path, Owner: user, Mode: stackFolderMode, Services: slices.Clone(f.Services), ChownCommand: f.chown,
+			Path: f.Path, Owner: user, Mode: stackFolderMode, Services: slices.Clone(f.Services), ChownCommand: f.chown.command, ChownAccount: f.chown.account, ChownGroup: f.chown.group,
 		})
-		if f.chown != "" && !slices.Contains(r.Warnings, WarnBindOwnerManual) {
+		if f.chown.command != "" && !slices.Contains(r.Warnings, WarnBindOwnerManual) {
 			r.Warnings = append(r.Warnings, WarnBindOwnerManual)
 		}
 	}

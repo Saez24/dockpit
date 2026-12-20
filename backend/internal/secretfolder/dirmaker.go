@@ -42,6 +42,9 @@ func (m *DirMaker) Available(ctx context.Context, user string) error {
 	return m.unit.hostReady(ctx, user)
 }
 
+// Creatable implements [dockeredit.StackFolderMaker].
+func (m *DirMaker) Creatable(user, p string) bool { return validDirPath(homeOf(user), p) }
+
 // Reserved implements [dockeredit.StackFolderMaker]: no folder is created in,
 // above or below a secrets folder of anyone.
 func (m *DirMaker) Reserved(p string) bool {
