@@ -140,6 +140,17 @@ func (c *Client) StackUpdateApply(ctx context.Context, name, token string, in *d
 	return c.stackNamed(ctx, http.MethodPost, name, "/update/apply", token, in, http.StatusAccepted, maxStackSmallResponse, out)
 }
 
+// StackRemovePreview plans the removal of a stack
+// (docker.stack.remove.preview).
+func (c *Client) StackRemovePreview(ctx context.Context, name, token string, in *dockeredit.StackRemovePreviewRequest, out *dockeredit.StackRemovePreview) error {
+	return c.stackNamed(ctx, http.MethodPost, name, "/remove/preview", token, in, http.StatusOK, maxStackPreviewResponse, out)
+}
+
+// StackRemove starts a removal job (docker.stack.remove).
+func (c *Client) StackRemove(ctx context.Context, name, token string, in *dockeredit.ApplyRequest, out *StackJob) error {
+	return c.stackNamed(ctx, http.MethodPost, name, "/remove", token, in, http.StatusAccepted, maxStackSmallResponse, out)
+}
+
 // StackDiscardPreview checks a draft for discarding (docker.stack.discard.preview).
 // The request has no body.
 func (c *Client) StackDiscardPreview(ctx context.Context, name, token string, out *dockeredit.StackDiscardPreview) error {

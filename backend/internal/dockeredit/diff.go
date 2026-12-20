@@ -151,6 +151,9 @@ func AuditValue(c Change) bool {
 		}
 		c.Path = sub
 	} else if c.Path == WarnRollbackDataCompat || c.Path == "keepBackup" || strings.HasPrefix(c.Path, "networks.") ||
+		// The objects of a stack removal: name, ID, class and action or
+		// result (stack-remove spec §9).
+		c.Path == "deleteVolumes" || strings.HasPrefix(c.Path, "containers.") || strings.HasPrefix(c.Path, "volumes.") ||
 		strings.HasPrefix(c.Path, "tags.") { // reference with image IDs and digest
 		return true
 	}

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -23,6 +24,9 @@ type StackDiscardPreview struct {
 	SavedBy      string    `json:"savedBy"`
 	ConfirmNonce string    `json:"confirmNonce"`
 	ExpiresAt    time.Time `json:"expiresAt"`
+	// Volumes remain: discard never deletes one (stack-remove spec §8).
+	Volumes  []string `json:"volumes"`
+	Warnings []string `json:"warnings"`
 }
 
 // PreviewStackDiscard checks the draft without taking the jobs.run lock.
@@ -36,7 +40,8 @@ func (s *Service) PreviewStackDiscard(ctx context.Context, user, name string, gr
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := s.checkStackDiscardResources(ctx, name); err != nil {
+	volumes, warnings, err := s.checkStackDiscardResources(ctx, name)
+	if err != nil {
 		return nil, err
 	}
 	nonce, expiry, err := s.Nonces.Issue(&Plan{
@@ -49,6 +54,7 @@ func (s *Service) PreviewStackDiscard(ctx context.Context, user, name string, gr
 	return &StackDiscardPreview{
 		Name: name, Revision: meta.DraftRevision, Size: size, SavedAt: meta.DraftSavedAt,
 		SavedBy: meta.DraftSavedBy, ConfirmNonce: nonce, ExpiresAt: expiry,
+		Volumes: volumes, Warnings: warnings,
 	}, nil
 }
 
@@ -111,7 +117,7 @@ func (s *Service) DiscardStack(ctx context.Context, user, name string, grant [sh
 	if plan.Revision != meta.DraftRevision {
 		return plan.Revision, editErr(ErrCodeStackRevision, nil)
 	}
-	if err := s.checkStackDiscardResources(ctx, name); err != nil {
+	if _, _, err := s.checkStackDiscardResources(ctx, name); err != nil {
 		return plan.Revision, err
 	}
 	temps, err := stackDiscardTemps(root)
@@ -166,23 +172,53 @@ func (s *Service) stackDiscardMetadata(root *os.Root, name string) (*stackMetada
 	if err != nil {
 		return nil, 0, editErr(ErrCodeStackStorage, err)
 	}
-	if meta.Adopted != nil {
+	if meta.DeployedRevision != "" {
 		return nil, 0, editErr(ErrCodeStackDeployed, nil)
 	}
 	return meta, len(draft), nil
 }
 
-func (s *Service) checkStackDiscardResources(ctx context.Context, name string) error {
+// checkStackDiscardResources refuses a discard while a container or network
+// carries one of the stack labels. Volumes and an adoption do not block; the
+// volumes are returned, with a warning if one of them would block the name
+// afterwards (stack-remove spec §8).
+func (s *Service) checkStackDiscardResources(ctx context.Context, name string) (volumes, warnings []string, err error) {
+	engine, ok := s.Engine.(StackEngine)
+	if !ok {
+		return nil, nil, editErr(ErrCodeDockerUnavailable, nil)
+	}
+	volumes, warnings = []string{}, []string{}
 	for _, label := range []string{composeProjectLabel, dockpitStackLabel} {
-		found, err := s.stackResourcesMatch(ctx, label+"="+name, func(map[string]string) bool { return true })
+		filter := label + "=" + name
+		containers, err := engine.ContainersByLabel(ctx, filter)
 		if err != nil {
-			return editErr(ErrCodeDockerUnavailable, err)
+			return nil, nil, editErr(ErrCodeDockerUnavailable, err)
 		}
-		if found {
-			return editErr(ErrCodeStackDeployed, nil)
+		networks, err := engine.NetworksByLabel(ctx, filter)
+		if err != nil {
+			return nil, nil, editErr(ErrCodeDockerUnavailable, err)
+		}
+		if len(containers) != 0 || len(networks) != 0 {
+			return nil, nil, editErr(ErrCodeStackDeployed, nil)
+		}
+		found, err := engine.VolumesByLabel(ctx, filter)
+		if err != nil {
+			return nil, nil, editErr(ErrCodeDockerUnavailable, err)
+		}
+		for _, v := range found {
+			if !reVolumeName.MatchString(v.Name) || slices.Contains(volumes, v.Name) {
+				continue
+			}
+			if v.Labels[dockpitStackLabel] != name && len(warnings) == 0 {
+				warnings = append(warnings, WarnImportedVolumesBlockName)
+			}
+			if len(volumes) < maxStackRemoveVolumes {
+				volumes = append(volumes, v.Name)
+			}
 		}
 	}
-	return nil
+	slices.Sort(volumes)
+	return volumes, warnings, nil
 }
 
 // stackDiscardTemps checks every entry before the first removal, so an

@@ -9,6 +9,12 @@
     @if (changed()) { <p>{{ locale.t('stacks.discard.revisionChanged') }}</p> }
     <h3>{{ locale.t('remove.kept') }}</h3>
     <p>{{ locale.t('stacks.discard.note') }}</p>
+    @if (preview().volumes?.length) {
+      <p data-volumes>{{ locale.format('stacks.discard.volumes', { names: preview().volumes?.join(', ') ?? '' }) }}</p>
+    }
+    @if (preview().warnings?.includes('imported_volumes_block_name')) {
+      <p class="warn" data-volumes-block>{{ locale.t('stacks.remove.warning.imported_volumes_block_name') }}</p>
+    }
     @if (seconds() > 0 && !reloadRequired()) {
       <label for="stack-discard-name">{{ locale.format('stacks.discard.typeName', { name: preview().name }) }}</label>
       <input id="stack-discard-name" [formField]="fields.name" autocomplete="off" autocapitalize="off" spellcheck="false">

@@ -11,8 +11,8 @@ import { isStackName, STACK_JOB_ID } from './stack';
 export class StackJobs {
   private readonly jobs = signal<ReadonlyMap<string, string>>(new Map());
 
-  /** Jobs, die ein Stack-Update sind. */
-  private readonly updates = new Set<string>();
+  /** Art der Jobs, die kein Bereitstellen sind (Texte, bis der Jobstatus `kind` liefert). */
+  private readonly kinds = new Map<string, 'update' | 'remove'>();
 
   constructor() {
     const auth = inject(AuthService);
@@ -28,13 +28,13 @@ export class StackJobs {
     return this.jobs().get(stack) ?? null;
   }
 
-  isUpdate(jobId: string): boolean {
-    return this.updates.has(jobId);
+  kind(jobId: string): 'update' | 'remove' | null {
+    return this.kinds.get(jobId) ?? null;
   }
 
-  set(stack: string, jobId: string, update = false): void {
+  set(stack: string, jobId: string, kind?: 'update' | 'remove'): void {
     if (!isStackName(stack) || !STACK_JOB_ID.test(jobId)) return;
-    if (update) this.updates.add(jobId);
+    if (kind) this.kinds.set(jobId, kind);
     this.jobs.update((m) => new Map(m).set(stack, jobId));
   }
 

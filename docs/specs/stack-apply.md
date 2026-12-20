@@ -24,7 +24,7 @@ Anforderungen tragen die Kennung **ST-n**, Testfälle **ST-T-n**.
 
 **Nicht im Umfang (Abgrenzung):**
 
-- **Phase E:** Übernahme vorhandener Compose-Projekte (§7.5); `down`, Entfernen bereitgestellter Stacks und Aufräumen verwaister Ressourcen.
+- **Phase E:** Übernahme vorhandener Compose-Projekte (§7.5); `down` und Aufräumen verwaister Ressourcen. Das Entfernen bereitgestellter Stacks beschreibt [stack-remove.md](stack-remove.md).
 - **Phase F:** Verwaltung von Netzwerken außerhalb von Stacks, Registry-Anmeldung, CodeMirror als Editor.
 - Image-Pull innerhalb des Apply-Jobs (die Oberfläche nutzt den bestehenden Pull-Job, §11.1), Tag-Updates (`pull_policy: always`), `build`.
 - Ausführen von `docker compose` oder eines anderen Compose-Programms (Entscheidung §3).
@@ -326,15 +326,16 @@ Verwendete Endpunkte (abschließend), zusätzlich zu Edit und Create:
 | Netzwerk lesen (Subnetze, Container, Labels) | `GET /networks/{name-oder-id}` | preview, apply (nach `create`, ST-20 Regel 8), Rollback |
 | Netzwerke dieses Jobs finden (Recovery) | `GET /networks?filters={"label":["io.dockpit.edit.job=<jobId>","com.docker.compose.project=<name>"]}` | Recovery |
 | Netzwerk anlegen | `POST /networks/create` | apply |
-| Netzwerk entfernen | `DELETE /networks/{id}`, **nur im Rollback**. **ST-29 (SA-12 b):** `{id}` ist immer eine volle ID `^[a-f0-9]{64}$`, **nie** ein Name. Unmittelbar vorher liest ein `GET /networks/{id}` das Netzwerk: Es trägt `io.dockpit.edit.job=<jobId>` dieses Jobs und `com.docker.compose.project=<name>`, `Containers` ist leer, und `Id` ist byte-gleich. Sonst wird nichts entfernt, Hinweis `network_kept`. Die Funktion prüft die ID selbst mit `checkID` (wie RM-3) | Rollback |
+| Netzwerk entfernen | `DELETE /networks/{id}`, **im Rollback und beim Entfernen eines Stacks** ([stack-remove.md](stack-remove.md) §5). **ST-29 (SA-12 b):** `{id}` ist immer eine volle ID `^[a-f0-9]{64}$`, **nie** ein Name. Unmittelbar vorher liest ein `GET /networks/{id}` das Netzwerk: Es trägt `io.dockpit.edit.job=<jobId>` dieses Jobs und `com.docker.compose.project=<name>`, `Containers` ist leer, und `Id` ist byte-gleich. Sonst wird nichts entfernt, Hinweis `network_kept`. Die Funktion prüft die ID selbst mit `checkID` (wie RM-3) | Rollback |
 | Volume anlegen | `POST /volumes/create` | apply |
+| Volume entfernen | `DELETE /volumes/{name}?force=false`, **nur beim Entfernen eines Stacks** mit gewählten Volumes, unmittelbar nach dem Vergleich des Fingerabdrucks ([stack-remove.md](stack-remove.md) §4, §5) | remove |
 | Container | wie Edit-Spec §2 und Create-Spec §3 (`update` nur `RestartPolicy`, `stop`, `rename`, `create`, `start`, `json`, `DELETE ?v=false`) | apply |
 
 **Ungefiltertes `GET /networks` (Nachtrag 2026-11-29):** Der einzige Docker-Aufruf von Stacks ohne Label-Filter. Grund: ST-20 Regel 6 muss gegen **alle** Docker-Netzwerke prüfen, auch gegen fremde Projekte und von Hand angelegte Netze. Rein lesend, keine neue Fähigkeit. Antwort ≤ 16 MiB (`maxContainerList`), ausgewertet werden nur `Id`, `Name`, `Driver`, `Scope`, `Internal`, `EnableIPv6`, `Attachable`, `IPAM.Driver`, `IPAM.Config[]`, `Options` und `Labels`. Jedes nicht leere `IPAM.Config[].Subnet` muss `netip.ParsePrefix` bestehen, sonst `422 stack_unsupported` (fail closed). Docker nicht erreichbar → `503 docker_unavailable`. Aus derselben Liste stammen die Bridge-Interfaces der `bridge`-Netzwerke (`Options["com.docker.network.bridge.name"]`, sonst `br-<erste 12 Zeichen der ID>`): Ihre Host-Routen zählen nicht für Regel 5, weil ihre Subnetze schon über Regel 6 erfasst sind.
 
 **Netlink (nicht Docker):** `RTM_GETADDR` und `RTM_GETROUTE` (alle Tabellen) über einen `AF_NETLINK`-Socket, nur lesend, für ST-20. Die Helper-Unit erlaubt `AF_NETLINK` bereits (`RestrictAddressFamilies=AF_UNIX AF_NETLINK`), Capabilities sind dafür nicht nötig.
 
-**Nicht** verwendet: `DELETE /volumes/*`, `/volumes/prune`, `/networks/prune`, `/networks/{id}/connect|disconnect`, `/images/*` außer Inspect, `/build`, `/exec`. `v=true` wird nie gesendet.
+**Nicht** verwendet: `DELETE /volumes/*` außerhalb des Entfernens, `force=true`, `/volumes/prune`, `/networks/prune`, `/networks/{id}/connect|disconnect`, `/images/*` außer Inspect, `/build`, `/exec`. `v=true` wird nie gesendet.
 
 **Eigene Body-Strukturen (ST-14)**, Golden-Test der Schlüsselmenge wie Edit-Spec §9 Punkt 1:
 
@@ -631,15 +632,15 @@ Request: `{"yaml": "<string>"}`. Volle Prüfung wie die Vorschau (§9) bis einsc
 
 ### 8.4 `discard` (Nutzerentscheidung U2)
 
-Verwirft einen Entwurf, der **nie bereitgestellt** wurde. Es gibt keinen Docker-Schreibaufruf. Ablauf zweistufig wie Remove (Nonce, Namenseingabe), weil die Datei danach weg ist:
+Verwirft einen Entwurf, der **nicht bereitgestellt** ist: nie bereitgestellt oder wieder entfernt ([stack-remove.md](stack-remove.md) §8). Es gibt keinen Docker-Schreibaufruf. Ablauf zweistufig wie Remove (Nonce, Namenseingabe), weil die Datei danach weg ist:
 
-- `discard.preview` (leerer Body) prüft: Stack existiert, `stack.json` gültig, **kein** `deployed.yaml`, `deployedRevision` leer, kein offenes Stack-Journal für diesen Namen, und **keine** Docker-Ressource (Container, Netzwerk, Volume) mit `com.docker.compose.project=<name>` oder `io.dockpit.stack=<name>`. Antwort: Name, Revision, Größe, `savedAt`, `savedBy`, Nonce (`Kind=stack_discard`, gebunden an Benutzer, Grant, Name, Revision).
+- `discard.preview` (leerer Body) prüft: Stack existiert, `stack.json` gültig, **kein** `deployed.yaml`, `deployedRevision` leer, kein offenes Stack-Journal für diesen Namen, und **keine** Container oder Netzwerke mit `com.docker.compose.project=<name>` oder `io.dockpit.stack=<name>`. Volumes und eine Übernahme (`adopted`) blockieren nicht. Antwort: Name, Revision, Größe, `savedAt`, `savedBy`, verbleibende `volumes`, `warnings` (`imported_volumes_block_name`), Nonce (`Kind=stack_discard`, gebunden an Benutzer, Grant, Name, Revision).
 - `discard` (`{confirmNonce, confirmName}`), **ST-38 (SA-19)**, in dieser Reihenfolge:
   1. Nonce entnehmen, Name byte-genau.
   2. **`jobs.run.TryLock()`**, sonst `409 busy` mit `Retry-After: 2`. Damit läuft `discard` nie parallel zu einem Apply-Job, einer Recovery oder einem anderen schreibenden Vorgang. Freigabe per `defer` am Ende der synchronen Operation.
   3. Unter `stacks.mu`: alle Bedingungen aus `discard.preview` erneut prüfen, die Revision vergleichen und zusätzlich sicherstellen, dass **weder `applying.yaml`** im Stack-Verzeichnis **noch ein offenes Stack-Journal** (`edit-journal/stack-*.json` mit diesem Stack-Namen, auch `rollback_failed` oder `interrupted`) existiert. Ein unlesbares Journalverzeichnis (`stateBroken`) ergibt `409 busy`. Sonst `409 stack_deployed`.
   4. Über den Root `compose.yaml`, `stack.json` und gegebenenfalls Temp-Dateien nach SA-16 entfernen, zuletzt das leere Verzeichnis. Ein unerwarteter Eintrag im Verzeichnis führt zu `409 stack_storage_invalid`, und nichts wird gelöscht.
-- Fehler: `409 stack_deployed` *(neu)*, wenn eine Bedingung nicht erfüllt ist. Ganze Stacks mit Ressourcen entfernen bleibt Phase E.
+- Fehler: `409 stack_deployed` *(neu)*, wenn eine Bedingung nicht erfüllt ist. Ganze Stacks mit Ressourcen entfernt [stack-remove.md](stack-remove.md).
 - Audit: Name, Revision, Ergebnis; nie YAML.
 
 ## 9. Prüfungen in `preview` (Reihenfolge)
@@ -1025,7 +1026,7 @@ Helper-Senke `EditAudit` mit `Kind="stack"`. `dockpitd` schreibt `docker_stack_g
 
 - **Container-Seite:** Für Container mit `com.docker.compose.project` zeigt die Liste den Projektnamen (besteht). Ist er ein Dockpit-Stack (aus `GET /api/docker/stacks`), wird er zum Link `/stacks/<name>`, sonst steht der Hinweis „nicht von Dockpit verwaltet“ daneben.
 - **Bearbeiten:** `compose_managed` → statt des schreibgeschützten Formulars ein Hinweis mit dem Button „Im Stack-Editor öffnen“ (`/stacks/<name>?service=<dienst>`). Der Editor springt zur ersten Zeile von `services.<dienst>`. Voraussetzung RM-18 (Edit-Erkennung über `StackManaged`) ist erfüllt (`cff0a9a`, `f0e2e28`, Elena 2026-11-30): Edit-`inspect` liefert `compose_managed` mit `Project` nur bei gültigem Projektnamen (RM-4).
-- **Entfernen:** RM-7 bleibt. Der Hinweistext verweist auf „Stacks“. Ganze Stacks entfernen kommt mit Phase E.
+- **Entfernen:** RM-7 bleibt. Der Hinweistext verweist auf „Stacks“. Ganze Stacks entfernt „Stack entfernen“ ([stack-remove.md](stack-remove.md)).
 - **Duplizieren:** Compose-Container bleiben ausgeschlossen (Create-Spec O6).
 - **Policy:** in Phase D kein neuer Schlüssel in `container-policy.json`. Nachtrag 2026-12-04: `secretRoots` und `secretRootOwners` für das Lesen von `env_file` beim Import (§7.5.1).
 

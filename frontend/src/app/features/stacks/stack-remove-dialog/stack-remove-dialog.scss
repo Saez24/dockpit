@@ -1,0 +1,14 @@
+// Ergänzt stack-preview-dialog.scss (gleiches Gerüst, gleiche Panel-Klasse).
+.item + .item {
+  margin-top: var(--space-1);
+}
+.detail {
+  font-size: var(--ed-hint);
+}
+.destructive:not(:disabled) {
+  background: var(--bad);
+  color: var(--bg);
+}
+.item .muted {
+  margin-inline-start: var(--space-2);
+}

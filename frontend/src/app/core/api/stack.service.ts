@@ -8,6 +8,7 @@ import {
   StackDetail, StackDiscardPreview, StackImportResult, StackInputError, StackJobStatus, StackList, StackPreview, StackPreviewRequest, StackPreparedCompose, StackPrepareRequest,
   StackSaveResult, StackSummary, StackValidateResult,
 } from './stack';
+import { parseStackRemovePreview, StackRemovePreview } from './stack-remove';
 import { parseStackUpdatePreview, StackUpdatePreview, StackUpdatePreviewRequest, stackUpdateTargets, StackUpdateTarget } from './stack-update';
 import { UPDATES_URL } from './update.service';
 import { parseUpdateList } from './updates';
@@ -110,6 +111,22 @@ export class StackService {
   async discard(name: string, confirm: StackConfirm): Promise<void> {
     const body = { confirmNonce: confirm.confirmNonce, confirmName: confirm.confirmName };
     await firstValueFrom(this.http.post<null>(`${this.path(name)}/discard`, body));
+  }
+
+  /** `POST …/{name}/remove/preview`: Plan und Nonce; ändert nichts. */
+  async removePreview(name: string, deleteVolumes: boolean): Promise<StackRemovePreview> {
+    return parseStackRemovePreview(
+      await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/remove/preview`, { deleteVolumes })), name, deleteVolumes);
+  }
+
+  /**
+   * `POST …/{name}/remove` → `202 {jobId}`. Nie automatisch wiederholen: kein Passwort-Dialog mit
+   * erneutem Senden (die Nonce gehört zum alten Verwaltungszugriff).
+   */
+  async remove(name: string, confirm: StackConfirm): Promise<{ jobId: string }> {
+    const body = { confirmNonce: confirm.confirmNonce, confirmName: confirm.confirmName };
+    return parseApplyStarted(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/remove`, body,
+      { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) })));
   }
 
   /**

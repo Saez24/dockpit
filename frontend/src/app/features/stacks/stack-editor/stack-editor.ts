@@ -20,6 +20,7 @@ import type { LeaveGuarded } from '../../../shared/leave-dialog/leave.guard';
 import { PullHost } from '../../containers/pull/pull-host';
 import { EnvFileHint } from '../shared/env-file-hint';
 import { stackErrorBody, stackErrorCode, stackRetrySeconds } from '../shared/stack-errors';
+import { stackRemoveErrorText } from '../shared/stack-remove-errors';
 import { injectStackFindingText } from '../shared/stack-finding-text';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackJob } from '../stack-job/stack-job';
@@ -35,7 +36,7 @@ import { findServiceLine, indentEdit, lineRange, Position, positionAt, scaffoldY
 type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'loadError';
 /** Herkunft der angezeigten Befunde (stack-ui.md §5.5). */
 type FindingSource = 'save' | 'check' | 'error';
-type Action = 'save' | 'prepare' | 'check' | 'preview' | 'refresh' | 'discard';
+type Action = 'save' | 'prepare' | 'check' | 'preview' | 'refresh' | 'discard' | 'remove';
 
 interface PreviewAttempt {
   revision: string;
@@ -194,7 +195,13 @@ export class StackEditor implements OnInit, LeaveGuarded {
   private readonly discardRefused = signal(false);
   protected readonly canDiscard = computed(() => {
     const meta = this.meta();
-    return !this.create && !!meta?.hasDraft && !meta.deployed && !meta.imported && !meta.broken && !this.discardRefused();
+    // Eine Übernahme blockiert nicht (stack-remove.md §8); mit Containern antwortet der Server `stack_deployed`.
+    return !this.create && !!meta?.hasDraft && !meta.deployed && !meta.broken && !this.discardRefused();
+  });
+  /** Alles, was Ressourcen haben kann: bereitgestellt, übernommen oder schon einmal ausgeführt. */
+  protected readonly canRemove = computed(() => {
+    const meta = this.meta();
+    return !this.create && !!meta && !meta.broken && (!!meta.deployed || meta.imported || meta.lastOutcome !== '');
   });
   private dialogLifetime: AbortController | null = null;
 
@@ -311,7 +318,8 @@ export class StackEditor implements OnInit, LeaveGuarded {
     }
     const jobId = this.jobs.get(this.routeName);
     if (jobId) {
-      this.startJob(jobId, this.jobs.isUpdate(jobId) ? { order: [], actions: {}, compat: [], update: true } : null);
+      const kind = this.jobs.kind(jobId);
+      this.startJob(jobId, kind ? { order: [], actions: {}, compat: [], [kind]: true } : null);
       return;
     }
     const nav = untracked(() => this.router.currentNavigation())?.extras.state;
@@ -560,6 +568,41 @@ export class StackEditor implements OnInit, LeaveGuarded {
     this.meta.update(meta => meta ? { ...meta, deployed: detail.deployed } : null);
   }
 
+  // ── Entfernen ──
+
+  protected async removeStack() {
+    if (this.actionsBlocked() || this.job() || !this.canRemove()) return;
+    this.retryAction = () => void this.removeStack();
+    await this.run('remove', async () => {
+      const [preview, { openStackRemove }] = await Promise.all([
+        this.api.removePreview(this.routeName, false).catch((error: unknown) => {
+          // Ohne Volume-Löschung nichts zu tun: Der Dialog zeigt das und bietet die Wahl trotzdem an.
+          if (stackErrorCode(error) === 'no_changes') return null;
+          throw error;
+        }),
+        import('../stack-remove-dialog/stack-remove-dialog'),
+      ]);
+      if (!this.current()) return;
+      const lifetime = new AbortController();
+      this.dialogLifetime = lifetime;
+      try {
+        const outcome = await openStackRemove(this.injector, { name: this.routeName, preview }, lifetime.signal);
+        if (!this.current()) return;
+        if (outcome.kind === 'started') {
+          this.loadedText.set(this.text());
+          this.jobs.set(this.routeName, outcome.jobId, 'remove');
+          this.startJob(outcome.jobId, { order: [], actions: {}, compat: [], remove: true });
+        } else if (outcome.kind === 'uncertain') {
+          this.uncertain.set(true);
+          this.error.set(this.locale.t('stacks.remove.uncertain'));
+          this.focusAfterRender('#stack-error');
+        }
+      } finally {
+        this.dialogLifetime = null;
+      }
+    });
+  }
+
   // ── Vorschau und Fortschritt ──
 
   protected async preview(afterPull?: PreviewAttempt) {
@@ -741,6 +784,15 @@ export class StackEditor implements OnInit, LeaveGuarded {
   private async showError(e: unknown, action: Action, attempt?: PreviewAttempt) {
     const body = stackErrorBody(e);
     const code = stackErrorCode(e);
+    if (action === 'remove') {
+      this.error.set(stackRemoveErrorText(this.locale, e));
+      if (code === 'busy' || code === 'rate_limited' || code === 'too_many_confirmations') {
+        this.retry.start(stackRetrySeconds(e));
+        this.canRetry.set(true);
+      }
+      this.focusAfterRender('#stack-error');
+      return;
+    }
     if (FINDING_ERRORS.has(code)) {
       this.showFindingsError(code, parseFindings(body['findings'] ?? []) ?? [], action);
       return;

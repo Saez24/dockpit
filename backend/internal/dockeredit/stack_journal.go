@@ -2,7 +2,6 @@ package dockeredit
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -89,6 +88,10 @@ type StackJournal struct {
 	// Tags are the tags a stack update moves; version 5 only.
 	Tags []StackJournalTag `json:"tags,omitempty"`
 
+	// Removal holds the objects of a stack removal (version 6); it has its
+	// own file form, see [stackRemoveRecord].
+	Removal *stackRemoval `json:"-"`
+
 	// tagResults is what the rollback did to the tags, for status and audit
 	// of this process only.
 	tagResults []stackTagResult
@@ -141,13 +144,19 @@ func (r *StackJournal) fileName() string {
 
 // stackJournalKind reports whether version and kind belong together.
 func stackJournalKind(version int, kind string) bool {
-	return version == journalVersionStack && kind == KindStack || version == journalVersionStackUpdate && kind == KindStackUpdate
+	return version == journalVersionStack && kind == KindStack || version == journalVersionStackUpdate && kind == KindStackUpdate ||
+		version == journalVersionStackRemove && kind == KindStackRemove
 }
 
 // validate checks every field against its whitelist (M-1/M-2 by analogy).
 func (r *StackJournal) validate() error {
 	bad := badJournal
+	if r.Version == journalVersionStackRemove {
+		return r.validateRemove()
+	}
 	switch {
+	case r.Removal != nil:
+		return bad("containers")
 	case r.Version != journalVersionStack && r.Version != journalVersionStackUpdate:
 		return bad("version")
 	case !stackJournalKind(r.Version, r.Kind):
@@ -313,6 +322,9 @@ func (sv *StackJournalService) validate() error {
 
 // ParseStackJournal decodes and validates one stack journal strictly.
 func ParseStackJournal(data []byte) (*StackJournal, error) {
+	if journalVersionOf(data) == journalVersionStackRemove {
+		return parseStackRemoveJournal(data)
+	}
 	var r StackJournal
 	if err := decodeStrict(bytes.NewReader(data), maxJournalSize, &r); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrJournal, err)
@@ -328,7 +340,7 @@ func (st *stateStore) putStackJournal(r *StackJournal) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	data, err := json.Marshal(r)
+	data, err := r.encode()
 	if err != nil {
 		return fmt.Errorf("encode stack journal: %w", err)
 	}
@@ -353,6 +365,11 @@ func (st *stateStore) dropStackJournal(r *StackJournal) error {
 // stackJournalIDs returns the container IDs a stack journal locks.
 func (r *StackJournal) containerIDs() []string {
 	var ids []string
+	if r.Removal != nil {
+		for _, c := range r.Removal.Containers {
+			ids = append(ids, c.ID)
+		}
+	}
 	for _, sv := range r.Services {
 		ids = append(ids, sv.OldID, sv.NewID)
 	}

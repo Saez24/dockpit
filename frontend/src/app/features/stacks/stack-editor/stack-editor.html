@@ -35,7 +35,8 @@
       @if (m.draftDiffersFromDeployed) { <p class="meta">{{ locale.t('stacks.list.draftChanged') }}</p> }
     }
     @if (m.lastOutcome && m.lastOutcome !== 'applied') {
-      <p class="meta" [class.warn]="m.lastOutcome !== 'rollback_failed'" [class.err]="m.lastOutcome === 'rollback_failed'">
+      <p class="meta" [class.warn]="m.lastOutcome !== 'rollback_failed' && m.lastOutcome !== 'removed'"
+        [class.err]="m.lastOutcome === 'rollback_failed'">
         {{ outcomeText(m.lastOutcome) }}
       </p>
     }
@@ -262,17 +263,26 @@
           }
         </section>
       }
-      @if (canDiscard()) {
-        <section class="deploy-options" aria-labelledby="stack-discard-heading">
-          <h3 id="stack-discard-heading">{{ locale.t('edit.danger.title') }}</h3>
-          <p class="hint" id="stack-discard-help">
-            {{ locale.t('stacks.discard.hint') }}
-            @if (dirty()) { {{ locale.t('stacks.discard.dirty') }} }
-          </p>
-          <button matButton="outlined" class="discard-action" type="button" data-action="discard"
-            aria-describedby="stack-discard-help" [disabled]="actionsBlocked()" (click)="discardDraft()">
-            {{ locale.t('stacks.editor.discard') }}
-          </button>
+      @if (canRemove() || canDiscard()) {
+        <section class="deploy-options" aria-labelledby="stack-danger-heading">
+          <h3 id="stack-danger-heading">{{ locale.t('edit.danger.title') }}</h3>
+          @if (canRemove()) {
+            <p class="hint" id="stack-remove-help">{{ locale.t('stacks.remove.hint') }}</p>
+            <button matButton="outlined" class="discard-action" type="button" data-action="remove-stack"
+              aria-describedby="stack-remove-help" [disabled]="actionsBlocked()" (click)="removeStack()">
+              {{ locale.t('stacks.remove.open') }}
+            </button>
+          }
+          @if (canDiscard()) {
+            <p class="hint" id="stack-discard-help">
+              {{ locale.t('stacks.discard.hint') }}
+              @if (dirty()) { {{ locale.t('stacks.discard.dirty') }} }
+            </p>
+            <button matButton="outlined" class="discard-action" type="button" data-action="discard"
+              aria-describedby="stack-discard-help" [disabled]="actionsBlocked()" (click)="discardDraft()">
+              {{ locale.t('stacks.editor.discard') }}
+            </button>
+          }
         </section>
       }
     </div>

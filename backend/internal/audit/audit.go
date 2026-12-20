@@ -91,9 +91,9 @@ func stackStep(ev dockeredit.AuditEvent) []any {
 	return []any{"step", ev.Step}
 }
 
-// isStack reports whether ev belongs to a stack deployment or update.
+// isStack reports whether ev belongs to a stack deployment, update or removal.
 func isStack(ev dockeredit.AuditEvent) bool {
-	return ev.Kind == dockeredit.KindStack || ev.Kind == dockeredit.KindStackUpdate
+	return ev.Kind == dockeredit.KindStack || ev.Kind == dockeredit.KindStackUpdate || ev.Kind == dockeredit.KindStackRemove
 }
 
 // editNote returns the note of a dockpitd edit event, only when set (the
@@ -110,6 +110,11 @@ func editNote(ev dockeredit.AuditEvent) []any {
 // Edit names are kept for legacy operations (RM-13).
 func editEventName(ev dockeredit.AuditEvent) string {
 	switch {
+	case ev.Kind == dockeredit.KindStackRemove:
+		// stack_remove_preview, _start, _end, _recover, _denied. Before the
+		// container remove operations, whose prefix it would match.
+		name := strings.TrimPrefix(strings.TrimPrefix(ev.Operation, "stack_"), "remove_")
+		return "stack_remove_" + name
 	case ev.Kind == dockeredit.KindStackUpdate:
 		// stack_update_preview, _apply_start, _apply_end, _recover, _denied.
 		name := strings.TrimPrefix(strings.TrimPrefix(ev.Operation, "stack_update_"), "update_")
@@ -172,6 +177,9 @@ func editTail(ev dockeredit.AuditEvent) []any {
 		// The tags per reference are in values.
 		attrs = append(attrs, "tag_write_attempted", ev.TagWriteAttempted, "tag_restored", ev.TagRestored,
 			"warnings", ev.Warnings, "hints", ev.Hints)
+	}
+	if ev.Kind == dockeredit.KindStackRemove && len(ev.Warnings) > 0 {
+		attrs = append(attrs, "warnings", ev.Warnings)
 	}
 	if ev.Kind == dockeredit.KindUpdate {
 		// Every setting and resetting of the tag is part of the job's record

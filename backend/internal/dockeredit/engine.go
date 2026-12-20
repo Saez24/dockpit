@@ -65,6 +65,16 @@ type ContainerSummary struct {
 	HostConfig struct {
 		NetworkMode string `json:"NetworkMode"`
 	} `json:"HostConfig"`
+	// NetworkSettings is nil when Docker leaves it out; a stack removal
+	// then removes no network.
+	NetworkSettings *SummaryNetworkSettings `json:"NetworkSettings"`
+}
+
+// SummaryNetworkSettings lists the networks of a container in the list.
+type SummaryNetworkSettings struct {
+	Networks map[string]struct {
+		NetworkID string `json:"NetworkID"`
+	} `json:"Networks"`
 }
 
 // SummaryMount is the subset of a mount in GET /containers/json.

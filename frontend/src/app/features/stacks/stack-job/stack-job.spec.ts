@@ -52,4 +52,43 @@ describe('StackJob', () => {
     expect(element.querySelector('[data-compat]')?.textContent).toContain(de['stacks.job.rolledBackData']);
     expect(element.textContent).not.toContain(sentinel);
   });
+
+  it('zeigt beim Entfernen das Ergebnis je Objekt und den Teilfehler', async () => {
+    const status = signal<StackJobStatus>({
+      jobId: JOB_ID, kind: 'stack_remove', stack: 'media', phase: 'removing', outcome: null,
+      services: [], currentService: '', code: '', step: '', notes: [],
+      objects: [
+        { kind: 'container', name: 'media-app-1', result: 'removed' },
+        { kind: 'network', name: 'media_default', result: '' },
+      ],
+    });
+    const state = signal<StackJobPollState>('polling');
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: { user: signal('admin') } },
+        { provide: LOCALE_LOADER, useValue: async () => de },
+      ],
+    });
+    await TestBed.inject(LocaleService).init();
+    const fixture = TestBed.createComponent(StackJob);
+    fixture.componentRef.setInput('name', 'media');
+    fixture.componentRef.setInput('poller', { status, state, updatedAt: signal(Date.now()) });
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('#stack-job-title')!.textContent).toContain('media wird entfernt');
+    expect(element.querySelector('[data-phase]')!.textContent).toContain(de['stacks.job.remove.phase.removing']);
+    expect(element.querySelector('[data-objects="network"]')!.textContent).toContain(de['stacks.job.remove.result.open']);
+
+    status.update((job) => ({
+      ...job, outcome: 'remove_partial', step: 'network_remove', notes: ['network_kept'],
+    }));
+    state.set('done');
+    fixture.detectChanges();
+    const result = element.querySelector('[data-outcome="remove_partial"]')!.textContent!;
+    expect(result).toContain(de['stacks.job.remove.partial']);
+    expect(result).toContain(de['stacks.job.step.network_remove']);
+    expect(result).toContain(de['stacks.job.remove.note.network_kept']);
+    expect(element.querySelector('[data-objects="network"]')!.textContent).toContain(de['stacks.job.remove.result.notRemoved']);
+  });
 });

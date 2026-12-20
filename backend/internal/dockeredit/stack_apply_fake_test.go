@@ -188,6 +188,19 @@ func (e *fakeApplyEngine) VolumeCreate(_ context.Context, body *VolumeCreateBody
 	return &c, nil
 }
 
+func (e *fakeApplyEngine) VolumeRemove(_ context.Context, name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.hit("volremove", "volremove "+name); err != nil {
+		return err
+	}
+	if _, ok := e.vols[name]; !ok {
+		return ErrNotFound
+	}
+	delete(e.vols, name)
+	return nil
+}
+
 // ContainerStart sets a health state for the services under test.
 func (e *fakeApplyEngine) ContainerStart(ctx context.Context, id string) error {
 	if err := e.fakeEngine.ContainerStart(ctx, id); err != nil {

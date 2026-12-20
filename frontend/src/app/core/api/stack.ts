@@ -31,14 +31,14 @@ export function isStackName(name: unknown): name is string {
 }
 
 export type StackState = 'ok' | 'broken';
-export type StackOutcome = 'applied' | 'rolled_back' | 'rollback_failed' | 'interrupted';
+export type StackOutcome = 'applied' | 'rolled_back' | 'rollback_failed' | 'interrupted' | 'removed' | 'remove_partial';
 export type StackServiceState = 'running' | 'exited' | 'created' | 'paused' | 'restarting' | 'removing' | 'dead' | 'missing';
 export type StackHealth = 'healthy' | 'unhealthy' | 'starting' | 'none';
 export type StackSync = 'in_sync' | 'drift' | 'unknown';
 
 export const STACK_SERVICE_STATES: readonly StackServiceState[] =
   ['running', 'exited', 'created', 'paused', 'restarting', 'removing', 'dead', 'missing'];
-const OUTCOMES: readonly string[] = ['applied', 'rolled_back', 'rollback_failed', 'interrupted'];
+const OUTCOMES: readonly string[] = ['applied', 'rolled_back', 'rollback_failed', 'interrupted', 'removed', 'remove_partial'];
 const HEALTH: readonly string[] = ['healthy', 'unhealthy', 'starting', 'none'];
 const SYNC: readonly string[] = ['in_sync', 'drift', 'unknown'];
 
@@ -213,15 +213,28 @@ export interface StackDiscardPreview {
   savedBy: string;
   confirmNonce: string;
   expiresAt: string;
+  /** Verbleibende Volumes; Verwerfen löscht sie nie (stack-remove.md §8). */
+  volumes?: string[];
+  warnings?: string[];
 }
 
-export type StackJobPhase = 'prepared' | 'networks' | 'volumes' | 'retag' | 'services' | 'committing' | 'committed' | 'rolling_back';
-const JOB_PHASES: readonly string[] = ['prepared', 'networks', 'volumes', 'retag', 'services', 'committing', 'committed', 'rolling_back'];
+export type StackJobPhase = 'prepared' | 'networks' | 'volumes' | 'retag' | 'services' | 'committing' | 'committed' | 'rolling_back'
+  | 'stopping' | 'removing';
+const JOB_PHASES: readonly string[] =
+  ['prepared', 'networks', 'volumes', 'retag', 'services', 'committing', 'committed', 'rolling_back', 'stopping', 'removing'];
+const OBJECT_KINDS: readonly string[] = ['container', 'network', 'volume'];
+const OBJECT_RESULTS: readonly string[] = ['', 'removed', 'already_gone', 'kept', 'failed'];
 
 // E8: dockpitd allows only fixed helper messages. Interpret this exact legacy variant as a flag.
 const ROLLBACK_DATA_MESSAGE = 'Stack wurde nicht bereitgestellt, alle Dienste wurden zurückgesetzt.'
   + ' Neue Dienstversionen können Daten in Volumes bereits migriert haben. Prüfe die betroffenen Dienste.';
 const UPDATE_ROLLBACK_DATA_MESSAGE = ROLLBACK_DATA_MESSAGE.replace('nicht bereitgestellt', 'nicht aktualisiert');
+
+export interface StackJobObject {
+  kind: 'container' | 'network' | 'volume';
+  name: string;
+  result: '' | 'removed' | 'already_gone' | 'kept' | 'failed';
+}
 
 export interface StackJobStatus {
   jobId: string;
@@ -237,6 +250,8 @@ export interface StackJobStatus {
   /** Nur Stack-Update: `tag_restore_failed`, `tag_moved_externally`. */
   hints?: string[];
   dataMayBeMigrated?: boolean;
+  /** Nur `kind: 'stack_remove'`: Ergebnis je Objekt (`''` = offen). */
+  objects?: StackJobObject[];
   exitCode?: number;
   lastState?: string;
 }
@@ -467,7 +482,9 @@ export function parseStackPreview(v: unknown, name: string): StackPreview {
 export function parseDiscardPreview(v: unknown, name: string): StackDiscardPreview {
   if (!isObj(v) || v['name'] !== name || !REVISION.test(String(v['revision'])) || !isCount(v['size'])
     || !isTime(v['savedAt']) || !isText(v['savedBy'], 64)
-    || typeof v['confirmNonce'] !== 'string' || !NONCE.test(v['confirmNonce']) || !isTime(v['expiresAt'])) {
+    || typeof v['confirmNonce'] !== 'string' || !NONCE.test(v['confirmNonce']) || !isTime(v['expiresAt'])
+    || !listOf(v['volumes'] ?? [], 32, (s): s is string => isText(s, 255))
+    || !listOf(v['warnings'] ?? [], 8, isCode)) {
     throw new StackResponseError();
   }
   return v as unknown as StackDiscardPreview;
@@ -490,6 +507,8 @@ export function parseStackJobStatus(v: unknown, jobId: string): StackJobStatus {
     && isCodeOrEmpty(v['code']) && isCodeOrEmpty(v['step'])
     && listOf(v['notes'] ?? [], 16, isCode)
     && listOf(v['hints'] ?? [], 8, isCode)
+    && listOf(v['objects'] ?? [], 88, (o): o is StackJobObject => isObj(o) && OBJECT_KINDS.includes(o['kind'] as string)
+      && isText(o['name'], 255) && OBJECT_RESULTS.includes(o['result'] as string))
     && (v['exitCode'] === undefined || Number.isSafeInteger(v['exitCode']))
     && (v['lastState'] === undefined || isCodeOrEmpty(v['lastState']));
   if (!ok) throw new StackResponseError();
@@ -505,6 +524,8 @@ export function parseStackJobStatus(v: unknown, jobId: string): StackJobStatus {
     step: (v['step'] ?? '') as string,
     notes: (v['notes'] ?? []) as string[],
     ...(Array.isArray(v['hints']) && v['hints'].length ? { hints: v['hints'] as string[] } : {}),
+    ...(Array.isArray(v['objects']) && v['objects'].length
+      ? { objects: (v['objects'] as StackJobObject[]).map((o) => ({ kind: o.kind, name: o.name, result: o.result })) } : {}),
     ...(v['outcome'] === 'rolled_back' && (v['message'] === ROLLBACK_DATA_MESSAGE || v['message'] === UPDATE_ROLLBACK_DATA_MESSAGE) ? { dataMayBeMigrated: true } : {}),
     ...(v['exitCode'] !== undefined ? { exitCode: v['exitCode'] as number } : {}),
     ...(v['lastState'] ? { lastState: v['lastState'] as string } : {}),

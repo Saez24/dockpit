@@ -91,7 +91,7 @@ func (m *stackMetadata) validate(name string) error {
 		if m.LastJobID != "" {
 			return invalid
 		}
-	case OutcomeApplied, OutcomeRolledBack, OutcomeRollbackFailed, "interrupted", "timeout":
+	case OutcomeApplied, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeRemoved, OutcomeRemovePartial, "interrupted", "timeout":
 		if !reJobID.MatchString(m.LastJobID) {
 			return invalid
 		}

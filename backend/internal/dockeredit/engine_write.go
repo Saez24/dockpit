@@ -189,16 +189,25 @@ func (e *HTTPEngine) ContainerSetRestart(ctx context.Context, id string, p Docke
 	return err
 }
 
-// ContainerStop implements Engine.
-func (e *HTTPEngine) ContainerStop(ctx context.Context, id string, t int) error {
+// stopCall is the single source of the stop request: [HTTPEngine.ContainerStop]
+// sends it and the stack removal preview shows it.
+func stopCall(id string, t int) (method, path string, query url.Values, err error) {
 	if err := checkID(id); err != nil {
-		return err
+		return "", "", nil, err
 	}
 	if t < 0 || t > 300 {
-		return fmt.Errorf("%w: invalid stop timeout", ErrEngine)
+		return "", "", nil, fmt.Errorf("%w: invalid stop timeout", ErrEngine)
 	}
-	_, err := e.send(ctx, http.MethodPost, "/containers/"+id+"/stop", url.Values{"t": {strconv.Itoa(t)}}, nil,
-		http.StatusNoContent, http.StatusNotModified)
+	return http.MethodPost, "/containers/" + id + "/stop", url.Values{"t": {strconv.Itoa(t)}}, nil
+}
+
+// ContainerStop implements Engine.
+func (e *HTTPEngine) ContainerStop(ctx context.Context, id string, t int) error {
+	method, path, q, err := stopCall(id, t)
+	if err != nil {
+		return err
+	}
+	_, err = e.send(ctx, method, path, q, nil, http.StatusNoContent, http.StatusNotModified)
 	return err
 }
 

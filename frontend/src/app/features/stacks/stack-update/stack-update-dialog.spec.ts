@@ -113,7 +113,7 @@ describe('Stack-Update', () => {
     (await confirm(f)).flush({ jobId: JOB }, { status: 202, statusText: 'Accepted' });
     await settle(f);
     expect(close).toHaveBeenCalledWith(expect.objectContaining({ jobId: JOB, plan: expect.objectContaining({ update: true }) }));
-    expect(TestBed.inject(StackJobs).isUpdate(JOB)).toBe(true);
+    expect(TestBed.inject(StackJobs).kind(JOB)).toBe('update');
     expect(notices()).toContain('noch offen');
   });
 
