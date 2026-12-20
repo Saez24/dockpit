@@ -31,6 +31,8 @@ PrivateTmp=yes
 # (User=, eigene Sandbox). Nur /home/<admin> ist dort schreibbar eingebunden, /home
 # bleibt für den Helper selbst nur lesbar. Ihr Elternprozess ist der Dienstmanager,
 # sie erbt NICHTS von hier: Diese Sandbox begrenzt den Helper damit nicht.
+# Ebenso dockpit-stackdir.service (docs/specs/stack-env-folders.md, §5): legt beim
+# Bereitstellen eines Stacks fehlende Bind-Ordner unter /home/<admin> an.
 # Sicherheitsgrenze sind Operationskatalog und Parameterprüfung im Helper.
 # systemd-run --wait --pipe braucht den System-D-Bus (Paket: Recommends).
 # Nur /home für die Metadatenprüfung von Bind-Quellen lesbar machen.
