@@ -12,6 +12,7 @@ import de from '../../../../i18n/de.json';
 import type { StackPreview } from '../../../core/api/stack';
 import { JOB_ID, LIST, MEDIA_DETAIL, MEDIA_YAML, REV_A, REV_B } from '../../../core/api/stack.fixtures';
 import { StackJobs } from '../../../core/api/stack-jobs';
+import { REMOVE_PREVIEW } from '../../../core/api/stack-remove.fixtures';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
@@ -442,6 +443,52 @@ describe('StackEditor', () => {
       await open('media', { ...MEDIA_DETAIL, deployed: null, imported: true });
       expect(btn('discard')).toBeNull();
       expect(el.querySelector('.marks')?.textContent).toContain(t['stacks.list.imported']);
+    });
+  });
+
+  describe('Stack entfernen', () => {
+    const url = '/api/docker/stacks/media/remove/preview';
+
+    async function start(outcome: object) {
+      const dialog = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({ afterClosed: () => of(outcome) } as never);
+      btn('remove-stack').click();
+      await settle();
+      return dialog;
+    }
+
+    it('fehlt bei einem neuen Entwurf ohne Ressourcen', async () => {
+      await open('media', { ...MEDIA_DETAIL, deployed: null, lastOutcome: '' });
+      expect(btn('remove-stack')).toBeNull();
+      expect(btn('discard')).not.toBeNull();
+    });
+
+    it('holt die Vorschau ohne Volumes und zeigt nach dem Start den Fortschritt', async () => {
+      await open();
+      const dialog = await start({ kind: 'started', jobId: JOB_ID });
+      const request = http.expectOne({ method: 'POST', url });
+      expect(request.request.body).toEqual({ deleteVolumes: false });
+      request.flush(REMOVE_PREVIEW);
+      await vi.waitFor(() => expect(dialog).toHaveBeenCalled());
+      await vi.waitFor(() => expect(TestBed.inject(StackJobs).kind(JOB_ID)).toBe('remove'));
+      fixture.detectChanges();
+      expect(el.querySelector('#stack-job-title')!.textContent).toContain('wird entfernt');
+      http.expectOne(`/api/docker/stack-jobs/${JOB_ID}`);
+    });
+
+    it('öffnet den Dialog auch bei no_changes', async () => {
+      await open();
+      const dialog = await start({ kind: 'cancelled' });
+      http.expectOne({ method: 'POST', url }).flush({ error: 'no_changes' }, { status: 422, statusText: 'x' });
+      await vi.waitFor(() => expect(dialog).toHaveBeenCalled());
+      expect((dialog.mock.calls[0][1] as { data: unknown }).data).toEqual({ name: 'media', preview: null });
+    });
+
+    it('zeigt Fehler der Vorschau mit dem Text zum Entfernen', async () => {
+      await open();
+      await start({ kind: 'cancelled' });
+      http.expectOne({ method: 'POST', url }).flush({ error: 'stack_name_foreign' }, { status: 409, statusText: 'x' });
+      await settle();
+      expect(alert()).toContain(t['stacks.remove.error.stack_name_foreign']);
     });
   });
 

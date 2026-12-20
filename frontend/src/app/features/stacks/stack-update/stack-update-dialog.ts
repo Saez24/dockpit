@@ -333,7 +333,7 @@ export class StackUpdateDialog {
     this.notice.set(id, this.locale.format('update.stack.notice.running', { name }));
     try {
       const { jobId } = await this.api.updateApply(name, { confirmNonce: plan.confirmNonce, confirmName: plan.confirmName });
-      this.jobs.set(name, jobId, true);
+      this.jobs.set(name, jobId, 'update');
       this.busy(false);
       if (this.destroyRef.destroyed) return;
       this.ref.close({

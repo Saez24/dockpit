@@ -48,6 +48,23 @@ p {
 .svc {
   font-weight: 600;
 }
+h4 {
+  margin: var(--space-3) 0 0;
+  font-size: var(--ed-hint, 0.8rem);
+  color: var(--muted);
+}
+.object {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  overflow-wrap: anywhere;
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+}
 .mark {
   padding: 2px 8px;
   border: 1px solid var(--field-outline);

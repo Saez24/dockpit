@@ -117,7 +117,7 @@ export class StackList {
 
   /** Den Fortschritt zeigt die Stack-Seite (sie findet den Job in `StackJobs`). */
   protected onUpdateStarted(name: string, started: StackUpdateStarted) {
-    this.jobs.set(name, started.jobId, true);
+    this.jobs.set(name, started.jobId, 'update');
     void this.router.navigate(['/stacks', name]);
   }
 

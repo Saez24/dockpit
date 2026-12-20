@@ -7,4 +7,6 @@ export interface StackJobPlan {
   compat: readonly string[];
   /** Stack-Update statt Bereitstellung (Texte, bis der Jobstatus `kind` liefert). */
   update?: boolean;
+  /** Stack entfernen. */
+  remove?: boolean;
 }

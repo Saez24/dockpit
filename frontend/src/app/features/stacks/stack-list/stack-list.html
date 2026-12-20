@@ -76,7 +76,7 @@
             <p class="note muted" data-note="draft">{{ locale.t('stacks.list.draftChanged') }}</p>
           }
           @if (outcomeText(stack); as text) {
-            <p class="note" [class.warn]="stack.lastOutcome !== 'rollback_failed'" [class.err]="stack.lastOutcome === 'rollback_failed'"
+            <p class="note" [class.warn]="stack.lastOutcome !== 'rollback_failed' && stack.lastOutcome !== 'removed'" [class.err]="stack.lastOutcome === 'rollback_failed'"
               data-note="outcome">{{ text }}</p>
           }
           @if (!dockerUnavailable()) {

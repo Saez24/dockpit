@@ -3,16 +3,29 @@
   <!-- Nur Wechsel von Phase oder aktuellem Dienst werden angesagt, die Dienstliste ist nicht live. -->
   <p role="status" class="phase" data-phase>{{ phaseText() }}</p>
 
-  <ol class="steps" aria-live="off">
-    @for (row of rows(); track row.service) {
-      <li class="step" [class.current]="row.current" [attr.aria-current]="row.current ? 'step' : null" [attr.data-service]="row.service">
-        <span class="glyph" [class]="'glyph glyph-' + row.glyph" aria-hidden="true"></span>
-        <span class="svc mono">{{ row.service }}</span>
-        @if (row.action) { <span class="mark">{{ actionLabel(row.action) }}</span> }
-        <span class="svc-phase">{{ servicePhase(row.phase) }}</span>
-      </li>
-    }
-  </ol>
+  @if (rows().length) {
+    <ol class="steps" aria-live="off">
+      @for (row of rows(); track row.service) {
+        <li class="step" [class.current]="row.current" [attr.aria-current]="row.current ? 'step' : null" [attr.data-service]="row.service">
+          <span class="glyph" [class]="'glyph glyph-' + row.glyph" aria-hidden="true"></span>
+          <span class="svc mono">{{ row.service }}</span>
+          @if (row.action) { <span class="mark">{{ actionLabel(row.action) }}</span> }
+          <span class="svc-phase">{{ servicePhase(row.phase) }}</span>
+        </li>
+      }
+    </ol>
+  }
+  @for (group of objectGroups(); track group.kind) {
+    <h4>{{ locale.t(group.label) }}</h4>
+    <ul class="steps" [attr.data-objects]="group.kind">
+      @for (o of group.items; track $index) {
+        <li class="object" [attr.data-result]="o.result">
+          <span class="mono">{{ o.name }}</span>
+          <span [class.err]="o.result === 'failed'">{{ objectResult(o) }}</span>
+        </li>
+      }
+    </ul>
+  }
   @if (state() !== 'polling' && state() !== 'done' && poller().updatedAt(); as at) {
     <p class="hint">{{ locale.format('stacks.job.statusAt', { time: (at | date: 'HH:mm:ss') ?? '' }) }}</p>
   }
@@ -51,6 +64,13 @@
           @case ('applied') {
             <h3 id="stack-job-result" tabindex="-1" class="ok">{{ locale.t(textKey('applied')) }}</h3>
           }
+          @case ('removed') {
+            <h3 id="stack-job-result" tabindex="-1" class="ok">{{ locale.t('stacks.job.remove.removed') }}</h3>
+            <p>{{ locale.t('stacks.job.remove.draftKept') }}</p>
+          }
+          @case ('remove_partial') {
+            <h3 id="stack-job-result" tabindex="-1" class="warn">{{ locale.t('stacks.job.remove.partial') }}</h3>
+          }
           @case ('rolled_back') {
             <h3 id="stack-job-result" tabindex="-1" class="warn">{{ locale.t(textKey('rolledBack')) }}</h3>
             @if (dataMayBeMigrated()) { <p class="warn" data-compat>{{ locale.t('stacks.job.rolledBackData') }}</p> }
@@ -63,7 +83,7 @@
             <h3 id="stack-job-result" tabindex="-1" class="warn">{{ locale.t(textKey('interrupted')) }}</h3>
           }
         }
-        @if (s.outcome !== 'applied') {
+        @if (s.outcome !== 'applied' && s.outcome !== 'removed') {
           @if (failedAt(s); as at) { <p data-failed-at>{{ at }}</p> }
           @if (codeText(); as code) { <p data-code>{{ code }}</p> }
           @if (lastStateText(); as last) { <p>{{ last }}</p> }
@@ -75,7 +95,7 @@
           </ul>
         }
         <div class="actions">
-          <button [matButton]="s.outcome === 'applied' ? 'filled' : 'outlined'" type="button" data-action="job-close" (click)="closed.emit()">
+          <button [matButton]="s.outcome === 'applied' || s.outcome === 'removed' ? 'filled' : 'outlined'" type="button" data-action="job-close" (click)="closed.emit()">
             {{ locale.t('stacks.job.toEditor') }}
           </button>
           <a matButton="outlined" routerLink="/stacks">{{ locale.t('stacks.editor.back') }}</a>

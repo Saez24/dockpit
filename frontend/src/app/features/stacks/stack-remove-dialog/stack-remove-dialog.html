@@ -1,0 +1,119 @@
+<h2 mat-dialog-title id="stack-remove-title">{{ locale.format('stacks.remove.title', { name: data.name }) }}</h2>
+<form novalidate (submit)="onSubmit($event)">
+  <mat-dialog-content [attr.aria-busy]="pending()">
+    <p id="stack-remove-summary">{{ locale.t('stacks.remove.summary') }}</p>
+    <mat-checkbox data-option="delete-volumes" [checked]="deleteVolumes()" disabledInteractive
+      [disabled]="pending() || retry.seconds() > 0" aria-describedby="sr-volumes-help" (change)="changeDeleteVolumes($event.checked)">
+      {{ locale.t('stacks.remove.deleteVolumes') }}
+    </mat-checkbox>
+    <p class="hint" id="sr-volumes-help">{{ locale.t('stacks.remove.deleteVolumesHelp') }}</p>
+
+    <div id="stack-remove-warnings">
+      @if (warnings().length) {
+        <section class="important" aria-labelledby="sr-warnings-title" data-warnings>
+          <h3 id="sr-warnings-title"><span aria-hidden="true">! </span>{{ locale.t('stacks.preview.important') }}</h3>
+          <ul>
+            @for (w of warnings(); track w) { <li [attr.data-warning]="w">{{ warningText(w) }}</li> }
+          </ul>
+        </section>
+      }
+    </div>
+
+    @if (p(); as plan) {
+      <h3>{{ locale.t('stacks.remove.removed') }}</h3>
+      <dl class="facts" data-removed>
+        <dt>{{ locale.t('stacks.remove.containers') }}</dt>
+        <dd>
+          @for (c of removedContainers(); track $index) {
+            <div class="item" [attr.data-container]="c.name">
+              <span class="mono">{{ c.name }}</span> <span class="muted">{{ containerMeta(c) }}</span>
+              @if (c.class === 'recreated') {
+                <div class="detail">{{ locale.t('remove.image') }}: <code>{{ c.image || locale.t('common.noValue') }}</code></div>
+                <div class="detail">{{ locale.t('stacks.remove.workingDir') }}: <code>{{ c.workingDir || locale.t('common.noValue') }}</code></div>
+              }
+            </div>
+          } @empty { <span class="muted">{{ locale.t('remove.none') }}</span> }
+        </dd>
+        <dt>{{ locale.t('remove.networks') }}</dt>
+        <dd>
+          @for (n of removedNetworks(); track n.name) { <div class="mono">{{ n.name }}</div> }
+          @empty { <span class="muted">{{ locale.t('remove.none') }}</span> }
+        </dd>
+        <dt>{{ locale.t('stacks.remove.volumes') }}</dt>
+        <dd>
+          @for (v of removedVolumes(); track v.name) { <div class="mono err">{{ v.name }}</div> }
+          @empty { <span class="muted">{{ locale.t('remove.none') }}</span> }
+        </dd>
+      </dl>
+
+      <h3>{{ locale.t('remove.kept') }}</h3>
+      <dl class="facts" data-kept>
+        @if (keptContainers().length) {
+          <dt>{{ locale.t('stacks.remove.containers') }}</dt>
+          <dd>
+            @for (c of keptContainers(); track $index) {
+              <div class="item"><span class="mono">{{ c.name || locale.t('common.noValue') }}</span> <span class="muted">{{ containerMeta(c) }}</span></div>
+            }
+          </dd>
+        }
+        @if (keptNetworks().length) {
+          <dt>{{ locale.t('remove.networks') }}</dt>
+          <dd>
+            @for (n of keptNetworks(); track n.name) {
+              <div class="item"><span class="mono">{{ n.name }}</span> <span class="muted">{{ reasonText(n.reason) }}</span></div>
+            }
+          </dd>
+        }
+        @if (keptVolumes().length) {
+          <dt>{{ locale.t('stacks.remove.volumes') }}</dt>
+          <dd>
+            @for (v of keptVolumes(); track v.name) {
+              <div class="item"><span class="mono">{{ v.name }}</span> <span class="muted">{{ reasonText(v.reason) }}</span></div>
+            }
+          </dd>
+        }
+        <dt>{{ locale.t('stacks.remove.always') }}</dt>
+        <dd>{{ locale.t('stacks.remove.alwaysKept') }}</dd>
+      </dl>
+
+      <p class="muted">{{ duration() }}</p>
+      <details (toggle)="onCallsToggle($event)" data-calls>
+        <summary>{{ locale.t('stacks.preview.callsTitle') }} ({{ callsCount(plan.calls.length) }})</summary>
+        @if (callsOpen()) { <pre><code>{{ plan.calls.join('\n') }}</code></pre> }
+      </details>
+      <p class="muted">{{ locale.t('confirm.audit') }}</p>
+    } @else {
+      <p id="sr-nothing" tabindex="-1" data-nothing>{{ locale.t('stacks.remove.nothing') }}</p>
+    }
+
+    <div class="confirm-area">
+      <p class="visually-hidden" aria-live="polite" data-live>@if (expiresSoon()) { {{ locale.t('stacks.preview.expiresSoon') }} } {{ live() }}</p>
+      @if (p()) {
+        @if (!needsReload()) {
+          <p class="muted" aria-live="off" data-expiry [class.warn]="expiry.seconds() <= 30">
+            {{ locale.format('stacks.preview.expiresIn', { time: expiryTime() }) }}</p>
+        }
+        <label class="confirm" for="sp-name">{{ locale.format('stacks.preview.typeName', { name: data.name }) }}</label>
+        <input id="sp-name" class="mono" type="text" [formField]="f.typed" [readOnly]="pending()" autocomplete="off" autocapitalize="off"
+          spellcheck="false" [attr.aria-describedby]="message() ? 'sr-message' : null" />
+      }
+      <div class="alerts" role="alert">
+        @if (message()) { <p class="err" id="sr-message" tabindex="-1" data-error>{{ message() }}</p> }
+        @else if (expired() && !stale()) { <p class="err" data-expired>{{ locale.t('stacks.preview.expired') }}</p> }
+      </div>
+    </div>
+  </mat-dialog-content>
+  <mat-dialog-actions align="end">
+    <button matButton type="button" [disabled]="pending()" (click)="close()">{{ locale.t('stacks.preview.cancel') }}</button>
+    @if (needsReload()) {
+      <button matButton="outlined" type="button" data-action="reload" [disabled]="pending() || retry.seconds() > 0" (click)="reload()">
+        {{ retry.seconds() > 0
+          ? locale.format('stacks.preview.reloadAfter', { seconds: retry.seconds() })
+          : locale.t('stacks.preview.reload') }}
+      </button>
+    }
+    <button matButton="filled" class="destructive" type="submit" data-action="remove" [disabled]="!canSubmit()">
+      {{ removing() ? locale.t('stacks.remove.submitBusy') : locale.t('stacks.remove.submit') }}
+    </button>
+  </mat-dialog-actions>
+</form>

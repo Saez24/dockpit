@@ -10,6 +10,7 @@ describe('StackDiscardDialog', () => {
     const preview = {
       name: 'media', revision: REV_B, size: 23, savedAt: '2026-11-30T13:02:00Z',
       savedBy: 'admin', confirmNonce: 'first', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      volumes: ['media_data'], warnings: ['imported_volumes_block_name'],
     };
     const close = vi.fn();
     const discard = vi.fn()
@@ -26,6 +27,8 @@ describe('StackDiscardDialog', () => {
     const fixture = TestBed.createComponent(StackDiscardDialog);
     const element = fixture.nativeElement as HTMLElement;
     fixture.detectChanges();
+    expect(element.querySelector('[data-volumes]')).not.toBeNull();
+    expect(element.querySelector('[data-volumes-block]')).not.toBeNull();
 
     function typeName(value: string) {
       const input = element.querySelector<HTMLInputElement>('#stack-discard-name')!;
