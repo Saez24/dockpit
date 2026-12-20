@@ -315,6 +315,27 @@ zeigt bereits den Status der übernommenen Dienste. Verwende für weitere Bereit
 Docker Compose oder ein anderer Stack-Manager keine Container außerhalb
 der Vorschau neu anlegt.
 
+### `env_file` und relative Pfade im Editor
+
+Auch ein neuer Stack aus dem Editor darf `env_file` (Langform mit
+`format: raw`) und relative Bind-Pfade nutzen:
+
+1. Gib den Ordner mit den Env-Dateien unter **Stacks → Secrets-Ordner** frei
+   (oder per `secretRoots` in der Policy).
+2. Trage beim Stack den **Projektordner** ein, an dem relative Pfade hängen.
+3. Vorschau prüfen und bereitstellen.
+
+Dockpit liest die Dateien bei jeder Vorschau und Bereitstellung neu; eine
+geänderte Datei wirkt also beim nächsten Bereitstellen. Die Werte stehen nicht
+im Entwurf, aber wie bei `docker compose` in der Konfiguration der Container
+(sichtbar für root, die Gruppe `docker` und Admins mit Verwaltungszugriff).
+Ordner für Bind-Quellen und externe Netzwerke legst du weiterhin selbst an.
+
+**Downgrade:** Stacks mit Projektordner hält eine ältere Version für defekt
+(unbekannte Felder in `stack.json`). Entferne vorher den Projektordner und
+stelle neu bereit, oder verwirf den Stack. Außerdem darf kein Stack-Job offen
+sein (Journal-Versionen 7 und 8, sonst `busy`).
+
 ### Import mit `env_file` und `secretRoots`
 
 Der Helper bestimmt den Projektordner aus dem Docker-Label

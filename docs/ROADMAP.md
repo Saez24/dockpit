@@ -208,7 +208,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 - Voraussetzung für neue Docker-Schreiboperationen: Direkten Socketzugriff des Webdienstes entfernen und die Schreiboperationen separat autorisieren, validieren und auditieren. Für Container-Erstellung und Compose muss die privilegierte Seite auch die Konfiguration prüfen, insbesondere Host-Mounts, Geräte und privilegierte Container. Eine Allowlist für Methoden und Pfade begrenzt diese Optionen im Request-Body nicht.
 
 ## 0.5 – Docker vertiefen
-- ⏳ Stacks einfach bereitstellen (`env_file` aus freigegebenen Ordnern, Projektordner, Bind-Ordner und externe Netzwerke anlegen): Spec [specs/stack-env-folders.md](specs/stack-env-folders.md) entworfen (Lars, 2026-12-20); offen: Entscheidungen E-1 bis E-6, Review Elena, Phasen P1–P4.
+- ⏳ Stacks einfach bereitstellen (`env_file` aus freigegebenen Ordnern, Projektordner, Bind-Ordner und externe Netzwerke anlegen): Spec [specs/stack-env-folders.md](specs/stack-env-folders.md) entworfen (Lars, 2026-12-20); E-1 bis E-6 entschieden, Elena: P1+P2 freigegeben. P1 Backend umgesetzt (2026-12-20, `feature/stack-env-folders`); offen: P1 Oberfläche, Elenas Abnahme am Code, P2–P4.
 - ✅ Container-Übersicht mit Compose-Zuordnung, Netzwerk/IP/MAC, Image unter dem Namen, Version und CPU-Balken. CPU-Balken im Dashboard und in der Container-Übersicht wechseln bei 40 % auf Orange und bei 80 % auf Rot. Festplatten wechseln bei 60 % und 85 %. Das RAM-Diagramm zeigt freien Speicher grün und belegten Speicher orange, ab 80 % rot.
   - ✅ Versionsspalte der Container-Übersicht verbreitert (`0b4913c`, in `main` gemergt).
 - ✅ Starten, Stoppen und Neustarten sind über das Menü am Initialen-Button erreichbar.
