@@ -4,6 +4,7 @@ import { LocaleService } from '../../../core/i18n/locale.service';
 import { violationMessage } from '../../containers/edit/edit-spec.validators';
 import { UpdateErrorInfo } from '../../containers/update/update-errors';
 import { stackErrorBody, stackErrorCode, stackRetrySeconds } from '../shared/stack-errors';
+import { stackFindingText } from '../shared/stack-finding-text';
 
 export interface StackUpdateErrorInfo extends Omit<UpdateErrorInfo, 'pullRef'> {
   /** Fehlende Images bei `image_missing` (Tag oder `name@sha256:…`). */
@@ -74,14 +75,8 @@ export function stackUpdateErrorInfo(error: unknown, op: 'preview' | 'apply', lo
 
 /** Label-Befunde kommen vom neuen Image (§7.4) und brauchen eigene Texte; nie der rohe Code. */
 function findingText(f: StackFinding, locale: LocaleService): string {
-  let text: string;
-  if (f.code === 'label_reserved' || f.code === 'label_privileged') {
-    text = locale.format(`update.stack.violation.${f.code}`, { label: f.path.replace(/^(services\.[^.]+\.)?labels\.?/, '') || '?' });
-  } else if (locale.has(`stackFindings.${f.code}`)) {
-    text = locale.t(`stackFindings.${f.code}`);
-  } else {
-    const message = violationMessage({ code: f.code, path: f.path });
-    text = locale.has(message.key) ? locale.format(message.key, message.params) : locale.t('form.invalid');
-  }
+  const text = f.code === 'label_reserved' || f.code === 'label_privileged'
+    ? locale.format(`update.stack.violation.${f.code}`, { label: f.path.replace(/^(services\.[^.]+\.)?labels\.?/, '') || '?' })
+    : stackFindingText(f, locale, violationMessage);
   return f.service ? `${locale.format('stacks.images.service', { service: f.service })}: ${text}` : text;
 }
