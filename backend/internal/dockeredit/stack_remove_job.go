@@ -504,6 +504,7 @@ func (s *Service) restartRemoved(ctx context.Context, j *removeJob, container st
 	}
 	_, ev, err := s.checkedStart(ctx, j.rec.User, id, "start", true)
 	ev.JobID = j.rec.JobID
+	ev.RequestID = j.requestID
 	if ev.Name == "" {
 		ev.Name = container.Name
 	}

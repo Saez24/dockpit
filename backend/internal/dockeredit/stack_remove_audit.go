@@ -31,11 +31,11 @@ func stackRemoveEvents(base AuditEvent, deleteVolumes bool, objects []stackRemov
 			ev.Paths, ev.Values, size = nil, map[string][2]string{}, 0
 		}
 		// Unrelated containers may share the empty or a foreign name.
-		for base, i := key, 2; ; i++ {
+		for plain, i := key, 2; ; i++ {
 			if _, dup := ev.Values[key]; !dup {
 				break
 			}
-			key = base + "." + strconv.Itoa(i)
+			key = plain + "." + strconv.Itoa(i)
 		}
 		ev.Paths = append(ev.Paths, key)
 		ev.Values[key] = value
