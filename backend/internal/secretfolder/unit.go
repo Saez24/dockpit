@@ -34,6 +34,8 @@ const (
 	workerPath = "/usr/bin/dockpit-helper"
 	// unitName is fixed, so systemd refuses a second run.
 	unitName = "dockpit-folder"
+	// dirUnitName is the unit that creates the bind folders of a stack.
+	dirUnitName = "dockpit-stackdir"
 	// sdBootedDir exists only if systemd is PID 1 (sd_booted(3)).
 	sdBootedDir = "/run/systemd/system"
 	systemBus   = "/run/dbus/system_bus_socket"
@@ -83,6 +85,8 @@ var (
 // unitControl starts and stops the folder unit. It is safe for concurrent use;
 // only one operation runs at a time, the others fail at once.
 type unitControl struct {
+	// name is the unit, command the worker subcommand it runs.
+	name, command string
 	// helperSocket and dockerSocket come from the configuration of the helper,
 	// never from a request.
 	helperSocket, dockerSocket string
@@ -102,6 +106,12 @@ type unitControl struct {
 // until the helper ends.
 type unitRun struct{ eof chan struct{} }
 
+// unitPlan is what a worker gets on stdin, as the account it runs as.
+type unitPlan interface {
+	validate() error
+	account() string
+}
+
 // unitOutcome is what a run left behind.
 type unitOutcome struct {
 	// result is the result line of the worker ([resultOK] and so on), or ""
@@ -120,6 +130,7 @@ type unitOutcome struct {
 
 func newUnitControl(helperSocket, dockerSocket string) *unitControl {
 	return &unitControl{
+		name: unitName, command: "folder-worker",
 		helperSocket: helperSocket, dockerSocket: dockerSocket,
 		systemdRun: systemdRunPath, systemctl: systemctlPath,
 		sdBootedDir: sdBootedDir, busSocket: systemBus,
@@ -170,7 +181,7 @@ func (u *unitControl) args(user string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"--no-ask-password", "--unit=" + unitName, "--quiet", "--wait", "--collect", "--pipe"}
+	args := []string{"--no-ask-password", "--unit=" + u.name, "--quiet", "--wait", "--collect", "--pipe"}
 	property := func(p string) { args = append(args, "-p", p) }
 	property("User=" + user)
 	property("NoNewPrivileges=yes")
@@ -207,12 +218,23 @@ func (u *unitControl) args(user string) ([]string, error) {
 	property(fmt.Sprintf("RuntimeMaxSec=%d", int(unitRuntimeMax.Seconds())))
 	property(fmt.Sprintf("TimeoutStopSec=%d", int(unitStopTimeout.Seconds())))
 	// No RestrictSUIDSGID=: its filter refuses openat2, which SF-14 needs.
-	return append(args, "--", workerPath, "folder-worker"), nil
+	return append(args, "--", workerPath, u.command), nil
 }
 
 // unavailable returns why changes for user cannot run on this host, wrapped in
 // [errChangesUnavailable], or nil (spec §5).
 func (u *unitControl) unavailable(ctx context.Context, user string, j *journal) error {
+	if err := u.hostReady(ctx, user); err != nil {
+		return err
+	}
+	if err := errors.Join(j.pendingErr, j.interruptedErr); err != nil {
+		return fmt.Errorf("%w: %w", errChangesUnavailable, err)
+	}
+	return nil
+}
+
+// hostReady is the part of the check that concerns the host only.
+func (u *unitControl) hostReady(ctx context.Context, user string) error {
 	off := func(format string, a ...any) error {
 		return fmt.Errorf("%w: "+format, append([]any{errChangesUnavailable}, a...)...)
 	}
@@ -234,16 +256,13 @@ func (u *unitControl) unavailable(ctx context.Context, user string, j *journal) 
 		return off("system bus: %w", err)
 	}
 	conn.Close() // nothing was sent
-	if err := errors.Join(j.pendingErr, j.interruptedErr); err != nil {
-		return off("%w", err)
-	}
 	return nil
 }
 
 // run runs the worker once with p and returns when the unit is proven inactive
 // or the limit for that proof is over. ctx bounds "ready", result and the end
 // of systemd-run, together with runLimit; stopping has a limit of its own.
-func (u *unitControl) run(ctx context.Context, p workerPlan) unitOutcome {
+func (u *unitControl) run(ctx context.Context, p unitPlan) unitOutcome {
 	if !u.mu.TryLock() {
 		return unitOutcome{err: errUnitBusy}
 	}
@@ -263,7 +282,7 @@ func (u *unitControl) run(ctx context.Context, p workerPlan) unitOutcome {
 	if len(plan) > maxPlanBytes {
 		return notStarted(errors.New("plan too large"))
 	}
-	args, err := u.args(p.User)
+	args, err := u.args(p.account())
 	if err != nil {
 		return notStarted(err)
 	}
@@ -435,7 +454,7 @@ func (u *unitControl) awaitInactive(ctx context.Context, r *unitRun) bool {
 // stop asks systemd to stop the unit. Its exit code does not matter, 5 means
 // "not loaded": only [unitControl.isInactive] decides.
 func (u *unitControl) stop(ctx context.Context) {
-	cmd := exec.CommandContext(ctx, u.systemctl, "--no-ask-password", "stop", unitName+".service")
+	cmd := exec.CommandContext(ctx, u.systemctl, "--no-ask-password", "stop", u.name+".service")
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	cmd.WaitDelay = waitDelay
@@ -445,7 +464,7 @@ func (u *unitControl) stop(ctx context.Context) {
 // isInactive reports whether systemd says that the unit is inactive, failed
 // or unknown (which shows as inactive). Every doubt is false.
 func (u *unitControl) isInactive(ctx context.Context) bool {
-	cmd := exec.CommandContext(ctx, u.systemctl, "--no-ask-password", "show", "-p", "ActiveState", unitName+".service")
+	cmd := exec.CommandContext(ctx, u.systemctl, "--no-ask-password", "show", "-p", "ActiveState", u.name+".service")
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	cmd.WaitDelay = waitDelay

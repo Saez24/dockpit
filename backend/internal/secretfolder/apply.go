@@ -20,7 +20,7 @@ type folderUnit interface {
 	// unavailable returns why changes cannot run on this host, or nil.
 	unavailable(ctx context.Context, user string, j *journal) error
 	// run runs the worker once with p.
-	run(ctx context.Context, p workerPlan) unitOutcome
+	run(ctx context.Context, p unitPlan) unitOutcome
 	// open reports whether an earlier run is not proven inactive.
 	open() bool
 	// settle stops the unit and reports whether it is proven inactive.

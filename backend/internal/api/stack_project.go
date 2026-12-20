@@ -282,7 +282,7 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 	if foreign != (p.DraftSavedBy != "") || foreign != (p.DraftSavedAt != nil) || foreign && !stackActorRe.MatchString(p.DraftSavedBy) {
 		return stackBad("draftSavedBy")
 	}
-	return checkStackPlan(p, name, req.KeepBackup, setOf(dockeredit.WarnOrphanedServices, dockeredit.WarnDraftForeignAuthor), stackServiceWarnings)
+	return checkStackPlan(p, name, req.KeepBackup, setOf(dockeredit.WarnOrphanedServices, dockeredit.WarnDraftForeignAuthor, dockeredit.WarnBindOwnerManual), stackServiceWarnings)
 }
 
 // checkStackUpdatePreview checks the update preview (container-update spec
@@ -290,7 +290,7 @@ func checkStackPreview(p *dockeredit.StackPreviewResult, name string, req *docke
 // tags and the image changes.
 func checkStackUpdatePreview(p *dockeredit.StackPreviewResult, name string, req *dockeredit.StackUpdatePreviewRequest) error {
 	switch {
-	case len(p.NetworksCreated) != 0, len(p.VolumesCreated) != 0:
+	case len(p.NetworksCreated) != 0, len(p.VolumesCreated) != 0, len(p.FoldersCreated) != 0:
 		return stackBad("resources")
 	case len(p.Updates) == 0, len(p.Updates) > len(req.Updates):
 		return stackBad("updates")
@@ -393,6 +393,23 @@ func checkStackPlan(p *dockeredit.StackPreviewResult, name string, keepBackup bo
 		for _, sn := range n.Subnets {
 			if _, err := netip.ParsePrefix(sn); err != nil {
 				return stackBad("networksCreated.subnets")
+			}
+		}
+	}
+	if len(p.FoldersCreated) > dockeredit.MaxStackFolders {
+		return stackBad("foldersCreated")
+	}
+	for i := range p.FoldersCreated {
+		f := &p.FoldersCreated[i]
+		if !strings.HasPrefix(f.Path, "/home/") || path.Clean(f.Path) != f.Path || !safeText(f.Path, maxStackCallLine) ||
+			!stackActorRe.MatchString(f.Owner) || f.Mode != "0700" || len(f.Services) == 0 || len(f.Services) > maxStackServices ||
+			f.ChownCommand != "" && (!strings.HasPrefix(f.ChownCommand, "sudo chown -h ") ||
+				!strings.HasSuffix(f.ChownCommand, " -- '"+f.Path+"'") || !safeText(f.ChownCommand, maxStackCallLine)) {
+			return stackBad("foldersCreated")
+		}
+		for _, service := range f.Services {
+			if !stackServiceRe.MatchString(service) {
+				return stackBad("foldersCreated.services")
 			}
 		}
 	}

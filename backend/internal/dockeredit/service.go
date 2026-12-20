@@ -119,6 +119,13 @@ type Service struct {
 	// answers stack_unavailable on apply.
 	StackAcquire StackParseAcquirer
 
+	// StackFolders creates missing bind folders of a stack; nil leaves them
+	// as findings.
+	StackFolders StackFolderMaker
+	// ProtectedGroups are the groups that grant access to Dockpit; no folder
+	// is offered to them (EF-13).
+	ProtectedGroups []string
+
 	// Updates is the update check (container-update spec §7.1). Nil answers
 	// update_check_disabled.
 	Updates UpdateSource
@@ -513,6 +520,9 @@ type AuditEvent struct {
 	ProjectDirectory    string `json:",omitempty"`
 	ProjectDirectoryOld string `json:",omitempty"`
 	DraftSavedBy        string `json:",omitempty"`
+	// Folders are the bind folders a stack apply creates, mode 0700, owned
+	// by the acting admin.
+	Folders []string `json:",omitempty"`
 	// AdjustmentPaths are the paths of the server-side adjustments of
 	// preview and apply_start, bounded by [AdjustmentAuditPaths]. Their
 	// values are never recorded (S-2); AdjustmentsDropped counts the paths

@@ -17,6 +17,10 @@ const folderWorkerCommand = "folder-worker"
 // arguments, and out carries nothing but the worker protocol. Who may run it
 // is checked by run itself ([secretfolder.RunWorker]).
 //
+// stackdirWorkerCommand creates the bind folders of a stack; it runs like the
+// folder worker.
+const stackdirWorkerCommand = "stackdir-worker"
+
 // The text of an error of run may name files or repeat input, so only its
 // system error number, if any, reaches errOut.
 func folderWorker(args []string, in io.Reader, out, errOut io.Writer, run func(io.Reader, io.Writer) error) int {

@@ -499,6 +499,9 @@ func AuditStackPreview(audit *dockeredit.AuditEvent, result *dockeredit.StackPre
 	for _, n := range result.NetworksCreated {
 		audit.Values["networks."+n.Name] = [2]string{"", strings.Join(n.Subnets, ",")}
 	}
+	for _, f := range result.FoldersCreated {
+		audit.Folders = append(audit.Folders, f.Path)
+	}
 	for _, v := range result.VolumesCreated {
 		audit.Paths = append(audit.Paths, "volumes."+v)
 	}

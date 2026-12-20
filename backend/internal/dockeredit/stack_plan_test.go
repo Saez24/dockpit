@@ -334,7 +334,7 @@ func (f *stackPlanFixture) configHash(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked, err := f.s.checkStack(t.Context(), f.user, f.def, info, true, nil, nil)
+	checked, err := f.s.checkStack(t.Context(), f.user, f.def, info, true, nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

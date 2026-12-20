@@ -21,7 +21,7 @@ func TestStackJobStepsCoverExecutor(t *testing.T) {
 		"intentCreate": intentCreate, "intentVerify": intentVerify, "intentStart": intentStart,
 		"intentStartExisting": intentStartExisting, "intentRestart": intentRestart, "intentStop": intentStop,
 		"intentRename": intentRename, "StackPhaseNetworks": StackPhaseNetworks, "StackPhaseVolumes": StackPhaseVolumes,
-		"StackPhaseServices": StackPhaseServices,
+		"StackPhaseServices": StackPhaseServices, "StackStepCreateFolders": StackStepCreateFolders,
 	}
 	re := regexp.MustCompile(`step: ("([a-z_]+)"|([A-Za-z]+))|stackStep\(ctx, j, sv, ([A-Za-z]+)`)
 	n := 0

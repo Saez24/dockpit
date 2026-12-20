@@ -3,10 +3,12 @@
 package dockeredit
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/netip"
@@ -254,6 +256,31 @@ func (h *LinuxHost) Accounts() (Accounts, LoginDefs, error) {
 		return nil, LoginDefs{}, fmt.Errorf("open login.defs: %w", err)
 	}
 	return pw, defs, nil
+}
+
+// Groups implements GroupProbe.
+func (h *LinuxHost) Groups() (map[string]uint32, error) {
+	f, err := os.Open("/etc/group")
+	if err != nil {
+		return nil, fmt.Errorf("open group: %w", err)
+	}
+	defer f.Close() // read-only
+	out := map[string]uint32{}
+	sc := bufio.NewScanner(io.LimitReader(f, 1<<20))
+	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	for sc.Scan() {
+		fields := strings.Split(sc.Text(), ":")
+		if len(fields) < 3 {
+			continue
+		}
+		if gid, err := strconv.ParseUint(fields[2], 10, 32); err == nil {
+			out[fields[0]] = uint32(gid)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("read group: %w", err)
+	}
+	return out, nil
 }
 
 // Walker implements HostProbe.

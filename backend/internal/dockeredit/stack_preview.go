@@ -181,6 +181,7 @@ type StackPreviewResult struct {
 	EstimatedSeconds int                   `json:"estimatedSeconds"`
 	BudgetSeconds    int                   `json:"budgetSeconds"`
 	NetworksCreated  []StackNetworkCreated `json:"networksCreated"`
+	FoldersCreated   []StackPreviewFolder  `json:"foldersCreated,omitempty"`
 	VolumesCreated   []string              `json:"volumesCreated"`
 	OrphanedServices []StackOrphan         `json:"orphanedServices"`
 	Warnings         []string              `json:"warnings"`
@@ -319,7 +320,7 @@ func (s *Service) validateStack(ctx context.Context, user, name, yaml, projectDi
 	if err != nil {
 		return nil, err
 	}
-	checked, err := s.checkStack(ctx, user, def, info, true, adopted, nil)
+	checked, err := s.checkStack(ctx, user, def, info, true, adopted, nil, true)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -404,7 +405,7 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 	if err != nil {
 		return nil, err
 	}
-	checked, err := s.checkStack(ctx, user, def, info, false, adopted, nil) // steps 8-13
+	checked, err := s.checkStack(ctx, user, def, info, false, adopted, nil, true) // steps 8-13
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
 	}
@@ -419,10 +420,11 @@ func (s *Service) previewStack(ctx context.Context, user string, grant [sha256.S
 		return nil, err
 	}
 	plan.ProjectDirectory, plan.DraftSavedBy = snap.meta.ProjectDirectory, snap.meta.DraftSavedBy
-	result := s.stackPreviewResult(ctx, def, plan, checked, req) // step 15
+	result := s.stackPreviewResult(ctx, user, def, plan, checked, req) // step 15
 	resolved.addTo(result)
 	hidden.redact(result)
-	if resolved.foreignAuthor(user, snap.meta) {
+	// EF-7a: creating folders in the actor's home needs the warning too.
+	if resolved.foreignAuthor(user, snap.meta) || len(plan.Folders) != 0 && snap.meta.DraftSavedBy != user {
 		savedAt := snap.meta.DraftSavedAt
 		result.DraftSavedBy, result.DraftSavedAt = snap.meta.DraftSavedBy, &savedAt
 		result.Warnings = append(result.Warnings, WarnDraftForeignAuthor)
@@ -478,7 +480,7 @@ func stackContextErr(ctx context.Context, err error) error {
 
 // stackPreviewResult projects the plan without env or label values except
 // in changes marked sensitive (stack spec §10.2).
-func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, plan *stackPlan, c *stackChecked, req *StackPreviewRequest) *StackPreviewResult {
+func (s *Service) stackPreviewResult(ctx context.Context, user string, def *StackDefinition, plan *stackPlan, c *stackChecked, req *StackPreviewRequest) *StackPreviewResult {
 	r := &StackPreviewResult{
 		ConfirmName: def.Name, Stack: def.Name, Revision: plan.Revision, Order: slices.Clone(plan.Order),
 		Services: []StackServicePreview{}, KeepBackup: req.KeepBackup, Profiles: slices.Clone(plan.Profiles),
@@ -500,6 +502,14 @@ func (s *Service) stackPreviewResult(ctx context.Context, def *StackDefinition, 
 	for _, v := range plan.Volumes {
 		if !v.Exists {
 			r.VolumesCreated = append(r.VolumesCreated, v.Name)
+		}
+	}
+	for _, f := range plan.Folders {
+		r.FoldersCreated = append(r.FoldersCreated, StackPreviewFolder{
+			Path: f.Path, Owner: user, Mode: stackFolderMode, Services: slices.Clone(f.Services), ChownCommand: f.chown.command, ChownAccount: f.chown.account, ChownGroup: f.chown.group,
+		})
+		if f.chown.command != "" && !slices.Contains(r.Warnings, WarnBindOwnerManual) {
+			r.Warnings = append(r.Warnings, WarnBindOwnerManual)
 		}
 	}
 	if len(plan.Orphans) != 0 {
