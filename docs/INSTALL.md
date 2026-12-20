@@ -105,6 +105,37 @@ Meldet die Installation oder ein Upgrade, dass der Benutzer `dockpit` Mitglied z
 
 `smartmontools` ist nur empfohlen (`Recommends`), damit apt den `smartd`-Daemon nicht erzwingt. Ohne das Paket zeigt Dockpit keine SMART-Werte. Nachinstallieren: `sudo apt install smartmontools`. Dockpit fragt unterstützte SATA- und NVMe-Geräte lesend über den Helper ab. Die VM benötigt vom Hypervisor bereitgestellte Laufwerksdaten, damit sie SMART-Werte anzeigen kann.
 
+## Fedora (experimentell)
+
+Nur zum Testen, **kein Release** und auf keinem Fedora-System erprobt. Ziel ist Fedora 45 (x86_64). Referenz bleibt Debian.
+
+```bash
+sudo dnf install --no-gpgchecks ./dockpit-<version>.x86_64.rpm   # das Paket ist nicht signiert
+sudo systemctl enable --now dockpit-helper dockpitd              # wird nicht automatisch gestartet
+```
+
+Vorher die SHA256-Summe vergleichen. Lehnt Fedora das Paket trotzdem wegen der fehlenden Signatur ab, installiere zuerst die
+Abhängigkeiten (`sudo dnf install moby-engine docker-compose`) und dann mit `sudo rpm -Uvh --nosignature ./dockpit-….rpm`.
+
+- **Docker:** `moby-engine` (Fedora) oder `docker-ce` (Docker-Repository), nur empfohlen, nicht erzwungen. Danach ggf.
+  `sudo systemctl enable --now docker`. `podman-docker` wird nicht unterstützt (kein `dockerd` hinter dem Socket).
+- **Anmeldung:** Mitglieder von `wheel` (mit Verwaltungszugriff) oder `dockpit-admin` (nur ansehen). Gibt es schon ein Konto in
+  `wheel`, erscheint keine Einrichtungsseite. Sonst: `sudo dockpit-helper setup-info`. Die Option „Verwaltungszugriff“ der
+  Einrichtung legt auf Fedora eine Gruppe `sudo` an, die **keine** `sudo`-Rechte im System gibt (dafür: `usermod -aG wheel`).
+- **Firewall:** Das Paket ändert nichts. Fedora Server: `sudo firewall-cmd --permanent --add-port=8443/tcp && sudo firewall-cmd --reload`.
+  In der Zone `FedoraWorkstation` sind die Ports 1025–65535 bereits offen, Dockpit ist dort also sofort aus dem Netz erreichbar.
+- **SELinux bleibt eingeschaltet** (`enforcing`). Ablehnungen prüfen und melden: `sudo ausearch -m avc,user_avc -ts recent`,
+  Domänen der Dienste: `ps -eZ | grep dockpit`.
+- **Bind-Mounts:** `moby-engine` startet mit `--selinux-enabled`; Container dürfen Host-Ordner dann nur mit passendem Label lesen.
+  Dockpit setzt keine Labels und kann Container mit `:z`/`:Z` nicht bearbeiten. Für einen **eigenen Datenordner** (nie Home,
+  `/etc`, `/srv` als Ganzes) kannst du das Label selbst setzen:
+  `sudo semanage fcontext -a -t container_file_t '/srv/meinedaten(/.*)?' && sudo restorecon -Rv /srv/meinedaten`.
+- **Entfernen:** `sudo dnf remove --no-autoremove dockpit` (sonst kann `dnf` das mitinstallierte Docker mit entfernen). Zustand
+  (`/var/lib/dockpit`, `/var/lib/dockpit-helper`, `/var/log/dockpit`), Benutzer und Gruppen bleiben; geänderte
+  Konfigurationsdateien werden zu `*.rpmsave`.
+
+Selbst bauen: `make rpm` (zusätzlich `rpmbuild`, `pam-devel` bzw. `libpam0g-dev`); Ergebnis in `dist/`.
+
 ## Paket selbst bauen
 Voraussetzungen: Go ≥ 1.26 (`go.mod` verlangt Toolchain go1.27.5; ältere Go-Versionen laden sie automatisch nach, sofern `GOTOOLCHAIN` das erlaubt), `gcc`, `libpam0g-dev`, Node.js (aktuelle LTS) mit `npm`, `dpkg-dev`. Node wird nur für den Build gebraucht, nicht auf dem Server.
 ```bash
