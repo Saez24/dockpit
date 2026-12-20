@@ -1,6 +1,6 @@
 # Spezifikation: Stacks mit Secrets-Ordner, Projektordner, Bind-Ordnern und externen Netzwerken
 
-Status: **Entwurf (Lars, 2026-12-20).** Nichts umgesetzt. E-1 bis E-6 vom Nutzer wie empfohlen entschieden (2026-12-20). Review Elena (2026-12-20) eingearbeitet (H-1 bis H-4, M-1 bis M-6, Niedrig); H-1 bis H-4 in der Nachprüfung erledigt (Auflagen am Ende). **Stand:** P1 umgesetzt und gemergt (PR #75), P2 Backend umgesetzt (Branch `feature/stack-external-networks`). Umsetzung: Gregor (Go), Kilian (Angular), Jelena (Texte), Isabel (Gestaltung), Lukas (Doku), Lars (Paketierung).
+Status: **In Umsetzung (Entwurf Lars, 2026-12-20).** E-1 bis E-6 vom Nutzer wie empfohlen entschieden (2026-12-20). Review Elena (2026-12-20) eingearbeitet (H-1 bis H-4, M-1 bis M-6, Niedrig); H-1 bis H-4 in der Nachprüfung erledigt (Auflagen am Ende). **Stand:** P1 umgesetzt und gemergt (PR #75), P2 Backend (PR #77) und P3 Backend (PR #78) umgesetzt und gemergt; P3 Oberfläche und P4 offen. Umsetzung: Gregor (Go), Kilian (Angular), Jelena (Texte), Isabel (Gestaltung), Lukas (Doku), Lars (Paketierung).
 
 Bezug: [stack-apply.md](stack-apply.md) (§4, §7.5.1, §10, §11), [stack-folders.md](stack-folders.md) (Freigaben, transiente Unit), [container-edit.md](container-edit.md) §5.2 (Bind-Policy), `linux-standards` §1, §4, §9, `security-standards` §14.
 
@@ -138,7 +138,7 @@ Ohne diesen Schritt (Phase P4) zeigt die Vorschau die Warnung `bind_owner_manual
 
 - **EF-12** Ziel-UID/GID: aus `user:` des Dienstes, sonst aus `User` der Image-Konfiguration, **nur numerisch** und streng nach `^[1-9][0-9]*$`. Namen → keine Änderung, Warnung. Ohne GID bleibt die Gruppe. `PUID`/`PGID` werden nicht ausgewertet.
 - **EF-13** Verboten: UID 0; UID eines anderen Anmeldekontos (ab `UID_MIN`) oder des Dockpit-Dienstbenutzers; GID 0 und die GIDs von `sudo`, `wheel`, `docker`, `adm`, `shadow`, `disk`, der Dockpit- und `--elevate-groups`-Gruppen; GIDs ab `GID_MIN`, die Primärgruppe eines anderen Anmeldekontos sind; UID und GID `65534`, `65535` und `4294967295` (bei `chown` „unverändert“). Host-Systemkonten (UID 1 bis `UID_MIN`−1, etwa `www-data`) bleiben erlaubt, mit sichtbarer Warnung; gehört die UID/GID einem Host-Konto oder einer Gruppe, nennt die Vorschau den Namen (GID 100 ist auf Debian `users`). `bind_owner_manual` gibt für gesperrte IDs **keinen** `sudo chown`-Befehl aus.
-- **EF-14** Kein Besitzerwechsel, wenn unter dem Ordner eine weitere Bind-Quelle des Stacks liegt (die Bind-Prüfung verlangt Admin oder root als Besitzer der Vorfahren) oder wenn Dienste mit verschiedenen Benutzern denselben Ordner nutzen.
+- **EF-14** Kein Besitzerwechsel, wenn unter dem Ordner eine weitere Bind-Quelle des Stacks liegt (die Bind-Prüfung verlangt Admin oder root als Besitzer der Vorfahren) wenn ein Dienst oder vorhandener Container einen Ordner **darüber** beschreibbar einbindet (er könnte einen Elternordner durch einen Symlink ersetzen, bevor der Befehl läuft; `chown -h` schützt nur die letzte Komponente) oder wenn Dienste mit verschiedenen Benutzern denselben Ordner nutzen.
 - **EF-15** Nur Ordner, die dieser Job angelegt hat. Nie vorhandene, nie rekursiv.
 
 **Ausführung:** zweite transiente Unit `dockpit-stackown.service`, `/usr/bin/dockpit-helper stackdir-owner`, Plan über stdin (höchstens 64 Objekte: Name, `dev`, `ino`, UID, GID).
