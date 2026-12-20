@@ -175,6 +175,10 @@ func (s *Service) checkStack(ctx context.Context, user string, def *StackDefinit
 	if def == nil || !ValidStackName(def.Name) || len(def.Order) != len(def.Services) {
 		return nil, editErr(ErrCodeInvalid, errors.New("incomplete stack definition"))
 	}
+	// EF-6b: a structural definition lacks env values and absolute paths.
+	if def.Unresolved {
+		return nil, editErr(ErrCodeInternal, errors.New("unresolved stack definition"))
+	}
 	res := &stackChecked{info: info}
 	var err error
 	// Step 8 (ST-30, SA-17).
@@ -601,6 +605,10 @@ type stackPlan struct {
 	InactiveServices []string            `json:"inactiveServices,omitempty"`
 	// Tags are the tags a stack update moves; empty for a deployment.
 	Tags []stackTagPlan `json:"tags,omitempty"`
+	// ProjectDirectory is read once by the check and committed from the
+	// journal; DraftSavedBy is the author of the draft (EF-7a, EF-8).
+	ProjectDirectory string `json:"projectDirectory,omitempty"`
+	DraftSavedBy     string `json:"draftSavedBy,omitempty"`
 
 	// images is the §7.4 outcome per replaced service, for the audit only.
 	images map[string]imageCheck

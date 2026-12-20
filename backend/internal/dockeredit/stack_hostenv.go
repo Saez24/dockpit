@@ -3,6 +3,7 @@ package dockeredit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -39,6 +40,9 @@ var (
 	// ErrHostEnvOutside reports a path that lies neither in the project
 	// directory nor below an approved secret root.
 	ErrHostEnvOutside = errors.New("host env file outside project")
+	// ErrHostEnvBusy reports that the single read slot is taken; callers
+	// answer rate_limited.
+	ErrHostEnvBusy = fmt.Errorf("%w: reader busy", ErrHostEnvRejected)
 )
 
 // HostEnvFile is one env file read from the host. Name is the path relative
@@ -53,6 +57,10 @@ type HostEnvFile struct {
 	// FolderID is the ID of the UI release the file came from, "" for the
 	// project directory and policy roots.
 	FolderID string
+	// ActorBound reports that only the acting admin could read this file:
+	// a UI release or a secret root of that owner. Set by a
+	// [SecretEnvReader] only.
+	ActorBound bool
 	// Inactive is the stored release this read had to discard, nil if none.
 	// It is set together with an error too, for the audit.
 	Inactive *InactiveRelease
@@ -103,6 +111,13 @@ func (e *ReleaseError) Error() string { return "secret folder release inactive: 
 // caller owns budgeting across files and never reflects contents or paths in
 // an error, log or audit entry.
 type HostEnvReader func(ctx context.Context, actor, projectDir, rel string) (HostEnvFile, error)
+
+// SecretEnvReader reads one env file for a draft written in the editor
+// (EF-7). target is absolute and clean. Unlike [HostEnvReader] it knows no
+// project directory: only the actor's UI releases and the policy's secret
+// roots are read, and a root owned by a secretRootOwners user only for that
+// user (EF-7b).
+type SecretEnvReader func(ctx context.Context, actor, target string) (HostEnvFile, error)
 
 // ProjectEnvReader is a [HostEnvReader] bound to the acting admin, the form
 // the Compose parser gets.
@@ -200,6 +215,10 @@ type hostEnvTarget struct {
 	secret bool
 	// ui is set when base is a UI release instead.
 	ui *UIRelease
+	// onlyActor, when set, refuses a secret root owned by another user;
+	// bound then reports that the root belongs to that user.
+	onlyActor string
+	bound     *bool
 }
 
 // resolve validates projectDir and rel and chooses the directory to open in:
@@ -221,6 +240,12 @@ func (g *hostEnvGuard) resolve(actor, projectDir, rel string) (t hostEnvTarget, 
 	if strings.HasPrefix(target, projectDir+"/") {
 		return hostEnvTarget{base: projectDir, name: target[len(projectDir)+1:]}, nil, nil
 	}
+	return g.approved(actor, target)
+}
+
+// approved chooses the actor's UI release or the secret root containing
+// target.
+func (g *hostEnvGuard) approved(actor, target string) (t hostEnvTarget, inactive *InactiveRelease, err error) {
 	if g.ui != nil && actor != "" {
 		if u, ok := g.ui(actor, target); ok && strings.HasPrefix(target, u.Root+"/") {
 			if u.Inactive == "" {
@@ -254,7 +279,21 @@ type hostEnvReader struct {
 	read    func(g *hostEnvGuard, t hostEnvTarget) (string, error)
 }
 
-// NewHostEnvReader returns the production [HostEnvReader]. secretRoots are the
+// resolveSecret is resolve without the project directory branch (EF-7).
+func (g *hostEnvGuard) resolveSecret(actor, target string) (hostEnvTarget, *InactiveRelease, error) {
+	if actor == "" || !plainPath(target) || !path.IsAbs(target) || path.Clean(target) != target ||
+		target == "/" || g.isDenied(target) {
+		return hostEnvTarget{}, nil, ErrHostEnvRejected
+	}
+	t, inactive, err := g.approved(actor, target)
+	if err == nil {
+		t.onlyActor = actor
+	}
+	return t, inactive, err
+}
+
+// NewHostEnvReaders returns the production [HostEnvReader] of the import and
+// the [SecretEnvReader] of the editor; both share one read slot. secretRoots are the
 // approved, already trusted (see [TrustedSecretRoots]) directories outside project
 // directories, owners the users resolved at start (see [ResolveSecretOwners]), looked up
 // again with lookup and isAdmin at every read below an owner's directories;
@@ -265,8 +304,8 @@ type hostEnvReader struct {
 // read still hangs in the kernel, every further call is rejected immediately
 // instead of piling up goroutines. The hung goroutine ends with its system
 // call.
-func NewHostEnvReader(log *slog.Logger, secretRoots []string, owners []SecretOwner, lookup UserLookup,
-	isAdmin func(name string) bool, ui UIReleaseSource) HostEnvReader {
+func NewHostEnvReaders(log *slog.Logger, secretRoots []string, owners []SecretOwner, lookup UserLookup,
+	isAdmin func(name string) bool, ui UIReleaseSource) (HostEnvReader, SecretEnvReader) {
 	g := hostEnvGuard{denied: defaultHostEnvDenied(), owners: slices.Clone(owners),
 		lookup: lookup, isAdmin: isAdmin, log: log, ui: ui}
 	for _, r := range secretRoots {
@@ -274,7 +313,8 @@ func NewHostEnvReader(log *slog.Logger, secretRoots []string, owners []SecretOwn
 			g.secretRoots = append(g.secretRoots, r)
 		}
 	}
-	return newHostEnvReader(hostEnvFileTimeout, g, readHostEnvFile).Read
+	r := newHostEnvReader(hostEnvFileTimeout, g, readHostEnvFile)
+	return r.Read, r.ReadSecret
 }
 
 func newHostEnvReader(timeout time.Duration, g hostEnvGuard, read func(*hostEnvGuard, hostEnvTarget) (string, error)) *hostEnvReader {
@@ -290,10 +330,34 @@ func (r *hostEnvReader) Read(ctx context.Context, actor, projectDir, rel string)
 	if err != nil {
 		return HostEnvFile{Inactive: inactive}, err
 	}
+	return r.run(ctx, t, inactive)
+}
+
+// ReadSecret implements [SecretEnvReader].
+func (r *hostEnvReader) ReadSecret(ctx context.Context, actor, target string) (HostEnvFile, error) {
+	if err := ctx.Err(); err != nil {
+		return HostEnvFile{}, err
+	}
+	t, inactive, err := r.guard.resolveSecret(actor, target)
+	if err != nil {
+		return HostEnvFile{Inactive: inactive}, err
+	}
+	bound := t.ui != nil
+	t.bound = &bound
+	file, err := r.run(ctx, t, inactive)
+	// bound is written before the read reports its result.
+	if err == nil {
+		file.ActorBound = bound
+	}
+	return file, err
+}
+
+// run reads t in the single slot under the hard timeout.
+func (r *hostEnvReader) run(ctx context.Context, t hostEnvTarget, inactive *InactiveRelease) (HostEnvFile, error) {
 	select {
 	case r.slot <- struct{}{}:
 	default:
-		return HostEnvFile{}, ErrHostEnvRejected
+		return HostEnvFile{}, ErrHostEnvBusy
 	}
 	type result struct {
 		contents string
@@ -369,6 +433,13 @@ func readHostEnvFile(g *hostEnvGuard, t hostEnvTarget) (string, error) {
 		var ok bool
 		if owner, ok = secretChain(g, root, t.base, t.name); !ok {
 			return "", ErrHostEnvRejected
+		}
+		// EF-7b: before anything is opened.
+		if t.onlyActor != "" && owner != nil {
+			if owner.Name != t.onlyActor {
+				return "", ErrHostEnvOutside
+			}
+			*t.bound = true
 		}
 	}
 	f, err := root.OpenFile(t.name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)

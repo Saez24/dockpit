@@ -302,7 +302,7 @@ func (p *preparation) readEnvFile(n location, values map[string]string) {
 	result, parsed := p.parsedFiles[file]
 	if !parsed {
 		result.values = make(map[string]string)
-		result.code = parseRawEnv(contents, result.values)
+		result.code = dockeredit.ParseRawEnv(contents, result.values)
 		p.parsedFiles[file] = result
 	}
 	if result.code != "" {
@@ -321,32 +321,6 @@ func (p *preparation) addBytes(count int, at location) bool {
 		return false
 	}
 	return true
-}
-
-func parseRawEnv(raw string, values map[string]string) string {
-	if !utf8.ValidString(raw) {
-		return "invalid_value"
-	}
-	raw = strings.TrimPrefix(raw, "\ufeff")
-	for line := range strings.SplitSeq(raw, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		line = strings.TrimLeftFunc(line, unicode.IsSpace)
-		if line == "" || line[0] == '#' {
-			continue
-		}
-		key, value, hasValue := strings.Cut(line, "=")
-		if !envPattern.MatchString(key) {
-			return "invalid_value"
-		}
-		if !hasValue {
-			return "env_passthrough_unsupported"
-		}
-		values[key] = value
-		if len(values) > maxPreparedEnvEntries {
-			return "too_many"
-		}
-	}
-	return ""
 }
 
 func validContextPath(value string) bool {

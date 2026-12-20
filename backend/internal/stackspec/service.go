@@ -1,6 +1,7 @@
 package stackspec
 
 import (
+	"path"
 	"slices"
 	"strings"
 	"unicode"
@@ -47,7 +48,7 @@ func (p *parser) service(n location, s *Stack) (Service, map[string]location) {
 	spec.RestartPolicy.Name = "no"
 	positions := map[string]location{"name": n, "": n}
 	var network, networkMode location
-	var volumes, tmpfs location
+	var volumes, tmpfs, envFile location
 	p.object(n, func(key string, at location) bool {
 		switch key {
 		case "image":
@@ -83,6 +84,8 @@ func (p *parser) service(n location, s *Stack) (Service, map[string]location) {
 			positions["hostname"] = at
 		case "profiles":
 			service.Profiles = p.profiles(at)
+		case "env_file":
+			envFile = at
 		case "environment":
 			positions["env"] = at
 			for _, item := range p.pairs(at, "env") {
@@ -179,8 +182,20 @@ func (p *parser) service(n location, s *Stack) (Service, map[string]location) {
 	}
 	p.resources(n, spec, positions)
 	spec.Network = p.attachments(n, network, networkMode, s, positions)
-	spec.Mounts = p.mounts(volumes, tmpfs, s, positions)
-	for _, v := range dockeredit.ValidateStackShape(spec) {
+	spec.Mounts, service.RelativeBinds = p.mounts(volumes, tmpfs, s, positions)
+	if envFile.Node != nil {
+		service.EnvFiles = p.envFiles(entryKey(n, envFile), envFile)
+	}
+	// The shape check wants absolute bind sources; relative ones are joined
+	// to the project directory and checked again later.
+	shape := *spec
+	shape.Mounts = slices.Clone(spec.Mounts)
+	for i := range shape.Mounts {
+		if m := &shape.Mounts[i]; m.Type == "bind" && !path.IsAbs(m.Source) {
+			m.Source = relativeBindPlaceholder
+		}
+	}
+	for _, v := range dockeredit.ValidateStackShape(&shape) {
 		if v.Path == "image" && spec.Image == "" {
 			if at, present := positions["image"]; present {
 				p.add(v.Code, at)
@@ -190,6 +205,50 @@ func (p *parser) service(n location, s *Stack) (Service, map[string]location) {
 		reportViolation(p, v, positions, n)
 	}
 	return service, positions
+}
+
+// relativeBindPlaceholder stands for a relative bind source in the shape
+// check of the parser.
+const relativeBindPlaceholder = "/srv/dockpit-relative"
+
+// envFiles reads the env_file list without opening anything. The editor takes
+// only the long form with format raw; the import also resolves other forms
+// (PrepareImported).
+func (p *parser) envFiles(key, n location) []dockeredit.StackEnvRef {
+	if n.Kind != yaml.SequenceNode {
+		p.add("key_unsupported", key)
+		return nil
+	}
+	if len(n.Content) > maxEnvFiles {
+		p.add("too_many", n)
+		return nil
+	}
+	var out []dockeredit.StackEnvRef
+	for _, item := range p.sequence(n) {
+		if item.Kind != yaml.MappingNode {
+			p.add("key_unsupported", n)
+			return nil
+		}
+		file, format, required := p.envFileReference(item)
+		if format != "raw" || !validContextPath(file) || strings.HasPrefix(file, "~") {
+			p.add("invalid_value", item)
+			continue
+		}
+		out = append(out, dockeredit.StackEnvRef{
+			File: file, Required: required, Path: item.path, Line: item.Line, Column: item.Column,
+		})
+	}
+	return out
+}
+
+// entryKey locates the key of the mapping entry whose value is v.
+func entryKey(n, v location) location {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i+1] == v.Node {
+			return location{n.Content[i], v.path, v.service}
+		}
+	}
+	return v
 }
 
 // reportViolation translates a private EditSpec path back to a safe YAML

@@ -114,7 +114,7 @@ func importProjectDirectory(live map[string]*dockeredit.Inspect) string {
 
 // envFileReference decodes one env_file entry: the string form or the long
 // form with path, format and required.
-func (p *preparation) envFileReference(n location) (file, format string, required bool) {
+func (p *parser) envFileReference(n location) (file, format string, required bool) {
 	required = true
 	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" {
 		return n.Value, "", true
@@ -231,6 +231,9 @@ func (p *preparation) hostEnvFile(file string, at location) (rawEnvResult, bool)
 	contents := envFile.Contents
 	result := rawEnvResult{values: make(map[string]string)}
 	switch {
+	case errors.Is(err, dockeredit.ErrHostEnvBusy):
+		p.add("rate_limited", at)
+		return rawEnvResult{}, false
 	case errors.Is(err, dockeredit.ErrHostEnvMissing):
 		result.missing = true
 	case errors.Is(err, dockeredit.ErrHostEnvOutside):
@@ -246,7 +249,7 @@ func (p *preparation) hostEnvFile(file string, at location) (rawEnvResult, bool)
 	default:
 		p.hostBytes += len(contents)
 		result.name, result.source = envFile.Name, envSource(envFile)
-		result.code = parseRawEnv(contents, result.values)
+		result.code = dockeredit.ParseRawEnv(contents, result.values)
 	}
 	p.parsedFiles[file] = result
 	return result, true

@@ -55,6 +55,10 @@ type stackMetadata struct {
 	DeployedServices []deployedStackService `json:"deployedServices"`
 	DeployedProfiles []string               `json:"deployedProfiles,omitempty"`
 	Adopted          *stackAdoption         `json:"adopted,omitempty"`
+	// ProjectDirectory belongs to the draft, DeployedProjectDirectory to
+	// deployed.yaml (EF-8). Older helpers reject both fields.
+	ProjectDirectory         string `json:"projectDirectory,omitempty"`
+	DeployedProjectDirectory string `json:"deployedProjectDirectory,omitempty"`
 }
 
 type deployedStackService struct {
@@ -75,7 +79,9 @@ func (m *stackMetadata) validate(name string) error {
 	invalid := errors.New("invalid stack metadata")
 	if m.Version != 1 || m.Name != name || m.CreatedAt.IsZero() || m.DraftSavedAt.IsZero() ||
 		!reActor.MatchString(m.CreatedBy) || !reActor.MatchString(m.DraftSavedBy) || !reStackRevision.MatchString(m.DraftRevision) ||
-		len(m.DeployedServices) > maxStackServices || !m.Adopted.valid() || !ValidStackProfiles(m.DeployedProfiles) {
+		len(m.DeployedServices) > maxStackServices || !m.Adopted.valid() || !ValidStackProfiles(m.DeployedProfiles) ||
+		m.ProjectDirectory != "" && !ValidProjectDirectory(m.ProjectDirectory) ||
+		m.DeployedProjectDirectory != "" && (m.DeployedRevision == "" || !ValidProjectDirectory(m.DeployedProjectDirectory)) {
 		return invalid
 	}
 	if m.DeployedRevision == "" {

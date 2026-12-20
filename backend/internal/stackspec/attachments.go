@@ -203,8 +203,9 @@ func portShort(value string) (dockeredit.Port, bool) {
 	return port, true
 }
 
-func (p *parser) mounts(volumes, tmpfs location, stack *Stack, positions map[string]location) []dockeredit.Mount {
+func (p *parser) mounts(volumes, tmpfs location, stack *Stack, positions map[string]location) ([]dockeredit.Mount, []dockeredit.StackRelativeBind) {
 	var mounts []dockeredit.Mount
+	var relative []dockeredit.StackRelativeBind
 	add := func(m dockeredit.Mount, at location) {
 		positions["mounts["+m.Target+"]"] = at
 		mounts = append(mounts, m)
@@ -226,7 +227,13 @@ func (p *parser) mounts(volumes, tmpfs location, stack *Stack, positions map[str
 			switch m.Type {
 			case "bind":
 				if !path.IsAbs(m.Source) {
-					p.add("bind_relative", at)
+					// Joined to the project directory later (EF-9). "~" would
+					// need a home directory and stays unsupported.
+					if !validContextPath(m.Source) || strings.HasPrefix(m.Source, "~") {
+						p.add("bind_relative", at)
+					} else {
+						relative = append(relative, dockeredit.StackRelativeBind{Target: m.Target, Path: at.path, Line: at.Line, Column: at.Column})
+					}
 				} else if dockeredit.StackBindDenied(m.Source) {
 					p.add("bind_denied", at)
 				}
@@ -257,7 +264,7 @@ func (p *parser) mounts(volumes, tmpfs location, stack *Stack, positions map[str
 			add(m, at)
 		}
 	}
-	return mounts
+	return mounts, relative
 }
 
 // volumeShort splits only the non-ambiguous Linux Compose mount forms.
@@ -273,6 +280,8 @@ func volumeShort(value string) (dockeredit.Mount, string) {
 	m := dockeredit.Mount{Type: "volume", Source: source, Target: target, ReadOnly: mode == "ro"}
 	switch {
 	case path.IsAbs(source):
+		m.Type = "bind"
+	case source == "." || source == ".." || strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../"):
 		m.Type = "bind"
 	case strings.HasPrefix(source, ".") || strings.HasPrefix(source, "~") || strings.ContainsRune(source, '/'):
 		return dockeredit.Mount{}, "bind_relative"

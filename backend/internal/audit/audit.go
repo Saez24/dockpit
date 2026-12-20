@@ -151,6 +151,16 @@ func editTail(ev dockeredit.AuditEvent) []any {
 			attrs = append(attrs, "deployed_revision", ev.DeployedRevision)
 		}
 	}
+	// Stack project directory and foreign draft author (EF-7a, EF-9).
+	if ev.ProjectDirectory != "" || ev.ProjectDirectoryOld != "" {
+		attrs = append(attrs, "project_directory", ev.ProjectDirectory)
+	}
+	if ev.ProjectDirectoryOld != "" && ev.ProjectDirectoryOld != ev.ProjectDirectory {
+		attrs = append(attrs, "project_directory_old", ev.ProjectDirectoryOld)
+	}
+	if ev.DraftSavedBy != "" {
+		attrs = append(attrs, "draft_saved_by", ev.DraftSavedBy)
+	}
 	if ev.Action != "" {
 		attrs = append(attrs, "action", ev.Action)
 	}

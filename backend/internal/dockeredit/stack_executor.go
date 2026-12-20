@@ -275,10 +275,11 @@ func (s *Service) applyStackJob(ctx context.Context, user string, grant [sha256.
 	return j.rec.JobID, nil
 }
 
-// prepareStackJob is steps 3-5 of §11.2 with the job lock held. The stack
-// mutex is held from reading the draft to writing applying.yaml, so the
-// plan is rebuilt from exactly the buffer that becomes applying.yaml (A1,
-// ST-33).
+// prepareStackJob is steps 3-5 of §11.2 with the job lock held. The draft is
+// read once under the stack mutex, resolved without it (env files must never
+// be read under the mutex, stack env folders spec §4) and compared again
+// under the mutex before anything is written (A-3). The plan is rebuilt from
+// exactly the buffer that becomes applying.yaml (A1, ST-33).
 func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce *Plan, parse func([]byte, string) (*StackDefinition, []StackFinding), release func(), ev *AuditEvent) (*stackJob, error) {
 	s.jobs.mu.Lock()
 	blocked := s.jobs.open > 0 || s.jobs.broken
@@ -287,27 +288,18 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 		return nil, editErr(ErrCodeBusy, errors.New("open journal entries pending recovery"))
 	}
 	st := s.stacks
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	root, err := st.open(name)
-	if err != nil {
-		return nil, stackOpenError(err)
-	}
-	defer root.Close()
-	dev, ino, err := stackDirIdentity(root) // 4a
-	if err != nil {
-		return nil, editErr(ErrCodeStackStorage, err)
-	}
 	// 3: one buffer, read once (ST-33); load checks its hash.
-	meta, draft, err := st.load(root, name)
-	s.observeStack(name, err)
+	st.mu.Lock()
+	snap, err := s.readStackSnapshot(st, name)
+	st.mu.Unlock()
 	if err != nil {
-		return nil, editErr(ErrCodeStackStorage, err)
+		return nil, err
 	}
+	meta, draft := snap.meta, snap.draft
 	if meta.DraftRevision != nonce.Revision || stackRevision(draft) != nonce.Revision {
 		return nil, editErr(ErrCodeStackRevision, nil)
 	}
-	ev.DeployedRevision = meta.DeployedRevision
+	ev.DeployedRevision, ev.ProjectDirectory = meta.DeployedRevision, meta.ProjectDirectory
 	info, err := s.stackEngineInfo(ctx)
 	if err != nil {
 		return nil, err
@@ -325,7 +317,25 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	if finding != nil || len(selected.Services) == 0 {
 		return nil, editErr(ErrCodeConflict, nil)
 	}
-	def = selected
+	resolved, err := s.resolveStack(ctx, user, meta.ProjectDirectory, selected, ev)
+	if err != nil {
+		return nil, stackContextErr(ctx, err)
+	}
+	if len(resolved.findings) != 0 {
+		return nil, stackErr(ErrCodeStackInvalid, nil, &StackFailure{Findings: resolved.findings})
+	}
+	def = resolved.def
+	if resolved.foreignAuthor(user, meta) {
+		ev.DraftSavedBy = meta.DraftSavedBy
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	root, err := s.recheckStackSnapshot(st, name, snap)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	checked, err := s.checkStack(ctx, user, def, info, false, meta.Adopted, nil)
 	if err != nil {
 		return nil, stackContextErr(ctx, err)
@@ -343,6 +353,7 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	if err != nil {
 		return nil, err
 	}
+	fresh.ProjectDirectory, fresh.DraftSavedBy = meta.ProjectDirectory, meta.DraftSavedBy
 	digest, err := fresh.digest()
 	if err != nil {
 		return nil, editErr(ErrCodeInternal, err)
@@ -358,8 +369,31 @@ func (s *Service) prepareStackJob(ctx context.Context, user, name string, nonce 
 	}
 	return s.startStackJob(ctx, &stackStart{
 		user: user, name: name, kind: KindStack, nonce: nonce, plan: fresh, checked: checked, def: def, info: info,
-		root: root, dev: dev, ino: ino, draft: draft, ev: ev,
+		root: root, dev: snap.dev, ino: snap.ino, draft: draft, ev: ev,
 	})
+}
+
+// recheckStackSnapshot opens the stack again and compares directory,
+// revisions, author and project directories with the snapshot the check
+// worked on (A-3). The stack mutex is held; the caller closes the root.
+func (s *Service) recheckStackSnapshot(st *stackStore, name string, snap *stackDraftSnapshot) (*os.Root, error) {
+	now, err := s.readStackSnapshot(st, name)
+	if err != nil {
+		return nil, err
+	}
+	a, b := snap.meta, now.meta
+	if a.DraftRevision != b.DraftRevision || a.DeployedRevision != b.DeployedRevision {
+		return nil, editErr(ErrCodeStackRevision, nil)
+	}
+	if now.dev != snap.dev || now.ino != snap.ino || a.DraftSavedBy != b.DraftSavedBy ||
+		a.ProjectDirectory != b.ProjectDirectory || a.DeployedProjectDirectory != b.DeployedProjectDirectory {
+		return nil, editErr(ErrCodeConflict, errors.New("stack changed during the check"))
+	}
+	root, err := st.open(name)
+	if err != nil {
+		return nil, stackOpenError(err)
+	}
+	return root, nil
 }
 
 // stackStart is what a passed apply check hands to [Service.startStackJob].
@@ -399,6 +433,10 @@ func (s *Service) startStackJob(ctx context.Context, p *stackStart) (*stackJob, 
 		Phase: PhasePrepared, StartedAt: s.now().UTC(), DirDev: dev, DirIno: ino,
 		NetworksCreated: []StackJournalNetwork{}, VolumesCreated: []string{},
 		Profiles: slices.Clone(fresh.Profiles), InactiveServices: slices.Clone(fresh.InactiveServices),
+		ProjectDirectory: fresh.ProjectDirectory,
+	}
+	if rec.ProjectDirectory != "" {
+		rec.Version = journalVersionStackDir
 	}
 	for _, sp := range fresh.Services {
 		sv := StackJournalService{
@@ -424,6 +462,9 @@ func (s *Service) startStackJob(ctx context.Context, p *stackStart) (*stackJob, 
 	message := msgStackRunning
 	if p.kind == KindStackUpdate {
 		rec.Version, message = journalVersionStackUpdate, msgUpdateRunning
+		if rec.ProjectDirectory != "" {
+			rec.Version = journalVersionStackUpdateDir
+		}
 		for _, t := range fresh.Tags {
 			rec.Tags = append(rec.Tags, StackJournalTag{Ref: t.Ref, OldID: t.OldID, NewID: t.NewID})
 		}
@@ -1697,6 +1738,8 @@ func (s *Service) stackCommitFiles(r *StackJournal) error {
 	if !update {
 		meta.DeployedRevision, meta.DeployedAt, meta.DeployedBy = r.Revision, &now, r.User
 		meta.DeployedProfiles = slices.Clone(r.Profiles)
+		// From the journal only, never from the current draft field.
+		meta.DeployedProjectDirectory = r.ProjectDirectory
 	}
 	meta.DeployedServices = slices.DeleteFunc(meta.DeployedServices, func(service deployedStackService) bool {
 		return !slices.Contains(r.InactiveServices, service.Service)

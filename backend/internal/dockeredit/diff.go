@@ -18,7 +18,21 @@ type Change struct {
 	Old       string `json:"old"`
 	New       string `json:"new"`
 	Sensitive bool   `json:"sensitive"`
+	// Kind is "added", "changed" or "removed". It is only sent for a change
+	// whose values were withheld (EF-6a), because two empty values no longer
+	// show it.
+	Kind string `json:"kind,omitempty"`
+
+	// kind is always known to [Diff].
+	kind string
 }
+
+// Kinds of a [Change] without values.
+const (
+	ChangeAdded   = "added"
+	ChangeChanged = "changed"
+	ChangeRemoved = "removed"
+)
 
 // Diff compares two specs field by field. The result is sorted by path.
 func Diff(oldSpec, newSpec *EditSpec) []Change {
@@ -33,7 +47,13 @@ func Diff(oldSpec, newSpec *EditSpec) []Change {
 	var out []Change
 	for _, k := range keys {
 		if a[k] != b[k] {
-			out = append(out, Change{Path: k, Old: a[k], New: b[k], Sensitive: Sensitive(k)})
+			kind := ChangeChanged
+			if _, ok := a[k]; !ok {
+				kind = ChangeAdded
+			} else if _, ok := b[k]; !ok {
+				kind = ChangeRemoved
+			}
+			out = append(out, Change{Path: k, Old: a[k], New: b[k], Sensitive: Sensitive(k), kind: kind})
 		}
 	}
 	return out

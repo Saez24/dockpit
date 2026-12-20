@@ -236,12 +236,13 @@ func (s *Server) decodeStackYAML(w http.ResponseWriter, r *http.Request, ev *doc
 // the helper answered, which also bounds the forwarded copies in memory.
 func (s *Server) stackSave(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
 	var base string
+	var directory *string
 	yaml, release, ok := s.decodeStackYAML(w, r, ev, func(r *http.Request) (string, error) {
 		req, err := dockeredit.DecodeStackSave(largeBody(w, r, maxStackBody+1))
 		if err != nil {
 			return "", err
 		}
-		base = req.BaseRevision
+		base, directory = req.BaseRevision, req.ProjectDirectory
 		return req.YAML, nil
 	})
 	if !ok {
@@ -250,7 +251,7 @@ func (s *Server) stackSave(w http.ResponseWriter, r *http.Request, ev *dockeredi
 	defer release()
 	var out helperapi.StackSaveResult
 	err := s.edit.StackSave(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()),
-		&helperapi.StackSaveBody{YAML: yaml, BaseRevision: base}, &out)
+		&helperapi.StackSaveBody{YAML: yaml, BaseRevision: base, ProjectDirectory: directory}, &out)
 	if err != nil {
 		return err
 	}
@@ -317,8 +318,11 @@ func (s *Server) stackImport(w http.ResponseWriter, r *http.Request, ev *dockere
 
 // stackValidate serves POST /api/docker/stacks/{name}/validate.
 func (s *Server) stackValidate(w http.ResponseWriter, r *http.Request, ev *dockeredit.AuditEvent) error {
+	var directory string
 	yaml, release, ok := s.decodeStackYAML(w, r, ev, func(r *http.Request) (string, error) {
-		return dockeredit.DecodeStackValidate(largeBody(w, r, maxStackBody+1))
+		yaml, dir, err := dockeredit.DecodeStackValidateRequest(largeBody(w, r, maxStackBody+1))
+		directory = dir
+		return yaml, err
 	})
 	if !ok {
 		return nil
@@ -326,7 +330,7 @@ func (s *Server) stackValidate(w http.ResponseWriter, r *http.Request, ev *docke
 	defer release()
 	var out dockeredit.StackValidateResult
 	if err := s.edit.StackValidate(r.Context(), ev.Name, auth.ElevationTokenFrom(r.Context()),
-		&helperapi.StackValidateBody{YAML: yaml}, &out); err != nil {
+		&helperapi.StackValidateBody{YAML: yaml, ProjectDirectory: directory}, &out); err != nil {
 		return err
 	}
 	if err := checkStackValidate(&out); err != nil {
