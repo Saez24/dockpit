@@ -26,6 +26,7 @@ import { composeErrorBody, composeErrorText, retrySeconds } from '../shared/comp
 import { ComposeFindings } from '../shared/findings';
 import { canStart, canStop } from '../shared/lifecycle';
 import { confirmDiscard } from '../shared/leave';
+import { imperativeState } from '../shared/nav-state';
 import { ComposeWarnings } from '../shared/warnings';
 import { YamlEditor } from '../shared/yaml-editor';
 import { ComposeVars } from '../vars/vars';
@@ -65,13 +66,16 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   private readonly user = this.auth.user();
 
   protected readonly name = inject(ActivatedRoute).snapshot.paramMap.get('name') ?? '';
-  private start = this.router.currentNavigation()?.extras.state?.['compose'] as PageStartState | undefined;
+  /** Ein ungültiger Name aus der URL wird nicht angezeigt. */
+  protected readonly validName = isComposeName(this.name) ? this.name : '';
+  private readonly navState = imperativeState(this.router);
+  private start = this.navState?.['compose'] as PageStartState | undefined;
 
   private readonly list = composeListResource(() => isComposeName(this.name));
   protected readonly listEntry = computed(() =>
     this.list.hasValue() ? this.list.value()!.projects.find((p) => p.registered && p.name === this.name) : undefined);
 
-  private jobFromList: unknown = this.router.currentNavigation()?.extras.state?.['composeJob'];
+  private jobFromList: unknown = this.navState?.['composeJob'];
 
   protected readonly phase = signal<Phase>('loading');
   /** Metadaten ohne YAML (der Text liegt nur in `text`). */
@@ -119,7 +123,6 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   /** i18n-Key zum Befundbereich, wenn das Starten abgelehnt wurde. */
   protected readonly findingsIntro = signal('');
   protected readonly unreadableText = signal('');
-  private readonly unreadableReason = signal('');
   /** Nach dem Anlegen eines Netzwerks bzw. Volumes weiter bereitstellen. */
   private pendingDeploy = false;
   private leaving = false;
@@ -165,12 +168,6 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected readonly showStart = computed(() => {
     const state = this.listEntry()?.state;
     return this.actsOnDeployed() && !!state && canStart(state);
-  });
-  /** Eigentümer, oder das Konto ist womöglich verwaist (der Server entscheidet). */
-  protected readonly canUnregister = computed(() => {
-    const reason = this.detail()?.readonlyReason ?? this.unreadableReason();
-    return this.canAct() && (this.isOwner() || reason === 'account' || reason === 'owner_changed'
-      || this.listEntry()?.fileState === 'owner_changed');
   });
   protected readonly hasContainers = computed(() => (this.listEntry()?.containers.total ?? 0) > 0);
   protected readonly idle = computed(() => !this.busy() && this.retry.seconds() === 0);
@@ -246,7 +243,6 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       else if (code === 'elevation_required') this.phase.set('elevation');
       else if (code === 'compose_file_unreadable') {
         this.unreadableText.set(composeErrorText(this.locale, error));
-        this.unreadableReason.set(composeErrorBody(error).reason);
         this.phase.set('unreadable');
       } else {
         this.error.set(composeErrorText(this.locale, error));
@@ -386,7 +382,8 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected async unregister() {
     if (!this.idle() || this.hasContainers()) return;
     this.error.set('');
-    const names = this.detail()?.variables;
+    // Nicht aus `detail()`: das veraltet beim Speichern. Ohne Datei sind die Namen unbekannt.
+    const names = this.detail() ? this.vars.stored() : undefined;
     const intro = [
       this.locale.t('compose.unregister.body'),
       this.locale.t('compose.unregister.deletes'),

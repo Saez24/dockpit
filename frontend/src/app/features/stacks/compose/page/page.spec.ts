@@ -318,9 +318,73 @@ describe('ComposeStackPage', () => {
     expect(navigate).toHaveBeenCalledWith(['/stacks'], { state: { composeUnregistered: 'web' } });
   });
 
-  it('Registrierung löschen: fremder Admin sieht den Knopf nicht', async () => {
+  it('Registrierung löschen: fremder erhöhter Admin darf fragen, der Server entscheidet', async () => {
     await open(composeDetail({ owner: 'bob', writable: false, readonlyReason: 'not_owner' }), 200,
-      composeProject('web', { owner: 'bob' }));
-    expect(el.querySelector('[data-action="unregister"]')).toBeNull();
+      composeProject('web', { owner: 'bob', state: 'not_deployed', containers: { total: 0, running: 0 } }));
+    await click('[data-action="unregister"]');
+    await dialog('app-confirm-name-dialog');
+    await type(document.querySelector<HTMLInputElement>('#confirm-name')!, 'web');
+    await click('app-confirm-name-dialog [data-action="confirm"]');
+    await reply(BASE, 'DELETE', { error: 'compose_file_readonly', reason: 'not_owner' }, 403);
+    expect(el.querySelector('[data-error]')?.textContent).toContain(de['compose.unregister.owner']);
   });
+
+  it('Variable speichern, dann Registrierung löschen: der Dialog nennt den neuen Namen', async () => {
+    await open(composeDetail(), 200,
+      composeProject('web', { state: 'not_deployed', containers: { total: 0, running: 0 } }));
+    await click('[data-action="add-var"]');
+    const inputs = () => el.querySelectorAll<HTMLInputElement>('app-compose-vars [data-added] input');
+    await type(inputs()[0], 'NEW_TOKEN');
+    await type(inputs()[1], 'x');
+    await click('[data-action="save"]');
+    await reply(`${BASE}/vars`, 'PUT', { varsRevision: 'v2', variables: ['NEW_TOKEN'] });
+    await click('[data-action="unregister"]');
+    expect((await dialog('app-confirm-name-dialog')).textContent).toContain('NEW_TOKEN');
+  });
+
+  it.each([['popstate', 0], ['imperative', 1]])('State {deploy:true} bei %s: %i Prüfung(en)', async (trigger, checks) => {
+    vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue(
+      { trigger, extras: { state: { compose: { deploy: true, pull: 'missing', wait: 60 } } } } as never);
+    await open(composeDetail());
+    const sent = http.match({ method: 'POST', url: `${BASE}/check` });
+    expect(sent.length).toBe(checks);
+    http.expectNone(`${BASE}/deploy`);
+  });
+
+  it('popstate mit composeJob öffnet keine Job-Ansicht', async () => {
+    vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue(
+      { trigger: 'popstate', extras: { state: { composeJob: JOB } } } as never);
+    await open(composeDetail());
+    expect(el.querySelector('app-compose-job')).toBeNull();
+  });
+
+  it('aufgedeckter Wert: unsichtbare Zeichen werden gemeldet, Neuladen verwirft ihn', async () => {
+    await open(composeDetail({ variables: ['TOKEN'], varsRevision: 'v1' }));
+    await click('[data-action="reveal"]');
+    await reply(`${BASE}/vars/reveal`, 'POST', { value: 'a\u202Eb' });
+    expect(el.querySelector('[data-hidden-chars]')?.textContent).toContain(de['compose.text.hidden']);
+    (fixture.componentInstance as unknown as { vars: { load(v: string[], r: string): void } }).vars.load(['TOKEN'], 'v2');
+    await settle();
+    expect(el.querySelector('[data-revealed]')).toBeNull();
+  });
+
+  it('Überschreiben gilt nur für einen Import', async () => {
+    await open(composeDetail());
+    const box = () => el.querySelector<HTMLInputElement>('app-compose-vars .import input[type="checkbox"]')!;
+    box().click();
+    await settle();
+    await click('[data-action="import"]');
+    const imported = await reply(`${BASE}/vars/import`, 'POST', { imported: [], skipped: [], varsRevision: 'v1' });
+    expect(imported.request.body).toEqual({ overwrite: true });
+    expect(box().checked).toBe(false);
+  });
+
+  it('ungültiger Name aus der URL steht nicht in der Überschrift', async () => {
+    (TestBed.inject(ActivatedRoute) as { snapshot: unknown }).snapshot = { paramMap: convertToParamMap({ name: 'Bad Name' }) };
+    fixture = TestBed.createComponent(ComposeStackPage);
+    el = fixture.nativeElement;
+    await settle();
+    expect(el.querySelector('#compose-heading')?.textContent).not.toContain('Bad');
+  });
+
 });

@@ -1,7 +1,7 @@
 <header>
   <p><a matButton routerLink="/stacks">← {{ locale.t('compose.page.back') }}</a></p>
   <div class="title">
-    <h2 id="compose-heading" tabindex="-1">{{ name }}</h2>
+    <h2 id="compose-heading" tabindex="-1">{{ validName || locale.t('compose.list.title') }}</h2>
     @if (listEntry(); as entry) {
       <span class="state" [class.warn]="entry.state === 'partial'">
         {{ locale.t(`compose.list.state.${entry.state}`) }}
@@ -198,13 +198,11 @@
       <div class="inline-actions">
         <button matButton="outlined" type="button" data-action="remove" disabledInteractive [disabled]="!idle()"
           (click)="remove()">{{ locale.t('compose.remove.button') }}</button>
-        @if (canUnregister()) {
-          <button matButton="outlined" type="button" data-action="unregister" disabledInteractive
-            [disabled]="!idle() || hasContainers()" [attr.aria-describedby]="hasContainers() ? 'compose-unregister-note' : null"
-            (click)="unregister()">{{ locale.t('compose.unregister.button') }}</button>
-        }
+        <button matButton="outlined" type="button" data-action="unregister" disabledInteractive
+          [disabled]="!idle() || hasContainers()" [attr.aria-describedby]="hasContainers() ? 'compose-unregister-note' : null"
+          (click)="unregister()">{{ locale.t('compose.unregister.button') }}</button>
       </div>
-      @if (canUnregister() && hasContainers()) { <p class="hint" id="compose-unregister-note">{{ locale.t('compose.unregister.blocked') }}</p> }
+      @if (hasContainers()) { <p class="hint" id="compose-unregister-note">{{ locale.t('compose.unregister.blocked') }}</p> }
     </section>
   }
 </ng-template>

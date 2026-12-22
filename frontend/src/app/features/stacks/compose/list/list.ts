@@ -12,6 +12,7 @@ import { SafeText } from '../../../../shared/safe-text/safe-text';
 import { composeErrorBody, composeErrorText } from '../shared/compose-texts';
 import { ComposeFindings } from '../shared/findings';
 import { canStart, canStop } from '../shared/lifecycle';
+import { imperativeState } from '../shared/nav-state';
 
 export const COMPOSE_REFRESH_MS = 5000;
 
@@ -42,7 +43,7 @@ export class ComposeStackList {
   protected readonly busy = signal('');
   protected readonly failed = signal<{ name: string; text: string; findings: Finding[] } | null>(null);
   protected readonly unregistered: string =
-    this.router.currentNavigation()?.extras.state?.['composeUnregistered'] ?? '';
+    (imperativeState(this.router)?.['composeUnregistered'] as string | undefined) ?? '';
   /** Letzte erfolgreiche Antwort bleibt bei Lade- und Refresh-Fehlern stehen. */
   protected readonly data = linkedSignal<ComposeList | undefined, ComposeList | null>({
     source: () => (this.list.hasValue() ? this.list.value() : undefined),

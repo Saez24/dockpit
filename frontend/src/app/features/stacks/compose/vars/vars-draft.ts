@@ -33,6 +33,8 @@ export class VarsDraft {
   private readonly marked = signal<ReadonlySet<string>>(new Set());
   readonly added = signal<AddedVar[]>([]);
   private nextId = 0;
+  /** Zählt `load`: aufgedeckte Werte davor sind veraltet. */
+  readonly generation = signal(0);
 
   readonly rows = computed<VarRow[]>(() => {
     const stored = new Set(this.stored());
@@ -107,6 +109,7 @@ export class VarsDraft {
 
   /** Übernimmt den Stand des Servers und verwirft alle Eingaben. */
   load(variables: string[], revision: string) {
+    this.generation.update((n) => n + 1);
     this.stored.set(variables);
     this.revision.set(revision);
     this.values.set(new Map());

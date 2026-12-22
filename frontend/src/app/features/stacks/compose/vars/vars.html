@@ -44,6 +44,9 @@
                   }
                 }
               </div>
+              @if (value(row.name); as shownValue) {
+                @if (hasHiddenChars(shownValue)) { <p class="warn" data-hidden-chars>{{ locale.t('compose.text.hidden') }}</p> }
+              }
               @if (row.invalid) { <p class="err">{{ locale.t('compose.vars.error.value') }}</p> }
             </td>
             <td role="cell" [class.warn]="row.missing || row.deleted">{{ locale.t(status(row)) }}</td>

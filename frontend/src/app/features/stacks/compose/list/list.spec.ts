@@ -66,4 +66,16 @@ describe('ComposeStackList: Stoppen und Starten', () => {
     await settle();
     expect(el.querySelector('[data-stack="web"] [data-findings]')?.textContent).toContain('/root');
   });
+
+  it.each([['popstate', ''], ['imperative', 'Registrierung']])('State bei %s', async (trigger, expected) => {
+    vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue(
+      { trigger, extras: { state: { composeUnregistered: 'web' } } } as never);
+    const other = TestBed.createComponent(ComposeStackList);
+    other.detectChanges();
+    const text = (other.nativeElement as HTMLElement).textContent ?? '';
+    expect(text.includes((de as Record<string, string>)['compose.unregister.done'].replace('{name}', 'web'))).toBe(expected !== '');
+    TestBed.tick();
+    http.match('/api/docker/compose');
+    other.destroy();
+  });
 });

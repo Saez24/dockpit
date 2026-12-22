@@ -5,6 +5,7 @@ import { ImportResult } from '../../../../core/api/compose';
 import { ComposeService } from '../../../../core/api/compose.service';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { LocaleService } from '../../../../core/i18n/locale.service';
+import { hasHiddenChars } from '../../../../shared/safe-text/safe-text';
 import { composeErrorText } from '../shared/compose-texts';
 import { VarRow, VarsDraft } from './vars-draft';
 
@@ -41,6 +42,10 @@ export class ComposeVars {
   protected readonly error = signal('');
 
   constructor() {
+    effect(() => {
+      this.draft().generation();
+      untracked(() => this.discard());
+    });
     const user = this.auth.user();
     effect(() => {
       if (this.auth.elevated() && this.auth.user() === user) return;
@@ -61,6 +66,8 @@ export class ComposeVars {
     this.shown.set(new Set());
   }
 
+  protected readonly hasHiddenChars = hasHiddenChars;
+
   protected value(name: string): string | undefined {
     return this.revealed().get(name);
   }
@@ -79,10 +86,11 @@ export class ComposeVars {
 
   protected async reveal(name: string) {
     this.error.set('');
+    const generation = this.draft().generation();
     try {
       const value = await this.api.reveal(this.name(), name);
-      // Tab inzwischen verborgen: nichts behalten.
-      if (this.document.visibilityState !== 'hidden') this.revealed.update((m) => new Map(m).set(name, value));
+      // Tab inzwischen verborgen oder Stand neu geladen: nichts behalten.
+      if (this.document.visibilityState !== 'hidden' && generation === this.draft().generation()) this.revealed.update((m) => new Map(m).set(name, value));
     } catch (error) {
       this.error.set(composeErrorText(this.locale, error));
     }
@@ -135,6 +143,8 @@ export class ComposeVars {
       this.error.set(composeErrorText(this.locale, error));
     } finally {
       this.importing.set(false);
+      // Überschreiben gilt nur für diesen einen Import.
+      this.overwrite.set(false);
     }
   }
 }
