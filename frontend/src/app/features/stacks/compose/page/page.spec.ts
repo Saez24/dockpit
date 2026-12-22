@@ -220,6 +220,62 @@ describe('ComposeStackPage', () => {
     jobs().forEach((r) => r.flush(composeJob()));
   });
 
+  it('kein Dienst: Profile aus den Befunden werden wählbar, eine Meldung, auch nach dem Anlegen', async () => {
+    vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue(
+      { trigger: 'imperative', previousNavigation: {}, extras: { state: { compose: { deploy: true, pull: 'missing', wait: 60 } } } } as never);
+    await open(composeDetail());
+    const code = 'no_service_selected';
+    await reply(`${BASE}/check`, 'POST', { error: 'compose_invalid', findings: [{ code, name: 'db' }, { code, name: 'tools' }] }, 422);
+    expect(el.querySelectorAll('[data-findings] li').length).toBe(1);
+    expect(el.querySelector('[data-findings]')!.textContent).toContain(de['composeFindings.no_service_selected']);
+    const boxes = el.querySelectorAll<HTMLInputElement>('.choices input[type="checkbox"]');
+    expect(boxes.length).toBe(2);
+    boxes[0].click();
+    await settle();
+    await click('[data-action="deploy"]');
+    const check = await reply(`${BASE}/check`, 'POST', composeCheck({ availableProfiles: ['db', 'tools'] }));
+    expect(check.request.body.profiles).toEqual(['db']);
+    await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    jobs().forEach((r) => r.flush(composeJob()));
+  });
+
+  const stepStates = () => [...el.querySelectorAll('[data-step]')].map((s) => s.getAttribute('data-step'));
+
+  it.each([
+    ['folders', '', ['failed', 'open', 'open', 'open']],
+    ['up', '', ['done', 'failed', 'open', 'open']],
+    ['verify', '', ['done', 'done', 'failed', 'open']],
+    ['state', 'x', ['done', 'done', 'done', 'failed']],
+  ])('gescheiterter Job (%s): Schritt markiert, Überschrift nennt den Ausgang', async (reason, line, states) => {
+    await open(composeDetail());
+    await click('[data-action="deploy"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck());
+    await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    jobs().forEach((r) => r.flush(composeJob({ phase: 'done', outcome: 'failed', reason, next: line.length })));
+    await settle();
+    expect(stepStates()).toEqual(states);
+    expect(el.querySelector('app-compose-job h3')!.textContent).toBe('Bereitstellen von web fehlgeschlagen');
+  });
+
+  it('abgebrochen: die zuletzt gesehene Phase ist der offene Schritt; Aktualisieren hat eigene Überschrift', async () => {
+    await open(composeDetail({ deployed: DEPLOYED }));
+    await click('[data-action="update"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck());
+    await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    jobs().forEach((r) => r.flush(composeJob({ phase: 'verify' })));
+    await settle();
+    expect(el.querySelector('app-compose-job h3')!.textContent).toBe('web wird aktualisiert');
+    const next = await vi.waitFor(() => {
+      const [r] = jobs();
+      expect(r).toBeDefined();
+      return r;
+    }, { timeout: 3000 });
+    next.flush(composeJob({ phase: 'done', outcome: 'cancelled' }));
+    await settle();
+    expect(stepStates()).toEqual(['done', 'done', 'failed', 'open']);
+    expect(el.querySelector('app-compose-job h3')!.textContent).toBe('Aktualisieren von web abgebrochen');
+  });
+
   it('ohne Stand kein Rückweg und kein Aktualisieren', async () => {
     await open(composeDetail({ lastOutcome: 'failed' }));
     expect(el.querySelector('[data-action="previous"]')).toBeNull();

@@ -1,8 +1,9 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import de from '../../../../../i18n/de.json';
 import { LOCALE_LOADER } from '../../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../../core/i18n/locale.service';
-import { findingText, isTruncated, sortWarnings, warningText, warningValue } from './compose-texts';
+import { composeErrorText, findingText, isTruncated, mergeNoService, sortWarnings, warningText, warningValue } from './compose-texts';
 
 interface FsLike {
   readFileSync(path: string, encoding: 'utf8'): string;
@@ -64,6 +65,22 @@ describe('Compose-Texte', () => {
     expect(warningText(locale, warning('network_driver', '{"name":"n","driver":"macvlan"}'))).toContain('macvlan');
     expect(warningText(locale, warning('unbekannt_neu', 'true'))).toBe(de['compose.warning.unknown']);
     expect(findingText(locale, { code: 'constructor' })).toBe(de['compose.finding.unknown']);
+  });
+
+  it('fehlende .env hat einen eigenen Text', () => {
+    const missing = (reason?: string) => composeErrorText(locale,
+      new HttpErrorResponse({ status: 404, error: { error: 'compose_file_missing', reason } }));
+    expect(missing('dotenv')).toBe(de['compose.error.file_missing.dotenv']);
+    expect(missing()).toBe(de['errors.compose_file_missing']);
+  });
+
+  it('fasst no_service_selected zu einer Meldung zusammen', () => {
+    const code = 'no_service_selected';
+    const merged = mergeNoService([{ code, name: 'db' }, { code, name: 'web' }]);
+    expect(merged.profiles).toEqual(['db', 'web']);
+    expect(merged.findings.length).toBe(1);
+    expect(findingText(locale, merged.findings[0])).toBe(de['composeFindings.no_service_selected']);
+    expect(findingText(locale, { code })).toBe(de['composeFindings.no_service_selected.none']);
   });
 
   it('sortiert hoch vor normal, neu vor alt', () => {

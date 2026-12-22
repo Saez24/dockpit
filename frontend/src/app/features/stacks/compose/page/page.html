@@ -53,7 +53,7 @@
   }
   @case ('job') {
     <div class="card stack-card">
-      <app-compose-job [jobId]="jobId()" [name]="name" [hints]="hints()" [notes]="jobNotes()" [canPrevious]="canRedeploy()"
+      <app-compose-job [jobId]="jobId()" [name]="name" [hints]="hints()" [notes]="jobNotes()" [canPrevious]="canRedeploy()" [update]="jobUpdate()"
         (finished)="onJobFinished()" (closed)="closeJob()" (previous)="redeployAfterJob()" (startAgain)="startAfterJob()" />
     </div>
   }

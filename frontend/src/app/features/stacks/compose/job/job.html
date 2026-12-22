@@ -13,8 +13,10 @@
 @if (steps().length) {
   <ol class="steps">
     @for (s of steps(); track s.step) {
-      <li [class.current]="s.current" [attr.aria-current]="s.current ? 'step' : null">
-        <span aria-hidden="true">{{ s.done ? '✓' : s.current ? '●' : '○' }}</span> {{ locale.t(`compose.job.step.${s.step}`) }}
+      <li [class.current]="s.state === 'current'" [class.bad]="s.state === 'failed'" [attr.data-step]="s.state"
+        [attr.aria-current]="s.state === 'current' ? 'step' : null">
+        <span aria-hidden="true">{{ s.mark }}</span> {{ locale.t(`compose.job.step.${s.step}`) }}
+        @if (s.outcome) { <span class="visually-hidden">{{ locale.t(`compose.outcome.${s.outcome}`) }}</span> }
       </li>
     }
   </ol>

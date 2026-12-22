@@ -22,7 +22,7 @@ import { SafeText } from '../../../../shared/safe-text/safe-text';
 import type { CheckDialogResult } from '../check-dialog/check-dialog';
 import { ComposeJobView } from '../job/job';
 import { ComposeMissing } from '../missing/missing';
-import { composeErrorBody, composeErrorText, retrySeconds } from '../shared/compose-texts';
+import { composeErrorBody, composeErrorText, mergeNoService, retrySeconds } from '../shared/compose-texts';
 import { ComposeFindings } from '../shared/findings';
 import { canStart, canStop } from '../shared/lifecycle';
 import { confirmDiscard } from '../shared/leave';
@@ -117,6 +117,8 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected readonly status = signal('');
   protected readonly retry = createCountdown();
   protected readonly jobId = signal('');
+  /** Der Job ist ein Aktualisieren (Art `deploy`): eigene Überschrift. */
+  protected readonly jobUpdate = signal(false);
   protected readonly hints = signal<Warning[]>([]);
   protected readonly jobNotes = signal<string[]>([]);
   private origin: Origin = 'file';
@@ -470,7 +472,9 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     } catch (error) {
       const body = composeErrorBody(error);
       if (body.error !== 'compose_invalid') throw error;
-      const findings = parseFindings(body.findings);
+      const { findings, profiles } = mergeNoService(parseFindings(body.findings));
+      // Die abgelehnte Antwort hat kein `availableProfiles`: die Befunde nennen die Auswahl.
+      if (fromFile && profiles.length) this.available.set(profiles);
       this.checkedText.set(this.text());
       this.check.set(null);
       this.findings.set(findings);
@@ -503,7 +507,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       this.hints.set(result.warnings.filter((w) => !w.new));
       this.jobNotes.set(this.notesFor(result));
       this.resetCheck();
-      this.showJob(jobId);
+      this.showJob(jobId, this.origin === 'update');
     } catch (error) {
       if (changed || !RECHECK_ERRORS.has(composeErrorBody(error).error)) throw error;
       await this.recheckAndDeploy();
@@ -561,7 +565,8 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.focus('#compose-error');
   }
 
-  private showJob(jobId: string) {
+  private showJob(jobId: string, update = false) {
+    this.jobUpdate.set(update);
     this.jobId.set(jobId);
     this.phase.set('job');
   }
