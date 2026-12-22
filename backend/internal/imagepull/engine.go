@@ -32,13 +32,17 @@ type IndexConfig struct {
 
 // Info is the subset of GET /info.
 type Info struct {
-	DockerRootDir  string     `json:"DockerRootDir"`
-	Driver         string     `json:"Driver"`
-	DriverStatus   [][]string `json:"DriverStatus"`
-	RegistryConfig struct {
-		IndexConfigs map[string]IndexConfig `json:"IndexConfigs"`
-		Mirrors      []string               `json:"Mirrors"`
-	} `json:"RegistryConfig"`
+	DockerRootDir string     `json:"DockerRootDir"`
+	Driver        string     `json:"Driver"`
+	DriverStatus  [][]string `json:"DriverStatus"`
+	// RegistryConfig is nil if the daemon did not send it.
+	RegistryConfig *RegistryConfig `json:"RegistryConfig"`
+}
+
+// RegistryConfig is the subset of RegistryConfig in GET /info.
+type RegistryConfig struct {
+	IndexConfigs map[string]IndexConfig `json:"IndexConfigs"`
+	Mirrors      []string               `json:"Mirrors"`
 }
 
 // containerdStore reports whether dockerd uses the containerd image store

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Config wires a [Service] in the root helper.
@@ -41,6 +42,10 @@ type Config struct {
 	// AuditSync reports a failed write. Without it a removal keeps every
 	// network and volume.
 	AuditSync func(AuditEvent) error
+	// Credentials are the stored registry logins; nil means none. Registries
+	// reads which of them must not be sent; without it none is.
+	Credentials *registryauth.Store
+	Registries  RegistryInfo
 	// Probe replaces the availability check (tests); nil checks the host.
 	Probe func(context.Context) Availability
 }
@@ -68,6 +73,9 @@ type Service struct {
 	stateDir, helperSocket, dockerSocket string
 	gate                                 dockeredit.PreviewGate
 	nonces                               dockeredit.NonceStore
+
+	credentials *registryauth.Store
+	registries  RegistryInfo
 
 	// The parts of a deployment.
 	up     upRunner
@@ -127,7 +135,7 @@ func New(c Config) *Service {
 		store: store{stateDir: c.StateDir}, lookup: c.Lookup, isAdmin: c.IsAdmin, engine: c.Engine, log: log,
 		probe: probe, runner: newFileUnit(c.HelperSocket, c.DockerSocket), now: time.Now,
 		config: newConfigUnit(c.HelperSocket, c.DockerSocket), mounts: readMounts, sysNet: "/sys/class/net", policy: c.Policy,
-		reserved: c.Reserved, folders: c.Folders, stateDir: c.StateDir, helperSocket: c.HelperSocket,
+		reserved: c.Reserved, credentials: c.Credentials, registries: c.Registries, folders: c.Folders, stateDir: c.StateDir, helperSocket: c.HelperSocket,
 		dockerSocket: c.DockerSocket,
 		changes:      limiter{limit: changeRate}, reveals: limiter{limit: revealRate}, gets: limiter{limit: getRate},
 	}
@@ -148,6 +156,8 @@ func (s *Service) Start() {
 		s.wg.Add(1)
 		u.start(s.wg.Done)
 	}
+	// Before anything else, also if the up unit cannot be proven inactive.
+	s.removeAuthFiles()
 	s.recovering.Store(true)
 	s.wg.Go(func() { s.recover() })
 }

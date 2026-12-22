@@ -1,0 +1,75 @@
+package compose
+
+import (
+	"context"
+	"slices"
+
+	"github.com/Saez24/dockpit/internal/registryauth"
+)
+
+// Registry logins of compose up (docs/specs/updates-registry-settings.md §4).
+
+// authSuffix names the credential file of a job in the run directory.
+const authSuffix = ".auth"
+
+// RegistryInfo reads which registries the daemon holds insecure or mirrors.
+type RegistryInfo interface {
+	RegistryConfig(ctx context.Context) (registryauth.RegistryConfig, error)
+}
+
+// composeAuth returns the logins for the images of the services of m. Without
+// a stored login for one of them the daemon is not asked, and nothing differs
+// from a run without this feature. If the daemon cannot say which registries
+// are insecure or mirrored, no login is sent.
+func (s *Service) composeAuth(ctx context.Context, m *model) registryauth.ComposeAuth {
+	var none registryauth.ComposeAuth
+	if s.credentials == nil || s.registries == nil {
+		return none
+	}
+	stored := s.credentials.Domains()
+	domains := imageRegistries(m)
+	if !slices.ContainsFunc(domains, func(d string) bool { return slices.Contains(stored, d) }) {
+		return none
+	}
+	ctx, cancel := context.WithTimeout(ctx, engineTimeout)
+	defer cancel()
+	cfg, err := s.registries.RegistryConfig(ctx)
+	if err != nil {
+		s.log.Warn("compose: docker info failed, no registry login is used", "error", err)
+		return none
+	}
+	return s.credentials.ForCompose(domains, cfg)
+}
+
+// imageRegistries are the registry domains of the images Compose may pull for
+// the model, those of image volumes included.
+func imageRegistries(m *model) []string {
+	var out []string
+	add := func(image any) {
+		if domain := registry(unescape(text(image))); domain != "" {
+			out = append(out, domain)
+		}
+	}
+	for _, service := range m.services {
+		add(service["image"])
+		for _, v := range list(service["volumes"]) {
+			if mount := obj(v); text(mount["type"]) == "image" {
+				add(mount["source"])
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// usesAPISocket reports whether any service asks for use_api_socket: with a
+// value other than false in the model, or in a file, which also covers the
+// services of inactive profiles (UR-8).
+func usesAPISocket(m *model, keys []KeyUse) bool {
+	for _, service := range m.services {
+		if v := service["use_api_socket"]; v != nil && v != false {
+			return true
+		}
+	}
+	return slices.ContainsFunc(keys, func(k KeyUse) bool { return k.Key == "use_api_socket" && k.On })
+}

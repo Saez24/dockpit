@@ -26,6 +26,7 @@ const (
 	tagOverride = "!override"
 	tagNull     = "!!null"
 	tagString   = "!!str"
+	tagBool     = "!!bool"
 	mergeKey    = "<<"
 )
 

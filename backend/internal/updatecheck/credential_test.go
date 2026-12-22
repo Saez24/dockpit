@@ -130,6 +130,39 @@ func TestCredentialRefused(t *testing.T) {
 	})
 }
 
+// E-R1-8: during a check run a mirror keeps the Docker Hub login back and an
+// insecure registry is not asked at all; no token is logged.
+func TestRunMirrorAndInsecure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newFakeEngine()
+		e.config.Mirrors = []string{"https://mirror.example.org/"}
+		e.config.IndexConfigs = map[string]struct {
+			Secure bool `json:"Secure"`
+		}{"ghcr.io": {}}
+		for i, r := range []string{nginx, "ghcr.io/a/b:1"} {
+			p, _ := dockeredit.ParsePullRef(r)
+			e.add(string(rune('a'+i)), r, "sha256:"+hex64(string(rune('3'+i))), p.FromImage+"@"+digestOld)
+		}
+		v, store, logs := loginEnv(t, e, defaultPolicy(), "")
+		login(t, store, "docker.io")
+		login(t, store, "ghcr.io")
+		v.RecordPull(nginx, "admin")
+		v.RecordPull("ghcr.io/a/b:1", "admin")
+		start(t, v)
+		time.Sleep(11 * time.Minute)
+		synctest.Wait()
+		if asked := e.asked(); len(asked) != 1 || asked[0] != nginx || len(e.logins) != 0 {
+			t.Errorf("asked %v, with login %d", asked, len(e.logins))
+		}
+		if c := v.one(t, "b"); c.Code != CodeRegistryInsecure {
+			t.Errorf("insecure = %+v", c)
+		}
+		if strings.Contains(logs.String(), loginToken) {
+			t.Errorf("token logged: %s", logs)
+		}
+	})
+}
+
 // §3.1: the cache loses only the entry of a registry that left the list.
 func TestCacheDropsOneEntry(t *testing.T) {
 	at := time.Now().Add(-time.Hour)

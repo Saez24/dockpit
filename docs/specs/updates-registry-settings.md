@@ -47,7 +47,7 @@ Baut auf [container-update.md](container-update.md) („CU“), [stack-compose.m
 | Feld | Prüfung |
 |---|---|
 | `registry` | genau `validRegistry` (`dockeredit/policy.go`): DNS-Name mit Punkt, klein, **kein Port**, kein IP-Literal, nicht `index.docker.io`; zusätzlich `registry-1.docker.io` abgelehnt. Docker Hub heißt `docker.io` (S-2, N-8) |
-| `username` | 1–255 Byte, ohne Steuerzeichen, Leerraum und `:`; nicht gleich dem Token und nicht mit Präfix `ghp_`, `github_pat_`, `glpat-`, `dckr_pat_` (S-15: Token im falschen Feld) |
+| `username` | 1–255 Byte, ohne Steuerzeichen, Leerraum und `:`; nicht gleich dem Token und nicht mit Präfix `ghp_`, `github_pat_`, `glpat-`, `dckr_pat_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `dckr_oat_` (S-15: Token im falschen Feld; E-R1-7) |
 | `token` | 8–2048 Byte, nur `0x21`–`0x7E` (S-1, UR-9) |
 
 Registries mit Port gibt es nicht: `ParsePullRef` lehnt jede solche Referenz mit `registry_not_allowed` ab, und dabei bleibt es (ein Gitea auf `:3000` ist damit nicht nutzbar).
@@ -140,6 +140,14 @@ Compose liest `DOCKER_CONFIG/config.json` und reicht die Anmeldung beim Pull als
 |---|---|
 | UR-8 | **`use_api_socket` und Anmeldung schließen sich aus.** Compose kopiert bei diesem Schlüssel alle Anmeldungen der Client-Konfiguration in den Container (`pkg/compose/apiSocket.go`, v2.40.0). Würde ein Lauf eine Anmeldung erhalten und hat **irgendein** Dienst (nicht nur die gewählten) `use_api_socket` mit einem Wert ungleich `false`, Ablehnung `compose_api_socket_credentials` (`present` statt `isTrue`). Gilt für `source: file` und `deployed`, bei `check` **und** im Deploy-Job gegen denselben Anmeldungs-Schnappschuss. Die Menge der Registry-Namen ist Teil von Nonce und Plan-Hash (S-6) |
 | UR-9 | Die Compose-Ausgabe maskiert Token, `base64(user:token)`, den ganzen `X-Registry-Auth`-Wert und `Bearer <…>`. `maxValue` (4 KiB, `compose/vars.go`) ist auch das Schnittfenster der Maskierung; JSON-Escapes können die base64-Form länger machen: Das Fenster ist die Länge der längsten Maskierform, und der Token ist auf 2048 Byte begrenzt (S-1) |
+
+**Festlegungen der Umsetzung (R2):**
+
+- Gesperrte Anmeldungen (Mirror bei `docker.io`, `Secure == false`, Pause nach Ablehnung, Datei unlesbar, `/info` ohne `RegistryConfig` oder nicht abfragbar) werden **weggelassen**: `up` läuft für diese Registry anonym, `check` lehnt nicht ab. Grund im Helper-Log (nur Registry-Name). `/info` wird nur gefragt, wenn zu einem Image eine Anmeldung gespeichert ist.
+- Ein von `up` gemeldeter Anmeldefehler löst weder `/auth` noch eine Pause aus (die Ausgabe wird nicht ausgewertet).
+- Die Menge der Registry-Namen ist Teil dessen, was die Nonce bindet; eine Änderung zwischen `check` und `deploy` ergibt `conflict` (mit `use_api_socket`: `compose_api_socket_credentials`).
+- UR-8 gilt für jeden Wert außer dem booleschen `false` und leer (also auch `"false"`, `{}`, `0`). Dienste inaktiver Profile fehlen im Modell; für sie meldet der Config-Worker den Schlüssel samt „nicht literal `false`“ aus den Dateien.
+- Maskiert werden zusätzlich jedes base64-kodierte JSON-Objekt (`eyJ…`, also der Header in beliebiger Feldreihenfolge) und die JSON-Schreibweise des Tokens, nur in Läufen mit Anmeldung.
 
 Die `config`-Unit braucht keine Anmeldung (kein Netz). Sandbox und `RestrictAddressFamilies=` ändern sich nicht; neu sind das zweite Credential (nur bei Treffern) und `LimitCORE=0` (Schritt R2).
 
@@ -379,7 +387,8 @@ Je Schritt ein Bereich, ein PR von `main`, Review Elena; nach jedem Schritt anha
 | R1a | Packaging | `LimitCORE=0` in der Helper-Unit | Lars | UR-V-8 | R0 |
 | R1 | Backend | Ablage, Credential-Operationen (Helper + `dockpitd` mit Namensauflösung), `/auth`, Header, wirksame Registries, Log-Regel UR-11 | Gregor | UR-T-1–4, 6; UR-V-2, 3 | R0 |
 | R2 | Backend | Anmeldung für `compose up`, UR-8, UR-9, `LimitCORE=0` der `up`-Unit, `/run/credentials` in SC-12; aus dem R1-Review: `.tmp-<hex>` mit Token im Zustandsordner beim Öffnen entfernen (E-R1-5), ohne `RegistryConfig` in `/info` keine Anmeldung senden (E-R1-6), UR-T-3 auch für Betriebslogs, kaputten Body mit Token sowie Mirror/`insecure` im Prüflauf (E-R1-8); zusätzlich Präfixe `gho_`, `ghu_`, `ghs_`, `ghr_`, `dckr_oat_` als Benutzername ablehnen (E-R1-7), Ablauf der 10-Minuten-Frist mit `synctest` testen | Gregor | UR-T-5; UR-V-1, 4, 10 | R1 |
-| R3 | Frontend | Einstellungsseite Anmeldungen, `API.md`, `de.json`; aus dem R1-Review (E-R1-7): Benutzer- und Token-Feld klar trennen; Text zu `image_not_found` an die Spec angleichen | Kilian, Isabel, Jelena | UR-T-11 | R1, R2 |
+| R2b | Backend | aus dem R2-Review (N-3): `check` nennt benutzte und weggelassene Registries mit Grund (`mirror`, `insecure`, `paused`, `unavailable`) | Gregor | Unit-Tests | R2 |
+| R3 | Frontend | Einstellungsseite Anmeldungen, `API.md`, `de.json`; aus dem R1-Review (E-R1-7): Benutzer- und Token-Feld klar trennen; Text zu `image_not_found` an die Spec angleichen; aus dem R2-Review (N-3, N-4): `compose_api_socket_credentials` in `API.md` und `de.json`, weggelassene Anmeldungen anzeigen | Kilian, Isabel, Jelena | UR-T-11 | R1, R2, R2b |
 | R4 | Backend | Prüfung immer an, Einstellungen, `origins`-Route weg, `managed`, Belege, `origin_unverified` | Gregor | UR-T-7, 8; CU-VM-9 (klassisch), UR-V-11 | R0 |
 | R5 | Frontend | Intervall, Zustimmungsdialog weg, fremde anzeigen, `API.md` | Kilian | Vitest | R3, R4 |
 | R6 | Backend | `acknowledged`, `ack_required`, `writable_layer` über `/changes`, ohne Namenseingabe (`confirmName` übergangsweise) | Gregor | UR-T-10; CU-VM-3, 6, 7, 8, 10 | R4 |
@@ -388,7 +397,7 @@ Je Schritt ein Bereich, ein PR von `main`, Review Elena; nach jedem Schritt anha
 | R8 | Frontend | „Aktualisieren“ je Container und Dienst, `API.md` | Kilian | UR-T-11 | R5, R6b, R7 |
 | R9 | Backend | Job „Alle aktualisieren“ | Gregor | UR-T-10 | R7 |
 | R10 | Frontend | Liste und Fortschritt, `API.md` | Kilian | UR-T-11, Sichttest | R8, R9 |
-| R11 | Packaging | `INSTALL.md` (Namensabfluss, Token, Backup, Realm, Kontozuordnung, Kontingent), Release-Notes/Changelog (`build-deb.sh`), Manpage, Beispielpolicy, `postinst`-Hinweis | Lars | `lintian`; UR-V-7 | R4; Ergänzung nach R10 |
+| R11 | Packaging | `INSTALL.md` (Namensabfluss, Token, Backup, Realm, Kontozuordnung, Kontingent; aus dem R2-Review: `compose up` pausiert bei Ablehnung nicht, ein abgelaufener Token wird je Deploy erneut versucht, in UR-V-2 mitmessen), Release-Notes/Changelog (`build-deb.sh`), Manpage, Beispielpolicy, `postinst`-Hinweis | Lars | `lintian`; UR-V-7 | R4; Ergänzung nach R10 |
 | R12 | Abnahme | alle VM-Nachweise Debian 13, Freigabe | Finn, Elena | §12 | alle |
 
 UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne Dockpit-Code): Warnt fast jeder Container oder reichen die Grenzen nicht, wird der Nutzer vor dem Bau erneut gefragt.

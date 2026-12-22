@@ -215,6 +215,17 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 		return JobReasonState
 	}
 	defer remove()
+	authFile := ""
+	if !d.as.auth.IsZero() {
+		file, removeAuth, err := s.runtimeFile(j.id+authSuffix, d.as.auth.Config())
+		if err != nil {
+			s.log.Error("compose deploy: credential file", "stack", j.stack, "error", err)
+			return JobReasonState
+		}
+		defer removeAuth()
+		authFile = file
+		mask = maskedWith(mask, d.as.auth)
+	}
 	if ctx.Err() != nil {
 		return JobReasonUp
 	}
@@ -229,8 +240,10 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 	j.set(func() { j.phase = PhaseUp })
 	d.upStarted = true
 	start := s.now()
-	res := s.up.Run(ctx, upRun{plan: d.plan, gid: d.gid, envFile: envFile}, func(line string, cut bool) {
-		line = maskLine(line, cut, mask)
+	logins := !d.as.auth.IsZero()
+	run := upRun{plan: d.plan, gid: d.gid, envFile: envFile, authFile: authFile}
+	res := s.up.Run(ctx, run, func(line string, cut bool) {
+		line = maskLine(line, cut, mask, logins)
 		j.set(func() { j.out.add(line) })
 	})
 	if res.notStarted || res.ended && res.code == upSandbox {
@@ -619,7 +632,22 @@ func (s *Service) recoverJobs() bool {
 			s.removeRuntime(e.Name())
 		}
 	}
+	s.removeAuthFiles()
 	return true
+}
+
+// removeAuthFiles removes the credential files of jobs that did not. A running
+// unit has its own copy.
+func (s *Service) removeAuthFiles() {
+	entries, err := os.ReadDir(s.runDir)
+	if err != nil {
+		return // no directory, no file
+	}
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), authSuffix); ok && ValidJobID(id) {
+			s.removeRuntime(e.Name())
+		}
+	}
 }
 
 // runningImages are the images of the containers of a stack, for a job whose

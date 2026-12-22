@@ -49,7 +49,7 @@ type fakeEngine struct {
 func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
 		version: Version{APIVersion: "1.45", MinAPIVersion: "1.24", Os: "linux", Arch: "amd64"},
-		info:    Info{DockerRootDir: "/var/lib/docker", Driver: "overlay2"},
+		info:    Info{DockerRootDir: "/var/lib/docker", Driver: "overlay2", RegistryConfig: &RegistryConfig{}},
 		images:  map[string]Image{},
 		pulled:  Image{ID: testImgID, Os: "linux", Architecture: "amd64"},
 	}

@@ -1,5 +1,11 @@
 package dockeredit
 
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+)
+
 // StateFiles gives other helper modules the hardened file access of the helper
 // state directory: every access goes through an os.Root, files are 0600 and
 // writes are atomic with fsync. Callers serialise writers of the same name.
@@ -25,6 +31,21 @@ func (s *StateFiles) Read(name string, limit int64) ([]byte, error) {
 // caller, never input.
 func (s *StateFiles) Write(name string, data []byte) error {
 	return s.st.writeAtomic(".", name, data)
+}
+
+// RemoveTemp removes the temporary files that interrupted writes left in the
+// state directory itself. Call it only before anything writes there.
+func (s *StateFiles) RemoveTemp() error {
+	entries, err := fs.ReadDir(s.st.root.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("list state dir: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() && reTempFile.MatchString(e.Name()) {
+			err = errors.Join(err, s.st.root.Remove(e.Name()))
+		}
+	}
+	return err
 }
 
 // BackupIDs returns the IDs of the kept old containers in backups.json.

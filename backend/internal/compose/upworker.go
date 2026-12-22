@@ -28,7 +28,11 @@ const (
 	UpWorkerCommand = "compose-up-worker"
 	upUnitName      = "dockpit-compose-up"
 	// upCredential is where systemd puts the env file of the unit.
-	upCredential = "/run/credentials/" + upUnitName + ".service/env"
+	upCredentials = "/run/credentials/" + upUnitName + ".service"
+	upCredential  = upCredentials + "/env"
+	// upAuthName is the credential with the registry logins; Compose finds it
+	// with DOCKER_CONFIG set to the folder of the credentials.
+	upAuthName = "config.json"
 
 	// maxUpPlan bounds the plan: the model in base64 and a few names.
 	maxUpPlan = MaxModel/3*4 + 64<<10
@@ -54,6 +58,8 @@ type upPlan struct {
 	Socket       string `json:"socket"`
 	HelperSocket string `json:"helperSocket"`
 	Model        []byte `json:"model"`
+	// Auth reports that the unit has the credential with registry logins.
+	Auth bool `json:"auth,omitempty"`
 }
 
 func (p upPlan) validate() error {
@@ -230,11 +236,20 @@ func (w upWorker) up(p upPlan, frames *frameWriter) upFrame {
 			return upFrame{Code: upFailed}
 		}
 	}
-	config, err := os.MkdirTemp("", "compose-up-") // in PrivateTmp
-	if err != nil {
-		return upFrame{Code: upFailed}
+	var config string
+	if p.Auth {
+		// Without it Compose would run anonymously and nobody would know why.
+		if _, err := w.readFile(path.Join(upCredentials, upAuthName)); err != nil {
+			return upFrame{Code: upFailed}
+		}
+		config = upCredentials
+	} else {
+		config, err = os.MkdirTemp("", "compose-up-") // in PrivateTmp
+		if err != nil {
+			return upFrame{Code: upFailed}
+		}
+		defer os.RemoveAll(config) // PrivateTmp goes anyway
 	}
-	defer os.RemoveAll(config) // PrivateTmp goes anyway
 	exit, err := w.run(context.Background(), upArgs(p), upEnvironment(p.Socket, config), p.Model, frames)
 	if err != nil {
 		return upFrame{Code: upFailed}

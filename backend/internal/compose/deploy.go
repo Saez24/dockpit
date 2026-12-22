@@ -45,7 +45,8 @@ func (c *checked) same(o *checked) bool {
 		c.WarningsHash == o.WarningsHash && c.InputsHash == o.InputsHash && c.StateDigest == o.StateDigest &&
 		slices.Equal(c.Profiles, o.Profiles) && slices.Equal(c.NeedsAck, o.NeedsAck) &&
 		slices.Equal(c.TakeoverIDs, o.TakeoverIDs) && slices.Equal(c.MissingNetworks, o.MissingNetworks) &&
-		slices.Equal(c.MissingVolumes, o.MissingVolumes) && c.State == o.State && maps.Equal(c.Pins, o.Pins)
+		slices.Equal(c.MissingVolumes, o.MissingVolumes) && c.State == o.State && maps.Equal(c.Pins, o.Pins) &&
+		slices.Equal(c.Registries, o.Registries)
 }
 
 // confirmed reports why the request does not confirm what the check asked for.
@@ -174,7 +175,8 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		confirmed: slices.Concat(as.project.takeoverIDs(), bound.TakeoverIDs),
 		wait:      time.Duration(req.WaitSeconds) * time.Second, gid: gid,
 		plan: upPlan{Name: name, Dir: as.project.Dir, Profiles: req.Profiles, Pull: pull,
-			ForceRecreate: forceRecreate, Socket: socket, HelperSocket: s.helperSocket, Model: as.model},
+			ForceRecreate: forceRecreate, Socket: socket, HelperSocket: s.helperSocket, Model: as.model,
+			Auth: !as.auth.IsZero()},
 	}
 
 	if !s.launch(j, release, func(ctx context.Context) { s.runJob(ctx, d) }) {

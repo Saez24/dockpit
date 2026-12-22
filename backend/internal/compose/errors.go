@@ -33,6 +33,9 @@ const (
 	CodeInvalid             = "compose_invalid"
 	CodePreviousUnavailable = "compose_previous_unavailable"
 	CodeAckRequired         = "compose_ack_required"
+	// CodeAPISocketCredentials: the run would get a registry login, and a
+	// service asks for use_api_socket, which hands it to the container (UR-8).
+	CodeAPISocketCredentials = "compose_api_socket_credentials"
 	// CodeDenied: the confirmation is unknown, used or expired, or the typed
 	// name is wrong.
 	CodeDenied = "denied"

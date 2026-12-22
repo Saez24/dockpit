@@ -1,8 +1,12 @@
 package compose
 
 import (
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Bounds of the output of a job (spec §8). It lives in memory only and is never
@@ -39,15 +43,37 @@ func (r *outputRing) since(from int64) ([]string, int64) {
 
 // maskLine cleans one line of Compose and removes stored values; an aid, no
 // guarantee (§8). cut reports that the worker cut the line, which may have left
-// a part of a value at its end.
-func maskLine(line string, cut bool, vars map[string]string) string {
+// a part of a value at its end. logins reports that the run has registry logins,
+// whose forms are among vars (UR-9).
+func maskLine(line string, cut bool, vars map[string]string, logins bool) string {
 	s := cleanOutput(line)
 	s = maskAll(s, vars)
+	if logins {
+		s = registryauth.MaskHeaders(s, maskedValue)
+	}
 	if cut {
-		s = s[:max(0, len(s)-maxValue)]
+		// The longest form can be longer than the longest variable.
+		window := maxValue
+		for _, v := range vars {
+			window = max(window, len(v))
+		}
+		s = s[:max(0, len(s)-window)]
 	}
 	if len(s) > maxLineBytes {
 		s = s[:maxLineBytes]
 	}
 	return strings.ToValidUTF8(s, "")
+}
+
+// maskedWith is vars and every form of the logins of a.
+func maskedWith(vars map[string]string, a registryauth.ComposeAuth) map[string]string {
+	out := maps.Clone(vars)
+	if out == nil {
+		out = map[string]string{}
+	}
+	for i, form := range a.Forms() {
+		// A name no variable can have.
+		out["login "+strconv.Itoa(i)] = form.Reveal()
+	}
+	return out
 }
