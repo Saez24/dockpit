@@ -24,8 +24,14 @@ const stackdirWorkerCommand = "stackdir-worker"
 // The text of an error of run may name files or repeat input, so only its
 // system error number, if any, reaches errOut.
 func folderWorker(args []string, in io.Reader, out, errOut io.Writer, run func(io.Reader, io.Writer) error) int {
+	return runWorker(folderWorkerCommand, args, in, out, errOut, run)
+}
+
+// runWorker is [folderWorker] for the worker subcommand name.
+func runWorker(name string, args []string, in io.Reader, out, errOut io.Writer, run func(io.Reader, io.Writer) error) int {
+	prefix := "dockpit-helper " + name + ":"
 	if len(args) != 0 {
-		fmt.Fprintln(errOut, "dockpit-helper folder-worker: keine Argumente erlaubt")
+		fmt.Fprintln(errOut, prefix, "keine Argumente erlaubt")
 		return 2
 	}
 	runtime.GOMAXPROCS(1)
@@ -35,9 +41,9 @@ func folderWorker(args []string, in io.Reader, out, errOut io.Writer, run func(i
 	}
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
-		fmt.Fprintln(errOut, "dockpit-helper folder-worker: fehlgeschlagen:", errno)
+		fmt.Fprintln(errOut, prefix, "fehlgeschlagen:", errno)
 	} else {
-		fmt.Fprintln(errOut, "dockpit-helper folder-worker: fehlgeschlagen")
+		fmt.Fprintln(errOut, prefix, "fehlgeschlagen")
 	}
 	return 1
 }

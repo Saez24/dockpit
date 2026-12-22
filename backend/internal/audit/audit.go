@@ -4,12 +4,15 @@ package audit
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/Saez24/dockpit/internal/compose"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/reqinfo"
@@ -313,5 +316,73 @@ func updateAttrs(ev updatecheck.AuditEvent) []any {
 		attrs = append(attrs, "checked", ev.Checked, "available", ev.Available, "errors", ev.Errors,
 			"skipped", ev.Skipped, "duration_ms", ev.DurationMS)
 	}
+	return attrs
+}
+
+// HelperCompose records a compose event of the root helper as
+// helper_compose_<operation> (stack-compose spec §12).
+func (a *Logger) HelperCompose(ev compose.AuditEvent) {
+	a.Attrs(ev.User, "helper_compose_"+ev.Operation, helperComposeAttrs(ev)...)
+}
+
+// HelperComposeSync is [Logger.HelperCompose] for a record that must exist
+// before the operation goes on: it reports a failed write.
+func (a *Logger) HelperComposeSync(ev compose.AuditEvent) error {
+	return a.sync(ev.User, "helper_compose_"+ev.Operation, helperComposeAttrs(ev))
+}
+
+// Compose records a compose event of dockpitd as compose_<operation> with
+// request correlation.
+func (a *Logger) Compose(r *http.Request, ev compose.AuditEvent) {
+	a.Attrs(ev.User, "compose_"+ev.Operation, webComposeAttrs(r, ev)...)
+}
+
+// ComposeSync is [Logger.Compose] reporting a failed write.
+func (a *Logger) ComposeSync(r *http.Request, ev compose.AuditEvent) error {
+	return a.sync(ev.User, "compose_"+ev.Operation, webComposeAttrs(r, ev))
+}
+
+// sync writes an event directly through the handler, which returns the error
+// that [slog.Logger] drops.
+func (a *Logger) sync(user, event string, attrs []any) error {
+	rec := slog.NewRecord(time.Now(), slog.LevelInfo, "", 0)
+	rec.Add(append([]any{"audit", event, "user", user}, attrs...)...)
+	if err := a.l.Handler().Handle(context.Background(), rec); err != nil {
+		return fmt.Errorf("write audit record: %w", err)
+	}
+	return nil
+}
+
+func helperComposeAttrs(ev compose.AuditEvent) []any {
+	return append([]any{"request_id", ev.RequestID}, composeAttrs(ev)...)
+}
+
+func webComposeAttrs(r *http.Request, ev compose.AuditEvent) []any {
+	ip := ""
+	if addr := reqinfo.ClientIP(r); addr.IsValid() {
+		ip = addr.String()
+	}
+	return append([]any{"request_id", reqinfo.ID(r.Context()), "ip", ip}, composeAttrs(ev)...)
+}
+
+// composeAttrs are the fields of a compose event, without values, YAML or
+// lines of a .env file.
+func composeAttrs(ev compose.AuditEvent) []any {
+	attrs := []any{"outcome", ev.Outcome, "stack", ev.Stack}
+	add := func(key string, value any, set bool) {
+		if set {
+			attrs = append(attrs, key, value)
+		}
+	}
+	add("dir", ev.Dir, ev.Dir != "")
+	add("file", ev.File, ev.File != "")
+	add("owner_uid", ev.OwnerUID, ev.OwnerUID != 0)
+	add("revision", ev.Revision, ev.Revision != "")
+	add("base_revision", ev.BaseRevision, ev.BaseRevision != "")
+	add("vars", ev.Vars, len(ev.Vars) > 0)
+	add("removed", ev.Removed, len(ev.Removed) > 0)
+	add("skipped", ev.Skipped, ev.Skipped > 0)
+	add("created_dirs", ev.CreatedDirs, len(ev.CreatedDirs) > 0)
+	add("reason", ev.Reason, ev.Reason != "")
 	return attrs
 }

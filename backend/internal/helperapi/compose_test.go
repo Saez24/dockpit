@@ -1,0 +1,91 @@
+package helperapi
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Saez24/dockpit/internal/compose"
+)
+
+const composeRoute = "/v1/docker/compose"
+
+var composeRoutes = []struct{ method, path, body, op string }{
+	{"GET", "/web", "", "get"},
+	{"POST", "/web", `{"dir":"/home/alex/web","file":"compose.yaml"}`, "register"},
+	{"PUT", "/web", `{"yaml":"x","baseRevision":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`, "save"},
+	{"PUT", "/web/vars", `{"set":{"A":"1"},"delete":[],"baseVarsRevision":""}`, "vars_save"},
+	{"POST", "/web/vars/reveal", `{"key":"A"}`, "vars_reveal"},
+	{"POST", "/web/vars/import", `{"overwrite":false}`, "vars_import"},
+}
+
+func newComposeServer(t *testing.T, available *bool) (*Server, *[]compose.AuditEvent) {
+	t.Helper()
+	events := &[]compose.AuditEvent{}
+	admin := func(name string) bool { return name == "alex" }
+	service := compose.New(compose.Config{
+		StateDir: t.TempDir(), IsAdmin: admin,
+		Lookup: func(string) (uint32, string, error) { return 1000, "/home/alex", nil },
+		Probe: func(context.Context) compose.Availability {
+			a := compose.Availability{OK: *available, MinVersion: compose.MinVersion}
+			if !a.OK {
+				a.Reason = compose.ReasonMissing
+			}
+			return a
+		},
+	})
+	return &Server{ClientUID: 1000, ElevateAuthorize: admin, Compose: service,
+		ComposeAudit:     func(e compose.AuditEvent) { *events = append(*events, e) },
+		ComposeAuditSync: func(compose.AuditEvent) error { return nil }}, events
+}
+
+// The order of the gates of the compose routes: elevation, availability, body,
+// with one audit event per request (SC-T-9, SC-T-18).
+func TestComposeRoutes(t *testing.T) {
+	available := true
+	s, events := newComposeServer(t, &available)
+	h := s.Handler()
+	token, ok := s.elevations.issue("alex", time.Now())
+	if !ok {
+		t.Fatal("no grant")
+	}
+	check := func(method, path, tok, body string, status int, code, op, outcome string) {
+		t.Helper()
+		*events = nil
+		w := stackRouteRequest(t, h, 1000, method, composeRoute+path, tok, body)
+		if w.Code != status || !strings.Contains(w.Body.String(), `"error":"`+code+`"`) || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s = %d %s, want %d %s", method, path, w.Code, w.Body, status, code)
+		}
+		if len(*events) != 1 || (*events)[0].Operation != op || (*events)[0].Outcome != outcome {
+			t.Errorf("%s %s: audit = %+v, want one %s %s", method, path, *events, op, outcome)
+		}
+	}
+	for _, r := range composeRoutes {
+		check(r.method, r.path, "", r.body, 403, "elevation_required", "denied", "denied")
+	}
+	available = false
+	for _, r := range composeRoutes {
+		check(r.method, r.path, token, r.body, 503, "compose_unavailable", r.op, "unavailable")
+		check(r.method, r.path, token, "{", 503, "compose_unavailable", r.op, "unavailable")
+	}
+	w := stackRouteRequest(t, h, 1000, "GET", composeRoute, "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"reason":"compose_missing"`) {
+		t.Errorf("list = %d %s", w.Code, w.Body)
+	}
+	if w := stackRouteRequest(t, h, 1001, "GET", composeRoute, "", ""); w.Code != http.StatusForbidden {
+		t.Errorf("list from another UID = %d", w.Code)
+	}
+	available = true
+	for _, r := range composeRoutes {
+		if r.op != "register" {
+			check(r.method, r.path, token, r.body, 404, "stack_not_found", r.op, "invalid")
+		}
+	}
+	check("GET", "/Web", token, "", 404, "stack_not_found", "get", "invalid")
+	check("POST", "/web", token, `{"dir":"/home/alex/web","file":"compose.yaml","x":1}`, 400, "bad_request", "register", "invalid")
+	check("PUT", "/web", token, `{"baseRevision":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`, 400, "bad_request", "save", "invalid")
+	check("POST", "/web/vars/reveal", token, `{"key":"`+strings.Repeat("A", 2000)+`"}`, 400, "bad_request", "vars_reveal", "invalid")
+	check("POST", "/web", token, `{"dir":"/etc","file":"compose.yaml"}`, 422, "compose_dir_invalid", "register", "invalid")
+}

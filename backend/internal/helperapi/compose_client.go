@@ -1,0 +1,140 @@
+package helperapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Saez24/dockpit/internal/compose"
+	"github.com/Saez24/dockpit/internal/dockeredit"
+)
+
+// ComposeFailure is a classified error answer of a compose route. It never
+// carries raw response text. RouteMissing reports a helper without the compose
+// routes.
+type ComposeFailure struct {
+	Status            int
+	Code, Reason, Key string
+	RetryAfter        int
+	RouteMissing      bool
+}
+
+// Error implements the error interface.
+func (e *ComposeFailure) Error() string {
+	return fmt.Sprintf("helper compose: HTTP %d (%s)", e.Status, e.Code)
+}
+
+// ErrComposeAnswer reports an answer that could not be read or decoded; with
+// the success status the operation may have taken effect.
+var ErrComposeAnswer = errors.New("helper compose answer rejected")
+
+// Timeouts of the compose requests (spec §4).
+const (
+	composeListTimeout   = 10 * time.Second
+	composeFileTimeout   = 15 * time.Second
+	composeVarsTimeout   = 10 * time.Second
+	composeRevealTimeout = 5 * time.Second
+)
+
+// ComposeList reads compose.list; it needs no grant.
+func (c *Client) ComposeList(ctx context.Context, out *compose.ListResult) error {
+	return c.composeRequest(ctx, composeListTimeout, http.MethodGet, "", "", nil, out)
+}
+
+// composeNamed sends a request below the stack name.
+func (c *Client) composeNamed(ctx context.Context, timeout time.Duration, method, name, sub, token string, in, out any) error {
+	if !compose.ValidName(name) {
+		return errors.New("invalid stack name")
+	}
+	return c.composeRequest(ctx, timeout, method, "/"+name+sub, token, in, out)
+}
+
+// ComposeGet reads compose.get.
+func (c *Client) ComposeGet(ctx context.Context, name, token string, out *compose.GetResult) error {
+	return c.composeNamed(ctx, composeFileTimeout, http.MethodGet, name, "", token, nil, out)
+}
+
+// ComposeRegister runs compose.register.
+func (c *Client) ComposeRegister(ctx context.Context, name, token string, in *compose.RegisterRequest, out *compose.RevisionResult) error {
+	return c.composeNamed(ctx, composeFileTimeout, http.MethodPost, name, "", token, in, out)
+}
+
+// ComposeSave runs compose.save.
+func (c *Client) ComposeSave(ctx context.Context, name, token string, in *compose.SaveRequest, out *compose.RevisionResult) error {
+	return c.composeNamed(ctx, composeFileTimeout, http.MethodPut, name, "", token, in, out)
+}
+
+// ComposeVarsSave runs compose.vars.save.
+func (c *Client) ComposeVarsSave(ctx context.Context, name, token string, in *compose.VarsSaveRequest, out *compose.VarsResult) error {
+	return c.composeNamed(ctx, composeVarsTimeout, http.MethodPut, name, "/vars", token, in, out)
+}
+
+// ComposeReveal runs compose.vars.reveal.
+func (c *Client) ComposeReveal(ctx context.Context, name, token string, in *compose.RevealRequest, out *compose.RevealResult) error {
+	return c.composeNamed(ctx, composeRevealTimeout, http.MethodPost, name, "/vars/reveal", token, in, out)
+}
+
+// ComposeImport runs compose.vars.import.
+func (c *Client) ComposeImport(ctx context.Context, name, token string, in *compose.ImportRequest, out *compose.ImportResult) error {
+	return c.composeNamed(ctx, composeFileTimeout, http.MethodPost, name, "/vars/import", token, in, out)
+}
+
+// composeRequest sends one request and decodes a bounded answer strictly.
+func (c *Client) composeRequest(ctx context.Context, timeout time.Duration, method, path, token string, in, out any) error {
+	var body bytes.Buffer
+	if in != nil {
+		enc := json.NewEncoder(&body)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(in); err != nil {
+			return errors.New("encode helper compose request")
+		}
+		body.Truncate(body.Len() - 1)
+	}
+	req, err := newHelperRequest(ctx, method, "http://helper"+composePath+path, &body)
+	if err != nil {
+		return errors.New("build helper compose request")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	cl := *c.http
+	cl.Timeout = timeout
+	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := cl.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEditUnavailable, err)
+	}
+	defer resp.Body.Close()
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if mediaType != "application/json" {
+		return &ComposeFailure{Status: resp.StatusCode,
+			RouteMissing: resp.StatusCode == http.StatusNotFound && mediaType == "text/plain"}
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, compose.MaxResponse+1))
+	if err != nil || len(data) > compose.MaxResponse {
+		return fmt.Errorf("%w: read", ErrComposeAnswer)
+	}
+	if resp.StatusCode == http.StatusOK {
+		if len(data) == 0 || data[0] != '{' || dockeredit.DecodeStrict(bytes.NewReader(data), compose.MaxResponse, out) != nil {
+			return fmt.Errorf("%w: decode", ErrComposeAnswer)
+		}
+		return nil
+	}
+	var failure composeErrorBody
+	if dockeredit.DecodeStrict(bytes.NewReader(data), compose.MaxResponse, &failure) != nil {
+		return fmt.Errorf("%w: decode error", ErrComposeAnswer)
+	}
+	retry, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+	return &ComposeFailure{Status: resp.StatusCode, Code: failure.Error, Reason: failure.Reason, Key: failure.Key,
+		RetryAfter: retry}
+}
