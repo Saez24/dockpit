@@ -92,6 +92,8 @@ dockpit ($VERSION) unstable; urgency=medium
     hand.
   * Active but untested on Debian 12 (systemd 252); tests ran on Debian 13
     only.
+  * The root helper no longer writes core dumps (LimitCORE=0), so that
+    passwords in its memory do not end up on disk.
 
  -- $MAINTAINER  $changelog_date
 CHANGELOG
