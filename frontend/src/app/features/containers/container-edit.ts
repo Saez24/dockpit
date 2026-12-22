@@ -15,11 +15,12 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ContainerEditService } from '../../core/api/container-edit.service';
 import { REMOVABLE_STATES } from '../../core/api/container-remove';
-import { containersResource, dockerNetworksResource, stacksResource } from '../../core/api/resources';
+import { composeListResource, containersResource, dockerNetworksResource } from '../../core/api/resources';
 import {
   EditInspection, EditJobLastState, EditJobStatus, EditOutcome, EditPreview, EditSpec, EditViolation,
 } from '../../core/api/edit-spec';
-import { isStackName, SERVICE_NAME } from '../../core/api/stack';
+import { isComposeName } from '../../core/api/compose';
+import { SERVICE_NAME } from '../../core/api/stack';
 import { NO_ELEVATION_PROMPT } from '../../core/auth/auth.interceptor';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -162,7 +163,7 @@ class EditLiveRegion {
         <section class="error-summary" role="status" data-compose-notice>
           <p>{{ composeNotice() }}</p>
           @if (managedProject(); as project) {
-            <a matButton="filled" [routerLink]="['/stacks', project]" [queryParams]="composeServiceParams()">
+            <a matButton="filled" [routerLink]="['/stacks', project]">
               {{ locale.t('stacks.integration.openEditor') }}
             </a>
           } @else if (importableComposeProject()) {
@@ -386,27 +387,25 @@ export class ContainerEdit implements OnInit, LeaveGuarded {
     : this.inspection()?.violations.find(violation => violation.code === 'compose_managed'));
   private readonly composeProject = computed(() => {
     const project = this.composeViolation()?.project;
-    return isStackName(project) && project !== 'new' ? project : null;
+    return isComposeName(project) ? project : null;
   });
-  private readonly stackList = stacksResource(() => this.composeProject() !== null);
-  protected readonly managedProject = computed(() => {
-    const project = this.composeProject();
-    if (!project || !this.stackList.hasValue()) return null;
-    return this.stackList.value()?.stacks.some(stack => stack.name === project) ? project : null;
-  });
+  private readonly stackList = composeListResource(() => this.composeProject() !== null);
+  private readonly composeEntry = computed(() => (this.stackList.hasValue()
+    ? this.stackList.value()?.projects.find(p => p.name === this.composeProject()) : undefined));
+  protected readonly managedProject = computed(() => (this.composeEntry()?.registered ? this.composeProject() : null));
   protected readonly importableComposeProject = computed(() => {
-    const project = this.composeProject();
-    return !!project && this.stackList.hasValue() && this.stackList.value().unmanagedProjects.includes(project);
+    const entry = this.composeEntry();
+    return !!entry && !entry.registered && entry.adoptable;
   });
-  protected readonly composeServiceParams = computed(() => {
+  private readonly composeService = computed(() => {
     const service = this.inspection()?.spec?.labels?.['com.docker.compose.service'];
-    return service && SERVICE_NAME.test(service) ? { service } : null;
+    return service && SERVICE_NAME.test(service) ? service : null;
   });
   protected readonly composeNotice = computed(() => {
     const project = this.composeProject();
     if (!project) return this.locale.t('stacks.integration.composeNoticeNoName');
     if (this.managedProject()) {
-      const service = this.composeServiceParams()?.service;
+      const service = this.composeService();
       return service ? this.locale.format('stacks.integration.composeNoticeService', { name: project, service })
         : this.locale.format('stacks.integration.composeNotice', { name: project });
     }

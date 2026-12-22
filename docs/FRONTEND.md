@@ -402,3 +402,23 @@ Backend-Vertrag: `API.md` „Stack aktualisieren“.
 - **Bleibender Hinweis:** `UpdateNotice` mit dem Schlüssel `stack:<name>`; gesetzt beim Senden, gelöscht bzw. ersetzt, wenn die Stack-Seite das Ergebnis hat. Sichtbar in Stack-Liste und Stack-Seite (und in der Container-Ansicht).
 - **Offen:** Sichtprüfung im Browser.
 
+
+## 19. Compose-Stacks (stack-compose.md §14, Schritt 4, Teil 1)
+
+Verträge: `API.md` „Stacks mit Docker Compose“, `specs/stack-compose-ui.md` (Layout, Isabel), `specs/stack-compose-ui-copy.md` (Texte, Jelena). Die Vorlagen sind älter als B4/B5; bei Abweichungen gilt `API.md`.
+
+`/stacks`, `/stacks/new` und `/stacks/:name` zeigen die Compose-Oberfläche (`features/stacks/compose/`). Die Seiten aus §15 und §18 sind nicht mehr erreichbar, ihr Code und ihre Texte (`stacks.*`) bleiben bis Schritt 5. Die Abschnitte dazu beschreiben nur noch diesen Altbestand.
+
+- **Daten:** `core/api/compose.ts` (Typen aus kleinen Prüfschemata in `compose-schema.ts`, falsche Form → `ComposeResponseError`), `compose.service.ts` (`@Service()`, kein Cache), `composeListResource` (alle 5 s).
+- **Liste:** Verfügbarkeitsbanner, fremde Projekte mit „Übernehmen“, „Datei fehlt“, Hinweis C-4.
+- **Anlegen:** Ordnervorschlag `home/compose/<name>`; registrieren, Variablen speichern, dann Wechsel auf die Stack-Seite. Im Router-State stehen nur `deploy`, `pull`, `wait`.
+- **Stack-Seite:** „Bereitstellen“ speichert, prüft und stellt bereit. Dialog (`check-dialog`, lazy) nur bei `needsAck` oder wenn die Bestätigung nicht mehr galt (`conflict`, `compose_ack_required`, `denied`); nie automatisch erneut. Fehlende Netzwerke und Volumes (`missing`) werden mit der Nonce angelegt, dann neu geprüft.
+- **Variablen:** `VarsDraft` je Seite. Anzeigen holt genau einen Wert und verwirft ihn bei Tabwechsel, Ende des Verwaltungszugriffs, Benutzerwechsel und Verlassen. Löschen nur nach Eintippen des Stack-Namens (`confirm-name-dialog`).
+- **Job:** `job-poller` fragt `?from=<next>` ohne Passwortdialog ab; das Ende wird an `outcome` erkannt. Laufende Jobs werden über `lastJobId` wieder aufgenommen.
+- **Fremde Zeichenketten (B2-5):** `shared/safe-text` ersetzt Steuer- und Formatzeichen durch sichtbare Marken (`U+202E`). Abgeschnittene Warnwerte (`…`, kein gültiges JSON) sind als gekürzt markiert, mit Sprung zur Zeile. Kein `innerHTML`.
+- **Container-Oberfläche:** Links zeigen auf registrierte Projekte aus `GET /api/docker/compose` (ohne `?service=`). Einträge des Update-Checks mit `compose: true` bieten keine der alten Update-Aktionen an.
+- **Vorheriger Stand und Aktualisieren:** `check {source: "deployed"}` (`pull: missing` bzw. `always`) und `deploy`, ohne zu speichern. Der Rückweg steht in der Hinweisbox und am Job-Ergebnis, wenn `lastOutcome` bzw. der Ausgang `failed`, `cancelled` oder `interrupted` ist und `deployed` existiert. Nach einem Job bleiben ungespeicherte Eingaben stehen.
+- **Stoppen und Starten:** ein Klick, in der Liste (eine Aktion je Zeile) und auf der Stack-Seite (bei `partial` beide). Die Liste übergibt die Job-ID im Router-State. Abgelehntes Starten (`422 findings`) zeigt die Befunde; bei `failed`/`start` wird „Erneut starten“ angeboten.
+- **Entfernen** (`remove-dialog`, lazy): Vorschau mit Docker-Aufrufen, Volumes-Häkchen (neue Vorschau), Namenseingabe. Ohne Volumes warnt der Dialog, dass der gespeicherte Stand verworfen wird.
+- **Registrierung löschen:** nur Eigentümer bzw. bei möglicherweise verwaistem Konto (der Server entscheidet), gesperrt solange Container da sind, mit Namenseingabe.
+- **`compose_file_unreadable`:** Stoppen, Starten, Entfernen (und ggf. Löschen) bleiben nutzbar.

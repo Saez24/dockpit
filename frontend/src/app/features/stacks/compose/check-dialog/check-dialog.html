@@ -1,0 +1,118 @@
+<h2 mat-dialog-title tabindex="-1">{{ locale.format('compose.deploy.title', { name: data.name }) }}</h2>
+<mat-dialog-content>
+  @if (data.changed) { <p class="warn" role="status" data-changed>{{ locale.t('compose.deploy.changed') }}</p> }
+  @for (key of summary; track key) { <p>{{ locale.t(key) }}</p> }
+  <p class="hint">{{ locale.t('compose.list.warning') }}</p>
+
+  @if (takeover; as t) {
+    <section data-takeover>
+      <h3>{{ locale.t('compose.deploy.takeover.title') }}</h3>
+      <p class="warn">{{ locale.t('compose.deploy.takeover.body') }}</p>
+      @for (s of t.services; track s.service) {
+        <div class="service">
+          <h4><app-safe-text [text]="s.service" [note]="false" /></h4>
+          <div class="compare">
+            @for (side of [s.old, s.new]; track $index) {
+              <div>
+                <strong>{{ locale.t($first ? 'compose.deploy.takeover.old' : 'compose.deploy.takeover.new') }}</strong>
+                @if ($first) { @for (c of s.replaced; track c.id) { <p><app-safe-text [text]="c.name" /></p> } }
+                @else { <p><app-safe-text [text]="s.newName" /></p> }
+                <p><app-safe-text [text]="side.image" /></p>
+                @for (m of side.mounts; track $index) { <p><app-safe-text [text]="mountText(m)" /></p> }
+                @if (side.networks.length) { <p><app-safe-text [text]="locale.format('compose.deploy.takeover.networks', { names: side.networks.join(', ') })" /></p> }
+                @if (side.ports.length) { <p><app-safe-text [text]="locale.format('compose.deploy.takeover.ports', { names: side.ports.join(', ') })" /></p> }
+              </div>
+            }
+          </div>
+        </div>
+      }
+      @if (t.remaining.length) { <p><app-safe-text [text]="locale.format('compose.deploy.takeover.remaining', { names: t.remaining.join(', ') })" /></p> }
+      @if (t.emptyVolumes.length) { <p class="warn"><app-safe-text [text]="locale.format('compose.deploy.takeover.emptyVolumes', { names: t.emptyVolumes.join(', ') })" /></p> }
+      @if (t.foreignVolumes.length) { <p><app-safe-text [text]="locale.format('compose.deploy.takeover.foreignVolumes', { names: t.foreignVolumes.join(', ') })" /></p> }
+      @for (dir of t.originDirs; track dir) { <p><app-safe-text [text]="locale.format('compose.deploy.takeover.origin', { path: dir })" /></p> }
+    </section>
+  }
+
+  @if (draft; as d) {
+    <section data-draft>
+      <h3>{{ locale.t('compose.deploy.foreignDraft.title') }}</h3>
+      <p>{{ locale.t('compose.deploy.foreignDraft.body') }}</p>
+      <p><app-safe-text [text]="locale.format('compose.deploy.owner', { owner: d.owner })" /></p>
+      <ul>@for (reason of d.reasons; track reason) { <li>{{ reasonText(reason) }}</li> }</ul>
+      <h4>{{ locale.t('compose.deploy.images') }}</h4>
+      <ul>@for (s of result.plan.services; track s.name) { <li><app-safe-text [text]="s.name + ': ' + s.image" /></li> }</ul>
+      <h4>{{ locale.t('compose.deploy.inputs') }}</h4>
+      <p class="hint">{{ locale.t('compose.deploy.resolvedNote') }}</p>
+      <ul class="mono">
+        @for (input of result.inputs; track input.path) {
+          <li><app-safe-text [text]="input.path" />
+            @if (input.writableByOthers) { <span class="warn">({{ locale.t('compose.deploy.writableByOthers') }})</span> }</li>
+        }
+        @for (b of result.binds; track $index) {
+          <li><app-safe-text [text]="b.service + ': ' + b.source + ' → ' + b.target" />
+            ({{ locale.t(b.readOnly ? 'compose.bind.ro' : 'compose.bind.rw') }})</li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (newWarnings.length) {
+    <section data-new-warnings>
+      <h3>{{ locale.format('compose.deploy.newWarnings', { n: newWarnings.length }) }}</h3>
+      <app-compose-warnings [warnings]="newWarnings" (goto)="goto($event)" />
+    </section>
+  }
+  @if (oldWarnings.length) {
+    <details>
+      <summary>{{ locale.format('compose.deploy.oldWarnings', { n: oldWarnings.length }) }}</summary>
+      <app-compose-warnings [warnings]="oldWarnings" (goto)="goto($event)" />
+    </details>
+  }
+
+  @if (result.plan.forceRecreate) { <p>{{ locale.t('compose.deploy.forceRecreate') }}</p> }
+  @if (result.plan.folders.length) {
+    <p>{{ locale.t('compose.plan.created') }}:</p>
+    <ul class="mono">@for (f of result.plan.folders; track f) { <li><app-safe-text [text]="f" /></li> }</ul>
+  }
+  @if (result.plan.orphans.length) {
+    <p><app-safe-text [text]="locale.format('compose.plan.orphans', { names: result.plan.orphans.join(', ') })" /></p>
+  }
+  <details>
+    <summary>{{ locale.t('compose.deploy.resources') }}</summary>
+    <ul class="mono">
+      @for (s of result.plan.services; track s.name) {
+        <li><app-safe-text [text]="s.name + ': ' + s.image" />
+          @if (s.previousImage) { <p class="warn">{{ locale.t('compose.previous.imageNote') }}</p> }</li>
+      }
+      @for (n of result.plan.networks; track n.key) {
+        <li><app-safe-text [text]="n.name" /> ({{ locale.t(n.exists ? 'compose.plan.exists' : n.external ? 'compose.plan.missing' : 'compose.plan.created') }})</li>
+      }
+      @for (v of result.plan.volumes; track v.key) {
+        <li><app-safe-text [text]="v.name" /> ({{ locale.t(v.exists ? 'compose.plan.exists' : v.external ? 'compose.plan.missing' : 'compose.plan.created') }})</li>
+      }
+      @if (!draft) {
+        @for (b of result.binds; track $index) { <li><app-safe-text [text]="b.source + ' → ' + b.target" /></li> }
+      }
+    </ul>
+  </details>
+
+  @if (takeover) {
+    <label class="confirm" for="compose-confirm-name">{{ locale.format('confirm.typeName', { name: data.name }) }}</label>
+    <input id="compose-confirm-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" [value]="typed()"
+      (input)="typed.set($any($event.target).value)" (keydown.enter)="deploy()" />
+  }
+  <div role="status">@if (soon()) { <p class="warn">{{ locale.t('compose.deploy.expiresSoon') }}</p> }</div>
+</mat-dialog-content>
+<mat-dialog-actions align="end">
+  <span class="time" aria-live="off">
+    {{ expired() ? locale.t('compose.deploy.expired') : locale.format('compose.deploy.remaining', { time: time() }) }}
+  </span>
+  <button matButton="outlined" type="button" data-action="cancel" (click)="ref.close()">{{ locale.t('common.cancel') }}</button>
+  @if (expired()) {
+    <button matButton="filled" type="button" data-action="recheck" (click)="ref.close({ action: 'recheck' })">{{ locale.t('compose.deploy.recheck') }}</button>
+  } @else {
+    <button matButton="filled" type="button" data-action="deploy" [disabled]="!canDeploy()" (click)="deploy()">
+      {{ locale.t(result.warnings.length ? 'compose.deploy.submitAnyway' : 'compose.deploy.submit') }}
+    </button>
+  }
+</mat-dialog-actions>

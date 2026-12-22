@@ -1,0 +1,110 @@
+<header class="page-head">
+  <h2 id="stacks-title" tabindex="-1">{{ locale.t('compose.list.title') }}</h2>
+  @if (unavailable()) {
+    <button matButton="filled" type="button" data-action="create" disabled disabledInteractive aria-describedby="compose-banner">
+      {{ locale.t('compose.new.title') }}
+    </button>
+  } @else {
+    <a matButton="filled" routerLink="/stacks/new" data-action="create">{{ locale.t('compose.new.title') }}</a>
+  }
+</header>
+<p class="muted">{{ locale.t('compose.list.intro') }}</p>
+<p class="muted" data-note="root">{{ locale.t('compose.list.warning') }}</p>
+
+<div role="alert">
+  @if (error()) { <p class="err" data-load-error>{{ locale.t('compose.list.error') }} {{ error() }}</p> }
+</div>
+@if (error()) {
+  <p><button matButton="outlined" type="button" data-action="retry-list" (click)="retry()">{{ locale.t('common.retry') }}</button></p>
+}
+<div role="status">@if (unregistered) { <p>{{ locale.format('compose.unregister.done', { name: unregistered }) }}</p> }</div>
+<div role="status">@if (!data() && !error()) { <p class="muted">{{ locale.t('compose.list.loading') }}</p> }</div>
+
+@if (banner()) {
+  <div class="banner" id="compose-banner" data-unavailable>
+    <p><strong>{{ locale.t('compose.unavailable.title') }}</strong></p>
+    <p>{{ banner() }}</p>
+    <p>{{ locale.t('compose.unavailable.hint') }}</p>
+  </div>
+}
+@if (data()?.dockerUnavailable) { <p class="banner">{{ locale.t('compose.list.dockerUnavailable') }}</p> }
+
+@if (data()) {
+  @if (stacks().length) {
+    <div class="card stacks">
+      @for (p of stacks(); track p.name) {
+        <article [attr.data-stack]="p.name" [attr.aria-labelledby]="'stack-' + p.name">
+          <div class="head">
+            <h3 [id]="'stack-' + p.name">
+              @if (link(p); as to) {
+                @if (unavailable()) { <span class="name">{{ p.name }}</span> }
+                @else { <a class="name" [routerLink]="to">{{ p.name }}</a> }
+              } @else { <span class="name">{{ p.name }}</span> }
+            </h3>
+            <span class="state" [class.warn]="p.state === 'partial'" [attr.data-state]="p.state">
+              <span class="dot" aria-hidden="true"></span>
+              {{ locale.t(`compose.list.state.${p.state}`) }}
+              @if (p.containers.total) { <span class="muted">· {{ containersText(p) }}</span> }
+            </span>
+          </div>
+          @if (p.dir) { <p class="path"><app-safe-text [text]="p.dir" /> · <app-safe-text [text]="p.owner" [note]="false" /></p> }
+          <div class="marks">
+            @if (p.fileState === 'missing') { <span class="mark warn" data-mark="missing">{{ locale.t('compose.list.fileMissing') }}</span> }
+            @if (p.fileState === 'owner_changed') { <span class="mark warn">{{ locale.t('compose.list.ownerChanged') }}</span> }
+            @if (p.fileState === 'storage_invalid') { <span class="mark bad">{{ locale.t('compose.list.storageInvalid') }}</span> }
+            @if (p.foreignContainers) { <span class="mark warn">{{ foreignText(p.foreignContainers) }}</span> }
+          </div>
+          @if (p.fileState === 'missing') { <p class="note">{{ locale.t('compose.list.fileMissingHelp') }}</p> }
+          @if (outcomeText(p); as text) { <p class="note warn" data-note="outcome">{{ text }}</p> }
+          @if (action(p); as a) {
+            <div class="row-actions">
+              <button matButton="outlined" type="button" [attr.data-action]="a" disabledInteractive
+                [disabled]="!!busy() || unavailable()" [attr.aria-busy]="busy() === p.name"
+                [attr.aria-describedby]="unavailable() ? 'compose-banner' : null"
+                [attr.aria-label]="locale.format(a === 'stop' ? 'compose.action.stopAria' : 'compose.action.startAria', { name: p.name })"
+                (click)="control(p.name, a)">{{ locale.t(a === 'stop' ? 'compose.action.stop' : 'compose.action.start') }}</button>
+            </div>
+          }
+          <div role="alert">
+            @if (failed(); as err) {
+              @if (err.name === p.name) {
+                <p class="note err" data-action-error>{{ err.text }}</p>
+                @if (err.findings.length) { <app-compose-findings [findings]="err.findings" intro="compose.start.findingsIntro" /> }
+              }
+            }
+          </div>
+          @if (unavailable()) { <p class="note muted">{{ locale.t('compose.row.off') }}</p> }
+        </article>
+      }
+    </div>
+  } @else if (!foreign().length) {
+    <div class="card empty" data-empty>
+      <p><strong>{{ locale.t('compose.list.empty.title') }}</strong></p>
+      <p>{{ locale.t('compose.list.empty.body') }}</p>
+      @if (!unavailable()) { <a matButton="outlined" routerLink="/stacks/new">{{ locale.t('compose.list.empty.action') }}</a> }
+    </div>
+  }
+
+  @if (foreign().length) {
+    <section class="foreign" aria-labelledby="foreign-title">
+      <h3 id="foreign-title">{{ locale.t('compose.list.foreignTitle') }}</h3>
+      <p class="muted">{{ locale.t('compose.list.foreignHelp') }}</p>
+      <ul class="card">
+        @for (p of foreign(); track p.name) {
+          <li [attr.data-foreign]="p.name">
+            <span class="name"><app-safe-text [text]="p.name" /></span>
+            <span class="muted">{{ locale.t(`compose.list.state.${p.state}`) }} · {{ containersText(p) }}</span>
+            @if (!p.adoptable) {
+              <span class="muted">{{ locale.t('compose.list.notAdoptable') }}</span>
+            } @else if (unavailable()) {
+              <button matButton="outlined" type="button" disabled disabledInteractive aria-describedby="compose-banner">{{ locale.t('compose.list.adopt') }}</button>
+            } @else {
+              <a matButton="outlined" routerLink="/stacks/new" [queryParams]="{ name: p.name }"
+                [attr.aria-label]="locale.format('compose.list.adoptFor', { name: p.name })">{{ locale.t('compose.list.adopt') }}</a>
+            }
+          </li>
+        }
+      </ul>
+    </section>
+  }
+}

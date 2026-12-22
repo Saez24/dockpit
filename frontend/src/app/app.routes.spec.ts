@@ -30,25 +30,18 @@ describe('app.routes', () => {
     expect(await route.loadComponent!()).toBe(ContainerEdit);
   });
 
-  it('Stack-Liste (/stacks): hinter dem Auth-Guard, lazy', async () => {
-    const route = shell.children!.find((r) => r.path === 'stacks')!;
-    expect(route.component).toBeUndefined();
-    const { StackList } = await import('./features/stacks/stack-list/stack-list');
-    expect(await route.loadComponent!()).toBe(StackList);
-  });
-
-  it('Stack-Editor (/stacks/new vor /stacks/:name): lazy, eine Seite, fragt beim Verlassen', async () => {
+  it('Compose-Stacks: Liste, Anlegen (vor :name) und Stack-Seite sind lazy, Entwurfsseiten fragen beim Verlassen', async () => {
     const paths = shell.children!.map((r) => r.path);
     expect(paths.indexOf('stacks/new')).toBeLessThan(paths.indexOf('stacks/:name'));
-    const create = shell.children!.find((r) => r.path === 'stacks/new')!;
-    const edit = shell.children!.find((r) => r.path === 'stacks/:name')!;
-    expect(create.data).toEqual({ mode: 'create' });
-    expect(edit.data).toBeUndefined();
-    const { StackEditor } = await import('./features/stacks/stack-editor/stack-editor');
-    for (const route of [create, edit]) {
-      expect(route.component).toBeUndefined();
-      expect(route.canDeactivate).toEqual([confirmLeave]);
-      expect(await route.loadComponent!()).toBe(StackEditor);
+    const route = (path: string) => shell.children!.find((r) => r.path === path)!;
+    const { ComposeStackList } = await import('./features/stacks/compose/list/list');
+    const { ComposeStackCreate } = await import('./features/stacks/compose/create/create');
+    const { ComposeStackPage } = await import('./features/stacks/compose/page/page');
+    for (const [path, component] of [['stacks', ComposeStackList], ['stacks/new', ComposeStackCreate], ['stacks/:name', ComposeStackPage]] as const) {
+      expect(route(path).component).toBeUndefined();
+      expect(await route(path).loadComponent!()).toBe(component);
     }
+    expect(route('stacks/new').canDeactivate).toEqual([confirmLeave]);
+    expect(route('stacks/:name').canDeactivate).toEqual([confirmLeave]);
   });
 });

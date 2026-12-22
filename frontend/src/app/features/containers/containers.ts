@@ -8,8 +8,8 @@ import { MatMenuModule } from '@angular/material/menu';
 import { Router, RouterLink } from '@angular/router';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { REMOVABLE_STATES } from '../../core/api/container-remove';
-import { containersResource, reloadEvery, stacksResource } from '../../core/api/resources';
-import { isStackName } from '../../core/api/stack';
+import { composeListResource, containersResource, reloadEvery } from '../../core/api/resources';
+import { isComposeName } from '../../core/api/compose';
 import { ContainerUpdate } from '../../core/api/updates';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -251,8 +251,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                       </button>
                     }
                     @if (managedStack(c); as project) {
-                      <a mat-menu-item data-action="edit" [routerLink]="['/stacks', project]"
-                        [queryParams]="stackEditorParams(project, c)">{{ locale.t('stacks.integration.openEditor') }}</a>
+                      <a mat-menu-item data-action="edit" [routerLink]="['/stacks', project]">{{ locale.t('stacks.integration.openEditor') }}</a>
                     } @else {
                       <!-- Gesperrt, aber fokussierbar (disabledInteractive): der Grund steht im Text. -->
                       <button type="button" mat-menu-item data-action="edit" disabledInteractive
@@ -364,9 +363,10 @@ export class Containers {
   protected readonly locale = inject(LocaleService);
 
   private readonly list = containersResource();
-  protected readonly stackList = stacksResource();
-  private readonly stacksByName = computed(() => new Map(
-    (this.stackList.hasValue() ? this.stackList.value()?.stacks ?? [] : []).map(stack => [stack.name, stack]),
+  protected readonly stackList = composeListResource();
+  /** Registrierte Compose-Stacks: nur auf sie zeigen Links. */
+  private readonly registeredStacks = computed(() => new Set(
+    (this.stackList.hasValue() ? this.stackList.value()?.projects ?? [] : []).filter(p => p.registered).map(p => p.name),
   ));
   /** Letzte erfolgreich geladene Liste – bleibt bei Lade-/Refresh-Fehlern stehen. */
   protected readonly rows = linkedSignal<ContainerInfo[] | undefined, ContainerInfo[]>({
@@ -503,14 +503,7 @@ export class Containers {
 
   protected managedStack(c: ContainerInfo): string | null {
     const project = c.composeProject;
-    return isStackName(project) && project !== 'new' && this.stacksByName().has(project) ? project : null;
-  }
-
-  protected stackEditorParams(project: string, c: ContainerInfo): { service: string } | null {
-    const service = this.stacksByName().get(project)?.services.find(entry =>
-      c.names?.some(name => name.replace(/^\//, '') === entry.containerName),
-    );
-    return service ? { service: service.service } : null;
+    return isComposeName(project) && this.registeredStacks().has(project) ? project : null;
   }
 
   protected containerName(c: ContainerInfo): string {

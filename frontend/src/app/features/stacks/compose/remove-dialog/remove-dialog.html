@@ -1,0 +1,84 @@
+<h2 mat-dialog-title tabindex="-1">{{ locale.format('compose.remove.title', { name: data.name }) }}</h2>
+<mat-dialog-content [attr.aria-busy]="pending()">
+  <p>{{ locale.t('compose.remove.summary') }}</p>
+  <p>{{ locale.t('compose.remove.keep') }}</p>
+  <label class="check">
+    <input type="checkbox" data-option="delete-volumes" [checked]="deleteVolumes()" [disabled]="pending() || retry.seconds() > 0"
+      aria-describedby="compose-volumes-help" (change)="toggleVolumes($any($event.target).checked)" />
+    {{ locale.t('compose.remove.deleteVolumes') }}
+  </label>
+  <p class="hint" id="compose-volumes-help">{{ locale.t('compose.remove.deleteVolumesHelp') }}</p>
+  @if (!deleteVolumes() && !preview()?.keepsState) {
+    <p class="important" data-state-warning><span aria-hidden="true">▲ </span>{{ locale.t('compose.remove.stateWarning') }}</p>
+  }
+
+  <div role="status">@if (pending() && !preview()) { <p>{{ locale.t('compose.remove.loading') }}</p> }</div>
+  @if (nothing()) {
+    <p data-nothing>{{ locale.t(deleteVolumes() ? 'compose.remove.nothingWithVolumes' : 'compose.remove.nothing') }}</p>
+  }
+
+  @if (preview(); as p) {
+    @if (p.keepsState) { <p>{{ locale.t('compose.remove.ownerOnly') }}</p> }
+    @if (p.warnings.length) {
+      <ul class="important" data-warnings>
+        @for (w of p.warnings; track w) { <li><app-safe-text [text]="warningText(w)" [note]="false" /></li> }
+      </ul>
+    }
+    <p>{{ locale.t('compose.remove.stopFirst') }}</p>
+    <dl data-removed>
+      <dt>{{ locale.t('compose.remove.containers') }}</dt>
+      <dd>
+        @for (c of removed().containers; track $index) { <div class="mono"><app-safe-text [text]="c.name" /></div> }
+        @empty { {{ locale.t('compose.remove.none') }} }
+      </dd>
+      <dt>{{ locale.t('compose.remove.networks') }}</dt>
+      <dd>
+        @for (n of removed().networks; track n.name) { <div class="mono"><app-safe-text [text]="n.name" /></div> }
+        @empty { {{ locale.t('compose.remove.none') }} }
+      </dd>
+      <dt>{{ locale.t('compose.remove.volumes') }}</dt>
+      <dd>
+        @for (v of removed().volumes; track v.name) { <div class="mono err"><app-safe-text [text]="v.name" /></div> }
+        @empty { {{ locale.t('compose.remove.none') }} }
+      </dd>
+    </dl>
+    @if (kept().containers.length || kept().resources.length) {
+      <h3>{{ locale.t('compose.remove.keptLabel') }}</h3>
+      <ul data-kept>
+        @for (c of kept().containers; track $index) {
+          <li><span class="mono"><app-safe-text [text]="c.name" /></span>
+            ({{ locale.t(c.class === 'oneoff' ? 'compose.remove.class.oneoff' : 'compose.remove.class.foreign') }})</li>
+        }
+        @for (r of kept().resources; track $index) {
+          <li><span class="mono"><app-safe-text [text]="r.name" /></span>: {{ reasonText(r.reason) }}</li>
+        }
+      </ul>
+    }
+    <details>
+      <summary>{{ locale.format('compose.remove.calls', { n: p.calls.length }) }}</summary>
+      <pre tabindex="0"><app-safe-text [text]="p.calls.join('\n')" [note]="false" /></pre>
+    </details>
+
+    <label class="confirm" for="compose-remove-name">{{ locale.format('confirm.typeName', { name: data.name }) }}</label>
+    <input id="compose-remove-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" [value]="typed()"
+      (input)="typed.set($any($event.target).value)" (keydown.enter)="submit()" />
+    <p class="hint" aria-live="off">
+      {{ expired() ? locale.t('compose.remove.expired') : locale.format('compose.deploy.remaining', { time: time() }) }}
+    </p>
+  }
+  <div role="alert">
+    @if (error()) { <p class="err" data-error>{{ error() }}</p> }
+    @if (retry.seconds() > 0) { <p>{{ locale.format('common.retryIn', { seconds: retry.seconds() }) }}</p> }
+  </div>
+</mat-dialog-content>
+<mat-dialog-actions align="end">
+  <button matButton="outlined" type="button" data-action="cancel" (click)="ref.close()">{{ locale.t('common.cancel') }}</button>
+  @if (!pending() && !nothing() && (!preview() || expired())) {
+    <button matButton="outlined" type="button" data-action="reload" [disabled]="retry.seconds() > 0" (click)="error.set(''); load()">
+      {{ locale.t('compose.remove.reload') }}
+    </button>
+  }
+  <button matButton="filled" type="button" class="danger" data-action="confirm" [disabled]="!canSubmit()" (click)="submit()">
+    {{ locale.t('compose.remove.submit') }}
+  </button>
+</mat-dialog-actions>

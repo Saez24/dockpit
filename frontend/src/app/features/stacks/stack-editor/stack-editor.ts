@@ -32,7 +32,7 @@ import { StackUpdateEntry } from '../stack-update/stack-update-entry';
 import { StackPullChain } from '../stack-pull-chain/stack-pull-chain';
 import type { StackPreviewOutcome } from '../stack-preview-dialog/stack-preview-dialog';
 import { KnownNames, stackNameIssue } from './stack-name';
-import { findServiceLine, indentEdit, lineRange, Position, positionAt, scaffoldYaml } from './yaml-text';
+import { findServiceLine, indentEdit, lineRange, Position, positionAt, scaffoldYaml } from '../compose/shared/yaml-text';
 
 /** Seitenzustand: Laden, bereit oder einer der Fehlerzustände ohne Formular. */
 type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'loadError';

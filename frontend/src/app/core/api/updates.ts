@@ -14,6 +14,8 @@ export interface ContainerUpdate {
   name: string;
   stack: string;
   service: string;
+  /** Container eines registrierten Compose-Stacks: nie über die alten Stack-Update-Routen. */
+  compose?: boolean;
   /** Kanonische Referenz; `''`, wenn `Config.Image` keine Referenz ist. */
   ref: string;
   status: UpdateStatus;
@@ -43,7 +45,8 @@ function isEntry(v: unknown): v is ContainerUpdate {
   return isRecord(v)
     && ['id', 'name', 'stack', 'service', 'ref', 'status', 'code', 'origin', 'remoteDigest'].every((k) => typeof v[k] === 'string')
     && (UPDATE_STATUSES as readonly string[]).includes(v['status'] as string)
-    && Array.isArray(v['hints']);
+    && Array.isArray(v['hints'])
+    && (v['compose'] === undefined || typeof v['compose'] === 'boolean');
 }
 
 export function parseUpdateList(v: unknown): UpdateList {

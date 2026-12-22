@@ -39,7 +39,7 @@ export interface StackUpdatePreview extends StackPreview {
 export function stackUpdateTargets(list: UpdateList | undefined, stack: string): StackUpdateTarget[] {
   const byRef = new Map<string, StackUpdateTarget>();
   for (const c of list?.enabled ? list.containers : []) {
-    if (c.stack !== stack || c.status !== 'update_available' || !c.ref || !c.remoteDigest) continue;
+    if (c.compose || c.stack !== stack || c.status !== 'update_available' || !c.ref || !c.remoteDigest) continue;
     const target = byRef.get(c.ref) ?? { ref: c.ref, remoteDigest: c.remoteDigest, services: [] };
     if (c.service) target.services.push(c.service);
     byRef.set(c.ref, target);

@@ -1,0 +1,16 @@
+@use '../shared/compose';
+
+:host {
+  @include compose.buttons;
+  @include compose.fields;
+  display: block;
+  margin-bottom: var(--space-4);
+}
+h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--ed-h3);
+}
+.item {
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--border);
+}

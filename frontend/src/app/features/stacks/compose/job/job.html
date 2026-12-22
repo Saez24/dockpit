@@ -1,0 +1,106 @@
+<div class="title">
+  <h3>{{ title() }}</h3>
+  @if (running() && job()?.kind !== 'remove') {
+    <button matButton="outlined" type="button" data-action="cancel-job" [disabled]="cancelling() || !job()" (click)="cancel()">
+      {{ locale.t(cancelling() ? 'compose.job.cancelling' : 'compose.job.cancel') }}
+    </button>
+  }
+</div>
+@if (running() && job()?.kind === 'deploy') { <p class="hint">{{ locale.t('compose.job.cancelNote') }}</p> }
+@for (key of notes(); track key) { <p class="hint" data-job-note>{{ locale.t(key) }}</p> }
+<div role="alert">@if (error()) { <p class="err">{{ error() }}</p> }</div>
+
+@if (steps().length) {
+  <ol class="steps">
+    @for (s of steps(); track s.step) {
+      <li [class.current]="s.current" [attr.aria-current]="s.current ? 'step' : null">
+        <span aria-hidden="true">{{ s.done ? '✓' : s.current ? '●' : '○' }}</span> {{ locale.t(`compose.job.step.${s.step}`) }}
+      </li>
+    }
+  </ol>
+}
+
+<div role="status" class="outcome">
+  <p #result tabindex="-1" [class.bad]="job()?.outcome === 'failed'" data-outcome>{{ statusText() }}</p>
+  @if (reasonText()) { <p data-reason>{{ reasonText() }}</p> }
+</div>
+
+@switch (state()) {
+  @case ('elevation') {
+    <div class="box" data-state="elevation">
+      <p>{{ locale.t('compose.job.elevationExpired') }} {{ locale.t('compose.job.pollingStopped') }}</p>
+      <button matButton="outlined" type="button" data-action="elevate" (click)="elevate()">{{ locale.t('compose.page.requestElevation') }}</button>
+    </div>
+  }
+  @case ('lost') { <p class="box">{{ locale.t('compose.job.missing') }}</p> }
+  @case ('unavailable') {
+    <div class="box">
+      <p>{{ locale.t('compose.job.unreachable') }}</p>
+      <button matButton="outlined" type="button" data-action="retry" (click)="poller()?.resume()">{{ locale.t('compose.job.retry') }}</button>
+    </div>
+  }
+}
+
+@if (job(); as j) {
+  @if (j.services.length) {
+    <h4>{{ locale.t('compose.job.services') }}</h4>
+    <ul class="services">
+      @for (s of j.services; track s.name) {
+        <li [class.bad]="j.outcome === 'failed' && !s.ok">
+          <span class="mono"><app-safe-text [text]="s.name" [note]="false" /></span>
+          {{ locale.t(`compose.job.state.${s.state}`) }}
+          @if (j.outcome && !s.ok && s.exitCode) { · {{ locale.format('compose.job.exitCode', { code: s.exitCode }) }} }
+          @if (s.restarts) {
+            · {{ locale.format(s.restarts === 1 ? 'compose.job.restarts.one' : 'compose.job.restarts.other', { n: s.restarts }) }}
+          }
+        </li>
+      }
+    </ul>
+  }
+  @if (j.objects.length) {
+    <h4>{{ locale.t('compose.job.objects') }}</h4>
+    <ul class="services">
+      @for (o of j.objects; track o.kind + o.name) {
+        <li><span class="mono"><app-safe-text [text]="o.name" [note]="false" /></span> {{ locale.t(`compose.job.result.${o.result || 'open'}`) }}</li>
+      }
+    </ul>
+  }
+  @for (note of j.notes; track note) { <p class="warn">{{ locale.t(`compose.job.note.${note}`) }}</p> }
+  @if (j.createdFolders.length) {
+    <p><app-safe-text [text]="locale.format('compose.job.createdFolders', { path: j.createdFolders.join(', ') })" /></p>
+  }
+}
+
+@if (poller(); as p) {
+  @if (p.lines().length) {
+    @if (p.gap()) { <p class="hint">{{ locale.t('compose.job.gap') }}</p> }
+    <pre #log class="log" role="log" aria-live="off" tabindex="0" [attr.aria-label]="locale.t('compose.job.linesAria')"
+      (scroll)="onScroll()">@for (line of p.lines(); track line.n) {<app-safe-text [text]="line.text" [note]="false" />{{ '\n' }}}</pre>
+    @if (!atEnd()) { <button matButton type="button" data-action="to-end" (click)="toEnd()">{{ locale.t('compose.job.toEnd') }}</button> }
+  }
+}
+
+@if (hints().length) {
+  <details>
+    <summary>{{ locale.format('compose.job.hints', { n: hints().length }) }}</summary>
+    <app-compose-warnings [warnings]="hints()" />
+  </details>
+}
+
+@if (running()) {
+  <p class="hint">{{ locale.t('compose.job.leave') }}</p>
+} @else {
+  @if (startFailed()) { <p data-start-hint>{{ locale.t('compose.start.failedHint') }}</p> }
+  @if (offerPrevious()) { <p class="hint">{{ locale.t('compose.previous.noReset') }}</p> }
+  <div class="end">
+    @if (offerPrevious()) {
+      <button matButton="outlined" type="button" data-action="close-job" (click)="closed.emit()">{{ locale.t('compose.job.backToFile') }}</button>
+      <button matButton="filled" type="button" data-action="previous" (click)="previous.emit()">{{ locale.t('compose.previous.button') }}</button>
+    } @else if (startFailed()) {
+      <button matButton="outlined" type="button" data-action="close-job" (click)="closed.emit()">{{ locale.t('compose.job.backToFile') }}</button>
+      <button matButton="filled" type="button" data-action="start-again" (click)="startAgain.emit()">{{ locale.t('compose.start.again') }}</button>
+    } @else {
+      <button matButton="filled" type="button" data-action="close-job" (click)="closed.emit()">{{ locale.t('compose.job.backToFile') }}</button>
+    }
+  </div>
+}

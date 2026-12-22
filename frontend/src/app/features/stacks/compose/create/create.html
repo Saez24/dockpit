@@ -1,0 +1,108 @@
+<p><a matButton routerLink="/stacks">← {{ locale.t('compose.page.back') }}</a></p>
+<h2 #heading>{{ locale.t('compose.new.title') }}</h2>
+
+<div class="card stack-card">
+  <div role="alert">
+    @if (error()) {
+      <div class="alert-box" data-error>
+        <p class="err">{{ error() }}</p>
+        @if (registered()) {
+          <a matButton="outlined" [routerLink]="['/stacks', registered()]">{{ locale.t('compose.new.openStack') }}</a>
+        }
+      </div>
+    }
+  </div>
+
+  <div class="field-row">
+    <label for="compose-name">{{ locale.t('compose.new.name.label') }}</label>
+    <div>
+      @let nameBad = f.name().touched() || model().name ? f.name().errors()[0] : undefined;
+      <input id="compose-name" type="text" class="text-input mono" [formField]="f.name" autocomplete="off" autocapitalize="off"
+        spellcheck="false" [readOnly]="!!registered()" [attr.aria-invalid]="!!nameBad || null"
+        [attr.aria-describedby]="nameBad ? 'compose-name-err compose-name-help' : 'compose-name-help'" />
+      @if (nameBad) { <p class="err field-err" id="compose-name-err">{{ locale.t(nameBad.message ?? 'form.invalid') }}</p> }
+      <p class="hint" id="compose-name-help">{{ locale.t('compose.new.name.help') }}</p>
+    </div>
+  </div>
+
+  <fieldset class="field-row" [disabled]="!!registered()">
+    <legend class="visually-hidden">{{ locale.t('compose.new.mode.label') }}</legend>
+    <span class="row-label" aria-hidden="true">{{ locale.t('compose.new.mode.label') }}</span>
+    <div class="choices">
+      <label><input type="radio" value="paste" [formField]="f.mode" /> {{ locale.t('compose.new.mode.paste') }}</label>
+      <label><input type="radio" value="existing" [formField]="f.mode" /> {{ locale.t('compose.new.mode.existing') }}</label>
+    </div>
+  </fieldset>
+
+  <div class="field-row">
+    <label for="compose-dir">{{ locale.t('compose.new.folder.label') }}</label>
+    <div>
+      <input id="compose-dir" type="text" class="text-input wide mono" [formField]="f.dir" autocomplete="off" autocapitalize="off"
+        spellcheck="false" [readOnly]="!!registered()" (input)="onDirInput()"
+        [attr.aria-invalid]="!!dirError() || exists() || null"
+        [attr.aria-describedby]="dirError() || exists() ? 'compose-dir-err compose-dir-help' : 'compose-dir-help'" />
+      <div id="compose-dir-err" role="alert">
+        @if (dirError()) { <p class="err field-err">{{ dirError() }}</p> }
+        @if (exists()) {
+          <p class="err field-err">{{ locale.t('compose.new.existing.exists') }}</p>
+          <button matButton="outlined" type="button" data-action="adopt" (click)="adoptExisting()">{{ locale.t('compose.new.mode.existing') }}</button>
+        }
+      </div>
+      <p class="hint" id="compose-dir-help">
+        {{ locale.t(model().mode === 'paste' ? 'compose.new.folder.help' : 'compose.new.existing.help') }}
+      </p>
+    </div>
+  </div>
+
+  <fieldset class="field-row" [disabled]="!!registered()">
+    <legend class="visually-hidden">{{ locale.t('compose.new.file.label') }}</legend>
+    <span class="row-label" aria-hidden="true">{{ locale.t('compose.new.file.label') }}</span>
+    <div>
+      <div class="choices mono">
+        @for (file of files; track file) { <label><input type="radio" [value]="file" [formField]="f.file" /> {{ file }}</label> }
+      </div>
+      <p class="hint">{{ locale.t('compose.new.file.help') }}</p>
+    </div>
+  </fieldset>
+
+  @if (model().mode === 'paste') {
+    <app-yaml-editor [(text)]="yaml" [readOnly]="!!registered() || busy()" (save)="submit(false)" />
+    <app-compose-vars [draft]="vars" [busy]="busy()" />
+
+    <fieldset class="field-row">
+      <legend class="visually-hidden">{{ locale.t('compose.new.pullLabel') }}</legend>
+      <span class="row-label" aria-hidden="true">{{ locale.t('compose.new.pullLabel') }}</span>
+      <div class="choices">
+        <label><input type="radio" value="missing" [formField]="f.pull" /> {{ locale.t('compose.deploy.pull.missing') }}</label>
+        <label><input type="radio" value="always" [formField]="f.pull" /> {{ locale.t('compose.deploy.pull.always') }}</label>
+      </div>
+    </fieldset>
+    <div class="field-row">
+      <label for="compose-wait">{{ locale.t('compose.deploy.wait.label') }}</label>
+      <div>
+        <input id="compose-wait" type="number" class="text-input short" [formField]="f.wait"
+          [attr.aria-invalid]="f.wait().invalid() || null" aria-describedby="compose-wait-help" />
+        <p class="hint" id="compose-wait-help" [class.err]="f.wait().invalid()">{{ locale.t('compose.deploy.wait.help') }}</p>
+      </div>
+    </div>
+    <p class="hint">{{ locale.t('compose.list.warning') }}</p>
+  }
+</div>
+
+<div class="stack-actions">
+  <div class="buttons">
+    <a matButton="outlined" routerLink="/stacks">{{ locale.t('common.cancel') }}</a>
+    @if (model().mode === 'paste') {
+      <button matButton="outlined" type="button" data-action="save-only" [disabled]="blocked()" (click)="submit(false)">
+        {{ locale.t('compose.new.submit') }}
+      </button>
+      <button matButton="filled" type="button" data-action="deploy" [disabled]="blocked() || !yaml().trim()" (click)="submit(true)">
+        {{ locale.t(busy() ? 'compose.new.submitBusy' : 'compose.editor.deploy') }}
+      </button>
+    } @else {
+      <button matButton="filled" type="button" data-action="adopt-submit" [disabled]="blocked()" (click)="submit(false)">
+        {{ locale.t(busy() ? 'compose.new.submitBusy' : 'compose.new.submitExisting') }}
+      </button>
+    }
+  </div>
+</div>
