@@ -42,6 +42,7 @@ func TestUpdateCandidateAndSharedRef(t *testing.T) {
 // CU-T-20: the fresh query keeps every guard of a run.
 func TestQueryDigest(t *testing.T) {
 	v := proven(t, nginx)
+	v.seed(nginx)
 	if d, code := v.QueryDigest(t.Context(), nginx); d != digestNew || code != "" || v.cache[nginx].RemoteDigest != digestNew {
 		t.Fatalf("query = %q %q", d, code)
 	}

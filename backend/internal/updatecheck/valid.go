@@ -16,15 +16,21 @@ var (
 // string from a fixed catalogue or a validated form, every list bounded.
 // dockpitd rejects a helper answer that does not (fail closed).
 func (l *List) Valid() bool {
-	switch l.Reason {
-	case "", ReasonNotConfigured, ReasonNoRegistries, ReasonUnavailable:
-	default:
+	if !validReason(l.Reason) {
 		return false
 	}
 	if l.Enabled != (l.Reason == "") || len(l.Containers) > maxContainers {
 		return false
 	}
 	return !slices.ContainsFunc(l.Containers, func(c Container) bool { return !c.valid() })
+}
+
+func validReason(r string) bool {
+	switch r {
+	case "", ReasonNoRegistries, ReasonUnavailable:
+		return true
+	}
+	return false
 }
 
 func (c Container) valid() bool {
@@ -34,32 +40,13 @@ func (c Container) valid() bool {
 	default:
 		return false
 	}
-	switch c.Origin {
-	case "", OriginPulled, OriginConsent:
-	default:
-		return false
-	}
-	if len(c.Hints) > 2 || slices.ContainsFunc(c.Hints, func(h string) bool { return h != HintTagMoved && h != HintTagIgnored }) {
+	if c.Origin != "" || len(c.Hints) > 2 || slices.ContainsFunc(c.Hints, func(h string) bool { return h != HintTagMoved && h != HintTagIgnored }) {
 		return false
 	}
 	return reContainerID.MatchString(c.ID) && reContainerName.MatchString(c.Name) &&
 		(c.Stack == "" || dockeredit.ValidStackName(c.Stack)) &&
 		(c.Service == "" || dockeredit.ValidComposeProject(c.Service)) &&
 		(c.Ref == "" || dockeredit.ValidImageRef(c.Ref)) &&
-		(c.Code == "" || c.Code == CodeOriginUnconfirmed || validCode(c.Code)) &&
+		validCode(c.Code) &&
 		(c.RemoteDigest == "" || reDigest.MatchString(c.RemoteDigest))
-}
-
-// Valid reports whether r is a well-formed origins request: 1 to 32 distinct
-// references that may appear in a Docker URL, and allowed set.
-func (r OriginsRequest) Valid() bool {
-	if r.Allowed == nil || len(r.Refs) == 0 || len(r.Refs) > maxOriginRefs {
-		return false
-	}
-	for i, ref := range r.Refs {
-		if !dockeredit.SafeDockerParam(ref) || slices.Contains(r.Refs[:i], ref) {
-			return false
-		}
-	}
-	return true
 }

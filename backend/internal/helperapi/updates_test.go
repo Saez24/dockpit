@@ -83,23 +83,28 @@ func TestUpdateRoutes(t *testing.T) {
 		}
 		return resp.StatusCode, strings.TrimSpace(string(b))
 	}
-	const list, check, origins = "/v1/docker/updates", "/v1/docker/updates/check", "/v1/docker/updates/origins"
+	const list, check = "/v1/docker/updates", "/v1/docker/updates/check"
+	const settings, interval = "/v1/settings", "/v1/settings/updates"
 	const jsonType = "application/json"
-	valid := `{"refs":["docker.io/library/nginx:latest"],"allowed":true}`
+	valid := `{"intervalHours":12}`
 	tests := []struct {
 		name, method, path, token, contentType, body string
 		status                                       int
 		want                                         string
 	}{
 		{"list needs no grant", "GET", list, "", "", "", 200, `"containers":[]`},
+		{"settings need no grant", "GET", settings, "", "", "", 200, `"updateIntervalHours":24,"source":"policy"`},
 		{"check without grant", "POST", check, "", "", "", 403, "elevation required"},
-		{"origins without grant", "POST", origins, "", jsonType, valid, 403, "elevation required"},
+		{"interval without grant", "PUT", interval, "", jsonType, valid, 403, "elevation required"},
+		{"origins route is gone", "POST", "/v1/docker/updates/origins", admin, jsonType, `{}`, 404, ""},
 		{"check with body", "POST", check, admin, jsonType, "{}", 400, "invalid_input"},
 		{"check", "POST", check, admin, "", "", 202, `{"running":true}`},
-		{"origins media type", "POST", origins, admin, "text/plain", valid, 415, ""},
-		{"origins unknown field", "POST", origins, admin, jsonType, `{"refs":["a"],"allowed":true,"x":1}`, 400, "invalid_input"},
-		{"origins too large", "POST", origins, admin, jsonType, `{"refs":["` + strings.Repeat("a", 5000) + `"],"allowed":true}`, 400, "invalid_input"},
-		{"origins free name", "POST", origins, admin, jsonType, valid, 422, `{"error":"invalid_input"}`},
+		{"interval media type", "PUT", interval, admin, "text/plain", valid, 415, ""},
+		{"interval unknown field", "PUT", interval, admin, jsonType, `{"intervalHours":12,"x":1}`, 400, "invalid_input"},
+		{"interval trailing", "PUT", interval, admin, jsonType, valid + `{}`, 400, "invalid_input"},
+		{"interval too large", "PUT", interval, admin, jsonType, `{"intervalHours":12}` + strings.Repeat(" ", 2000), 400, "invalid_input"},
+		{"interval out of range", "PUT", interval, admin, jsonType, `{"intervalHours":5}`, 422, `{"error":"invalid_input"}`},
+		{"interval", "PUT", interval, admin, jsonType, valid, 200, `"updateIntervalHours":12,"source":"ui"`},
 	}
 	for _, tt := range tests {
 		status, body := do(tt.method, tt.path, tt.token, tt.contentType, tt.body)
@@ -107,11 +112,17 @@ func TestUpdateRoutes(t *testing.T) {
 			t.Errorf("%s: %d %q, want %d %q", tt.name, status, body, tt.status, tt.want)
 		}
 	}
+	c := NewClient(sock)
+	if got, err := c.SetUpdateInterval(t.Context(), admin, updatecheck.IntervalRequest{IntervalHours: 48}); err != nil || got.UpdateIntervalHours != 48 {
+		t.Errorf("SetUpdateInterval = %+v, %v", got, err)
+	}
+	if got, err := c.Settings(t.Context()); err != nil || got.UpdateIntervalHours != 48 || got.Source != "ui" || len(got.Registries) != 1 {
+		t.Errorf("Settings = %+v, %v", got, err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, want := range []string{"update_check_start:denied", "update_origin_set:denied", "update_check_start:started",
-		"update_check_start:invalid",
-		"update_origin_set:invalid", "update_origin_set:invalid_input"} {
+	for _, want := range []string{"update_check_start:denied", "settings_update:denied", "update_check_start:started",
+		"update_check_start:invalid", "settings_update:invalid", "settings_update:invalid_input", "settings_update:success"} {
 		if !slices.Contains(events, want) {
 			t.Errorf("audit %q missing in %v", want, events)
 		}

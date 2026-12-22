@@ -57,6 +57,9 @@ type fakeEngine struct {
 	answer  func(ctx context.Context, ref string) (string, error)
 	listErr error
 	lists   int
+	// containerd is the image store, storeErr makes it unclear.
+	containerd bool
+	storeErr   error
 }
 
 func newFakeEngine() *fakeEngine {
@@ -122,6 +125,12 @@ func (e *fakeEngine) RegistryInfo(context.Context) (RegistryConfig, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.config, nil
+}
+
+func (e *fakeEngine) ContainerdStore(context.Context) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.containerd, e.storeErr
 }
 
 func (e *fakeEngine) DistributionInspect(ctx context.Context, ref string, auth registryauth.Secret) (string, error) {
@@ -225,18 +234,11 @@ func (v env) one(t *testing.T, name string) Container {
 	return Container{}
 }
 
-func (v env) originRefs(t *testing.T) []string {
-	t.Helper()
-	list, err := v.origins.load()
-	if err != nil {
-		t.Fatal(err)
+// asked before: only a reference a run has asked is queried for a preview.
+func (v env) seed(refs ...string) {
+	for _, r := range refs {
+		v.store(r, "", CodeTimeout)
 	}
-	var out []string
-	for k := range list {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
 }
 
 func errCode(err error) string {
@@ -248,8 +250,4 @@ func errCode(err error) string {
 		return "other: " + err.Error()
 	}
 	return ""
-}
-
-func consent(allowed bool, refs ...string) OriginsRequest {
-	return OriginsRequest{Refs: refs, Allowed: &allowed}
 }

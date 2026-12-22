@@ -169,13 +169,13 @@ func main() {
 	credentials.Login = dockerLogin.CheckLogin
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
 	pull.Credentials = credentials
-	// Built before the pull service starts: its jobs record the origin proof.
+	// Built before the pull service starts: its jobs record the origin proofs.
 	updates := updatecheck.New(updatecheck.Config{
 		Engine: updatecheck.NewHTTPEngine(*dockerSocket), Policy: pol, StateDir: *stateDir, Log: editLog,
 		Audit: journalAudit.HelperUpdate, Credentials: credentials,
 	})
 	srv.Updates, srv.UpdateAudit = updates, journalAudit.HelperUpdate
-	pull.Pulled = updates.RecordPull
+	pull.Pulled = func(repoDigest string) { updates.RecordLoaded(repoDigest) }
 	pull.Start(ctx)
 	srv.Pull, srv.PullAudit = pull, journalAudit.HelperPull
 	srv.Registry = &registryauth.Service{
@@ -215,6 +215,7 @@ func main() {
 		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Engine: dockeredit.NewHTTPEngine(*dockerSocket), Log: editLog,
 		Policy: pol, Reserved: stackPorts, Folders: srv.Folders.DirMaker(), Audit: journalAudit.HelperCompose,
 		AuditSync: journalAudit.HelperComposeSync, Credentials: credentials, Registries: dockerLogin,
+		Proofs: updates,
 	}
 	// One lock for every changing job of the helper; without the edit module
 	// the stacks have their own.

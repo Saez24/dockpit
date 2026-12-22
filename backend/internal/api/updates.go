@@ -1,4 +1,5 @@
-// Update check routes (spec docs/specs/container-update.md §7.2).
+// Update check routes (spec docs/specs/container-update.md §7.2) and settings
+// (docs/specs/updates-registry-settings.md §8).
 package api
 
 import (
@@ -6,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/Saez24/dockpit/internal/auth"
-	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/helperapi"
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/updatecheck"
@@ -15,22 +15,22 @@ import (
 // updateCodes are the codes the update routes forward from the helper, with
 // the statuses they may come with. Anything else is internal.
 var updateCodes = map[string][]int{
-	updatecheck.CodeInvalidInput:          {http.StatusBadRequest, http.StatusUnprocessableEntity},
-	updatecheck.CodeCheckDisabled:         {http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed},
-	updatecheck.CodeRateLimited:           {http.StatusTooManyRequests},
-	updatecheck.CodeDockerUnavailable:     {http.StatusServiceUnavailable},
-	updatecheck.CodeOriginListFull:        {http.StatusConflict},
-	updatecheck.CodeOriginListUnavailable: {http.StatusServiceUnavailable},
-	"elevation_required":                  {http.StatusForbidden},
+	updatecheck.CodeInvalidInput:      {http.StatusBadRequest, http.StatusUnprocessableEntity},
+	updatecheck.CodeCheckDisabled:     {http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusMethodNotAllowed},
+	updatecheck.CodeRateLimited:       {http.StatusTooManyRequests},
+	updatecheck.CodeDockerUnavailable: {http.StatusServiceUnavailable},
+	"elevation_required":              {http.StatusForbidden},
 }
 
-// registerUpdateRoutes adds the update check routes. The list is readable
-// like the container list; check and origins need the Verwaltungszugriff, and
-// Require checks CSRF token and origin of every POST.
+// registerUpdateRoutes adds the update check and settings routes. List and
+// settings are readable like the container list; check and changes need the
+// Verwaltungszugriff, and Require checks CSRF token and origin of every
+// changing method.
 func (s *Server) registerUpdateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/docker/updates", s.updateList)
 	mux.Handle("POST /api/docker/updates/check", s.updateRoute(updatecheck.OpCheckStart, s.updateCheck))
-	mux.Handle("POST /api/docker/updates/origins", s.updateRoute(updatecheck.OpOriginSet, s.updateOrigins))
+	mux.HandleFunc("GET /api/settings", s.settingsGet)
+	mux.Handle("PUT /api/settings/updates", s.updateRoute(updatecheck.OpSettingsUpdate, s.settingsUpdates))
 }
 
 type updateHandler func(http.ResponseWriter, *http.Request, *updatecheck.AuditEvent)
@@ -92,11 +92,36 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request, ev *updatec
 	httpjson.Write(w, http.StatusAccepted, updatecheck.CheckStarted{Running: true})
 }
 
-// updateOrigins forwards a strictly decoded {"refs","allowed"} as a newly
+// settingsOff answers settings.get when there is no helper module.
+func settingsOff() *updatecheck.Settings {
+	return &updatecheck.Settings{UpdateIntervalHours: 24, Source: updatecheck.SourceDefault,
+		Registries: []updatecheck.SettingsRegistry{}, Reason: updatecheck.ReasonUnavailable}
+}
+
+// settingsGet serves the typed projection of the settings.
+func (s *Server) settingsGet(w http.ResponseWriter, r *http.Request) {
+	if s.edit == nil {
+		httpjson.Write(w, http.StatusOK, settingsOff())
+		return
+	}
+	res, err := s.edit.Settings(r.Context())
+	if err != nil {
+		var f *helperapi.UpdateFailure
+		if errors.As(err, &f) && f.Code == updatecheck.CodeCheckDisabled {
+			httpjson.Write(w, http.StatusOK, settingsOff())
+			return
+		}
+		s.updateFailure(w, r, nil, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, res)
+}
+
+// settingsUpdates forwards a strictly decoded {"intervalHours"} as a newly
 // serialised request.
-func (s *Server) updateOrigins(w http.ResponseWriter, r *http.Request, ev *updatecheck.AuditEvent) {
-	var req updatecheck.OriginsRequest
-	if err := httpjson.Decode(w, r, &req, updatecheck.MaxOriginsBody); err != nil {
+func (s *Server) settingsUpdates(w http.ResponseWriter, r *http.Request, ev *updatecheck.AuditEvent) {
+	var req updatecheck.IntervalRequest
+	if err := httpjson.Decode(w, r, &req, updatecheck.MaxSettingsBody); err != nil {
 		ev.Outcome = "invalid"
 		if errors.Is(err, httpjson.ErrMediaType) {
 			httpjson.Error(w, http.StatusUnsupportedMediaType, httpjson.CodeUnsupportedMedia)
@@ -110,16 +135,14 @@ func (s *Server) updateOrigins(w http.ResponseWriter, r *http.Request, ev *updat
 		httpjson.Error(w, http.StatusUnprocessableEntity, httpjson.CodeInvalidInput)
 		return
 	}
-	ev.Allowed = *req.Allowed
-	for _, ref := range req.Refs {
-		ev.Refs = append(ev.Refs, dockeredit.SanitizeRef(ref))
-	}
-	if err := s.edit.UpdateOrigins(r.Context(), auth.ElevationTokenFrom(r.Context()), req); err != nil {
+	ev.NewHours = req.IntervalHours
+	res, err := s.edit.SetUpdateInterval(r.Context(), auth.ElevationTokenFrom(r.Context()), req)
+	if err != nil {
 		s.updateFailure(w, r, ev, err)
 		return
 	}
 	ev.Outcome = "success"
-	httpjson.Write(w, http.StatusOK, struct{}{})
+	httpjson.Write(w, http.StatusOK, res)
 }
 
 // updateFailure maps a helper error to the fixed public vocabulary; details

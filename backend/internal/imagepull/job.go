@@ -97,10 +97,10 @@ func (s *Service) runJob(j *job) {
 	close(monitorDone)
 	wg.Wait()
 
-	// Proof of origin for the update check (container-update spec §5.5): only
-	// a pull that set the tag counts. Recorded before the outcome is visible.
-	if res.code == CodePulled && !j.ref.PinnedByDigest && s.Pulled != nil {
-		s.Pulled(j.ref.Canonical, j.user)
+	// Proof of origin for the update check (registry spec §6.4): the digest of
+	// the image this pull loaded. Recorded before the outcome is visible.
+	if res.code == CodePulled && res.repoDigest != "" && s.Pulled != nil {
+		s.Pulled(res.repoDigest)
 	}
 
 	outcome := OutcomeFailed

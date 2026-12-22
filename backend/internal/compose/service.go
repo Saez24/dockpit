@@ -26,7 +26,10 @@ type Config struct {
 	// IsAdmin reports whether a user may act with Verwaltungszugriff.
 	IsAdmin func(name string) bool
 	Engine  Engine
-	Log     *slog.Logger
+	// Proofs knows where images came from; nil means no origin hints and no
+	// records.
+	Proofs ImageProofs
+	Log    *slog.Logger
 	// Policy is the host policy, nil if it was rejected; for stacks it only
 	// warns (F-1).
 	Policy *dockeredit.Policy
@@ -58,6 +61,7 @@ type Service struct {
 	lookup  dockeredit.UserLookup
 	isAdmin func(string) bool
 	engine  Engine
+	proofs  ImageProofs
 	log     *slog.Logger
 	fs      fsys
 	probe   func(context.Context) Availability
@@ -132,7 +136,7 @@ func New(c Config) *Service {
 	}
 	return &Service{
 		up: newUpUnit(), socket: checks.socket, lock: lock, runDir: composeRunDir, audit: audit, auditSync: auditSync, jobs: map[string]*job{},
-		store: store{stateDir: c.StateDir}, lookup: c.Lookup, isAdmin: c.IsAdmin, engine: c.Engine, log: log,
+		store: store{stateDir: c.StateDir}, lookup: c.Lookup, isAdmin: c.IsAdmin, engine: c.Engine, proofs: c.Proofs, log: log,
 		probe: probe, runner: newFileUnit(c.HelperSocket, c.DockerSocket), now: time.Now,
 		config: newConfigUnit(c.HelperSocket, c.DockerSocket), mounts: readMounts, sysNet: "/sys/class/net", policy: c.Policy,
 		reserved: c.Reserved, credentials: c.Credentials, registries: c.Registries, folders: c.Folders, stateDir: c.StateDir, helperSocket: c.HelperSocket,

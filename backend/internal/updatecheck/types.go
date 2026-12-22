@@ -9,12 +9,14 @@ import (
 
 // Container statuses (spec §5.3). Clients branch on them.
 const (
-	StatusCurrent          = dockeredit.UpdateStatusCurrent
-	StatusUpdateAvailable  = dockeredit.UpdateStatusAvailable
-	StatusPinned           = "pinned"
-	StatusLocal            = "local"
-	StatusNotAllowed       = "not_allowed"
-	StatusUnsupportedRef   = "unsupported_ref"
+	StatusCurrent         = dockeredit.UpdateStatusCurrent
+	StatusUpdateAvailable = dockeredit.UpdateStatusAvailable
+	StatusPinned          = "pinned"
+	StatusLocal           = "local"
+	StatusNotAllowed      = "not_allowed"
+	StatusUnsupportedRef  = "unsupported_ref"
+	// StatusUnmanagedCompose is the status of a Swarm container, and the one
+	// the update operations give a container that is not managed.
 	StatusUnmanagedCompose = "unmanaged_compose"
 	StatusUnknown          = "unknown"
 	StatusError            = "error"
@@ -22,7 +24,6 @@ const (
 
 // Codes of a status or of a check attempt (spec §5.3, §6.2).
 const (
-	CodeOriginUnconfirmed   = "origin_unconfirmed"
 	CodeImageNotFound       = "image_not_found"
 	CodeRegistryRateLimited = "registry_rate_limited"
 	CodeRegistryUnreachable = "registry_unreachable"
@@ -38,11 +39,6 @@ const (
 	CodeRateLimited       = "rate_limited"
 	CodeInvalidInput      = dockeredit.ErrCodeInvalid
 	CodeDockerUnavailable = "docker_unavailable"
-	// The origin list is full (withdrawing entries helps) or unreadable,
-	// invalid or not writable (the administrator has to look at it). Neither
-	// means that the check is off.
-	CodeOriginListFull        = "origin_list_full"
-	CodeOriginListUnavailable = "origin_list_unavailable"
 )
 
 // Hints of a container status.
@@ -53,15 +49,8 @@ const (
 
 // Reasons why the check is off (spec §7.1).
 const (
-	ReasonNotConfigured = "not_configured"
-	ReasonNoRegistries  = "registries_not_set"
-	ReasonUnavailable   = "unavailable"
-)
-
-// Origins of the proof of a reference (spec §5.5).
-const (
-	OriginPulled  = "pulled"
-	OriginConsent = "consent"
+	ReasonNoRegistries = "registries_not_set"
+	ReasonUnavailable  = "unavailable"
 )
 
 // Container is one entry of the list response.
@@ -72,11 +61,16 @@ type Container struct {
 	Service string `json:"service"`
 	// Compose marks a container of a registered Compose stack; it is not
 	// updated by the routes of the other stacks.
-	Compose      bool      `json:"compose,omitempty"`
+	Compose bool `json:"compose,omitempty"`
+	// Managed is false for Swarm containers and foreign Compose projects:
+	// they are never updated by Dockpit.
+	Managed bool `json:"managed"`
+	// Origin is always empty: the consents are gone. It stays until the web
+	// UI no longer requires the field (registry spec §13, R5).
+	Origin       string    `json:"origin"`
 	Ref          string    `json:"ref"`
 	Status       string    `json:"status"`
 	Code         string    `json:"code"`
-	Origin       string    `json:"origin"`
 	Hints        []string  `json:"hints"`
 	RemoteDigest string    `json:"remoteDigest"`
 	CheckedAt    time.Time `json:"checkedAt,omitzero"`
@@ -95,18 +89,6 @@ type List struct {
 // CheckStarted is the answer of docker.update.check.
 type CheckStarted struct {
 	Running bool `json:"running"`
-}
-
-// Limits of the origins request (spec §7.1).
-const (
-	MaxOriginsBody = 4 << 10
-	maxOriginRefs  = 32
-)
-
-// OriginsRequest is the body of docker.update.origins.set.
-type OriginsRequest struct {
-	Refs    []string `json:"refs"`
-	Allowed *bool    `json:"allowed"`
 }
 
 // Error is a classified failure of an operation. Err holds details for the

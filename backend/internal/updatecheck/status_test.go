@@ -26,20 +26,18 @@ func TestStatusRules(t *testing.T) {
 		return out
 	}
 	registries := []string{"docker.io"}
-	proof := map[string]originEntry{nginx: {Source: OriginPulled}}
 	tests := []struct {
 		name         string
 		ref          string
-		unmanaged    bool
+		swarm        bool
 		disabled     bool
 		tag          string
 		rdC, rdT     []string
-		noProof      bool
 		cached       *cacheEntry
 		status, code string
 		hints        []string
 	}{
-		{name: "rule 1 wins over pinned", ref: "nginx@" + digestOld, unmanaged: true, status: StatusUnmanagedCompose},
+		{name: "rule 1 wins over pinned", ref: "nginx@" + digestOld, swarm: true, status: StatusUnmanagedCompose},
 		{name: "rule 2 local id", ref: imgOld, status: StatusLocal},
 		{name: "rule 2 pinned", ref: "nginx@" + digestOld, disabled: true, status: StatusPinned},
 		{name: "rule 2 tag and digest", ref: "nginx:1@" + digestOld, status: StatusPinned, hints: []string{HintTagIgnored}},
@@ -50,8 +48,6 @@ func TestStatusRules(t *testing.T) {
 		{name: "rule 4 other repo only", tag: imgOld, rdC: rd("ghcr.io/a/nginx", digestOld), status: StatusLocal},
 		{name: "rule 4 before 7", tag: imgNew, status: StatusLocal},
 		{name: "rule 4 tag missing", tag: "", status: StatusLocal},
-		{name: "rule 5 before 7", rdC: rd("nginx", digestOld), noProof: true, cached: entry(digestNew, ""),
-			status: StatusUnknown, code: CodeOriginUnconfirmed},
 		{name: "rule 6", rdC: rd("nginx", digestOld), cached: entry("", CodeTimeout), status: StatusError, code: CodeTimeout},
 		{name: "rule 7", rdC: rd("nginx", digestOld), status: StatusUnknown},
 		{name: "rule 8 second entry", rdC: rd("nginx", digestOld, digestNew), cached: entry(digestNew, ""), status: StatusCurrent},
@@ -69,7 +65,7 @@ func TestStatusRules(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &Service{}
 			if tt.disabled {
-				s.off = ReasonNotConfigured
+				s.off = ReasonUnavailable
 			}
 			if tt.ref == "" {
 				tt.ref = "nginx"
@@ -77,13 +73,9 @@ func TestStatusRules(t *testing.T) {
 					tt.tag = imgOld
 				}
 			}
-			o := observed{unmanaged: tt.unmanaged, ref: classifyRef(tt.ref, registries), imageID: imgOld, tagID: tt.tag}
+			o := observed{swarm: tt.swarm, ref: classifyRef(tt.ref, registries), imageID: imgOld, tagID: tt.tag}
 			o.digestsC, o.digestsT = repoDigests(tt.rdC, o.ref.repo), repoDigests(tt.rdT, o.ref.repo)
-			origins := proof
-			if tt.noProof {
-				origins = nil
-			}
-			got := s.status(o, origins, tt.cached, now)
+			got := s.status(o, tt.cached, now)
 			if tt.hints == nil {
 				tt.hints = []string{}
 			}

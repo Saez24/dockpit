@@ -26,6 +26,9 @@ type UpdateCandidate struct {
 	Enabled bool
 	// Status is the status of spec §5.3.
 	Status string
+	// OriginUnverified: nothing proves that the running image came from the
+	// registry of its name (registry spec §6.4).
+	OriginUnverified bool
 	// Canonical is the normalised repo:tag of the container's reference; set
 	// whenever Status is current or update_available.
 	Canonical string
@@ -63,6 +66,9 @@ const (
 	// WarnImageTagMoved: recreating with the unchanged reference replaces
 	// the image (edit and stack preview, spec §4.2).
 	WarnImageTagMoved = "image_tag_moved"
+	// WarnOriginUnverified: the update may replace an image built locally by
+	// a foreign one of the same name.
+	WarnOriginUnverified = "origin_unverified"
 )
 
 const (
@@ -333,6 +339,9 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 	}
 	if uc.tagOld != uc.oldID && uc.tagOld != uc.newID {
 		warns = append(warns, WarnTagPointsElsewhere)
+	}
+	if cand.OriginUnverified {
+		warns = append(warns, WarnOriginUnverified)
 	}
 	warns = append(warns, uc.image.warnings...)
 	warns = append(warns, warnings(spec, chk.env)...)

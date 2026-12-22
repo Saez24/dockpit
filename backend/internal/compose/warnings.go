@@ -39,6 +39,7 @@ const (
 	WarnPolicyCapAdd      = "policy_cap_add"
 	WarnPolicyDevice      = "policy_device"
 	WarnPolicyUnreadable  = "policy_unreadable"
+	WarnOriginUnverified  = "origin_unverified"
 )
 
 // harmlessKeys and reviewedKeys are the service keys that need no
