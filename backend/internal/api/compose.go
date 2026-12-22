@@ -416,6 +416,7 @@ var composeReasons = map[string]map[string]bool{
 	compose.CodeConflict: setOf("", compose.ReasonExists, compose.ReasonResources),
 	compose.CodeUnavailable: setOf(compose.ReasonMissing, compose.ReasonUntrusted, compose.ReasonOutdated,
 		compose.ReasonDBus, compose.ReasonDockerSocket),
+	compose.CodeFileMissing:    setOf("", compose.ReasonDotenv),
 	compose.CodeFileUnreadable: setOf("", compose.ReasonAccount),
 	compose.CodeFileReadonly:   setOf("", compose.ReasonAccount, compose.ReasonOwner),
 	compose.CodeDirInvalid: setOf(compose.ReasonForm, compose.ReasonOutsideHome, compose.ReasonHidden,

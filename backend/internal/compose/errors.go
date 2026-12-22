@@ -62,6 +62,9 @@ const (
 	ReasonUnknown      = "unknown"
 	// ReasonResources: containers or networks of the project are left.
 	ReasonResources = "resources"
+	// ReasonDotenv: compose_file_missing means only the .env file of the
+	// project folder; folder and compose file are there.
+	ReasonDotenv = "dotenv"
 )
 
 var errBody = errors.New("invalid request body")

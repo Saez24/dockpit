@@ -212,6 +212,9 @@ func TestComposeHelperAnswers(t *testing.T) {
 		{"unavailable", "/web", "/web", stackJSON(503, map[string]any{"error": "compose_unavailable", "reason": "dbus_missing"}), 503, "compose_unavailable"},
 		{"known code", "/web", "/web", stackJSON(403, map[string]any{"error": "compose_file_unreadable"}), 403, "compose_file_unreadable"},
 		{"unknown reason", "/web", "/web", stackJSON(503, map[string]any{"error": "compose_unavailable", "reason": "RAW"}), 502, "docker_error"},
+		{"missing file", "/web", "/web", stackJSON(404, map[string]any{"error": "compose_file_missing"}), 404, "compose_file_missing"},
+		{"missing .env", "/web", "/web", stackJSON(404, map[string]any{"error": "compose_file_missing", "reason": "dotenv"}), 404, "compose_file_missing"},
+		{"unknown reason of a missing file", "/web", "/web", stackJSON(404, map[string]any{"error": "compose_file_missing", "reason": "RAW"}), 502, "docker_error"},
 		{"unknown code", "/web", "/web", stackJSON(409, map[string]any{"error": "RAW"}), 502, "docker_error"},
 		{"other status", "/web", "/web", stackJSON(500, map[string]any{"error": "busy"}), 502, "docker_error"},
 		{"error field", "/web", "/web", stackJSON(409, map[string]any{"error": "busy", "message": "RAW"}), 502, "docker_error"},
@@ -229,6 +232,9 @@ func TestComposeHelperAnswers(t *testing.T) {
 		w := e.do("GET", composeBase+c.path, "", nil, e.s)
 		if w.Code != c.status || errCode(t, w) != c.code || strings.Contains(w.Body.String(), "RAW") {
 			t.Errorf("%s = %d %s, want %d %s", c.name, w.Code, w.Body, c.status, c.code)
+		}
+		if c.name == "missing .env" && !strings.Contains(w.Body.String(), `"reason":"dotenv"`) {
+			t.Errorf("%s: reason lost: %s", c.name, w.Body)
 		}
 	}
 	e.fake.set("GET "+composeHlp+"/web", stackJSON(403, map[string]any{"error": "elevation_required"}))

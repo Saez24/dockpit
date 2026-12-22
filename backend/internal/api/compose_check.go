@@ -29,7 +29,7 @@ var (
 		compose.FindProfileUnknown, compose.FindVariableMissing, compose.FindConfigFailed, compose.FindNetworkMissing,
 		compose.FindVolumeMissing, compose.FindResourceName, compose.FindPathInvalid, compose.FindPathProtected,
 		compose.FindPathUnverifiable, compose.FindBindMissing, compose.FindSecretUnreadable,
-		compose.FindVolumeUnsupported, compose.FindConfigTimeout)
+		compose.FindVolumeUnsupported, compose.FindConfigTimeout, compose.FindNoService)
 	composeWarningCodes = setOf(
 		"privileged", "use_api_socket", compose.WarnDevices, "device_cgroup_rules", "gpus", "cap_add",
 		"volumes_from", "sysctls", "cgroup_parent", "runtime", "group_add", "security_opt", "pid", "ipc", "uts",

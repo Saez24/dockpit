@@ -708,6 +708,10 @@ func (s *Service) VarsImport(ctx context.Context, actor, name string, in ImportR
 	if err != nil {
 		return none, err
 	}
+	// writable saw folder and compose file, so only the .env file is missing.
+	if got.Code == answerMissing {
+		return none, fail(CodeFileMissing, ReasonDotenv, errors.New("no .env file"))
+	}
 	if err := answerError(plan, got.Code); err != nil {
 		return none, err
 	}

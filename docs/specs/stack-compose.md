@@ -117,7 +117,7 @@ Neue Routen neben den alten (beide laufen bis Schritt 5): Helper `/v1/docker/com
 
 **Variablen:** Schlüssel `^[A-Za-z_][A-Za-z0-9_]{0,127}$`; abgelehnt (ohne Rücksicht auf Groß/Klein) Präfix `COMPOSE_` sowie `PATH`, `HOME`, `LANG`, `DOCKER_HOST`, `DOCKER_CONFIG` (die Prozessumgebung würde sie überdecken). Wert gültiges UTF-8 ohne NUL, CR, LF, ≤ 4 KiB (mehrzeilig: `secrets: file:`); ≤ 128 Einträge, zusammen ≤ 64 KiB. Variablendatei: `KEY='…'`, `'` als `\'` (PL §3); Werte, die auf `\` enden oder `\'` enthalten → `compose_variable_invalid`.
 
-**`vars.import` (E-2):** strenger Zeilenleser für `KEY=wert`, `KEY='wert'`, `KEY="wert"` ohne Escapes, Kommentare, Leerzeilen. Alles andere und gesperrte Namen landen in `skipped` (Zeile, Grund; nie der Wert). ≤ 64 KiB.
+**`vars.import` (E-2):** Fehlt nur die `.env`, `404 compose_file_missing` mit `reason: "dotenv"`; fehlt Ordner oder Compose-Datei, ohne `reason`. Strenger Zeilenleser für `KEY=wert`, `KEY='wert'`, `KEY="wert"` ohne Escapes, Kommentare, Leerzeilen. Alles andere und gesperrte Namen landen in `skipped` (Zeile, Grund; nie der Wert). ≤ 64 KiB.
 
 **Raten:** `check` 1 gleichzeitig je Benutzer, 2 helperweit, 6/min → `429`. `register`/`save`/`vars` 20/min. `deploy`, `stop`, `start`, `remove` halten `jobs.run` (helperweit 1, gemeinsam mit Bearbeiten, Anlegen, Entfernen) → `409 busy`. Läuft ein Job dieses Stacks, antworten auch `register`, `save`, `vars.save`, `vars.import` und `unregister` mit `409 busy`.
 
@@ -382,7 +382,7 @@ Nach jedem Ende ohne Erfolg bleibt `deployed.json`; die Antwort nennt den Zustan
 
 **Images aktualisieren** (ersetzt `KindStackUpdate`, F-5): `check {source:"deployed", pull:"always"}` → `deploy`. Grundlage ist der bereitgestellte Stand, nie die Datei. Die Oberfläche sagt dabei, dass seither geänderte Variablen und Dateiänderungen **nicht** wirken. **Entfällt:** Auswahl je Image, Bindung an den geprüften Registry-Digest, `imageChanges` und `shared_tag` in der Vorschau, automatischer Rollback, `keepBackup`. Die Registry-Liste der Policy sperrt nicht mehr, sie warnt nur (F-1). Die Update-Anzeige (`GET /api/docker/updates`) bleibt. Der Stand enthält alte Image-IDs für den Rückweg, solange niemand die Images löscht.
 
-**Profile:** Auswahl wird mit dem Stand gespeichert und bei `config`, `up`, Rückweg und Aktualisieren identisch übergeben (PL §4). Laufende Dienste nicht gewählter Profile bleiben und erscheinen als Orphan.
+**Profile:** Auswahl wird mit dem Stand gespeichert und bei `config`, `up`, Rückweg und Aktualisieren identisch übergeben (PL §4). Laufende Dienste nicht gewählter Profile bleiben und erscheinen als Orphan. Enthält das Modell keinen Dienst, lehnt `check` (beide Quellen) mit `compose_invalid` und `no_service_selected` ab, weil `up` sonst mit „no service selected“ scheitert; bei `file` ein Befund je verfügbarem Profil (`name`).
 
 ## 9. Fehlende Netzwerke, Volumes
 
