@@ -1,6 +1,6 @@
 # Spezifikation: Stacks mit Docker Compose
 
-Status: **Elena 2026-12-22: freigegeben mit Auflagen. Nach B0 (§22) ist die up-Unit mit `DynamicUser` abgezeichnet, A-12 bis A-16 sind eingearbeitet.** Review 1 (R-1 bis R-20) und die Auflagen stehen in §21. B1 ist fertig und von Elena freigegeben (2026-12-22, siehe „Nachtrag B1“ am Ende). Vor B2 muss noch die Spiegel-Include-Messung mit zwei Ebenen und `extends` bestehen (SC-V-3, §22.8). F-1 bis F-7, N-1, N-2, V-1 und V-2 vom Nutzer entschieden (§0).
+Status: **Elena 2026-12-22: freigegeben mit Auflagen. Nach B0 (§22) ist die up-Unit mit `DynamicUser` abgezeichnet, A-12 bis A-16 sind eingearbeitet.** Review 1 (R-1 bis R-20) und die Auflagen stehen in §21. B1 ist fertig und von Elena freigegeben (2026-12-22, siehe „Nachtrag B1“ am Ende). Die Spiegel-Include-Messung mit zwei Ebenen und `extends` ist durchgeführt (§22.9): Zwei Ebenen und `extends` bestehen, außerhalb davon gibt es Abweichungen. **SC-22 gilt mit K-1 bis K-6 (Elena 2026-12-22); B2 ist freigegeben.** F-1 bis F-7, N-1, N-2, V-1 und V-2 vom Nutzer entschieden (§0).
 
 Grundlagen: [stack-compose-engine.md](stack-compose-engine.md) (C-1 bis C-4, Elenas Vorgaben), [stack-compose-probelauf.md](stack-compose-probelauf.md) („PL“, Befunde, Folgen 1–16, E-1 bis E-6). Wiederverwendet: [stack-env-folders.md](stack-env-folders.md) §5, [stack-remove.md](stack-remove.md), [stack-folders.md](stack-folders.md) §7 (Protokoll transienter Units), `linux-standards` §1, §4, §9, `security-standards` §14.
 
@@ -198,7 +198,10 @@ Ablauf im Config-Worker: zuerst das echte `config`. Scheitert es (auch an `${X:?
 1. **Zeichenketten auflösen.** Die Werte der genannten Schlüssel stehen unverändert als Label-Werte eines Sondendienstes, als JSON erzeugt. `config --format json` löst sie auf.
 2. **Folgen.** Aus den Ergebnissen entstehen die Pfade und die nächsten Kontexte.
 
-- **Kontexte:** Hauptprojekt (dieselbe argv, Umgebung, `--env-file`, `-p` und dasselbe Arbeitsverzeichnis wie beim echten `config`, nur `-f` zeigt auf die Sonde) und je `include`-Eintrag ein weiterer. Seine Sonde liegt in `PrivateTmp` und wird über eine Spiegelkette aus `include`-Einträgen geladen, eine Ebene je echter Ebene, mit dem aufgelösten `project_directory` und den aufgelösten `env_file`. Hat das Original kein `env_file`, hat auch der Spiegel keins, damit Compose dieselbe `.env` wählt. `extends` eröffnet keinen Kontext.
+- **Kontexte:** Hauptprojekt (dieselbe argv, Umgebung, `--env-file`, `-p` und das Arbeitsverzeichnis nach K-1, nur `-f` zeigt auf die Sonde) und je `include`-Eintrag ein weiterer. Seine Sonde liegt in `PrivateTmp` und wird über eine Spiegelkette aus `include`-Einträgen geladen, eine Ebene je echter Ebene, mit dem aufgelösten `project_directory` und den aufgelösten `env_file`. Hat das Original kein `env_file`, hat auch der Spiegel keins, damit Compose dieselbe `.env` wählt. `extends` eröffnet keinen Kontext.
+- **Arbeitsverzeichnis (K-1):** Der Config-Worker startet jeden Compose-Aufruf (`config` in allen Formen und jede Sonde) mit `cmd.Dir` = aufgelöster Projektordner. Er steht nicht in der Unit-argv und nicht als `WorkingDirectory=` an der Unit. Lässt er sich nicht setzen, Abbruch.
+- **Include-Tiefe (K-2):** Die Hauptdatei hat Tiefe 0, eine von ihr eingebundene Datei Tiefe 1. Unter Compose < 5.8.0 führt jedes `include` in einer Datei der Tiefe 2 zur Ablehnung `include_too_deep`, unabhängig von seiner Form. Verglichen wird die bei der Verfügbarkeitsprüfung (§5.0) ermittelte Version numerisch nach Haupt-, Neben- und Patchstand; eine Vorabversion von 5.8.0 zählt als älter. Die Meldung nennt 5.8.0 als nötige Version. Ab 5.8.0 gilt nur die Grenze von 16 Kontexten. Die Mindestversion bleibt 2.30.2 (V-1).
+- **`project_directory` (K-3):** Ist `include.project_directory` nach dem Auflösen nicht leer, muss es, gegen die Basis der deklarierenden Datei verbunden, ein vorhandener Ordner sein (Symlinks werden verfolgt). Fehlt er, ist er kein Ordner oder für den Admin nicht prüfbar, folgt die Ablehnung `include_project_directory_invalid`. Das gilt in jeder Tiefe, unter allen Versionen und in der Vorher- wie in der Nachher-Liste.
 - Eingesetzte Zeichenketten sind mit `$` → `$$` maskiert. Vor jedem Dateizugriff wird entmaskiert.
 - **Basisverzeichnisse:** `include.path`, `include.env_file` und `project_directory` relativ zum Verzeichnis, gegen das die deklarierende Datei auflöst. Pfade in einer eingebundenen Datei relativ zu deren Projektordner. Pfade in einer `extends`-Datei relativ zu deren Ordner. Ohne `project_directory` ist es der Ordner der ersten Datei aus `path`.
 - **Menge:** Hauptdatei, alle `include`- und `extends`-Dateien, Include-env-Dateien und -`.env`, `env_file`, `label_file`, dazu `secrets`/`configs file:` aus dem Modell. Mögliche, aber fehlende Dateien (Include-`.env`, `env_file` mit `required: false`, Dienste inaktiver Profile) stehen als „fehlt“ in der Menge, ihre Ordner zählen für `foreign_draft`.
@@ -208,11 +211,13 @@ Ablauf im Config-Worker: zuerst das echte `config`. Scheitert es (auch an `${X:?
 - **Vorher und nachher:** Liste und Hashes werden vor und nach dem maßgeblichen `config` vollständig neu gebildet, gehasht werden die tatsächlich geparsten Bytes. Jede Abweichung → `409 conflict`.
 - **Gegenprobe:** Ab Compose 2.35.0 muss jede Datei aus `config --no-env-resolution` (`env_file`, `label_file`) in der Liste stehen, sonst Ablehnung.
 
+**Je neuer Compose-Version** (Haupt- und Nebenversion), die freigegeben werden soll, werden `paths/resolve.go` und `schema/compose-spec.json` des zugehörigen `compose-go` gegen SC-22 und die Schlüssellisten aus §6 abgeglichen und der Korpus SC-V-3 wiederholt.
+
 Variablen geben keine neue Macht: `config` läuft als handelnder Admin ohne Netz und Socket. Wie bei Portainer zählen die in Dockpit gespeicherten Variablen; `${ENV_FILE:-.env}` kann auf der Konsole deshalb eine andere Datei wählen (`dotenv_differs`, „Aus .env übernehmen“).
 
 ### 5.3 `up` in `dockpit-compose-up.service`
 
-**SC-17 Die `up`-Unit liest den Inhalt keiner vom Modell benannten Datei.** Compose liest `security_opt: seccomp=<pfad>` clientseitig (`parseSecurityOpts`, `pkg/compose/create.go`, v2.30.0 und v5.0.0) und legt den Inhalt in die Container-Konfiguration (`docker inspect`). Deshalb lehnt §6 solche Werte ab. `env_file`, `label_file`, `include`, `extends` kommen im Modell nicht vor (SC-11); Secret- und Config-Dateien öffnet dockerd. B0 hat die Invariante per `strace` mit 2.30.0 und 5.8.0 für Secrets, Configs, Binds und `security_opt` belegt (§22.2). B3 wiederholt den Nachweis mit dem echten Worker, Compose 2.30.2 und aktueller Version, mit einem Modell, das auch `use_api_socket`, `devices`, `gpus`, `volumes_from`, `post_start`/`pre_stop`, `logging`, `blkio_config`, `sysctls` und Volumes vom Typ `image` enthält. **Je neuer Compose-Hauptversion wird sie erneut belegt**.
+**SC-17 Die `up`-Unit liest den Inhalt keiner vom Modell benannten Datei.** Compose liest `security_opt: seccomp=<pfad>` clientseitig (`parseSecurityOpts`, `pkg/compose/create.go`, v2.30.0 und v5.0.0) und legt den Inhalt in die Container-Konfiguration (`docker inspect`). Deshalb lehnt §6 solche Werte ab. `env_file`, `label_file`, `include`, `extends` kommen im Modell nicht vor (SC-11); Secret- und Config-Dateien öffnet dockerd. B0 hat die Invariante per `strace` mit 2.30.0 und 5.8.0 für Secrets, Configs, Binds und `security_opt` belegt (§22.2). B3 wiederholt den Nachweis mit dem echten Worker, Compose 2.30.2 und aktueller Version, mit einem Modell, das auch `use_api_socket`, `devices`, `gpus`, `deploy.resources.reservations.devices` und `…generic_resources` (K-6; Code `devices`, Wert ist der vollständige Wert des Schlüssels), `volumes_from`, `post_start`/`pre_stop`, `logging`, `blkio_config`, `sysctls` und Volumes vom Typ `image` enthält. **Je neuer Compose-Hauptversion wird sie erneut belegt**.
 
 **Benutzer und Eigenschaften (B0, Elena 2026-12-22):** `DynamicUser=yes`, `SupplementaryGroups=<GID des Sockets>`, `LoadCredential=env:/run/dockpit-compose/<jobId>.env`, `TemporaryFileSystem=/run:ro`, `BindPaths=<aufgelöster Socket>`, `InaccessiblePaths=-/var/lib/dockpit -/var/lib/dockpit-helper`, `ProtectHome=yes`, `RestrictAddressFamilies=AF_UNIX`, `CapabilityBoundingSet=`, `RuntimeMaxSec=1800`, `TimeoutStopSec=30`, `MemoryMax=1G`, dazu §5. Die `.env`-Quelle gibt es immer, ohne Werte leer. `--env-file` ist immer `/run/credentials/dockpit-compose-up.service/env`. Es gibt **keinen** Rückfall auf root und **keinen** Kindprozess des Helpers. Scheitert die Unit, endet der Job als `failed`. Jede Lockerung braucht eine neue Freigabe. Die Sandbox begrenzt nicht, was das Modell über den Docker-Socket tut (der Socket ist root); dafür gibt es §6, Bestätigung und Audit. Images lädt dockerd, die Unit braucht kein Netz.
 
@@ -251,8 +256,15 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Eingabeliste (SC-22) →
 | Pfad mit `$` nach Entmaskieren oder nicht auflösbar (§7) | `path_invalid` |
 | Sperrliste (§7) | `path_protected` |
 | Dienst ohne `image`; `container_name` eines fremden Containers | |
+| `services.*.pre_start` (K-4) | `compose_key_unsupported`: eigene Container-Angabe mit Binds, `env_file` und `label_file` |
+| oberstes `jobs` (K-4) | `compose_key_unsupported` |
+| unbekannter Schlüssel auf oberster Ebene oder Dienstebene (K-5) | `compose_key_unsupported` |
 
-**Änderungen am Modell (abschließend):** `label_file` je Dienst entfernen (die Labels stehen schon unter `labels`; PL Folge 4, einmalige Neuerstellung gegenüber der Konsole, Hinweis); aufgelöste Symlinks bei `secrets`/`configs file:` (§7); `name` = Stack-Name. Sonst bleibt das Modell byte-gleich, `$$` eingeschlossen. Jeder vom Helper eingesetzte String wird mit `$` → `$$` maskiert, weil `up` das Modell erneut interpoliert. **SC-18** Nach dem Ändern werden **alle** Pfade des fertigen Modells entmaskiert und erneut nach §7 geprüft. **SC-11** Nach der Änderung dürfen `label_file`, `env_file`, `extends`, `include`, `build`, `provider` nirgends vorkommen, sonst Abbruch `500`.
+**K-4/K-5, Geltung:** Geprüft werden das Modell (beide Quellen; maßgeblich, weil nur der Helper es bewertet, SC-16) und im YAML-Lauf jede Datei der Eingabeliste: oberste Ebene jeder Datei, Dienstebene jedes Dienstes, den SC-22 auswertet. Schon das Vorkommen lehnt ab, auch leer, `null` oder an einem Dienst mit inaktivem Profil. `<<` wird vorher aufgelöst, per `!reset` entfernte Schlüssel zählen nicht.
+
+**Bekannt (abschließend)** sind auf oberster Ebene `version`, `name`, `include`, `services`, `models`, `networks`, `volumes`, `secrets`, `configs`, `jobs` und `x-…`, auf Dienstebene die Schlüssel des Dienstschemas von `compose-go` 2.17.0 (Compose 5.8.0) und `x-…`. Für `models`, `jobs`, `build`, `provider` und `pre_start` gelten die Ablehnungen oben. Die Liste steht fest im Helper und wird nur nach Sicherheitsprüfung erweitert. „Bekannt“ heißt nicht „harmlos“: Ein bekannter, nicht bewerteter Schlüssel bleibt `unreviewed_key`.
+
+**Änderungen am Modell (abschließend):** `label_file` je Dienst entfernen (die Labels stehen schon unter `labels`; PL Folge 4, einmalige Neuerstellung gegenüber der Konsole, Hinweis); aufgelöste Symlinks bei `secrets`/`configs file:` (§7); `name` = Stack-Name. Sonst bleibt das Modell byte-gleich, `$$` eingeschlossen. Jeder vom Helper eingesetzte String wird mit `$` → `$$` maskiert, weil `up` das Modell erneut interpoliert. **SC-18** Nach dem Ändern werden **alle** Pfade des fertigen Modells entmaskiert und erneut nach §7 geprüft. **SC-11** Nach der Änderung dürfen `label_file`, `env_file`, `extends`, `include`, `build`, `provider`, `pre_start` und oberstes `jobs` an den Compose-Positionen nirgends vorkommen, sonst Abbruch `500`.
 
 **Warnungen (C-2, blockieren nicht):** `privileged`, `use_api_socket`, `devices`, `device_cgroup_rules`, `gpus`, `cap_add`, `pid`/`ipc`/`uts`/`cgroup`/`userns_mode`/`network_mode: host`, `network_mode`/`pid: container:…`, `volumes_from`, `security_opt`, `sysctls`, `cgroup_parent`, `runtime`, `group_add`, privilegierte `post_start`/`pre_stop`, jeder Bind (eigene Stufe **hoch** für `/`, `/etc`, `/var`, `/var/lib`, `/run`, `/root`, `/home`, Docker-Socket, `/var/lib/docker`), Bind-Optionen (`propagation`, `selinux`, `recursive`), Volume mit `driver_opts` (besonders `o: bind`), `bind_unreadable`, `reserved_port`, `name_ignored`, `override_ignored`, `dotenv_differs`, `orphaned_services`, `volume_config_diverged` („Änderung wird nicht angewendet, Daten bleiben“), `dotenv_included`, ein Volume-Treiber ungleich `local` (auch ohne `driver_opts`), dazu:
 
@@ -280,7 +292,7 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Eingabeliste (SC-22) →
 
 **Host-Policy (F-1), nur Warnungen:** `policy_bind_root` (Bind außerhalb `bindRoots`), `policy_registry` (Image aus nicht gelisteter Registry), `policy_host_network` (`allowHostNetwork: false`), `policy_cap_add` (nicht in `allowCapAdd`), `policy_device` (nicht in `allowDevices`), `policy_unreadable` (Policy fehlt oder ungültig, Vergleich entfällt). Keine davon lehnt ab; sie unterliegen F-2 wie alle Warnungen. Die Sperrliste (§7) ist keine Policy und gilt immer.
 
-**Nicht bewertet:** Der Helper führt eine Liste harmloser und bewerteter Schlüssel je Ebene (`x-…` zählt als harmlos). Jeder andere erscheint sichtbar als `unreviewed_key` mit Pfad.
+**Nicht bewertet:** Der Helper führt eine Liste harmloser und bewerteter Schlüssel je Ebene (`x-…` zählt als harmlos). Jeder andere bekannte Schlüssel und jeder unbekannte Schlüssel unterhalb der Dienstebene oder in `networks`, `volumes`, `secrets`, `configs` erscheint sichtbar als `unreviewed_key` mit Pfad. Unbekannte Schlüssel auf oberster Ebene und Dienstebene werden abgelehnt (K-5).
 
 **Meldungen:** Zeilennummern bestimmt Dockpit selbst aus dem YAML (yaml.v3-Knoten zum Schlüsselpfad der obersten Datei; aus `include` ohne Zeile). Compose-Text steht zusätzlich in `composeOutput` (≤ 8 KiB, bereinigt, nur in der Antwort).
 
@@ -465,7 +477,7 @@ Unit (Fake-Engine, Fake-Runner; ohne root, ohne Docker):
 | SC-T-3 | Variablen: gesperrte Namen, NUL/CR/LF, Grenzen; Fuzz für Quoting und `.env`-Leser |
 | SC-T-4 | Werte nie in Antworten (außer `reveal`), Log, Audit, `project.json`, `job.json` |
 | SC-T-5 | Golden-Tests aller argv und Umgebungen, auch der up-Unit; nie die Flags aus SC-8; `SystemCallFilter=fchown` steht **nur** bei der Datei-Unit; Negativtest je SC-20-Bedingung |
-| SC-T-6 | Ablehnungen und Warnliste je Schlüssel; jede Policy-Warnung, nie Ablehnung, ungültige Policy `policy_unreadable`; unbekannter Schlüssel sichtbar; SC-11 |
+| SC-T-6 | Ablehnungen und Warnliste je Schlüssel; jede Policy-Warnung, nie Ablehnung, ungültige Policy `policy_unreadable`; SC-11 K-4/K-5: `pre_start` und `jobs` (auch leer, inaktives Profil, aus `include` und `extends`, Quelle `deployed`) und unbekannter Schlüssel oberste Ebene/Dienst → `compose_key_unsupported`; `x-…` erlaubt; unbekannter verschachtelter Schlüssel sichtbar; K-6 meldet `devices`. |
 | SC-T-7 | Sperrliste über `/var/run`, Symlink, `driver_opts.device`; `/` nur Warnung |
 | SC-T-8 | Secret unlesbar → Ablehnung; Bind unlesbar/`docker.sock` → Warnung; fehlend je nach Ort |
 | SC-T-9 | ohne Erhöhung, ohne Gruppe: `403` je Route, kein Unit-Start |
@@ -481,7 +493,7 @@ Unit (Fake-Engine, Fake-Runner; ohne root, ohne Docker):
 | SC-T-19 | R-1: `seccomp=/pfad`, `seccomp:/pfad`, relativ, `builtin` unter 2.33.0 abgelehnt (beide Quellen); `unconfined`, `builtin` ab 2.33.0 erlaubt |
 | SC-T-20 | R-2: Symlinkziel mit `${X:-..}` abgelehnt; eingesetzte Strings `$$`; Sperrliste auf dem fertigen, entmaskierten Modell |
 | SC-T-21 | R-3, A-1: `/proc/1`, `/proc/1/root/…`, `/proc/self`, `/proc/thread-self` abgelehnt; `/proc`, `/proc/meminfo`, `/sys/fs/cgroup` Warnung hoch; Zwischenlink und `/dev/fd`; procfs an anderer Stelle; relatives `device`/`lowerdir` abgelehnt, NFS/CIFS frei; jede Zeile von SC-21; `volume.subpath`; aufgelöst oder als Zwischenziel unter `/root`, `/run/user`, `/tmp`; Link in root-only-Ordner; `lowerdir=` mit mehreren Pfaden; vorhandenes Volume mit gesperrten Optionen (auch `start`); nicht auflösbar |
-| SC-T-22 | R-4, N-1: fremd beschreibbare Include-/env-Datei oder Elternordner: Dialog nur bei Änderung; private Datei geändert: kein Dialog; Symlinkziel gewechselt: Dialog; aufgelöster Pfad in der Liste; A-2: Container eines fremden Projekts (auch über Volume mit `device`) bindet Eingabeordner rw ein; A-3: Rechte und ACL aus dem Helper, gefälschte Worker-Angaben wirkungslos; A-9: bei `deployed` geänderte fremd beschreibbare Secret-Datei; SC-22: Variable in jedem der Schlüssel, Wert mit `$`, `${X:?}`, aufgelöst zu gesperrtem Pfad, leer oder entfernter Quelle, kein Variablenwert in `project.json`, Log oder Audit |
+| SC-T-22 | R-4, N-1: fremd beschreibbare Include-/env-Datei oder Elternordner: Dialog nur bei Änderung; private Datei geändert: kein Dialog; Symlinkziel gewechselt: Dialog; aufgelöster Pfad in der Liste; A-2: Container eines fremden Projekts (auch über Volume mit `device`) bindet Eingabeordner rw ein; A-3: Rechte und ACL aus dem Helper, gefälschte Worker-Angaben wirkungslos; A-9: bei `deployed` geänderte fremd beschreibbare Secret-Datei; SC-22: Variable in jedem der Schlüssel, Wert mit `$`, `${X:?}`, aufgelöst zu gesperrtem Pfad, leer oder entfernter Quelle, kein Variablenwert in `project.json`, Log oder Audit K-1 Golden-Test `cmd.Dir`; K-2 Grenzfälle 2.30.2, 5.7.0, 5.8.0-rc, 5.8.0; K-3 fehlend, Datei, nicht prüfbar. |
 | SC-T-23 | R-5, N-2: gleiche UID mit anderem Namen, gewechselter Dateieigentümer (`compose_owner_changed`, immer Dialog), Home außerhalb `/home`; `unregister` durch Nicht-Eigentümer `403`, bei fehlendem Konto erlaubt; A-5: Fehler der Namensauflösung = Ablehnung; A-6: Entfernen durch Nicht-Eigentümer behält `deployed.*` |
 | SC-T-24 | R-7 bis R-10: Golden-argv mit `@aio`, leerem `RestrictAddressFamilies=`, abweichenden Sockets, ohne Pfade in der argv; feste `cmd.Env`; Ordner mit `$` abgelehnt; übergroße oder unbekannte Worker-Ausgabe |
 | SC-T-25 | R-11: fremdes `working_dir` bei `stop`/`start`/`remove` unberührt; neuer fremder Container nach Bestätigung; Übernahme bei `deployed`; fremdes Volume nicht löschbar (A-7: fremdes Projektlabel oder an fremdem Container); `com.docker.compose.*` abgelehnt |
@@ -495,7 +507,7 @@ VM (Debian 13 Test-VM mit docker-ce; Debian 12 als Wegwerf-VM vor dem Release):
 |---|---|
 | SC-V-1 | B0; dazu `PrivateNetwork=yes` mit `include` aus Git/OCI: kein Verbindungsaufbau; `strace -f` der `up`-Unit mit 2.30.2 und aktueller Version: kein Öffnen vom Modell benannter Dateien; je Unit ein `socket()`-Versuch (nur `up` darf `AF_UNIX`) |
 | SC-V-2 | Admin A/B mit Home `0700` und Gruppenordner `0775`; Symlink-Tausch während `save` |
-| SC-V-3 | Stack `network` mit und ohne `migration`; `env_file: /etc/shadow` scheitert; `.env` mit `COMPOSE_REMOVE_ORPHANS=1` wirkungslos; `label_file`-Ergänzung nach `check` landet nicht im Container. Korpus für SC-22: Include-`env_file` mit Elternvorrang, Include-`.env`, zwei Include-Ebenen, `extends` über zwei Dateien, `${X:?}`, inaktive Profile, alle übrigen Konstrukte; unter `strace` steht jede von `config` geöffnete Projektdatei in der Liste (2.30.2 und aktuelle Version, erneut je Hauptversion). Include-`.env` mit `COMPOSE_EXPERIMENTAL_GIT_REMOTE=1` löst keinen Abruf aus |
+| SC-V-3 | Stack `network` mit und ohne `migration`; `env_file: /etc/shadow` scheitert; `.env` mit `COMPOSE_REMOVE_ORPHANS=1` wirkungslos; `label_file`-Ergänzung nach `check` landet nicht im Container. Korpus für SC-22: Include-`env_file` mit Elternvorrang, Include-`.env`, zwei Include-Ebenen, `extends` über zwei Dateien, `${X:?}`, inaktive Profile, alle übrigen Konstrukte; unter `strace` steht jede von `config` geöffnete Projektdatei in der Liste (2.30.2 und aktuelle Version, erneut je Hauptversion). Include-`.env` mit `COMPOSE_EXPERIMENTAL_GIT_REMOTE=1` löst keinen Abruf aus D-1 bis D-4 sind Negativfälle. Ein Korpus mit allen übrigen Konstrukten läuft unter 2.30.2 und 5.8.0 ohne `compose_key_unsupported`. |
 | SC-V-4 | Bereitstellen, danach `docker compose up` in der Konsole im selben Ordner: welche Dienste werden neu erstellt |
 | SC-V-5 | fehlender Bind-Ordner gehört dem Admin, kein root-Ordner; Abbruch und Helper-Neustart während Pull |
 | SC-V-6 | Portkonflikt v1→v2, danach vorheriger Stand |
@@ -737,7 +749,52 @@ Folgen (Vorschlag):
 
 - **2.30.2** (Release-Binary, SHA-256 geprüft): `config` und `up` über `-f -` laufen.
 - **up-Sandbox** (`DynamicUser`, `TemporaryFileSystem=/run:ro`, `BindPaths=` des Sockets): Netz nur `lo`, `/proc/net/unix` leer, `/run` enthält nur `docker.sock` und ein leeres `systemd/incoming`. Die Socket-Suche im übrigen Dateisystem blieb unvollständig.
-- **Spiegel-Include (SC-22)**, eine Ebene, 5.8.0 und 2.30.2: Die Sonde löst `${F}` zu `from-vars.env` auf, dieselbe Datei öffnet das echte `config` (`strace`). Zwei Ebenen und `extends` sind offen (SC-V-3, vor B2); weicht etwas ab, gilt SC-22 so nicht und geht an Elena zurück.
+- **Spiegel-Include (SC-22)**, eine Ebene, 5.8.0 und 2.30.2: Die Sonde löst `${F}` zu `from-vars.env` auf, dieselbe Datei öffnet das echte `config` (`strace`). Zwei Ebenen und `extends` sind nachgemessen (§22.9); wegen der dort genannten Abweichungen wurde SC-22 korrigiert (K-1 bis K-6).
+
+### 22.9 Spiegel-Include, zwei Ebenen und extends (2026-12-22)
+
+Gemessen auf der Test-VM (Debian 13) mit 2.30.2, 2.32.4, 2.40.3, 5.7.0 (Release-Binaries, SHA-256 geprüft) und 5.8.0 (Paket): echtes `config` unter `strace -f -e trace=openat,chdir`, als Admin ohne Unit und ohne Socket. Dagegen ein Prototyp der SC-22-Regel (Python, PyYAML) mit echten Sonden; maßgeblich ist „jede geöffnete Projektdatei steht in der Liste“. Skript und Protokolle: `~/dockpit-vmtest/sc22/` (`dpb2_sc22.py`, `ergebnis.txt`). „Tiefe 2“ = Include in einem Include. Bei 2.30.2 ohne `label_file` (§22.4).
+
+| Fall | < 5.8.0 | 5.8.0 |
+|---|---|---|
+| Tiefe 2, Variable in `include.path`/`project_directory`/`env_file`; Elternvorrang (`--env-file` vor Include-`env_file` Tiefe 1 vor Tiefe 2), `env_file`-Werte, die auf Elternvariablen verweisen | Liste vollständig | vollständig |
+| Tiefe 2, Include-`.env` aus abweichendem `project_directory`; relative `project_directory` auf beiden Ebenen; leeres `project_directory` | vollständig, **nur mit Arbeitsverzeichnis = Projektordner** | vollständig |
+| `extends` über zwei und drei Dateien und in derselben Datei, aus Haupt- und Include-Datei, Variablen in `file`, `service`, `env_file`, `label_file`; `include` und fremde Dienste der `extends`-Datei werden nicht gelesen | vollständig | vollständig |
+| `${X:?}` erfüllt/unerfüllt, inaktives Profil, Anker, `<<`, `!override`, `!reset ${X:?}`, mehrere Dokumente, `..` hinter Symlink | vollständig | vollständig |
+| **Tiefe 3** mit relativem `include.env_file` oder `project_directory` | **Abweichung** (D-1) | vollständig |
+| relatives `project_directory`, das es nicht gibt (schon Tiefe 1) | **Abweichung** (D-2) | **Abweichung** |
+| `pre_start[].env_file`/`label_file` | 2.30.2 bis 2.40.3: Schlüssel abgelehnt; 5.7.0 **Abweichung** (D-3) | **Abweichung** |
+| `jobs.*.extends.file` | abgelehnt oder Fehler | **Abweichung** (D-4) |
+
+**Abweichungen** (`config` endet mit 0 und öffnet eine Datei, die nicht in der Liste steht):
+
+- **D-1** (< 5.8.0): Ab Tiefe 3 löst Compose relative Angaben gegen das Arbeitsverzeichnis statt gegen den Projektordner der deklarierenden Datei auf. Statt `l1/l2/e3.env` wird `l2/e3.env` gelesen; statt `l1/l2/l3/t.env` wird `l1/l2/l1/l2/l3/t.env` gelesen. Liegt dort nichts, scheitert `config` (wie auf der Konsole). Ursache: `compose-go` `loader/include.go`; `projectDirectory()` gibt es erst ab `compose-go` 2.17.0 (Compose 5.8.0; 5.7.0 nutzt 2.16.2).
+- **D-2** (alle Versionen): `include: {path: l1/c1.yaml, project_directory: gibtsnicht}` mit `env_file: t.env` in `c1.yaml` liest `./t.env` der Hauptebene, nicht `gibtsnicht/t.env` (`localResourceLoader.Dir` nimmt bei fehlendem Ordner den Elternteil). In tieferen Ketten verschiebt das auch `extends.file`.
+- **D-3** (5.7.0, 5.8.0): `pre_start` ist eine vollständige Container-Angabe. `env_file` und `label_file` darin werden gelesen; `label_file` **bleibt im Modell** (widerspricht SC-11). `pre_start[].volumes` sind außerdem Binds, die §6/§7 nicht kennt: Nach heutiger Fassung wäre `pre_start` nur `unreviewed_key`, die Sperrliste griffe nicht.
+- **D-4** (5.8.0): `jobs` (neuer oberster Schlüssel) folgt `extends.file`; `env_file`-Pfade bleiben im Modell.
+
+Dazu **Arbeitsverzeichnis** (< 5.8.0): Mit einem anderen Arbeitsverzeichnis scheitert `config` bei relativem `include.env_file` schon ab Tiefe 2 oder liest dort liegende Dateien. SC-22 verlangt nur „dasselbe“ Arbeitsverzeichnis, legt es aber nicht fest.
+
+**Korrekturvorschläge** (Regel nicht geändert; Elena):
+
+- **K-1** Arbeitsverzeichnis von `config` und jeder Sonde ist der aufgelöste Projektordner (`cmd.Dir`).
+- **K-2** Compose < 5.8.0: Ein `include` in einer Datei der Tiefe 2 (also Tiefe 3) → Ablehnung. Ab 5.8.0 erlaubt, Grenze bleibt 16 Kontexte. Alternative: Mindestversion 5.8.0 (ändert E-1, nur nach Rückfrage).
+- **K-3** Gesetztes, nicht leeres `include.project_directory`, das kein vorhandener Ordner ist → Ablehnung (alle Versionen, auch in der Nachher-Liste).
+- **K-4** `pre_start` und oberstes `jobs` → Ablehnung (§6), in jeder Datei der YAML-Liste und im Modell; SC-11 um beide ergänzen. Je neuer Compose-Version die Pfadliste in `compose-go` `paths/resolve.go` gegen SC-22 abgleichen.
+
+**Für den Bau der Sonden (B2):**
+
+- argv und Umgebung wie §5.2: `docker-compose --ansi never --progress plain -p <name> --project-directory <dir> --env-file <vars> -f - config --format json`, `cwd=<dir>` (gemessen ohne `--profile`).
+- Eine Sonde je geparster Datei: `{"services":{"dockpit-probe":{"image":"x","labels":{"k0":"<Rohwert>",…}}}}`. Rohwerte unverändert (kein `$$`), in der Ausgabe `$$` → `$`.
+- Tiefe 0: Die Sonde geht über stdin. Tiefe n: stdin ist `{"include":[{"path":"<PrivateTmp>/m1.json","project_directory":"<abs>","env_file":["<abs>",…]}]}`, `m1.json` bindet ebenso `m2.json` ein, die letzte Datei enthält die Sonde. `env_file` nur, wenn das Original eines hat. Alle eingesetzten Strings mit `$` → `$$`.
+- `project_directory` leer oder nicht gesetzt: Ordner der ersten `path`-Datei. Alle Dateien aus `path` haben diesen Ordner als Basis.
+- `env_file`/`label_file` aller Dienste der Haupt- und Include-Dateien sammeln (auch inaktive Profile). In `extends`-Dateien nur die referenzierte Kette; Basis ist der Ordner der `extends`-Datei, Kontext (Variablen) der des Aufrufers; `include` darin nicht folgen.
+- `!reset`-Knoten **vor** dem Sammeln entfernen (sonst scheitert die Sonde an `${X:?}`), `!override` behalten.
+- Relative Pfade lexikalisch verbinden. Absolute Pfade **unbereinigt** öffnen und auflösen: `link/../c.yaml` ist für den Kernel eine andere Datei als nach `filepath.Clean`; der Projektordner daraus ist dagegen der bereinigte.
+
+Nicht gemessen: Lauf in der Unit, Debian 12, übrige Versionen, `$` in Datei- und Ordnernamen im Spiegel, `env_file: /dev/null` am Include, Symlinks im Pfad des Projektordners.
+
+**Elena 2026-12-22:** K-1 bis K-4 freigegeben (Wortlaut in §5.2 und §6), dazu K-5 (unbekannte Schlüssel auf oberster Ebene und Dienstebene ablehnen) und K-6 (Geräteanforderungen unter `deploy` warnen). SC-22 gilt mit diesen Korrekturen.
 
 ## 23. Nachtrag B1 (2026-12-22)
 
@@ -760,7 +817,7 @@ Offen für B2:
 
 Offen für Schritt 4: UI-Hinweis „ACL und Gruppenrechte entfallen“; Anzeige der zu löschenden Variablennamen (L-17).
 
-Vor B2 weiterhin: Spiegel-Include-Messung mit zwei Ebenen und `extends` (SC-22, §22.8).
+K-1 bis K-6 sind Teil von B2/B3 (§5.2, §6).
 
 Nutzer 2026-12-22: B2 bis B5, K1 und Schritt 4 laufen am Stück bis zum Browser-Test mit neuem Test-Stack.
 
