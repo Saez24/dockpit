@@ -146,9 +146,11 @@ func TestUpdateImages(t *testing.T) {
 }
 
 func TestMergeInputs(t *testing.T) {
-	last := []deployedInput{{Path: "a", Content: "1"}, {Path: "b", Content: "1"}}
-	got := mergeInputs(last, []deployedInput{{Path: "b", Content: "2"}, {Path: "c", Content: "2"}})
-	want := []deployedInput{{Path: "a", Content: "1"}, {Path: "b", Content: "2"}}
+	last := []deployedInput{{Path: "a", Resolved: "x", Content: "1"}, {Path: "b", Resolved: "y", Content: "1"},
+		{Path: "l", Resolved: "y", Content: "1"}}
+	got := mergeInputs(last, []deployedInput{{Path: "b", Resolved: "y", Content: "2"}, {Path: "c", Resolved: "z", Content: "2"}})
+	want := []deployedInput{{Path: "a", Resolved: "x", Content: "1"}, {Path: "b", Resolved: "y", Content: "2"},
+		{Path: "l", Resolved: "y", Content: "2"}}
 	if !slices.Equal(got, want) || last[1].Content != "1" {
 		t.Errorf("mergeInputs = %+v, last %+v", got, last)
 	}
@@ -222,9 +224,11 @@ func TestPreviousSecrets(t *testing.T) {
 		}
 		write("one")
 		answer := e.answer
+		// The worker reports a secrets file as an input too.
 		e.answer = func(p ConfigPlan) ConfigAnswer {
 			out := answer(p)
 			out.Files = []ModelFile{{Path: secret, State: FileReadOK, SHA256: hashHex([]byte("one"))}}
+			out.Inputs = []InputFile{{Path: secret, SHA256: hashHex([]byte("one"))}}
 			return out
 		}
 		d := &deployEnv{env: e, up: &upFake{}, rev: rev}
@@ -284,9 +288,61 @@ func TestPreviousSecrets(t *testing.T) {
 		e.answer = func(p ConfigPlan) ConfigAnswer {
 			out := answer(p)
 			out.Files = []ModelFile{{Path: secret, State: FileReadOK, SHA256: changed}}
+			out.Inputs = []InputFile{{Path: secret, SHA256: changed}}
 			return out
 		}
 		if res, err = d.check("alice", d.rev); err != nil || res.Draft != nil {
+			t.Fatalf("file check = %+v, %v", res, err)
+		}
+	})
+}
+
+// B4-5: the secrets file is a link to a file the files read as well. After
+// deploying the deployed state with its new content, the check of the folder
+// sees no change under either path.
+func TestPreviousSecretsLink(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const target, link = "/home/alice/data/token", "/home/alice/data/link"
+		model := `{"name":"web","services":{"app":{"image":"nginx","secrets":[{"source":"t"}]}},` +
+			`"secrets":{"t":{"name":"web_t","file":"` + link + `"}}}`
+		e, rev := checkEnv(t, model)
+		e.mkdir("/home/alice/data")
+		e.file(target, "one", 0o666)
+		if err := os.Symlink("token", e.real(link)); err != nil {
+			t.Fatal(err)
+		}
+		content := hashHex([]byte("one"))
+		base := e.answer
+		fromFiles := func(p ConfigPlan) ConfigAnswer {
+			out := base(p)
+			out.Files = []ModelFile{{Path: link, State: FileReadOK, SHA256: content}}
+			out.Inputs = []InputFile{{Path: target, SHA256: content}, {Path: link, SHA256: content}}
+			return out
+		}
+		e.answer = fromFiles
+		d := &deployEnv{env: e, up: &upFake{}, rev: rev}
+		s := deployed1(t, service(""))
+		e.s.up, e.s.socket, e.s.runDir = d.up, s.s.socket, filepath.Join(t.TempDir(), "run")
+		e.s.audit = func(AuditEvent) {}
+		e.images = map[string]string{"nginx": imageInspect(oldImage)}
+		d.up.run = func(context.Context, func(string, bool)) upResult {
+			d.container("running", 0, "unless-stopped", "")
+			d.containers[0].ImageID = oldImage
+			return upResult{ended: true, inactive: true}
+		}
+		if st := d.start(t); st.Outcome != JobApplied {
+			t.Fatalf("first = %+v", st)
+		}
+		content = hashHex([]byte("two"))
+		// The deployed model names the resolved file.
+		e.answer = func(ConfigPlan) ConfigAnswer {
+			return ConfigAnswer{Code: ConfigOK, Files: []ModelFile{{Path: target, State: FileReadOK, SHA256: content}}}
+		}
+		if _, st := d.startDeployed(t, ""); st.Outcome != JobApplied {
+			t.Fatalf("deployed = %+v", st)
+		}
+		e.answer = fromFiles
+		if res, err := d.check("alice", d.rev); err != nil || res.Draft != nil {
 			t.Fatalf("file check = %+v, %v", res, err)
 		}
 	})

@@ -25,6 +25,13 @@ type Engine interface {
 	// nothing else is changed through the engine.
 	ExternalNetworkCreate(ctx context.Context, body *dockeredit.ExternalNetworkBody) error
 	VolumeCreate(ctx context.Context, body *dockeredit.VolumeCreateBody) (*dockeredit.VolumeInfo, error)
+	// Stopping, starting and removing own containers, and the networks and
+	// volumes a confirmed removal names (§11).
+	ContainerStart(ctx context.Context, id string) error
+	ContainerStop(ctx context.Context, id string, timeout int) error
+	ContainerRemoveKeepVolumes(ctx context.Context, id string) error
+	NetworkRemove(ctx context.Context, id string) error
+	VolumeRemove(ctx context.Context, name string) error
 }
 
 const (

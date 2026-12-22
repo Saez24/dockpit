@@ -33,7 +33,9 @@ var (
 // job is one deployment in memory.
 type job struct {
 	id, user, stack string
-	cancel          context.CancelCauseFunc
+	// kind is set at the start and never changes.
+	kind   string
+	cancel context.CancelCauseFunc
 
 	// mu guards the fields below.
 	mu              sync.Mutex
@@ -43,6 +45,8 @@ type job struct {
 	services        []ServiceStatus
 	folders         []string
 	out             outputRing
+	objects         []JobObject
+	notes           []string
 	started, ending time.Time
 }
 
@@ -63,7 +67,8 @@ func (j *job) status(from int64) JobStatus {
 	defer j.mu.Unlock()
 	out := JobStatus{JobID: j.id, Stack: j.stack, Phase: j.phase, Outcome: j.outcome, Reason: j.reason,
 		ForceRecreate: j.force, Services: append([]ServiceStatus{}, j.services...),
-		CreatedFolders: append([]string{}, j.folders...), StartedAt: j.started}
+		CreatedFolders: append([]string{}, j.folders...), StartedAt: j.started, Kind: j.kind,
+		Objects: append([]JobObject{}, j.objects...), Notes: append([]string{}, j.notes...)}
 	out.Lines, out.From = j.out.since(from)
 	out.Next = out.From + int64(len(out.Lines))
 	if !j.ending.IsZero() {
@@ -125,6 +130,10 @@ func (s *Service) Cancel(user, id string, ev *AuditEvent) (CancelResult, error) 
 		return CancelResult{}, err
 	}
 	ev.Stack = j.stack
+	// A removal is not cancelled half way (stack-remove spec §6).
+	if _, done := j.finished(); j.kind == KindRemove && !done {
+		return CancelResult{}, fail(CodeConflict, "", errors.New("a removal cannot be cancelled"))
+	}
 	j.cancel(errCancelled)
 	return CancelResult{JobID: id, Stack: j.stack}, nil
 }
@@ -572,15 +581,34 @@ func (s *Service) recoverJobs() bool {
 			s.log.Warn("compose recovery: job file", "stack", name, "error", err)
 			m.JobID = ""
 		}
-		if err := s.update(name, func(p *project) { p.LastOutcome, p.LastJobID = JobInterrupted, m.JobID }); err != nil {
+		// A removal may have removed something; stop and start say nothing
+		// about the last deployment.
+		op, outcome := OpDeploy, JobInterrupted
+		switch m.Kind {
+		case KindStop:
+			op = OpStop
+		case KindStart:
+			op = OpStart
+		case KindRemove:
+			op, outcome = OpRemove, JobRemovePartial
+		}
+		if err := s.update(name, func(p *project) {
+			p.LastJobID = m.JobID
+			if op != OpStop && op != OpStart {
+				p.LastOutcome = outcome
+			}
+		}); err != nil {
 			s.log.Warn("compose recovery", "stack", name, "error", err)
 			continue
 		}
 		if err := s.store.remove(name, jobFileName); err != nil {
 			s.log.Warn("compose recovery", "stack", name, "error", err)
 		}
-		s.audit(AuditEvent{Operation: OpDeploy, Outcome: JobInterrupted, User: m.User, Stack: name, JobID: m.JobID,
-			Images: s.runningImages(name)})
+		ev := AuditEvent{Operation: op, Outcome: outcome, User: m.User, Stack: name, JobID: m.JobID}
+		if op == OpDeploy {
+			ev.Images = s.runningImages(name)
+		}
+		s.audit(ev)
 	}
 	entries, err := os.ReadDir(s.runDir)
 	if err != nil {

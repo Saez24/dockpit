@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,6 +47,26 @@ var composeCalls = []struct{ method, path, body string }{
 	{"POST", "/web/networks", `{"network":"lan","driver":"macvlan","parent":"eth0","subnet":"192.168.1.0/24",` +
 		`"gateway":"192.168.1.1","confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`},
 	{"POST", "/web/volumes", `{"volume":"data","confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`},
+	{"POST", "/web/stop", "{}"},
+	{"POST", "/web/start", "{}"},
+	{"POST", "/web/remove/preview", `{"deleteVolumes":true}`},
+	{"POST", "/web/remove", `{"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn","confirmName":"web"}`},
+	{"DELETE", "/web", `{"confirmName":"web"}`},
+}
+
+func validComposeRemovePreview() map[string]any {
+	res := func(name, reason string) []any {
+		return []any{map[string]any{"name": name, "remove": reason == "", "reason": reason}}
+	}
+	return map[string]any{"name": "web", "deleteVolumes": true,
+		"containers": []any{map[string]any{"service": "app", "name": "web-app-1", "class": "own", "state": "running",
+			"stopTimeout": 10}},
+		"networks": res("web_default", ""), "volumes": res("web_data", "in_use"),
+		"warnings": []any{"container_data_lost"}, "uncheckedStacks": []any{},
+		"calls": []any{"POST /v1.44/containers/" + strings.Repeat("a", 64) + "/stop?t=10",
+			"DELETE /v1.44/containers/" + strings.Repeat("a", 64) + "?force=false&v=false",
+			"DELETE /v1.44/volumes/web_data?force=false"},
+		"keepsState": false, "confirmNonce": strings.Repeat("n", 22), "expiresAt": "2026-12-22T12:00:00Z"}
 }
 
 func validComposeCheck() map[string]any {
@@ -65,7 +86,8 @@ func validComposeCheck() map[string]any {
 const composeJobID = "jjjjjjjjjjjjjjjjjjjjjj"
 
 func validComposeJob() map[string]any {
-	return map[string]any{"jobId": composeJobID, "stack": "web", "phase": "verify", "outcome": "", "reason": "",
+	return map[string]any{"jobId": composeJobID, "stack": "web", "kind": "deploy", "objects": []any{}, "notes": []any{},
+		"phase": "verify", "outcome": "", "reason": "",
 		"forceRecreate": false, "services": []any{map[string]any{"name": "app", "state": "starting", "ok": false,
 			"expected": 1, "containers": 1, "exitCode": 0, "restarts": 0}},
 		"createdFolders": []any{"/home/alex/web/data"}, "lines": []any{"SECRET_OUTPUT"}, "from": 4, "next": 5,
@@ -73,6 +95,11 @@ func validComposeJob() map[string]any {
 }
 
 func composeFake(e *stackEnv) {
+	for _, path := range []string{"/web/stop", "/web/start", "/web/remove"} {
+		e.fake.set("POST "+composeHlp+path, stackJSON(202, map[string]any{"jobId": composeJobID}))
+	}
+	e.fake.set("POST "+composeHlp+"/web/remove/preview", stackJSON(200, validComposeRemovePreview()))
+	e.fake.set("DELETE "+composeHlp+"/web", stackJSON(200, map[string]any{"name": "web"}))
 	e.fake.set("POST "+composeHlp+"/web/deploy", stackJSON(202, map[string]any{"jobId": composeJobID}))
 	e.fake.set("POST "+composeHlp+"/web/networks", stackJSON(200, map[string]any{"network": "lan"}))
 	e.fake.set("POST "+composeHlp+"/web/volumes", stackJSON(200, map[string]any{"volume": "data"}))
@@ -98,7 +125,9 @@ func TestComposeRoutes(t *testing.T) {
 		e.logs.Reset()
 		w := e.do(c.method, composeBase+c.path, c.body, nil, e.s)
 		status := 200
-		if strings.HasSuffix(c.path, "/deploy") {
+		if slices.ContainsFunc([]string{"/deploy", "/stop", "/start", "/remove"}, func(s string) bool {
+			return strings.HasSuffix(c.path, s)
+		}) {
 			status = 202
 		}
 		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" {
@@ -400,9 +429,36 @@ func TestComposeJobRoutes(t *testing.T) {
 		"folder":     with("createdFolders", []any{"/etc/RAW"}),
 		"new field":  with("RAW", 1),
 		"stack name": with("stack", "RAW"),
+		"kind":       with("kind", "RAW"),
+		"object":     with("objects", []any{map[string]any{"kind": "container", "name": "a", "result": "RAW"}}),
+		"note":       with("notes", []any{"RAW"}),
 	} {
 		e.fake.set("GET "+composeHlp+"-jobs/"+composeJobID, stackJSON(200, answer))
 		if w := e.do("GET", job, "", nil, e.s); w.Code != 502 || strings.Contains(w.Body.String(), "RAW") {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body)
+		}
+	}
+}
+
+// The removal preview reaches the browser only with known codes.
+func TestComposeRemovePreviewProjection(t *testing.T) {
+	e := newStackEnv(t)
+	composeFake(e)
+	for name, change := range map[string]func(m map[string]any){
+		"name":    func(m map[string]any) { m["name"] = "db" },
+		"volumes": func(m map[string]any) { m["deleteVolumes"] = false },
+		"warning": func(m map[string]any) { m["warnings"] = []any{"RAW"} },
+		"call":    func(m map[string]any) { m["calls"] = []any{"POST /RAW"} },
+		"reason": func(m map[string]any) {
+			m["volumes"] = []any{map[string]any{"name": "v", "remove": false, "reason": "RAW"}}
+		},
+		"field": func(m map[string]any) { m["RAW"] = 1 },
+	} {
+		answer := validComposeRemovePreview()
+		change(answer)
+		e.fake.set("POST "+composeHlp+"/web/remove/preview", stackJSON(200, answer))
+		w := e.do("POST", composeBase+"/web/remove/preview", `{"deleteVolumes":true}`, nil, e.s)
+		if w.Code != 502 || strings.Contains(w.Body.String(), "RAW") {
 			t.Errorf("%s = %d %s", name, w.Code, w.Body)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -68,6 +69,11 @@ type env struct {
 	netList     []dockeredit.StackNetworkInfo
 	madeNets    []dockeredit.ExternalNetworkBody
 	madeVolumes []string
+	// calls are the other changes, fail their errors.
+	calls []string
+	fail  map[string]error
+	// onCall runs before a change takes effect.
+	onCall func(string)
 }
 
 func (e *env) NetworkList(context.Context) ([]dockeredit.StackNetworkInfo, error) {
@@ -114,6 +120,66 @@ func (e *env) NetworkInspect(_ context.Context, name string) ([]byte, error) {
 
 func (e *env) VolumeInspect(_ context.Context, name string) ([]byte, error) {
 	return inspect(e.volumes, name)
+}
+
+// The changes of stop, start and removal. calls records them in order, fail
+// makes one of them fail, and each takes effect on the fake state.
+func (e *env) call(c string) error {
+	e.calls = append(e.calls, c)
+	if e.onCall != nil {
+		e.onCall(c)
+	}
+	return e.fail[c]
+}
+
+func (e *env) setState(id, state string) {
+	for i := range e.containers {
+		if e.containers[i].ID == id {
+			e.containers[i].State = state
+		}
+	}
+}
+
+func (e *env) ContainerStart(_ context.Context, id string) error {
+	err := e.call("start " + id[:1])
+	if err == nil {
+		e.setState(id, "running")
+	}
+	return err
+}
+
+func (e *env) ContainerStop(_ context.Context, id string, _ int) error {
+	err := e.call("stop " + id[:1])
+	if err == nil {
+		e.setState(id, "exited")
+	}
+	return err
+}
+
+func (e *env) ContainerRemoveKeepVolumes(_ context.Context, id string) error {
+	err := e.call("rm " + id[:1])
+	if err == nil {
+		e.containers = slices.DeleteFunc(e.containers, func(c dockeredit.StackContainer) bool { return c.ID == id })
+		e.all = slices.DeleteFunc(e.all, func(c dockeredit.ContainerSummary) bool { return c.ID == id })
+	}
+	return err
+}
+
+func (e *env) NetworkRemove(_ context.Context, id string) error {
+	err := e.call("rmnet " + id[:1])
+	if err == nil {
+		e.netList = slices.DeleteFunc(e.netList, func(n dockeredit.StackNetworkInfo) bool { return n.ID == id })
+		delete(e.networks, id)
+	}
+	return err
+}
+
+func (e *env) VolumeRemove(_ context.Context, name string) error {
+	err := e.call("rmvol " + name)
+	if err == nil {
+		delete(e.volumes, name)
+	}
+	return err
 }
 
 // configFake stands for the config worker.

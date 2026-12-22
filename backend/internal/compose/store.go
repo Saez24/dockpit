@@ -482,3 +482,36 @@ func (s store) write(name, file string, data []byte) (err error) {
 	}
 	return syncRoot(dir)
 }
+
+// drop removes the registration name. project.json goes last, so an
+// interrupted removal leaves a defective entry and not a half empty one.
+func (s store) drop(name string) error {
+	root, err := s.root()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := openDirIn(root, name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	list, err := entries(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range list {
+		if e.Name() != projectFile {
+			if err := dir.Remove(e.Name()); err != nil {
+				return err
+			}
+		}
+	}
+	if err := dir.Remove(projectFile); err != nil {
+		return err
+	}
+	if err := root.Remove(name); err != nil {
+		return err
+	}
+	return syncRoot(root)
+}

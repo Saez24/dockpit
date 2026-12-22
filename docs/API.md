@@ -897,7 +897,7 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 
 ### Stacks mit Docker Compose
 
-Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs/stack-compose.md). Die Compose-Datei liegt im Projektordner unter dem Home eines Admins und wird mit dessen Rechten gelesen und geschrieben; Variablen samt Werten liegen beim Helper (root, `0600`). Stoppen, Starten, Entfernen und das Löschen einer Registrierung folgen im nächsten Teilschritt.
+Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs/stack-compose.md). Die Compose-Datei liegt im Projektordner unter dem Home eines Admins und wird mit dessen Rechten gelesen und geschrieben; Variablen samt Werten liegen beim Helper (root, `0600`).
 
 **Zugriff:** `GET /api/docker/compose` braucht nur eine Session. Alle anderen Routen brauchen Verwaltungszugriff, schreibende zusätzlich `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`. `{name}`: `^[a-z0-9][a-z0-9_-]{0,31}$` ohne `-dockpit-bak-<8 Hex>`, sonst `404 stack_not_found`. Alle Antworten `Cache-Control: no-store`.
 
@@ -916,6 +916,11 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | `POST /api/docker/compose/{name}/deploy` | `{confirmNonce, acknowledged[], confirmName?}` (2 KiB) | **`202`** `{jobId}` ([unten](#bereitstellen-und-job)) |
 | `POST /api/docker/compose/{name}/networks` | `{network, driver, parent?, subnet?, gateway?, ipRange?, confirmNonce}` (2 KiB) | `{network}` ([unten](#netzwerke-und-volumes-anlegen)) |
 | `POST /api/docker/compose/{name}/volumes` | `{volume, confirmNonce}` (1 KiB) | `{volume}` |
+| `POST /api/docker/compose/{name}/stop` | `{}` (1 KiB) | **`202`** `{jobId}` ([unten](#stoppen-starten-entfernen-registrierung-löschen)) |
+| `POST /api/docker/compose/{name}/start` | `{}` (1 KiB) | **`202`** `{jobId}` |
+| `POST /api/docker/compose/{name}/remove/preview` | `{deleteVolumes}` (1 KiB) | Vorschau ([unten](#stoppen-starten-entfernen-registrierung-löschen)) |
+| `POST /api/docker/compose/{name}/remove` | `{confirmNonce, confirmName}` (1 KiB) | **`202`** `{jobId}` |
+| `DELETE /api/docker/compose/{name}` | `{confirmName}` (1 KiB) | `{name}` |
 | `GET /api/docker/compose-jobs/{jobId}?from=` | – | [Job-Objekt](#bereitstellen-und-job) |
 | `POST /api/docker/compose-jobs/{jobId}/cancel` | `{}` (1 KiB) | `{jobId, stack}` |
 
@@ -923,7 +928,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 
 - `state`: `not_deployed`, `running`, `partial`, `stopped`, `unknown` (Docker nicht erreichbar).
 - `fileState` registrierter Stacks: `ok`, `missing` (auch: keine reguläre Datei oder nicht ohne Symlink erreichbar), `owner_changed`, `storage_invalid` (dann `dir`, `file`, `owner` leer).
-- `lastOutcome`: Ausgang des letzten Bereitstellens: `""`, `applied`, `failed`, `cancelled`, `interrupted`.
+- `lastOutcome`: Ausgang des letzten Bereitstellens oder Entfernens: `""`, `applied`, `failed`, `cancelled`, `interrupted`, `removed`, `remove_partial`. Stoppen und Starten ändern ihn nicht.
 - `foreignContainers`: Container mit dem Projektnamen, aber anderem Ordner; sie zählen nicht in `containers`.
 - `home` ist das Home des angemeldeten Benutzers, wenn es unter `/home/` liegt, sonst `""`; nur für den Ordnervorschlag (`<home>/compose/<name>`). `dockpitd` liest es aus `/etc/passwd`; Konten nur aus LDAP o. ä. bekommen `""`.
 - Fremde Compose-Projekte (`registered:false`): nur Name, Status und Zähler; `adoptable`, wenn der Name als Stack-Name taugt. Höchstens 200; Einmal-Container (`compose run`) zählen nicht.
@@ -981,7 +986,7 @@ Legt an, was die Prüfung als `network_missing` bzw. `volume_missing` gemeldet h
 
 Dazu `busy` (ein Job läuft), `rate_limited`, `docker_unavailable`, `compose_unavailable`.
 
-**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,deploy,job_cancel,network_create,volume_create,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `network_create` und `volume_create` nennen den Ressourcennamen (auch bei Ablehnung durch den Helper), `network_create` dazu `driver`, `parent`, `subnet`, `gateway` und `ip_range`. `deploy` nennt als `pull` die wirksame Richtlinie (`never` beim Bereitstellen des vorherigen Stands). `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe. Scheitert beim Start des Helpers die Bereinigung eines unterbrochenen Jobs, steht `helper_compose_recovery` im Audit und `deploy` antwortet `busy`. Der Helper schreibt `deploy_start` vor dem ersten Schreibzugriff (scheitert das, läuft nichts) und am Ende `deploy` mit `outcome` `success`, `failed`, `cancelled` oder `interrupted`, Job-ID, Modell-Hash, Autor eines fremden Entwurfs, angelegten Ordnern und Image-IDs mit Tags und Digests. Das Abrufen eines Jobs wird nicht protokolliert, nur eine Verweigerung.
+**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,deploy,job_cancel,network_create,volume_create,stop,start,remove_preview,remove,unregister,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `network_create` und `volume_create` nennen den Ressourcennamen (auch bei Ablehnung durch den Helper), `network_create` dazu `driver`, `parent`, `subnet`, `gateway` und `ip_range`. `deploy` nennt als `pull` die wirksame Richtlinie (`never` beim Bereitstellen des vorherigen Stands). `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe. Scheitert beim Start des Helpers die Bereinigung eines unterbrochenen Jobs, steht `helper_compose_recovery` im Audit und `deploy` antwortet `busy`. Der Helper schreibt `deploy_start` vor dem ersten Schreibzugriff (scheitert das, läuft nichts) und am Ende `deploy` mit `outcome` `success`, `failed`, `cancelled` oder `interrupted`, Job-ID, Modell-Hash, Autor eines fremden Entwurfs, angelegten Ordnern und Image-IDs mit Tags und Digests. Das Abrufen eines Jobs wird nicht protokolliert, nur eine Verweigerung.
 
 #### Bereitstellen und Job
 
@@ -992,9 +997,12 @@ Dazu `busy` (ein Job läuft), `rate_limited`, `docker_unavailable`, `compose_una
 ```
 {
   "jobId": "<22>", "stack": "web",
-  "phase": "folders" | "up" | "verify" | "done",
-  "outcome": "" | "applied" | "failed" | "cancelled" | "interrupted",
-  "reason":  "" | "state" | "folders" | "sandbox" | "unit" | "up" | "timeout" | "verify",
+  "kind": "deploy" | "stop" | "start" | "remove",
+  "phase": "folders" | "up" | "verify" | "stopping" | "starting" | "removing" | "done",
+  "outcome": "" | "applied" | "failed" | "cancelled" | "interrupted" | "removed" | "remove_partial",
+  "reason":  "" | "state" | "folders" | "sandbox" | "unit" | "up" | "timeout" | "verify" | "stop" | "start" | "remove",
+  "objects": [{ "kind": "container" | "network" | "volume", "name", "result" }],
+  "notes": ["network_kept" | "volume_kept" | "restart_failed"],
   "forceRecreate": false,
   "services": [{ "name", "state", "ok", "expected", "containers", "exitCode", "restarts" }],
   "createdFolders": ["/home/…"],
@@ -1010,6 +1018,41 @@ Dazu `busy` (ein Job läuft), `rate_limited`, `docker_unavailable`, `compose_una
 - `lines` sind die Zeilen ab Nummer `from`; die nächste Abfrage nimmt `?from=<next>` (höchstens 12 Ziffern, sonst `400`). Ist `from` größer als angefragt, fehlen ältere Zeilen (Ringpuffer 500, Zeile höchstens 1 KiB, ohne ANSI- und Steuerzeichen, gespeicherte Werte ab 6 Zeichen maskiert; Hilfsschutz, keine Garantie).
 - `createdFolders` sind die angelegten Bind-Ordner. Sie werden nur entfernt, wenn der Job vor `up` endet und sie leer sind.
 - Abbrechen und ein Ende des Helpers (`interrupted`) setzen nichts zurück: schon erstellte Container bleiben, der zuletzt erfolgreiche Stand bleibt gespeichert. `cancel` eines beendeten Jobs ändert nichts.
+
+#### Stoppen, Starten, Entfernen, Registrierung löschen
+
+Alle über die Engine-API, nie `compose stop|down`. Angefasst werden nur **eigene** Container: Projektlabel = Name und Arbeitsverzeichnis = Projektordner oder bei einer Übernahme bestätigte ID. Fremde und Einmal-Container (`compose run`) mit dem Projektnamen werden genannt (`kept`), nicht angefasst.
+
+`stop`, `start` und `remove` sind Jobs (ein Job helperweit, `409 busy`); Abruf über `compose-jobs/{jobId}` wie beim Bereitstellen. `services`, `lines`, `createdFolders` sind dabei leer, der Fortschritt steht in `objects`. `result`: `""` (offen), `stopped`, `started`, `unchanged` (lief schon bzw. stand schon; beim Starten auch pausiert), `removed`, `already_gone`, `kept`, `failed`.
+
+- **Stoppen:** abhängige Dienste zuerst (`depends_on`); jeder erhöhte Admin, ohne Dateizugriff. Ein Fehler hält die anderen nicht auf (`failed`, `reason: "stop"`).
+- **Starten:** Abhängigkeiten zuerst; auf `service_healthy` und `service_completed_successfully` wird höchstens 60 s gewartet. Der Handelnde muss die Compose-Datei lesen dürfen (fehlt sie: nur der Eigentümer). Vorher werden Binds und Volume-Optionen gegen die Sperrliste geprüft: `422 compose_invalid` mit `findings` (`service`, `key: "volumes"`, `path`), dann startet nichts. Im Job wird je Container direkt vor dem Start erneut geprüft (`failed`, `reason: "start"`). Pausierte Container werden nicht fortgesetzt. Ein Fehler beendet den Job (`failed`, `reason: "start"`). Kein Erfolgsnachweis wie beim Bereitstellen.
+- Abbrechen (`cancel`) geht bei `stop` und `start`, bei `remove` antwortet es `409 conflict`.
+
+**Vorschau `remove/preview`** (jeder erhöhte Admin, die Bestätigung läuft ab):
+
+```
+{
+  "name": "web", "deleteVolumes": false,
+  "containers": [{ "service", "name", "class": "own"|"confirmed"|"foreign"|"oneoff", "state", "stopTimeout" }],
+  "networks": [{ "name", "remove": true, "reason": "" }],
+  "volumes":  [{ "name", "remove": false, "reason": "keep" }],
+  "warnings": [], "uncheckedStacks": [], "calls": ["DELETE /v1.44/containers/…"],
+  "keepsState": false, "confirmNonce": "…", "expiresAt": "<RFC 3339>"
+}
+```
+
+- Entfernt werden nur `own` und `confirmed`. `state` wie bei Docker oder `other`.
+- `reason` (nur bei `remove: false`): `keep` (Volumes nicht gewählt), `external`, `in_use` (ein anderer Container hängt daran, auch gestoppt), `not_owned`, `definition_unreadable`.
+- `warnings`: `unrelated_containers` (fremde oder Einmal-Container bleiben), `anonymous_volumes_orphaned`, `network_namespace_dependents`, `volumes_data_loss`, `references_unchecked` (siehe `uncheckedStacks`), `container_data_lost`.
+- `keepsState: true`: Der Handelnde ist nicht Eigentümer; der bereitgestellte Stand bleibt. Datei und Ordner bleiben immer.
+- `422 no_changes`: nichts zu entfernen.
+
+**`remove`:** `confirmName` = Stack-Name, sonst `403 denied` (wie eine unbekannte oder benutzte Nonce). Hat sich etwas geändert: `409 conflict`, neue Vorschau. Scheitert ein Stopp, werden die gestoppten wieder gestartet (jeder, auch wenn einer nicht startet) und nichts entfernt (`failed`, `reason: "stop"`; scheitert auch der Start: `remove_partial`, Hinweis `restart_failed`). Scheitert das Entfernen eines Containers: `remove_partial`, `reason: "remove"`, Netzwerke und Volumes bleiben unberührt. Bleibt nur ein Netzwerk oder Volume: `removed` mit `network_kept`/`volume_kept`. Weiter geht es immer über eine neue Vorschau.
+
+**`DELETE /{name}`** löscht Registrierung, Variablen und Stand, nie Datei oder Ordner. Nur der Eigentümer (Name und UID) `403 compose_file_readonly` (`reason: "owner"`); jeder erhöhte Admin, wenn das Konto nicht mehr existiert oder eine andere UID hat (Fehler der Namensauflösung: `403`, `reason: "account"`). `409 conflict` mit `reason: "resources"`, solange eigene Container oder entfernbare Netzwerke da sind. `409 busy`, solange ein Job auf dem Stack läuft oder ein unterbrochener Job noch nicht beendet ist. Falscher Name: `403 denied`.
+
+**Audit:** Vor dem ersten Docker-Aufruf synchron `stop_start`, `start_start` bzw. `remove_start` mit Container-IDs und Objekten, am Ende `stop`, `start`, `remove` mit Ergebnis je Objekt; dazu `delete_volumes`. Vor jedem gelöschten Netzwerk und Volume schreibt der Helper zusätzlich synchron `helper_compose_network_remove_start` bzw. `helper_compose_volume_remove_start` mit Job-ID und Name; scheitert das, bleibt das Objekt (`network_kept`/`volume_kept`). `unregister` wird vor dem Löschen geschrieben, bei der Ausnahme mit `old_owner` und `reason` (`owner_account_gone`, `owner_uid_changed`).
 
 #### Prüfen (`check`)
 

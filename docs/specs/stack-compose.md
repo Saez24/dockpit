@@ -404,7 +404,7 @@ Text: „Die bisherigen Container werden ersetzt. Daten ziehen nicht mit um. Das
 
 - **Stoppen/Starten:** Engine-API, **nur eigene Container** (SC-19); fremde mit gleichem Projektlabel werden genannt, nicht angefasst. Abhängige zuerst bzw. zuletzt (Label `com.docker.compose.depends_on`, Format `dienst:bedingung:restart`, B0 §22.5; mehrere durch Komma getrennt ist nicht gemessen). Ein Klick, Audit. Start prüft vorher Mounts und Volume-Optionen gegen die Sperrliste.
 - **Entfernen (alle erhöhten Admins):** Logik aus stack-remove (Vorschau, Klassen, Journal, Teilfehler), ohne `compose down`. Nur eigene Container (SC-19), statt `io.dockpit.stack`. Netzwerke des Projekts nur, wenn kein fremder Container dran hängt; externe Netze und Volumes nie. Volumes nur mit Häkchen und nur, wenn sie im gespeicherten Stand stehen oder an eigenen Containern hängen; **nie** Volumes mit fremdem Projektlabel oder an fremden Containern. **Namen eintippen**. Danach löscht nur ein Entfernen durch den Eigentümer `deployed.*`; entfernt ein anderer Admin, bleiben sie erhalten. Datei und Ordner im Home bleiben immer.
-- **Registrierung löschen (N-2):** nur der Eigentümer (UID und Name). Gibt es das Konto `ownerName` nicht mehr oder hat es eine andere UID, jeder erhöhte Admin. „Gibt es nicht mehr“ gilt nur bei der eindeutigen Antwort „unbekannter Benutzer“; ein Fehler der Namensauflösung (NSS, LDAP) führt zur Ablehnung. Immer nur ohne eigene Container und Netzwerke; löscht `vars.json` und Stand, **Namen eintippen**, Audit (bei der Ausnahme mit altem Eigentümer und Grund).
+- **Registrierung löschen (N-2):** nur der Eigentümer (UID und Name). Gibt es das Konto `ownerName` nicht mehr oder hat es eine andere UID, jeder erhöhte Admin. „Gibt es nicht mehr“ gilt nur bei der eindeutigen Antwort „unbekannter Benutzer“; ein Fehler der Namensauflösung (NSS, LDAP) führt zur Ablehnung. Immer nur ohne eigene Container und Netzwerke; löscht `vars.json` und Stand, **Namen eintippen**, Audit (bei der Ausnahme mit altem Eigentümer und Grund). Grenze: Fällt LDAP/SSSD aus, kann die Namensauflösung fälschlich „unbekannter Benutzer“ statt eines Fehlers melden; dann darf ein anderer erhöhter Admin die Registrierung löschen (nie Datei, Ordner oder laufende Ressourcen).
 - Einzelne Stack-Container bleiben in Bearbeiten und Entfernen gesperrt (`compose_managed`), mit Verweis auf den Stack.
 
 ## 12. Audit
@@ -927,7 +927,7 @@ B4 gebaut: Quelle `deployed` (vorherigen Stand bereitstellen, Images aktualisier
 
 **Befunde der Sicherheitsprüfung (B4-1 bis B4-4), behoben:**
 
-- B4-1: `deployed.inputs` wächst beim Bereitstellen aus `deployed` nicht mehr. Die gelesenen Secret- und Config-Dateien ersetzen nur Einträge mit gleichem Pfad; neue Pfade werden nicht angehängt, weil sie keine Eingaben des Datei-Checks sind und dieser sonst eine Änderung und einen Entwurf meldete. Secret-Änderungen verfolgt `deployed.secrets`.
+- B4-1: `deployed.inputs` wächst beim Bereitstellen aus `deployed` nicht mehr. Die gelesenen Secret- und Config-Dateien ersetzen Einträge mit gleichem Pfad und geben Einträgen mit gleichem aufgelösten Pfad den Inhalt (B4-5); neue Pfade werden nicht angehängt. Secret- und Config-Dateien sind schon Eingaben des Datei-Checks. Secret-Änderungen verfolgt `deployed.secrets`.
 - B4-2: Das Audit nennt den geprüften Ressourcennamen schon vor dem Helper-Aufruf; beide Audits nennen `gateway` und `ip_range`.
 - B4-3: Das Audit der Bereitstellung nennt die wirksame Pull-Richtlinie (`never`).
 - B4-4: Ein Stand ohne Image-ID ergibt `compose_previous_unavailable`, sobald die Referenz wieder ein Image benennt.
@@ -959,6 +959,54 @@ Debian 13 (systemd 257.13, Docker 29.10.0 mit containerd-Image-Store, Compose 5.
 - Der Job meldet kurz `phase: done` bei leerem `outcome` (Stand wird gespeichert). Die Oberfläche richtet sich nach `outcome`.
 
 **Nicht gemessen:** SC-V-4, Debian 12.
+
+## 29. Nachtrag B5 (2026-12-22)
+
+B5 gebaut: Stoppen, Starten, `remove.preview`/`remove`, `unregister`; dazu B4-5 (`mergeInputs` gleicht auch über den aufgelösten Pfad ab).
+
+**Abweichungen und Festlegungen der Umsetzung:**
+
+- Das Entfernen liegt in `internal/compose`. Aus `stack-remove` wiederverwendet: Engine-Aufrufe samt Vorschauzeilen, Stopp-Timeout, Volume-Fingerabdruck, Netzwerk-Verweise, Gründe und Warnungen, Prüfung je Objekt vor dem Löschen. Kein eigenes Journal je Schritt: `job.json` hält die Art des Jobs, `remove_start` alle Objekte. Nach Absturz wird nichts gelöscht **und nichts wieder gestartet**, Ausgang `remove_partial` (stack-remove §6 startet in der Stopp-Phase wieder). SIGTERM während des Stoppens: `interrupted`, während des Löschens: `remove_partial`.
+- Volumes werden nur gelöscht, wenn ihr Projektlabel **gleich** dem Stack-Namen ist (strenger als §11 „nie fremdes Label“: auch ohne Label bleibt es), Treiber `local` ohne Optionen. Anonyme nie.
+- Netzwerke: das Projektlabel allein genügt nicht; das Netz muss im bereitgestellten Modell stehen oder an einem zu entfernenden Container hängen. Als `external` in diesem oder einem anderen registrierten Stand genannte Netze und Volumes bleiben.
+- Bleibt beim Entfernen durch den Eigentümer ein zu entfernendes Netz oder Volume übrig, bleibt auch der Stand, sonst wäre es nicht mehr entfernbar.
+- `unregister` verlangt: keine eigenen Container und kein Netzwerk, das ein Entfernen jetzt löschen würde. Netze, an denen fremde Container hängen, sperren nicht.
+- Starten wartet auf `service_healthy` und `service_completed_successfully` (höchstens 60 s); ein Erfolgsnachweis nach SC-13 findet nicht statt.
+- Stoppen und Starten ändern `lastOutcome` nicht.
+- Vor jedem gelöschten Netzwerk und Volume schreibt der Job synchron `network_remove_start` bzw. `volume_remove_start` (Job-ID, Name), erst nach den Prüfungen und direkt vor dem Aufruf. Lässt sich der Eintrag nicht schreiben, bleibt das Objekt (`kept`, `network_kept`/`volume_kept`).
+- Starten prüft die Sperrliste vor dem Job für alle Container und im Job je Container noch einmal direkt vor dem Start; schlägt die zweite Prüfung an: `failed`/`start`. Pausierte Container bleiben pausiert (`unchanged`).
+- Scheitert beim Entfernen ein Stopp, versucht der Wiederanlauf jeden gestoppten Container, auch wenn einer nicht startet.
+- `unregister` antwortet `busy`, solange ein unterbrochener Job nicht beendet ist.
+- Neue Werte: `no_changes` (422, bestehender Code), `conflict` mit `reason: resources`, Job-Felder `kind`, `objects`, `notes`.
+
+**Nicht gemessen:** SC-V-8, `depends_on`-Label mit mehreren Einträgen (§22.5).
+
+## 30. VM-Nachweis B5 (2026-12-22)
+
+Debian 13 (systemd 257.13, Kernel 6.12.118, Docker 29.10.0, Compose 5.8.0), Stand `281fe9f`, echter Helper und `dockpitd`, Units unter `/run`, Wegwerfkonten `dpb5*`. 82 Prüfungen bestanden, kein Codefehler. Rückbau vollständig (Konten, Docker-Ressourcen, Images wie vorher; die übrigen Container liefen ohne Neustart weiter).
+
+| Nachweis | Befund |
+|---|---|
+| Label `depends_on` mit mehreren Einträgen (§22.5) | `k-cache:service_started:false,m-migrate:service_completed_successfully:false,z-db:service_healthy:false` |
+| Stoppen | durch zweiten Admin ohne Dateizugriff `applied`; abhängige Dienste zuerst, beendeter Einmal-Dienst `unchanged` |
+| Starten | Abhängigkeiten zuerst; der abhängige Dienst erst nach `healthy` und Exit 0 der Abhängigkeiten; `unhealthy` und gescheiterter Einmal-Dienst: `failed`/`start`, Abhängige nicht gestartet; Admin ohne Dateizugriff `compose_file_unreadable` |
+| Starten mit gesperrter Quelle | Bind auf `/root`, `/var/lib/dockpit-helper`, `/run/dockpit`, `/proc/1/root` und Volume-`device` auf `/root`, `/run/user`: `422 compose_invalid`, auch der freie Dienst startet nicht; wiederhergestellt: `applied` |
+| Fremde und Einmal-Container mit Projektlabel | bei `stop`, `start`, `remove` unverändert (`kept`) |
+| SC-V-8 ohne Volumes | nur eigene Container und das Netz `default`; Netz mit fremdem Container `in_use`, `external` eines anderen Stacks `external`, nur gelabeltes Netz `not_owned`; alle Volumes bleiben |
+| SC-V-8 mit Volumes | nur das Volume mit eigenem Projektlabel gelöscht; ohne Label, fremdes Label, `external`, `driver_opts` bleiben |
+| Vorschau und Nonce | falscher Name, zweite Verwendung, anderer Admin `403`; fremder Container neu an einem zu löschenden Netz `409` |
+| Entfernen durch zweiten Admin | `keepsState`, `deployed.*` byte-gleich; der Eigentümer stellt daraus wieder bereit |
+| Entfernen durch den Eigentümer | `deployed.*` weg; Datei und Ordner unverändert |
+| `unregister` | mit eigenen Containern `409 resources`; Nicht-Eigentümer `403`; Konto gelöscht bzw. andere UID: zweiter Admin darf, Audit mit `old_owner` und `reason`; Datei und Ordner bleiben |
+| ohne Verwaltungszugriff | `stop`, `start`, `remove/preview`, `DELETE` je `403` |
+
+**Beobachtungen:**
+
+- Starten prüft nur die Sperrliste (§11), nicht die Warnungen aus §6. Zeigt ein Bind nach dem Bereitstellen per Link auf `/`, startet der Container ohne neue Bestätigung. Bei `/var/run/docker.sock` lehnte im Versuch nur Docker ab (Socket auf vorhandenes Verzeichnis). Entspricht dem Restfenster aus §7; für die Sicherheitsprüfung.
+- Ein nach der Vorschau neu angelegter fremder Container ändert den Plan nicht, wenn er kein Netz und Volume des Plans berührt: Er bleibt stehen (wie bei stack-remove).
+- Entfernt der Eigentümer ohne Volumes, ist der Stand weg; eine zweite Vorschau mit Volumes meldet `no_changes`. Die Volumes sind danach nur noch außerhalb von Dockpit löschbar. Hinweis für Schritt 4.
+
+**Nicht gemessen:** SIGTERM und Abbruch während `stop`/`start`/`remove`, Teilfehler der Engine beim Entfernen, Fehler der Namensauflösung bei `unregister`, SC-V-4, Debian 12.
 
 ## Quellen
 

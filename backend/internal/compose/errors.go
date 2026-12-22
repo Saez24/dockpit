@@ -41,6 +41,8 @@ const (
 	CodeConflict             = "conflict"
 	CodeDockerUnavailable    = "docker_unavailable"
 	CodeTooManyConfirmations = "too_many_confirmations"
+	// CodeNoChanges: there is nothing to remove.
+	CodeNoChanges = "no_changes"
 )
 
 // Reasons of the codes above.
@@ -58,6 +60,8 @@ const (
 	ReasonValue        = "value"
 	ReasonLimit        = "limit"
 	ReasonUnknown      = "unknown"
+	// ReasonResources: containers or networks of the project are left.
+	ReasonResources = "resources"
 )
 
 var errBody = errors.New("invalid request body")

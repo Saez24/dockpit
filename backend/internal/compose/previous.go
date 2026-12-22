@@ -95,6 +95,26 @@ func accessPaths(m *model) *AccessPlan {
 	return &AccessPlan{Files: slices.Compact(files), Binds: slices.Compact(binds)}
 }
 
+// mayUseState refuses an admin who may not run what was deployed: they must
+// still be able to read the file (§3.3); if it is gone or unusable, only the
+// owner acts.
+func (s *Service) mayUseState(ctx context.Context, a account, p *project) error {
+	plan := filePlan{Op: opRead, Dir: p.Dir, File: p.File}
+	got, err := s.run(ctx, a, plan)
+	if err != nil {
+		return err
+	}
+	switch {
+	case got.Code == answerOK:
+	case isOwner(a, p) && (got.Code == answerMissing || got.Code == answerInvalid):
+	case got.Code == answerMissing:
+		return fail(CodeFileUnreadable, "", nil)
+	default:
+		return answerError(plan, got.Code)
+	}
+	return nil
+}
+
 // assessDeployed judges the deployed state like a model of the folder, without
 // reading a file into it and without Compose.
 func (s *Service) assessDeployed(ctx context.Context, a account, name string, p *project, current *variables,
@@ -108,20 +128,8 @@ func (s *Service) assessDeployed(ctx context.Context, a account, name string, p 
 	if err != nil {
 		return none, err
 	}
-	// The admin must still be able to read the file (§3.3); if it is gone or
-	// unusable, only the owner acts.
-	plan := filePlan{Op: opRead, Dir: p.Dir, File: p.File}
-	got, err := s.run(ctx, a, plan)
-	if err != nil {
+	if err := s.mayUseState(ctx, a, p); err != nil {
 		return none, err
-	}
-	switch {
-	case got.Code == answerOK:
-	case isOwner(a, p) && (got.Code == answerMissing || got.Code == answerInvalid):
-	case got.Code == answerMissing:
-		return none, fail(CodeFileUnreadable, "", nil)
-	default:
-		return none, answerError(plan, got.Code)
 	}
 
 	in.Revision, in.Profiles = prev.record.Revision, append([]string{}, prev.record.Profiles...)

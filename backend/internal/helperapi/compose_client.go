@@ -119,6 +119,34 @@ func (c *Client) ComposeVolumeCreate(ctx context.Context, name, token string, in
 	return c.composeNamed(ctx, composeCreateClient, http.MethodPost, name, "/volumes", token, in, out)
 }
 
+// ComposeStop runs compose.stop.
+func (c *Client) ComposeStop(ctx context.Context, name, token string, out *compose.DeployResult) error {
+	return c.composeNamed(ctx, ComposeDeployTimeout, http.MethodPost, name, "/stop", token, struct{}{}, out)
+}
+
+// ComposeStart runs compose.start.
+func (c *Client) ComposeStart(ctx context.Context, name, token string, out *compose.DeployResult) error {
+	return c.composeNamed(ctx, ComposeDeployTimeout, http.MethodPost, name, "/start", token, struct{}{}, out)
+}
+
+// ComposeRemovePreview runs compose.remove.preview.
+func (c *Client) ComposeRemovePreview(ctx context.Context, name, token string, in *compose.RemovePreviewRequest,
+	out *compose.RemovePreview) error {
+	return c.composeNamed(ctx, ComposeDeployTimeout, http.MethodPost, name, "/remove/preview", token, in, out)
+}
+
+// ComposeRemove runs compose.remove.
+func (c *Client) ComposeRemove(ctx context.Context, name, token string, in *compose.RemoveRequest,
+	out *compose.DeployResult) error {
+	return c.composeNamed(ctx, ComposeDeployTimeout, http.MethodPost, name, "/remove", token, in, out)
+}
+
+// ComposeUnregister runs compose.unregister.
+func (c *Client) ComposeUnregister(ctx context.Context, name, token string, in *compose.UnregisterRequest,
+	out *compose.UnregisterResult) error {
+	return c.composeNamed(ctx, composeFileTimeout, http.MethodDelete, name, "", token, in, out)
+}
+
 // ComposeJob reads compose.job from line from on.
 func (c *Client) ComposeJob(ctx context.Context, jobID, token string, from int64, out *compose.JobStatus) error {
 	if !compose.ValidJobID(jobID) || from < 0 {

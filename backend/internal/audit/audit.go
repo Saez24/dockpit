@@ -405,5 +405,8 @@ func composeAttrs(ev compose.AuditEvent) []any {
 	add("draft_author", ev.DraftAuthor, ev.DraftAuthor != "")
 	add("images", ev.Images, len(ev.Images) > 0)
 	add("origin_dirs", ev.OriginDirs, len(ev.OriginDirs) > 0)
+	add("delete_volumes", ev.DeleteVolumes, ev.DeleteVolumes)
+	add("objects", ev.Objects, len(ev.Objects) > 0)
+	add("old_owner", ev.OldOwner, ev.OldOwner != "")
 	return attrs
 }

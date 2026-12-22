@@ -23,6 +23,11 @@ var composeRoutes = []struct{ method, path, body, op string }{
 	{"POST", "/web/deploy", `{"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn","acknowledged":[]}`, "deploy"},
 	{"POST", "/web/networks", `{"network":"lan","driver":"bridge","confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`, "network_create"},
 	{"POST", "/web/volumes", `{"volume":"data","confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`, "volume_create"},
+	{"POST", "/web/stop", "{}", "stop"},
+	{"POST", "/web/start", "{}", "start"},
+	{"POST", "/web/remove/preview", `{"deleteVolumes":false}`, "remove_preview"},
+	{"POST", "/web/remove", `{"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn","confirmName":"web"}`, "remove"},
+	{"DELETE", "/web", `{"confirmName":"web"}`, "unregister"},
 }
 
 func newComposeServer(t *testing.T, available *bool) (*Server, *[]compose.AuditEvent) {
@@ -85,7 +90,7 @@ func TestComposeRoutes(t *testing.T) {
 	for _, r := range composeRoutes {
 		switch r.op {
 		case "register":
-		case "deploy", "network_create", "volume_create":
+		case "deploy", "network_create", "volume_create", "remove":
 			// The nonce is checked before anything is read.
 			check(r.method, r.path, token, r.body, 403, "denied", r.op, "denied")
 		default:
