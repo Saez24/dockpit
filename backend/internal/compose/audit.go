@@ -9,7 +9,12 @@ const (
 	OpVarsReveal = "vars_reveal"
 	OpVarsImport = "vars_import"
 	OpCheck      = "check"
-	OpDenied     = "denied"
+	// OpDeploy is the request and the end of a deployment, OpDeployStart the
+	// record written before anything changes.
+	OpDeploy      = "deploy"
+	OpDeployStart = "deploy_start"
+	OpJobCancel   = "job_cancel"
+	OpDenied      = "denied"
 )
 
 // Outcomes of an event.
@@ -22,6 +27,9 @@ const (
 	OutcomeRateLimited = "rate_limited"
 	OutcomeUnavailable = "unavailable"
 	OutcomeFailed      = "failed"
+	// The ends of a job that are no success besides failed.
+	OutcomeCancelled   = "cancelled"
+	OutcomeInterrupted = "interrupted"
 	// OutcomeUnknown: the file may or may not have been written.
 	OutcomeUnknown = "unknown"
 )
@@ -50,6 +58,19 @@ type AuditEvent struct {
 	Findings, Containers         []string
 	ForceRecreate                bool
 	DurationMS                   int64
+	// The fields of a deployment. DraftAuthor is the owner of a foreign
+	// draft that was acknowledged.
+	JobID, DraftAuthor string
+	Images             []AuditImage
+}
+
+// AuditImage names the image a service runs, without its reference.
+type AuditImage struct {
+	Service     string   `json:"service"`
+	Ref         string   `json:"ref"` // SHA-256 of the reference
+	ImageID     string   `json:"imageId"`
+	RepoTags    []string `json:"repoTags,omitempty"`
+	RepoDigests []string `json:"repoDigests,omitempty"`
 }
 
 // addWarning records a warning by code and service.

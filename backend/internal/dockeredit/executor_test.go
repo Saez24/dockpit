@@ -832,3 +832,20 @@ func TestLockedContainerInspectTimeout(t *testing.T) {
 		}
 	})
 }
+
+// Stacks with Docker Compose share the job lock.
+func TestTryJobLock(t *testing.T) {
+	s := &Service{}
+	release, ok := s.TryJobLock()
+	if !ok {
+		t.Fatal("free lock refused")
+	}
+	if _, ok := s.TryJobLock(); ok {
+		t.Error("held lock given")
+	}
+	release()
+	if release, ok = s.TryJobLock(); !ok {
+		t.Fatal("released lock refused")
+	}
+	release()
+}

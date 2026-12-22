@@ -12,13 +12,14 @@ import (
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
 
-// Engine is what the list and the check need of the Docker Engine.
+// Engine is what the list, the check and deploying need of the Docker Engine.
 type Engine interface {
 	ContainersByLabel(ctx context.Context, labels ...string) ([]dockeredit.StackContainer, error)
 	ContainerList(ctx context.Context) ([]dockeredit.ContainerSummary, error)
 	ContainerInspect(ctx context.Context, id string, size bool) ([]byte, error)
 	NetworkInspect(ctx context.Context, name string) ([]byte, error)
 	VolumeInspect(ctx context.Context, name string) ([]byte, error)
+	ImageInspect(ctx context.Context, ref string) ([]byte, error)
 }
 
 const (
@@ -154,6 +155,19 @@ func (s *Service) volume(ctx context.Context, name string) (*dockeredit.VolumeIn
 		return nil, nil
 	}
 	return &v, nil
+}
+
+// projectOf returns the own containers of the project name: with its label, no
+// one-off, made in dir or confirmed (SC-19).
+func (d *dockerState) projectOf(name, dir string, confirmed []string) []dockeredit.StackContainer {
+	mine := &dockerState{}
+	for _, c := range d.project {
+		if c.Labels[labelProject] == name && !oneoff(c) {
+			mine.project = append(mine.project, c)
+		}
+	}
+	own, _ := mine.split(dir, confirmed)
+	return own
 }
 
 // split divides the containers of the project into own and foreign ones

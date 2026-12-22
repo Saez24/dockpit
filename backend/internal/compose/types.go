@@ -2,6 +2,7 @@ package compose
 
 import (
 	"io"
+	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
@@ -91,25 +92,37 @@ type ListResult struct {
 	Projects          []Project    `json:"projects"`
 }
 
-// GetResult answers compose.get. Variables are names only; Deployed is always
-// null until deploying exists.
+// GetResult answers compose.get. Variables are names only; Deployed is null
+// until a deployment succeeded.
 type GetResult struct {
-	Name           string    `json:"name"`
-	Dir            string    `json:"dir"`
-	File           string    `json:"file"`
-	Owner          string    `json:"owner"`
-	YAML           string    `json:"yaml"`
-	Revision       string    `json:"revision"`
-	ChangedOutside bool      `json:"changedOutside"`
-	FileState      string    `json:"fileState"`
-	Writable       bool      `json:"writable"`
-	ReadonlyReason string    `json:"readonlyReason"`
-	ACL            bool      `json:"acl"`
-	Profiles       []string  `json:"profiles"`
-	Variables      []string  `json:"variables"`
-	VarsRevision   string    `json:"varsRevision"`
-	LastOutcome    string    `json:"lastOutcome"`
-	Deployed       *struct{} `json:"deployed"`
+	Name           string   `json:"name"`
+	Dir            string   `json:"dir"`
+	File           string   `json:"file"`
+	Owner          string   `json:"owner"`
+	YAML           string   `json:"yaml"`
+	Revision       string   `json:"revision"`
+	ChangedOutside bool     `json:"changedOutside"`
+	FileState      string   `json:"fileState"`
+	Writable       bool     `json:"writable"`
+	ReadonlyReason string   `json:"readonlyReason"`
+	ACL            bool     `json:"acl"`
+	Profiles       []string `json:"profiles"`
+	Variables      []string `json:"variables"`
+	VarsRevision   string   `json:"varsRevision"`
+	LastOutcome    string   `json:"lastOutcome"`
+	// LastJobID is the job of the last deployment, also a running one; only
+	// its user can read it.
+	LastJobID string        `json:"lastJobId"`
+	Deployed  *DeployedInfo `json:"deployed"`
+}
+
+// DeployedInfo describes the last successful deployment.
+type DeployedInfo struct {
+	At           time.Time `json:"at"`
+	By           string    `json:"by"`
+	Revision     string    `json:"revision"`
+	VarsRevision string    `json:"varsRevision"`
+	Profiles     []string  `json:"profiles"`
 }
 
 // RegisterRequest registers a project. Without YAML an existing file is taken

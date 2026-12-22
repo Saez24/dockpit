@@ -12,14 +12,6 @@ import (
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
 
-// FolderRules is what the check needs of the maker of bind folders (E-5,
-// EF-11): the lexical rule of the worker and the secrets folders in which no
-// folder is created.
-type FolderRules interface {
-	Creatable(user, p string) bool
-	Reserved(p string) bool
-}
-
 // maxNewFolders bounds the folders one deployment creates.
 const maxNewFolders = dockeredit.MaxStackFolders
 
@@ -42,7 +34,7 @@ type pathCheck struct {
 	w        *warningList
 	actor    account
 	policy   *dockeredit.Policy
-	folders  FolderRules
+	folders  dockeredit.StackFolderMaker
 	sockets  []string
 	existing map[string]dockeredit.VolumeInfo // volumes that exist, by name
 	// unreadable are bind sources the admin cannot read, files the secrets

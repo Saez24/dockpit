@@ -21,8 +21,19 @@ const testContainerID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 // folderFake allows every folder the check itself would allow.
 type folderFake struct{ reserved string }
 
-func (folderFake) Creatable(string, string) bool { return true }
-func (f folderFake) Reserved(p string) bool      { return p == f.reserved }
+func (folderFake) Creatable(string, string) bool           { return true }
+func (f folderFake) Reserved(p string) bool                { return p == f.reserved }
+func (folderFake) Available(context.Context, string) error { return nil }
+func (folderFake) Settle() bool                            { return true }
+
+func (folderFake) Make(_ context.Context, _ string, _ uint32,
+	folders []dockeredit.StackFolderEntry) ([]dockeredit.StackFolderID, error) {
+	return make([]dockeredit.StackFolderID, len(folders)), nil
+}
+
+func (folderFake) Remove(context.Context, string, uint32, []dockeredit.StackFolderEntry) ([]string, error) {
+	return nil, nil
+}
 
 // checkEnv is a project "web" of alice whose config worker returns model.
 func checkEnv(t *testing.T, model string) (*env, string) {

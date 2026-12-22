@@ -37,6 +37,9 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("POST /api/docker/compose/{name}/vars/reveal", compose.OpVarsReveal, s.composeReveal)
 	route("POST /api/docker/compose/{name}/vars/import", compose.OpVarsImport, s.composeImport)
 	route("POST /api/docker/compose/{name}/check", compose.OpCheck, s.composeCheck)
+	route("POST /api/docker/compose/{name}/deploy", compose.OpDeploy, s.composeDeploy)
+	mux.HandleFunc("GET /api/docker/compose-jobs/{jobId}", s.composeJob)
+	mux.Handle("POST /api/docker/compose-jobs/{jobId}/cancel", s.composeCancel())
 }
 
 // composeRequest is one request behind the elevation gate. A handler writes
@@ -323,6 +326,9 @@ var composeAllowed = map[string]struct {
 	compose.CodeConflict:             {http.StatusConflict, compose.OutcomeConflict},
 	compose.CodeDockerUnavailable:    {http.StatusServiceUnavailable, compose.OutcomeUnavailable},
 	compose.CodeTooManyConfirmations: {http.StatusTooManyRequests, compose.OutcomeRateLimited},
+	compose.CodeAckRequired:          {http.StatusConflict, compose.OutcomeConflict},
+	compose.CodeDenied:               {http.StatusForbidden, compose.OutcomeDenied},
+	compose.CodeJobNotFound:          {http.StatusNotFound, compose.OutcomeInvalid},
 }
 
 // composeReasons lists the reasons a code may carry; "" is allowed for the
@@ -408,9 +414,10 @@ func (s *Server) composeFailure(w http.ResponseWriter, r *http.Request, ev *comp
 	httpjson.Write(w, allowed.status, body)
 }
 
-// writes reports whether the operation changes files or variables.
+// writes reports whether the operation changes files, variables or Docker.
 func writes(op string) bool {
-	return op == compose.OpRegister || op == compose.OpSave || op == compose.OpVarsSave || op == compose.OpVarsImport
+	return op == compose.OpRegister || op == compose.OpSave || op == compose.OpVarsSave || op == compose.OpVarsImport ||
+		op == compose.OpDeploy || op == compose.OpJobCancel
 }
 
 func (s *Server) composeRejected(w http.ResponseWriter, r *http.Request, ev *compose.AuditEvent) {
@@ -475,7 +482,8 @@ func checkComposeList(out *compose.ListResult) error {
 	for _, p := range out.Projects {
 		counts := p.Containers.Total >= 0 && p.Containers.Total <= maxComposeCount && p.Containers.Running >= 0 &&
 			p.Containers.Running <= p.Containers.Total && p.ForeignContainers >= 0 && p.ForeignContainers <= maxComposeCount
-		ok := counts && composeStates[p.State] && p.LastOutcome == ""
+		ok := counts && composeStates[p.State] && compose.ValidOutcome(p.LastOutcome) &&
+			(p.Registered || p.LastOutcome == "")
 		switch {
 		case !p.Registered:
 			ok = ok && reComposeForeign.MatchString(p.Name) && p.Adoptable == compose.ValidName(p.Name) &&
@@ -499,12 +507,23 @@ func checkComposeGet(out *compose.GetResult, name string) error {
 		(out.Revision == "" && out.YAML == "" || compose.ValidRevision(out.Revision)) &&
 		composeFileStates[out.FileState] && out.FileState != compose.FileStorageInvalid &&
 		composeReadonly[out.ReadonlyReason] && !(out.Writable && out.ReadonlyReason != "") &&
-		out.Profiles != nil && len(out.Profiles) == 0 && validNames(out.Variables) &&
-		validVarsRevision(out.VarsRevision) && out.LastOutcome == "" && out.Deployed == nil
+		validProfileList(out.Profiles) && validNames(out.Variables) &&
+		validVarsRevision(out.VarsRevision) && compose.ValidOutcome(out.LastOutcome) &&
+		(out.LastJobID == "" || compose.ValidJobID(out.LastJobID)) && validDeployed(out.Deployed)
 	if !ok {
 		return errComposeProjection
 	}
 	return nil
+}
+
+func validProfileList(list []string) bool {
+	return list != nil && len(list) <= maxComposeList &&
+		!slices.ContainsFunc(list, func(p string) bool { return !compose.ValidProfile(p) })
+}
+
+func validDeployed(d *compose.DeployedInfo) bool {
+	return d == nil || !d.At.IsZero() && validFolderOwner(d.By) && compose.ValidRevision(d.Revision) &&
+		validVarsRevision(d.VarsRevision) && validProfileList(d.Profiles)
 }
 
 func checkComposeImport(out *compose.ImportResult) error {

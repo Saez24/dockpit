@@ -83,6 +83,28 @@ func (s *Service) Check(ctx context.Context, actor string, grantHash [sha256.Siz
 		return none, &Error{Code: CodeRateLimited, RetryAfter: 2}
 	}
 	defer release()
+	as, err := s.assess(ctx, a, name, in, ev)
+	if err != nil {
+		return none, err
+	}
+	result := as.result
+
+	// A newer check of the same stack replaces the older confirmation.
+	s.nonces.Drop(func(n *dockeredit.Plan) bool { return n.User == a.name && n.Name == name })
+	nonce, expires, err := s.nonces.Issue(&dockeredit.Plan{Kind: kindCheck, User: a.name, GrantHash: grantHash,
+		ContainerID: name, Name: name, Compose: as.bound}, s.now())
+	if err != nil {
+		return none, fail(CodeTooManyConfirmations, "", err)
+	}
+	result.ConfirmNonce, result.ExpiresAt = nonce, expires.UTC()
+	return result, nil
+}
+
+// assess reads the file, lets Compose build the model and judges it, the part
+// check and deploy share. in is normalised.
+func (s *Service) assess(ctx context.Context, a account, name string, in CheckRequest,
+	ev *AuditEvent) (*assessment, error) {
+	var none *assessment
 	p, v, err := s.load(name)
 	if err != nil {
 		return none, err
@@ -138,7 +160,7 @@ func (s *Service) Check(ctx context.Context, actor string, grantHash [sha256.Siz
 		return none, err
 	}
 	return s.evaluate(ctx, evaluation{
-		actor: a, grant: grantHash, name: name, project: p, vars: v, in: in, content: got.Content,
+		actor: a, name: name, project: p, vars: v, in: in, content: got.Content,
 		ownerChanged: ownerChanged, version: version, answer: answer,
 	}, ev)
 }
@@ -146,15 +168,7 @@ func (s *Service) Check(ctx context.Context, actor string, grantHash [sha256.Siz
 // maskValues removes stored values from output of Compose; an aid, no
 // guarantee (§8).
 func maskValues(out []byte, vars map[string]string) string {
-	s := strings.ToValidUTF8(string(out), "")
-	values := slices.Collect(maps.Values(vars))
-	// The longest first, so a value inside another does not split it.
-	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range values {
-		if len(v) >= minMaskedLength {
-			s = strings.ReplaceAll(s, v, maskedValue)
-		}
-	}
+	s := maskAll(strings.ToValidUTF8(string(out), ""), vars)
 	// A full capture may end inside a value, which then was not found.
 	if len(out) >= MaxRawOutput {
 		s = strings.ToValidUTF8(s[:max(0, len(s)-maxValue)], "")
@@ -163,6 +177,19 @@ func maskValues(out []byte, vars map[string]string) string {
 }
 
 var reANSI = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
+
+// maskAll replaces every stored value of at least [minMaskedLength] bytes.
+func maskAll(s string, vars map[string]string) string {
+	values := slices.Collect(maps.Values(vars))
+	// The longest first, so a value inside another does not split it.
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range values {
+		if len(v) >= minMaskedLength {
+			s = strings.ReplaceAll(s, v, maskedValue)
+		}
+	}
+	return s
+}
 
 // cleanOutput removes escape sequences and control characters.
 func cleanOutput(s string) string {
@@ -206,10 +233,27 @@ func configError(a ConfigAnswer, vars map[string]string) error {
 	return fail(CodeInternal, "", errors.New("config worker: "+a.Code))
 }
 
+// assessment is a judged model and what deploying it needs.
+type assessment struct {
+	result  CheckResult
+	bound   *checked
+	project *project
+	vars    *variables
+	// model is what up gets on stdin.
+	model []byte
+	// envNames are the variables of secrets and configs with environment:.
+	envNames []string
+	// folders are the missing bind folders, parents first.
+	folders  []dockeredit.StackFolderEntry
+	record   deployed
+	services []expectedService
+	// draftAuthor is set if a foreign draft has to be acknowledged.
+	draftAuthor string
+}
+
 // evaluation is the input of the judgement of a model.
 type evaluation struct {
 	actor        account
-	grant        [sha256.Size]byte
 	name         string
 	project      *project
 	vars         *variables
@@ -306,8 +350,8 @@ func writers(r *resolver, mounts []writeMount, p string, strict bool) []string {
 	return out
 }
 
-func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (CheckResult, error) {
-	var none CheckResult
+func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*assessment, error) {
+	var none *assessment
 	a, p := e.actor, e.project
 	m, err := decodeModel(e.answer.Model)
 	if err != nil {
@@ -352,6 +396,10 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (C
 	paths.recheck()
 	inputs := s.inputs(r, e, &f)
 	docker.containerNames(e.name, m, &f)
+	folders, ok := plannedFolders(a, paths)
+	if !ok {
+		f.add(Finding{Code: FindModelLimit, Key: "volumes"})
+	}
 
 	for i, finding := range f.list {
 		if finding.Service != "" && finding.Line == 0 {
@@ -548,15 +596,25 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (C
 	}
 	ev.NeedsAck, ev.Containers, ev.ForceRecreate = needsAck, takeoverIDs, result.Plan.ForceRecreate
 
-	// A newer check of the same stack replaces the older confirmation.
-	s.nonces.Drop(func(n *dockeredit.Plan) bool { return n.User == a.name && n.Name == e.name })
-	nonce, expires, err := s.nonces.Issue(&dockeredit.Plan{Kind: kindCheck, User: a.name, GrantHash: e.grant,
-		ContainerID: e.name, Name: e.name, Compose: bound}, s.now())
-	if err != nil {
-		return none, fail(CodeTooManyConfirmations, "", err)
+	as := &assessment{result: result, bound: bound, project: p, vars: e.vars, model: encoded,
+		envNames: envNames(m), folders: folders, services: expectedServices(m),
+		record: deployed{Revision: e.in.Revision, VarsRevision: e.vars.VarsRevision, ModelHash: modelHash,
+			Profiles: e.in.Profiles, Inputs: []deployedInput{}, Warnings: []deployedWarning{},
+			Secrets: secretHashes(m, paths.secretFiles, set), Services: []deployedService{}, Volumes: []string{}}}
+	for _, in := range inputs {
+		as.record.Inputs = append(as.record.Inputs, in.record())
 	}
-	result.ConfirmNonce, result.ExpiresAt = nonce, expires.UTC()
-	return result, nil
+	for _, item := range w.list {
+		as.record.Warnings = append(as.record.Warnings,
+			deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()})
+	}
+	for _, v := range result.Plan.Volumes {
+		as.record.Volumes = append(as.record.Volumes, v.Name)
+	}
+	if draft != nil {
+		as.draftAuthor = draft.Owner
+	}
+	return as, nil
 }
 
 // secretHashes are the hashes of everything a container gets as a secret or

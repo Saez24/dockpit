@@ -1,0 +1,198 @@
+package compose
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// jobFile marks a running job, so a restart of the helper finds it. It holds no
+// value.
+type jobFile struct {
+	Version   int       `json:"version"`
+	JobID     string    `json:"jobId"`
+	Stack     string    `json:"stack"`
+	User      string    `json:"user"`
+	StartedAt time.Time `json:"startedAt"`
+}
+
+const (
+	jobFileName     = "job.json"
+	deployedFile    = "deployed.json"
+	deployedEnvFile = "deployed.env"
+	maxJobFile      = 4 << 10
+)
+
+// same reports whether both checks saw the same things.
+func (c *checked) same(o *checked) bool {
+	return c.Name == o.Name && c.Source == o.Source && c.Revision == o.Revision && c.VarsRevision == o.VarsRevision &&
+		c.Pull == o.Pull && c.WaitSeconds == o.WaitSeconds && c.ModelHash == o.ModelHash &&
+		c.WarningsHash == o.WarningsHash && c.InputsHash == o.InputsHash && c.StateDigest == o.StateDigest &&
+		slices.Equal(c.Profiles, o.Profiles) && slices.Equal(c.NeedsAck, o.NeedsAck) &&
+		slices.Equal(c.TakeoverIDs, o.TakeoverIDs) && slices.Equal(c.MissingNetworks, o.MissingNetworks) &&
+		slices.Equal(c.MissingVolumes, o.MissingVolumes)
+}
+
+// confirmed reports why the request does not confirm what the check asked for.
+func (c *checked) confirmed(in DeployRequest) error {
+	for _, need := range c.NeedsAck {
+		if !slices.Contains(in.Acknowledged, need) {
+			return fail(CodeAckRequired, "", nil)
+		}
+	}
+	// Replacing foreign containers takes the typed name (F-3).
+	if slices.Contains(c.NeedsAck, AckTakeover) && in.ConfirmName != c.Name {
+		return fail(CodeDenied, "", errors.New("confirmation name mismatch"))
+	}
+	return nil
+}
+
+func newJobID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
+// Deploy repeats the check a nonce confirmed and, if nothing changed, starts
+// the job that deploys the checked model (spec §8). record writes the start
+// record before anything is changed; if it fails, nothing is run.
+func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Size]byte, name string,
+	in DeployRequest, ev *AuditEvent, record func(AuditEvent) error) (DeployResult, error) {
+	var none DeployResult
+	if !ValidName(name) {
+		return none, fail(CodeNotFound, "", nil)
+	}
+	ev.Stack = name
+	a, err := s.account(actor, CodeFileUnreadable)
+	if err != nil {
+		return none, err
+	}
+	plan, err := s.nonces.Take(in.ConfirmNonce, actor, grantHash, kindCheck, name, s.now())
+	if err != nil {
+		return none, fail(CodeDenied, "", err)
+	}
+	bound, ok := plan.Compose.(*checked)
+	if !ok {
+		return none, fail(CodeInternal, "", errors.New("nonce without check"))
+	}
+	ev.NeedsAck = bound.NeedsAck
+	if err := bound.confirmed(in); err != nil {
+		return none, err
+	}
+
+	busy := &Error{Code: CodeBusy, RetryAfter: 5}
+	if s.recovering.Load() {
+		return none, busy
+	}
+	release, ok := s.lock()
+	if !ok {
+		return none, busy
+	}
+	started := false
+	defer func() {
+		if !started {
+			s.setActive("")
+			release()
+		}
+	}()
+	// From here on the stack cannot be changed by another request.
+	s.setActive(name)
+
+	req := CheckRequest{Source: bound.Source, Revision: bound.Revision, Profiles: slices.Clone(bound.Profiles),
+		Pull: bound.Pull, WaitSeconds: bound.WaitSeconds}
+	ev.Source, ev.Pull, ev.Profiles = req.Source, req.Pull, req.Profiles
+	ev.NeedsAck = nil // assess names them again
+	as, err := s.assess(ctx, a, name, req, ev)
+	if e, ok := errors.AsType[*Error](err); ok && e.Code == CodeRevision {
+		return none, fail(CodeConflict, "", errors.New("file changed since the check"))
+	}
+	if err != nil {
+		return none, err
+	}
+	if len(as.result.Findings) > 0 {
+		return none, &Error{Code: CodeInvalid, Findings: as.result.Findings}
+	}
+	if !bound.same(as.bound) {
+		return none, fail(CodeConflict, "", errors.New("state changed since the check"))
+	}
+	socket, gid, ok := s.socket()
+	if !ok {
+		return none, fail(CodeUnavailable, ReasonDockerSocket, nil)
+	}
+
+	j := &job{id: newJobID(), user: a.name, stack: name}
+	marker, err := encodeJSON(jobFile{Version: 1, JobID: j.id, Stack: name, User: a.name, StartedAt: s.now().UTC()})
+	if err == nil {
+		err = s.store.write(name, jobFileName, marker)
+	}
+	if err != nil {
+		return none, fail(CodeStorage, "", err)
+	}
+	drop := func() {
+		if err := s.store.remove(name, jobFileName); err != nil {
+			s.log.Error("compose job file not removed", "stack", name, "error", err)
+		}
+	}
+	ev.JobID, ev.DraftAuthor = j.id, as.draftAuthor
+	start := *ev
+	start.Operation, start.Outcome = OpDeployStart, OutcomeSuccess
+	if record == nil {
+		drop()
+		return none, fail(CodeInternal, "", errors.New("no audit"))
+	}
+	if err := record(start); err != nil {
+		drop()
+		return none, fail(CodeInternal, "", fmt.Errorf("audit: %w", err))
+	}
+
+	forceRecreate := as.result.Plan.ForceRecreate
+	j.phase, j.force = PhaseFolders, forceRecreate
+	j.started = s.now().UTC()
+	j.services = []ServiceStatus{}
+	for _, svc := range as.services {
+		j.services = append(j.services, ServiceStatus{Name: svc.name, State: ServiceUnknown, Expected: svc.replicas})
+	}
+	d := &deployment{
+		actor: a, job: j, as: as, ev: *ev, takeover: bound.TakeoverIDs,
+		wait: time.Duration(req.WaitSeconds) * time.Second, gid: gid,
+		plan: upPlan{Name: name, Dir: as.project.Dir, Profiles: req.Profiles, Pull: req.Pull,
+			ForceRecreate: forceRecreate, Socket: socket, HelperSocket: s.helperSocket, Model: as.model},
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		drop()
+		return none, busy
+	}
+	jctx, cancel := context.WithCancelCause(context.Background())
+	j.cancel = cancel
+	s.pruneJobs()
+	s.jobs[j.id] = j
+	started = true
+	s.wg.Go(func() {
+		defer release()
+		s.runJob(jctx, d)
+	})
+	return DeployResult{JobID: j.id}, nil
+}
+
+// setActive names the stack a job works on, or none.
+func (s *Service) setActive(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.active = name
+}
+
+// idle refuses a change of the stack a job works on. The caller holds mu.
+func (s *Service) idle(name string) error {
+	if s.active == name {
+		return &Error{Code: CodeBusy, RetryAfter: 5}
+	}
+	return nil
+}
