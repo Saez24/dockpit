@@ -75,6 +75,23 @@ dockpit ($VERSION) unstable; urgency=medium
     image names to their registries and uses up their pull limits.
   * Before downgrading, remove "updateCheck" again if you added it: older
     versions reject the whole policy.
+  * Compose stacks: the root helper can register, check, deploy, stop, start
+    and remove projects with Docker Compose, in transient units. This needs
+    Docker Compose 2.30.2 or later at
+    /usr/libexec/docker/cli-plugins/docker-compose, as shipped by the package
+    docker-compose-plugin of the Docker repository (download.docker.com), and
+    the system message bus.
+  * Compose is no longer a dependency but a recommendation. Without a usable
+    Compose, Dockpit installs and runs; only Compose stacks are switched off
+    and the web interface names the reason.
+  * Remove Debian's docker-compose (2.26.1) before installing or upgrading if
+    the Docker repository is configured: both packages ship the same file and
+    apt stops with an error.
+  * Drafts of the previous stack function stay in
+    /var/lib/dockpit-helper/stacks and are not taken over; copy the YAML by
+    hand.
+  * Active but untested on Debian 12 (systemd 252); tests ran on Debian 13
+    only.
 
  -- $MAINTAINER  $changelog_date
 CHANGELOG
@@ -90,8 +107,8 @@ Maintainer: $MAINTAINER
 Installed-Size: $SIZE
 Section: admin
 Priority: optional
-Depends: libc6 (>= 2.34), libpam0g, docker.io | docker-ce, docker-compose | docker-compose-v2 | docker-compose-plugin, passwd, adduser
-Recommends: default-dbus-system-bus | dbus-system-bus, smartmontools
+Depends: libc6 (>= 2.34), libpam0g, docker.io | docker-ce, passwd, adduser
+Recommends: docker-compose-plugin (>= 2.30.2), default-dbus-system-bus | dbus-system-bus, smartmontools
 Homepage: https://github.com/Saez24/dockpit
 Description: Web-Oberfläche für Docker und Systemauslastung
  Ergänzung zu Cockpit für Debian-Server: verwaltet Docker-Container und
