@@ -100,7 +100,7 @@ func execCompose(ctx context.Context, binary string, args, env []string, dir str
 	// fails.
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(stdin)
-	stdout, stderr := &capped{max: maxStdout}, &capped{max: compose.MaxComposeOutput}
+	stdout, stderr := &capped{max: maxStdout}, &capped{max: compose.MaxRawOutput}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
@@ -142,7 +142,7 @@ func (w worker) serve(in io.Reader, out io.Writer) error {
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), workLimit)
 		defer cancel()
-		answer = w.work(ctx, p)
+		answer = w.bounded(ctx, p)
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -155,6 +155,17 @@ func (w worker) serve(in io.Reader, out io.Writer) error {
 		return fmt.Errorf("write answer: %w", err)
 	}
 	return nil
+}
+
+// bounded is work within the time of ctx. A run that was stopped by it has no
+// output that would say so.
+func (w worker) bounded(ctx context.Context, p compose.ConfigPlan) compose.ConfigAnswer {
+	answer := w.work(ctx, p)
+	if answer.Code != compose.ConfigOK && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return compose.ConfigAnswer{Code: compose.ConfigRejected,
+			Findings: []compose.Finding{{Code: compose.FindConfigTimeout}}}
+	}
+	return answer
 }
 
 // session is one plan with its private files.

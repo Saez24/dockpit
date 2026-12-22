@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Saez24/dockpit/internal/compose"
 )
@@ -366,4 +367,20 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestTimeout(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer cancel()
+	w := worker{run: func(context.Context, []string, []string, string, []byte) ([]byte, []byte, error) {
+		return nil, nil, errRun
+	}}
+	p := compose.ConfigPlan{Home: "/home/a", Dir: "/home/a/web", File: "compose.yaml", Name: "web"}
+	got := w.bounded(ctx, p)
+	if got.Code != compose.ConfigRejected || len(got.Findings) != 1 || got.Findings[0].Code != compose.FindConfigTimeout {
+		t.Errorf("answer = %+v", got)
+	}
+	if got = w.bounded(t.Context(), p); got.Code != compose.ConfigFailed {
+		t.Errorf("answer in time = %+v", got)
+	}
 }

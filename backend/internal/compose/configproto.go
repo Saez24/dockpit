@@ -41,7 +41,7 @@ const (
 // Bounds of the config protocol.
 const (
 	MaxConfigPlan   = 1 << 20
-	MaxConfigAnswer = 3 << 20
+	MaxConfigAnswer = 3<<20 + 128<<10
 	MaxModel        = 2 << 20
 	maxKeys         = 4000
 	maxLines        = 4000
@@ -153,7 +153,7 @@ func (a *ConfigAnswer) check() error {
 	if !slices.Contains(configCodes, a.Code) {
 		return bad("code")
 	}
-	if len(a.Findings) > MaxFindings || len(a.Output) > MaxComposeOutput || len(a.Model) > MaxModel ||
+	if len(a.Findings) > MaxFindings || len(a.Output) > MaxRawOutput || len(a.Model) > MaxModel ||
 		len(a.Keys) > maxKeys || len(a.Lines) > maxLines || len(a.DeclaredName) > 256 {
 		return bad("size")
 	}

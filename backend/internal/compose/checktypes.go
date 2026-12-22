@@ -16,8 +16,11 @@ const (
 
 // Bounds of a check.
 const (
-	MaxCheckBody       = 4 << 10
-	MaxComposeOutput   = 8 << 10
+	MaxCheckBody     = 4 << 10
+	MaxComposeOutput = 8 << 10
+	// MaxRawOutput is what the config worker captures of stderr; the helper
+	// masks it before it cuts it to MaxComposeOutput.
+	MaxRawOutput       = 64 << 10
 	defaultWaitSeconds = 60
 	minWaitSeconds     = 10
 	maxWaitSeconds     = 600

@@ -37,6 +37,7 @@ const (
 	FindProfileUnknown      = "profile_unknown"
 	FindVariableMissing     = "variable_missing"
 	FindConfigFailed        = "config_failed"
+	FindConfigTimeout       = "config_timeout"
 	FindResourceName        = "resource_name_invalid"
 	FindNetworkMissing      = "network_missing" // resolvable, in a successful answer
 	FindVolumeMissing       = "volume_missing"  // resolvable, in a successful answer
@@ -55,6 +56,7 @@ var scanFindingCodes = map[string]bool{
 	FindRemoteSource: true, FindIncludeTooDeep: true, FindIncludeProjectDir: true, FindIncludeCycle: true,
 	FindInputLimit: true, FindInputUnsupported: true, FindInputUnreadable: true, FindInputsIncomplete: true,
 	FindProfileUnknown: true, FindVariableMissing: true, FindConfigFailed: true, FindModelLimit: true,
+	FindConfigTimeout: true,
 }
 
 // topKeys and serviceKeys are the known keys (K-5). serviceKeys follows the
@@ -329,6 +331,9 @@ func (m *model) rejections(f *findings, version string) {
 		}
 		labels(s["labels"], name, "labels")
 		labels(obj(s["deploy"])["labels"], name, "deploy.labels")
+		for _, v := range list(s["volumes"]) {
+			labels(obj(obj(v)["volume"])["labels"], name, "volumes")
+		}
 		for _, o := range list(s["security_opt"]) {
 			value, is := seccomp(unescape(text(o)))
 			if is && value != "unconfined" && (value != "builtin" || versionBelow(version, minSeccompBuiltin)) {

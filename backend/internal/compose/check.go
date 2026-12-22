@@ -155,6 +155,10 @@ func maskValues(out []byte, vars map[string]string) string {
 			s = strings.ReplaceAll(s, v, maskedValue)
 		}
 	}
+	// A full capture may end inside a value, which then was not found.
+	if len(out) >= MaxRawOutput {
+		s = strings.ToValidUTF8(s[:max(0, len(s)-maxValue)], "")
+	}
 	return cleanOutput(s)
 }
 
@@ -269,6 +273,18 @@ func inputsHash(inputs []inputState) string {
 		records = append(records, in.record())
 	}
 	return hashHex([]byte(canonical(records)))
+}
+
+// places are the paths whose change changes what is read: the resolved one and
+// every link on the way to it.
+func (p resolved) places() []string {
+	out := []string{p.path}
+	for _, s := range p.chain {
+		if s.isLink() {
+			out = append(out, s.path)
+		}
+	}
+	return out
 }
 
 // writers returns the containers that can write to p or a folder above it;
@@ -400,20 +416,26 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (C
 		if others {
 			reasons[DraftOthersWritable] = true
 		}
-		if names := writers(r, mounts, in.info.path, false); len(names) > 0 {
-			reasons[DraftContainerWrites] = true
-			writerNames = append(writerNames, names...)
+		for _, place := range in.info.places() {
+			if names := writers(r, mounts, place, false); len(names) > 0 {
+				reasons[DraftContainerWrites] = true
+				writerNames = append(writerNames, names...)
+			}
 		}
 	}
 	for _, b := range paths.binds {
 		source := b.info.path
-		if names := writers(r, mounts, source, true); len(names) > 0 && !b.info.parentOthers {
+		above := func(place string) bool { return len(writers(r, mounts, place, true)) > 0 }
+		if slices.ContainsFunc(b.info.places(), above) && !b.info.parentOthers {
 			w.add(WarnParentWritable, LevelNormal, b.service, "volumes", object{"source": source}, nil)
 		}
 		if b.readOnly {
 			continue
 		}
-		if slices.ContainsFunc(inputs, func(in inputState) bool { return within(in.info.path, source) }) {
+		reaches := func(place string) bool { return within(place, source) }
+		if slices.ContainsFunc(inputs, func(in inputState) bool {
+			return slices.ContainsFunc(in.info.places(), reaches)
+		}) {
 			w.add(WarnBindProject, LevelHigh, b.service, "volumes",
 				object{"source": source, "target": b.target, "mode": mode(b.readOnly)}, nil)
 			reasons[DraftBindProject] = true
@@ -427,6 +449,11 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (C
 	}
 
 	docker.missing(m, &blocking, e.answer.Lines)
+
+	// A warning left out could not be acknowledged: fail closed.
+	if w.truncated {
+		return none, &Error{Code: CodeInvalid, Findings: []Finding{{Code: FindModelLimit}}}
+	}
 
 	// What changed since the last successful deployment (F-2, N-1).
 	last := p.Deployed
@@ -452,7 +479,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (C
 			Line: line, Value: item.shown, New: isNew})
 		ev.addWarning(item.code, item.service)
 	}
-	if anyNew || w.truncated {
+	if anyNew {
 		needsAck = append(needsAck, AckWarnings)
 	}
 
@@ -606,8 +633,10 @@ func stateDigest(d *dockerState, paths *pathCheck, mounts []writeMount, inputs [
 		state = append(state, canonical([]any{"path", b.written, b.info.path, b.info.exists}))
 	}
 	for _, in := range inputs {
-		for _, name := range writers(r, mounts, in.info.path, false) {
-			state = append(state, canonical([]any{"writer", in.info.path, name}))
+		for _, place := range in.info.places() {
+			for _, name := range writers(r, mounts, place, false) {
+				state = append(state, canonical([]any{"writer", place, name}))
+			}
 		}
 	}
 	slices.Sort(containers)

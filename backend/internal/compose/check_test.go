@@ -566,3 +566,86 @@ func TestOwnerChangedAndNonce(t *testing.T) {
 	}
 	e.s.DropGrant(sha256.Sum256([]byte("grant")))
 }
+
+// A truncated warning list would hide what has to be acknowledged (B2-1).
+func TestTooManyWarnings(t *testing.T) {
+	var caps []string
+	for i := range MaxWarnings + 1 {
+		caps = append(caps, fmt.Sprintf(`"C%d"`, i))
+	}
+	model := `{"name":"web","services":{"a":{"image":"nginx","cap_add":[` + strings.Join(caps, ",") +
+		`]},"b":{"image":"nginx","privileged":true}}}`
+	e, rev := checkEnv(t, model)
+	_, err := e.check("alice", rev)
+	if got := findingCodes(t, err); !slices.Equal(got, []string{FindModelLimit}) {
+		t.Errorf("findings = %v", got)
+	}
+}
+
+// A container that can replace a link on the way to an input chooses what is
+// read (B2-2).
+func TestLinkToInput(t *testing.T) {
+	const dir = "/home/alice/compose/web"
+	setup := func(t *testing.T, model string) (*env, string) {
+		e, rev := checkEnv(t, model)
+		e.file("/home/alice/real/app.env", "A=1\n", 0o600)
+		e.mkdir("/home/alice/links")
+		if err := os.Symlink("../real/app.env", e.real("/home/alice/links/app.env")); err != nil {
+			t.Fatal(err)
+		}
+		e.answer = func(ConfigPlan) ConfigAnswer {
+			return ConfigAnswer{Code: ConfigOK, Model: json.RawMessage(model), Inputs: []InputFile{
+				{Path: "/home/alice/links/app.env", SHA256: strings.Repeat("a", 64)}}}
+		}
+		return e, rev
+	}
+	t.Run("another container", func(t *testing.T) {
+		e, rev := setup(t, service(""))
+		e.all = []dockeredit.ContainerSummary{{ID: testContainerID, Names: []string{"/other"},
+			Mounts: []dockeredit.SummaryMount{{Type: "bind", Source: "/home/alice/links", RW: true}}}}
+		got, err := e.check("alice", rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Draft == nil || !slices.Contains(got.Draft.Reasons, DraftContainerWrites) {
+			t.Errorf("%s: draft = %+v", dir, got.Draft)
+		}
+	})
+	t.Run("the stack itself", func(t *testing.T) {
+		e, rev := setup(t, bindService("/home/alice/links"))
+		got, err := e.check("alice", rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(warningCodes(got), WarnBindProject) || got.Draft == nil ||
+			!slices.Contains(got.Draft.Reasons, DraftBindProject) {
+			t.Errorf("warnings %v, draft %+v", warningCodes(got), got.Draft)
+		}
+	})
+}
+
+func TestVolumeMountLabels(t *testing.T) {
+	e, rev := checkEnv(t, service(`"volumes":[{"type":"volume","source":"v","target":"/d",`+
+		`"volume":{"labels":{"com.docker.compose.project":"other"}}}]`))
+	_, err := e.check("alice", rev)
+	if got := findingCodes(t, err); !slices.Equal(got, []string{FindLabelReserved}) {
+		t.Errorf("findings = %v", got)
+	}
+}
+
+// The values are masked before the output is cut, also a value at the end of a
+// full capture (B2-4).
+func TestMaskCutOutput(t *testing.T) {
+	vars := map[string]string{"A": "secretvalue", "L": strings.Repeat("x", maxValue)}
+	// Masking the long values moves the end of the capture to the front.
+	raw := strings.Repeat(vars["L"], 15)
+	raw += strings.Repeat("y", MaxRawOutput-len(raw)-5) + "secre"
+	got := maskValues([]byte(raw), vars)
+	if len(got) > MaxComposeOutput || strings.Contains(got, "secre") || strings.Contains(got, "xxxxxx") {
+		t.Errorf("maskValues leaves %d bytes: %.40q", len(got), got)
+	}
+	long := strings.Repeat("z", MaxComposeOutput-4) + "secretvalue"
+	if got := maskValues([]byte(long), vars); strings.Contains(got, "secr") {
+		t.Errorf("value cut before masking: %q", got[len(got)-20:])
+	}
+}
