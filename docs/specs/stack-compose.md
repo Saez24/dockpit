@@ -1,6 +1,6 @@
 # Spezifikation: Stacks mit Docker Compose
 
-Status: **Elena 2026-12-22: freigegeben mit Auflagen, A-1..A-11 eingearbeitet; up-Unit-Variante nach B0.** Review 1 (R-1 bis R-20) und die Auflagen stehen in §21. B0 und B1 sind frei, B2 setzt A-1 bis A-3 im Text voraus (erfüllt). F-1 bis F-7, N-1 und N-2 vom Nutzer entschieden (§0). Noch kein Code.
+Status: **Elena 2026-12-22: freigegeben mit Auflagen. Nach B0 (§22) ist die up-Unit mit `DynamicUser` abgezeichnet, A-12 bis A-16 sind eingearbeitet.** Review 1 (R-1 bis R-20) und die Auflagen stehen in §21. B1 ist frei (A-12 im selben PR). Vor B2 muss noch die Spiegel-Include-Messung mit zwei Ebenen und `extends` bestehen (SC-V-3, §22.8). F-1 bis F-7, N-1, N-2, V-1 und V-2 vom Nutzer entschieden (§0). Noch kein Code.
 
 Grundlagen: [stack-compose-engine.md](stack-compose-engine.md) (C-1 bis C-4, Elenas Vorgaben), [stack-compose-probelauf.md](stack-compose-probelauf.md) („PL“, Befunde, Folgen 1–16, E-1 bis E-6). Wiederverwendet: [stack-env-folders.md](stack-env-folders.md) §5, [stack-remove.md](stack-remove.md), [stack-folders.md](stack-folders.md) §7 (Protokoll transienter Units), `linux-standards` §1, §4, §9, `security-standards` §14.
 
@@ -19,10 +19,12 @@ Kennungen: Anforderungen **SC-n**, Tests **SC-T-n** (Unit), **SC-V-n** (VM). „
 | F-3 | Übernahme eines fremden Projekts: Liste der Änderungen, dann Stack-Namen eintippen |
 | F-4 | Nur der Eigentümer der Datei speichert; andere Admins mit Leserecht sehen und stellen bereit |
 | F-5 | Aktualisieren läuft über Compose mit allen Images; Auswahl, Digest-Bindung, Image-Vergleich und automatischer Rückweg entfallen |
-| F-6 | `docker-compose-plugin >= 2.30.0` ist **Recommends**, nicht Depends; der Helper prüft die Version. Fehlt Compose oder ist es zu alt, sind nur die Stacks abgeschaltet, mit klarer Meldung. E-1 (Mindestversion, v1 ausgeschlossen) gilt inhaltlich |
+| F-6 | `docker-compose-plugin >= 2.30.2` ist **Recommends**, nicht Depends; der Helper prüft die Version. Fehlt Compose oder ist es zu alt, sind nur die Stacks abgeschaltet, mit klarer Meldung. E-1 (Mindestversion, v1 ausgeschlossen) gilt inhaltlich |
 | F-7 | Die gespeicherten Variablen eines Stacks ändert nur der Eigentümer der Compose-Datei, wie bei der Datei selbst |
 | N-1 | Erweitert F-2: Dialog `foreign_draft`, wenn andere in eingelesene Dateien oder Ordner schreiben können **und** sich die Eingaben seit dem letzten erfolgreichen Bereitstellen geändert haben. Private Dateien: ein Klick |
 | N-2 | `unregister` nur durch den Eigentümer. Ausnahme: sein Konto existiert nicht mehr oder die UID passt nicht, dann jeder erhöhte Admin mit Namenseingabe und Audit. „Entfernen“ der Container bleibt für alle erhöhten Admins |
+| V-1 | Compose-Mindestversion **2.30.2** (Nutzer 2026-12-22), ersetzt 2.30.0 aus F-6/E-1: erst ab 2.30.2 liest Compose `-f -` |
+| V-2 | Variablen in Pfaden von `include`, `extends`, `env_file`, `label_file` funktionieren wie bei Compose/Portainer und werden nicht abgelehnt (Nutzer 2026-12-22; SC-22) |
 
 ## 1. Zweck, Umfang, Nicht-Ziele
 
@@ -68,7 +70,7 @@ Neues Verzeichnis neben dem alten `stacks/` (S-4):
 /run/dockpit-compose/                        0750 root:root, Laufzeitdateien 0600
 ```
 
-`deployed{}`: Zeit, Benutzer, Revision, `varsRevision`, Modell-Hash, Profile, je Dienst SHA-256 der Image-Referenz und `imageId`, je Secret/Config ein SHA-256 des Inhalts, `inputs[]` je Eingabedatei (Pfad, aufgelöster Pfad, SHA-256; §6), `warnings[]` (Code, Dienst, SHA-256 des Werts), Volume-Namen. **Kein Warnwert und keine Image-Referenz im Klartext**, beide können Geheimnisse enthalten; die Referenz für den Rückweg steht in `deployed.json`. In `project.json` bleibt es auch nach dem Pull beim Hash (Audit siehe §12). `takeover{containerIds[], by, at}`: die bei einer Übernahme bestätigten Container (§10). Regeln wie bisher (stack-apply §6.2): `os.Root`, Besitzer- und Moduskontrolle mit `Lstat`, keine Symlinks, atomar mit `fsync`, strikte Dekodierung. Höchstens 64 Projekte, `vars.json` ≤ 128 KiB, `deployed.json` ≤ 2 MiB.
+`deployed{}`: Zeit, Benutzer, Revision, `varsRevision`, Modell-Hash, Profile, je Dienst SHA-256 der Image-Referenz und `imageId`, je Secret/Config ein SHA-256 des Inhalts, `inputs[]` je Eingabedatei SHA-256 des Pfads, des aufgelösten Pfads und des Inhalts, **kein Pfad im Klartext** (ein Variablenwert kann Teil des Pfads sein; §6). Der Dialog zeigt die aufgelösten Pfade nur in der Antwort, nie in Log oder Audit, `warnings[]` (Code, Dienst, SHA-256 des Werts), Volume-Namen. **Kein Warnwert und keine Image-Referenz im Klartext**, beide können Geheimnisse enthalten; die Referenz für den Rückweg steht in `deployed.json`. In `project.json` bleibt es auch nach dem Pull beim Hash (Audit siehe §12). `takeover{containerIds[], by, at}`: die bei einer Übernahme bestätigten Container (§10). Regeln wie bisher (stack-apply §6.2): `os.Root`, Besitzer- und Moduskontrolle mit `Lstat`, keine Symlinks, atomar mit `fsync`, strikte Dekodierung. Höchstens 64 Projekte, `vars.json` ≤ 128 KiB, `deployed.json` ≤ 2 MiB.
 
 `deployed.json` wird nur beim nächsten erfolgreichen Bereitstellen ersetzt und beim Entfernen des Stacks durch den Eigentümer (§11), beim Löschen der Registrierung und bei `purge` gelöscht.
 
@@ -86,7 +88,7 @@ Neues Verzeichnis neben dem alten `stacks/` (S-4):
 - **Fehlende Datei oder Ordner:** Zustand `file_missing`. Dann handelt nur `ownerUid`: „vorherigen Stand bereitstellen“, Aktualisieren und Starten bleiben für den Eigentümer möglich. Stoppen und Entfernen bleiben für alle erhöhten Admins (N-2). Ordner umziehen = Registrierung löschen und neu anlegen.
 - **Anderer Admin:** die Liste zeigt jedem angemeldeten Benutzer Name, Ordner, Eigentümer und Containerstatus (ohne Dateizugriff). `get`, `check`, `vars` verlangen, dass der Handelnde die Datei lesen darf, sonst `403 compose_file_unreadable` (Debian-Homes sind üblicherweise `0700`).
 - **Variablen** ändert und importiert ebenfalls nur der Eigentümer (F-7). Andere Admins mit Leserecht sehen, zeigen Werte an (S-3) und stellen bereit.
-- **Override-Dateien** (`compose.override.yaml` u. ä.) und `.env` im Ordner wertet Dockpit nicht aus, die Konsole schon. Warnungen `override_ignored`, `dotenv_differs` (§6).
+- **Override-Dateien** (`compose.override.yaml` u. ä.) und `.env` im Ordner wertet Dockpit nicht aus, die Konsole schon (Ausnahme: ein `include` ohne `env_file` liest die `.env` neben der eingebundenen Datei, auch im Projektordner; §5.2). Warnungen `override_ignored`, `dotenv_differs` (§6).
 
 ## 4. Operationskatalog
 
@@ -113,7 +115,7 @@ Neue Routen neben den alten (beide laufen bis Schritt 5): Helper `/v1/docker/com
 
 `check`: `source` = `file` (Datei im Ordner) oder `deployed` (gespeichertes Modell; Profile aus dem Stand); `revision` nur bei `file`; `pull` = `missing` oder `always`; `profiles` ⊆ `config --profiles`, je `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, ≤ 16; `waitSeconds` 10–600, Standard 60.
 
-**Variablen:** Schlüssel `^[A-Za-z_][A-Za-z0-9_]{0,127}$`; abgelehnt (ohne Rücksicht auf Groß/Klein) Präfix `COMPOSE_` sowie `PATH`, `HOME`, `LANG`, `DOCKER_HOST`, `DOCKER_CONFIG` (die Prozessumgebung würde sie überdecken). Wert gültiges UTF-8 ohne NUL, CR, LF, ≤ 4 KiB (mehrzeilig: `secrets: file:`); ≤ 128 Einträge, zusammen ≤ 64 KiB. Variablendatei: `KEY='…'`, `'` als `\'` (PL §3); Wert mit abschließendem `\` oder `\'` **zu testen**, bis dahin Ablehnung.
+**Variablen:** Schlüssel `^[A-Za-z_][A-Za-z0-9_]{0,127}$`; abgelehnt (ohne Rücksicht auf Groß/Klein) Präfix `COMPOSE_` sowie `PATH`, `HOME`, `LANG`, `DOCKER_HOST`, `DOCKER_CONFIG` (die Prozessumgebung würde sie überdecken). Wert gültiges UTF-8 ohne NUL, CR, LF, ≤ 4 KiB (mehrzeilig: `secrets: file:`); ≤ 128 Einträge, zusammen ≤ 64 KiB. Variablendatei: `KEY='…'`, `'` als `\'` (PL §3); Werte, die auf `\` enden oder `\'` enthalten → `compose_variable_invalid`.
 
 **`vars.import` (E-2):** strenger Zeilenleser für `KEY=wert`, `KEY='wert'`, `KEY="wert"` ohne Escapes, Kommentare, Leerzeilen. Alles andere und gesperrte Namen landen in `skipped` (Zeile, Grund; nie der Wert). ≤ 64 KiB.
 
@@ -147,12 +149,14 @@ Binary direkt, ohne Docker-CLI: `/usr/libexec/docker/cli-plugins/docker-compose`
 |---|---|
 | `compose_missing` | Binary fehlt am festen Pfad |
 | `compose_untrusted` | Datei oder ein Elternordner gehört nicht root oder ist für g/o schreibbar |
-| `compose_outdated` | `docker-compose version --short` < 2.30.0, nicht auswertbar oder nicht in 5 s |
+| `compose_outdated` | `docker-compose version --short` < 2.30.2, nicht auswertbar oder nicht in 5 s |
 | `dbus_missing` | systemd nicht PID 1 (`/run/systemd/system`) oder `/run/dbus/system_bus_socket` fehlt (wie stack-folders §5) |
+| `docker_socket_unusable` | Der aufgelöste Pfad passt nicht zu `^/[A-Za-z0-9._/-]+$`, ist kein Socket, gehört nicht root, hat Gruppe 0, ist nicht `g+rw` oder ist `o+w`, oder ein Elternordner gehört nicht root bzw. ist für g/o schreibbar |
 
+- Der aufgelöste Socket-Pfad gilt für `BindPaths=` und `DOCKER_HOST`, seine numerische GID für `SupplementaryGroups=`.
 - Die Version ermittelt ein Kindprozess des Helpers mit fester argv und leerer Umgebung; erst nach der Besitzerprüfung. Das Ergebnis wird gemerkt, bis sich Gerät, Inode oder Änderungszeit des Binarys ändern. Nach der Installation ist kein Neustart nötig.
-- Liegt ein Grund vor: `list` antwortet weiter (nur Anzeige) mit `availability {ok:false, reason, version, minVersion:"2.30.0"}`, **jede andere** `compose`-Operation mit `503 compose_unavailable`. Container, Netzwerke und Monitoring bleiben unberührt; einzelne Stack-Container lassen sich weiter starten und stoppen. Daten in `projects/` bleiben.
-- Meldungen (Entwurf, Jelena): „Stacks sind abgeschaltet: Docker Compose fehlt. Installieren Sie `docker-compose-plugin` ab 2.30.0 aus dem Docker-Repository.“; bei `compose_outdated` mit gefundener Version; bei `dbus_missing` „… der System-D-Bus fehlt. Installieren Sie `dbus`.“
+- Liegt ein Grund vor: `list` antwortet weiter (nur Anzeige) mit `availability {ok:false, reason, version, minVersion:"2.30.2"}`, **jede andere** `compose`-Operation mit `503 compose_unavailable`. Container, Netzwerke und Monitoring bleiben unberührt; einzelne Stack-Container lassen sich weiter starten und stoppen. Daten in `projects/` bleiben.
+- Meldungen (Entwurf, Jelena): „Stacks sind abgeschaltet: Docker Compose fehlt. Installieren Sie `docker-compose-plugin` ab 2.30.2 aus dem Docker-Repository.“; bei `compose_outdated` mit gefundener Version; bei `dbus_missing` „… der System-D-Bus fehlt. Installieren Sie `dbus`.“
 
 Alle Läufe sind transiente Units mit **festem** Namen (linux-standards §4); Protokoll, Ausgabegrenzen und Inaktiv-Nachweis wie stack-folders §7. Gemeinsame Eigenschaften (systemd 252 genügt): `NoNewPrivileges=yes`, `ProtectSystem=strict`, `PrivateTmp`, `PrivateDevices`, `PrivateNetwork=yes`, `ProtectProc=invisible`, `ProtectKernelTunables/Modules/Logs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `RestrictNamespaces`, `RestrictRealtime`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`, `SystemCallFilter=~@privileged @resources @aio` (`@aio` sperrt `io_uring`, das an `RestrictAddressFamilies=` vorbei Sockets öffnet), `SystemCallErrorNumber=EPERM`, `UMask=0077`, `TasksMax=64`. Ein Golden-Test hält jede argv vollständig fest.
 
@@ -162,11 +166,11 @@ Alle Läufe sind transiente Units mit **festem** Namen (linux-standards §4); Pr
 
 ### 5.1 Datei-Worker `dockpit-stackfile.service`
 
-`/usr/bin/dockpit-helper stackfile-worker`, Auftrag (`read|write|create|dotenv`, Ordner, Dateiname, Revision, Inhalt) über stdin. `User=<admin>`, `CapabilityBoundingSet=`, `RestrictAddressFamilies=` (leer), `ProtectHome=tmpfs`, dazu `BindReadOnlyPaths=/home` (Lesen) bzw. `BindPaths=/home/<admin>` (Schreiben), `RuntimeMaxSec=10`, `MemoryMax=128M`. Zusätzlich nach der Sperrzeile `SystemCallFilter=fchown`: `@privileged` enthält `@chown`, ohne die Ausnahme scheitert der Gruppenerhalt aus §3.3 mit `EPERM` (Lockerung für Elena, **zu testen**).
+`/usr/bin/dockpit-helper stackfile-worker`, Auftrag (`read|write|create|dotenv`, Ordner, Dateiname, Revision, Inhalt) über stdin. `User=<admin>`, `CapabilityBoundingSet=`, `RestrictAddressFamilies=` (leer), `ProtectHome=tmpfs`, dazu `BindReadOnlyPaths=/home` (Lesen) bzw. `BindPaths=/home/<admin>` (Schreiben), `RuntimeMaxSec=10`, `MemoryMax=128M`. Zusätzlich nach der Sperrzeile `SystemCallFilter=fchown`: `@privileged` enthält `@chown`, ohne die Ausnahme scheitert der Gruppenerhalt aus §3.3 mit `EPERM` (in B0 belegt, von Elena abgezeichnet; nur diese Unit).
 
 ### 5.2 `config` in `dockpit-stackconfig.service`
 
-`User=<handelnder Admin>` (GID und Zusatzgruppen setzt systemd aus der Benutzerdatenbank), `CapabilityBoundingSet=`, `ProtectHome=tmpfs`, `BindReadOnlyPaths=/home`, `RestrictAddressFamilies=` (leer; B0 belegt, dass `config` ohne Socket läuft), `InaccessiblePaths=-` wie `inaccessible()` in `secretfolder/unit.go` (Positivliste, auch abweichende `--socket`/`--docker-socket`; die Funktion wird vor Schritt 5 gemeinsam nutzbar gemacht), dazu `/run/dockpit-compose`, `/var/lib/dockpit`, `/var/lib/dockpit-helper`, `RuntimeMaxSec=30`, `MemoryMax=512M`. `PrivateNetwork=yes` verhindert entfernte Abrufe auch dann, wenn ein Compose-Schalter versagt.
+`User=<handelnder Admin>` (GID und Zusatzgruppen setzt systemd aus der Benutzerdatenbank), `CapabilityBoundingSet=`, `ProtectHome=tmpfs`, `BindReadOnlyPaths=/home`, `RestrictAddressFamilies=` (leer; in B0 belegt, dass `config` ohne Socket läuft), `InaccessiblePaths=-` wie `inaccessible()` in `secretfolder/unit.go` (Positivliste, auch abweichende `--socket`/`--docker-socket`; die Funktion wird vor Schritt 5 gemeinsam nutzbar gemacht), dazu `/run/dockpit-compose`, `/var/lib/dockpit`, `/var/lib/dockpit-helper`, `RuntimeMaxSec=30`, `MemoryMax=512M`. `PrivateNetwork=yes` verhindert entfernte Abrufe auch dann, wenn ein Compose-Schalter versagt.
 
 Programm: `/usr/bin/dockpit-helper stackconfig-worker`. Er bekommt Plan, YAML-Bytes (genau die der Revision) und Variablen über stdin, schreibt die Variablen in eine `0600`-Datei in seinem `PrivateTmp` und startet mit **leerer, fester Umgebung** (entspricht `env -i`):
 
@@ -181,38 +185,57 @@ docker-compose --ansi never --progress plain -p <name> --project-directory <dir>
     --env-file <vars> [--profile <p>]… -f - config --format json
 ```
 
-Zuvor `… config --profiles` und `… config --variables --format json` (fehlende Pflichtvariablen als Befund je Name). **Nur** `HOME` ist das des Eigentümers (`User=` bleibt der handelnde Admin), damit `~` und `${HOME}` wie auf dessen Konsole aufgelöst werden. `--env-file` steht **immer**, auch leer; damit liest Compose die `.env` des Ordners nicht (PL §1).
+Zuvor `… config --profiles` und `… config --variables --format json` (fehlende Pflichtvariablen als Befund je Name). **Nur** `HOME` ist das des Eigentümers (`User=` bleibt der handelnde Admin), damit `~` und `${HOME}` wie auf dessen Konsole aufgelöst werden. `--env-file` steht **immer**, auch leer; damit liest Compose die `.env` des Ordners nicht (PL §1), außer bei `include` ohne `env_file` (B0, §22.4).
 
 **SC-16 Die Worker-Ausgabe ist nicht vertrauenswürdig** (Compose läuft unter der UID des Admins und parst seine Datei). Modell, Ablehnungen, Sperrliste und Warnungen wertet **nur der Helper** aus: strikt dekodiert, Zahlen als `UseNumber`, Größengrenze vor dem Lesen (Modell ≤ 2 MiB), ein Überschreiten bricht ab. Der Worker liefert dazu nur Rohdaten: das Modell, die Liste der Eingabedateien und je Datei den Inhalts-Hash. Aufgelösten Pfad, UID, GID, Modus und ACL ermittelt der Helper **selbst** (nur Metadaten, SC-4).
 
-**Zu testen:** `config -f -` mit `--project-directory` (relative `env_file`, `include`, `extends`; Ausweg: `-f <datei>` mit Revisionsvergleich davor und danach); ob `include` eine `.env` im eingebundenen Ordner liest oder `COMPOSE_*` übernimmt (dann ablehnen oder `env_file` erzwingen).
+**`config -f -`** mit `--project-directory` löst relative `env_file`, `include`, `extends` und Binds richtig auf (B0, ab 2.30.2). **`include` ohne `env_file`** liest die `.env` neben der eingebundenen Datei trotz `--env-file`: Sie ist Eingabedatei und löst die Warnung `dotenv_included` aus. `--env-file`-Variablen haben Vorrang; `extends` liest keine `.env`.
+
+**SC-22 Eingabedateien.** Dockpit interpoliert nie selbst. Variablen in `include` (`path`, `env_file`, `project_directory`), `extends` (`file`, `service`), `env_file` (auch `path`, `required`, `format`) und `label_file` sind erlaubt (V-2).
+
+Ablauf im Config-Worker: zuerst das echte `config`. Scheitert es (auch an `${X:?…}`), wird dessen Meldung gezeigt und nichts weiter getan. Danach baut ein eigener YAML-Lauf die Liste, über alle Dokumente jeder Datei, mit Ankern, `<<` und `!reset`/`!override`, je Kontext in zwei Schritten:
+
+1. **Zeichenketten auflösen.** Die Werte der genannten Schlüssel stehen unverändert als Label-Werte eines Sondendienstes, als JSON erzeugt. `config --format json` löst sie auf.
+2. **Folgen.** Aus den Ergebnissen entstehen die Pfade und die nächsten Kontexte.
+
+- **Kontexte:** Hauptprojekt (dieselbe argv, Umgebung, `--env-file`, `-p` und dasselbe Arbeitsverzeichnis wie beim echten `config`, nur `-f` zeigt auf die Sonde) und je `include`-Eintrag ein weiterer. Seine Sonde liegt in `PrivateTmp` und wird über eine Spiegelkette aus `include`-Einträgen geladen, eine Ebene je echter Ebene, mit dem aufgelösten `project_directory` und den aufgelösten `env_file`. Hat das Original kein `env_file`, hat auch der Spiegel keins, damit Compose dieselbe `.env` wählt. `extends` eröffnet keinen Kontext.
+- Eingesetzte Zeichenketten sind mit `$` → `$$` maskiert. Vor jedem Dateizugriff wird entmaskiert.
+- **Basisverzeichnisse:** `include.path`, `include.env_file` und `project_directory` relativ zum Verzeichnis, gegen das die deklarierende Datei auflöst. Pfade in einer eingebundenen Datei relativ zu deren Projektordner. Pfade in einer `extends`-Datei relativ zu deren Ordner. Ohne `project_directory` ist es der Ordner der ersten Datei aus `path`.
+- **Menge:** Hauptdatei, alle `include`- und `extends`-Dateien, Include-env-Dateien und -`.env`, `env_file`, `label_file`, dazu `secrets`/`configs file:` aus dem Modell. Mögliche, aber fehlende Dateien (Include-`.env`, `env_file` mit `required: false`, Dienste inaktiver Profile) stehen als „fehlt“ in der Menge, ihre Ordner zählen für `foreign_draft`.
+- **Grenzen:** 32 Dateien, 16 Include-Kontexte, Zyklen abgelehnt.
+- **Fail closed:** unbekannte Form, scheiternde Sonde, leerer Pfad (außer leerem `project_directory` = nicht gesetzt) oder nach der Auflösung eine entfernte Quelle → Ablehnung.
+- **Regeln auf den Ergebnissen:** Der root-Helper löst jeden Pfad selbst auf (nur Metadaten, §7), wendet die Sperrliste an und ermittelt Besitzer, Modus und ACL (SC-16). Ein Treffer der Sperrliste → `path_protected`.
+- **Vorher und nachher:** Liste und Hashes werden vor und nach dem maßgeblichen `config` vollständig neu gebildet, gehasht werden die tatsächlich geparsten Bytes. Jede Abweichung → `409 conflict`.
+- **Gegenprobe:** Ab Compose 2.35.0 muss jede Datei aus `config --no-env-resolution` (`env_file`, `label_file`) in der Liste stehen, sonst Ablehnung.
+
+Variablen geben keine neue Macht: `config` läuft als handelnder Admin ohne Netz und Socket. Wie bei Portainer zählen die in Dockpit gespeicherten Variablen; `${ENV_FILE:-.env}` kann auf der Konsole deshalb eine andere Datei wählen (`dotenv_differs`, „Aus .env übernehmen“).
 
 ### 5.3 `up` in `dockpit-compose-up.service`
 
-**SC-17 Die `up`-Unit liest den Inhalt keiner vom Modell benannten Datei.** Compose liest `security_opt: seccomp=<pfad>` clientseitig (`parseSecurityOpts`, `pkg/compose/create.go`, v2.30.0 und v5.0.0) und legt den Inhalt in die Container-Konfiguration (`docker inspect`). Deshalb lehnt §6 solche Werte ab. `env_file`, `label_file`, `include`, `extends` kommen im Modell nicht vor (SC-11); Secret- und Config-Dateien öffnet dockerd. B0 belegt die Invariante per `strace` mit 2.30.0 und der aktuellen Version; **je neuer Compose-Hauptversion wird sie erneut belegt**.
+**SC-17 Die `up`-Unit liest den Inhalt keiner vom Modell benannten Datei.** Compose liest `security_opt: seccomp=<pfad>` clientseitig (`parseSecurityOpts`, `pkg/compose/create.go`, v2.30.0 und v5.0.0) und legt den Inhalt in die Container-Konfiguration (`docker inspect`). Deshalb lehnt §6 solche Werte ab. `env_file`, `label_file`, `include`, `extends` kommen im Modell nicht vor (SC-11); Secret- und Config-Dateien öffnet dockerd. B0 hat die Invariante per `strace` mit 2.30.0 und 5.8.0 für Secrets, Configs, Binds und `security_opt` belegt (§22.2). B3 wiederholt den Nachweis mit dem echten Worker, Compose 2.30.2 und aktueller Version, mit einem Modell, das auch `use_api_socket`, `devices`, `gpus`, `volumes_from`, `post_start`/`pre_stop`, `logging`, `blkio_config`, `sysctls` und Volumes vom Typ `image` enthält. **Je neuer Compose-Hauptversion wird sie erneut belegt**.
 
-**Benutzer (Ziel, in B0 zu testen):** `DynamicUser=yes` mit `SupplementaryGroups=docker` statt root. Der Socket bleibt root-gleich, aber ein clientseitiges Lesen träfe keine root-Dateien. Die `.env`-Datei (`0600` root) erreicht die Unit dann über `LoadCredential=` (systemd ≥ 247) statt über den Pfad. Setzt voraus, dass der Socket `root:docker 0660` ist. Scheitert das, läuft die Unit als root mit zusätzlich `InaccessiblePaths=-/etc/shadow -/var/lib/docker`; Elena zeichnet die gewählte Variante ab.
+**Benutzer und Eigenschaften (B0, Elena 2026-12-22):** `DynamicUser=yes`, `SupplementaryGroups=<GID des Sockets>`, `LoadCredential=env:/run/dockpit-compose/<jobId>.env`, `TemporaryFileSystem=/run:ro`, `BindPaths=<aufgelöster Socket>`, `InaccessiblePaths=-/var/lib/dockpit -/var/lib/dockpit-helper`, `ProtectHome=yes`, `RestrictAddressFamilies=AF_UNIX`, `CapabilityBoundingSet=`, `RuntimeMaxSec=1800`, `TimeoutStopSec=30`, `MemoryMax=1G`, dazu §5. Die `.env`-Quelle gibt es immer, ohne Werte leer. `--env-file` ist immer `/run/credentials/dockpit-compose-up.service/env`. Es gibt **keinen** Rückfall auf root und **keinen** Kindprozess des Helpers. Scheitert die Unit, endet der Job als `failed`. Jede Lockerung braucht eine neue Freigabe. Die Sandbox begrenzt nicht, was das Modell über den Docker-Socket tut (der Socket ist root); dafür gibt es §6, Bestätigung und Audit. Images lädt dockerd, die Unit braucht kein Netz.
 
-Übrige Eigenschaften: `CapabilityBoundingSet=`, **`ProtectHome=yes`**, `RestrictAddressFamilies=AF_UNIX`, `InaccessiblePaths=-/run/dockpit -/var/lib/dockpit -/var/lib/dockpit-helper -/run/systemd -/run/dbus` (kein Weg zum Dienstmanager; **zu testen** zusammen mit `DynamicUser`), `RuntimeMaxSec=1800`, `TimeoutStopSec=30`, `MemoryMax=1G`. Images lädt dockerd, die Unit braucht kein Netz.
+**SC-20 Selbstprüfung:** Vor dem Start von Compose verlangt der Worker: effektive UID ≠ 0; `/run/dbus/system_bus_socket`, `/run/systemd/private` und der Helper-Socket (auch ein abweichend konfigurierter) liefern `ENOENT`; `/proc/self/net/dev` kennt nur `lo`; `/home` ist nicht lesbar. Sonst Abbruch (`sandbox_incomplete`), kein `up`. Der config-Worker verlangt entsprechend, dass `socket()` scheitert. Grund: systemd kann Sandboxing still weglassen.
 
-Programm: `/usr/bin/dockpit-helper compose-up-worker`. Eine transiente Unit erbt die Umgebung des Dienstmanagers (`DefaultEnvironment=`, `systemctl set-environment`); der Worker startet Compose deshalb mit **fester `cmd.Env`** wie §5.2, aber `HOME` leer, `DOCKER_HOST=unix://<-docker-socket des Helpers>`, zusätzlich `COMPOSE_REMOVE_ORPHANS=0`. Auftrag (Name, Ordner, Profile, `pull`, Modell, Pfad der `.env`) über stdin.
+Programm: `/usr/bin/dockpit-helper compose-up-worker`. Eine transiente Unit erbt die Umgebung des Dienstmanagers (`DefaultEnvironment=`, `systemctl set-environment`); der Worker startet Compose deshalb mit **fester `cmd.Env`** wie §5.2, aber `HOME` leer, `DOCKER_HOST=unix://<-docker-socket des Helpers>`, zusätzlich `COMPOSE_REMOVE_ORPHANS=0`. Auftrag (Name, Ordner, Profile, `pull`, Modell) über stdin.
 
 ```
 docker-compose --ansi never --progress plain -p <name> --project-directory <dir>
-    --env-file <leere Datei | .env des Jobs> [--profile <p>]…
+    --env-file /run/credentials/dockpit-compose-up.service/env [--profile <p>]…
     -f - up -d --no-build --pull <missing|always|never> [--force-recreate]
 ```
 
-- Modell über stdin, danach EOF. Eine Rückfrage von Compose (z. B. „Volume neu anlegen, Daten gehen verloren?“) bleibt so unbeantwortet, `-y` gibt es nicht (SC-8). **Zu testen:** Verhalten bei abweichender Volume- oder Netzkonfiguration (Ziel: Daten bleiben, Job endet, hängt nicht).
+- Modell über stdin, danach EOF. Eine Rückfrage von Compose (z. B. „Volume neu anlegen, Daten gehen verloren?“) bleibt so unbeantwortet, `-y` gibt es nicht (SC-8). B0: Bei abweichender Volume- oder Netzkonfiguration bleiben die Daten und der Job hängt nicht; Netzabweichungen siehe `network_config_diverged` (§6).
 - Die `.env`-Datei (`/run/dockpit-compose/<jobId>.env`) enthält nur die von `secrets: environment:` und `configs: environment:` genannten Namen, nie als Prozessumgebung (PL §3), und wird nach dem Job und beim Helper-Start gelöscht. Jeder dieser Namen aus dem Modell muss die Schlüssel-Regex aus §4 samt Sperrnamen erfüllen, sonst Ablehnung (Zeileninjektion).
 - **SC-10** Vor dem Start: Modell und Variablendatei ohne Schlüssel `COMPOSE_*`.
-- **Zu testen:** `up` mit nicht sichtbarem `--project-directory` (Ausweg: `ProtectHome=tmpfs`, nur den Ordner lesend einbinden, `.env` per `InaccessiblePaths=` verdecken; SC-17 ist dann erneut zu belegen); ob Compose Secret- oder Bind-Quellen selbst prüft; `up -p <name>` über das Plugin ohne Docker-CLI. Scheitert die Unit grundsätzlich, Ausweg: Kindprozess des Helpers (dessen Sandbox, dann ohne `ProtectHome=yes`), neue Freigabe Elena.
+- B0: `up -p <name>` über das Plugin-Binary ohne Docker-CLI und mit unsichtbarem `--project-directory` funktioniert; Compose prüft Bind-Quellen nicht und macht auf Secret-Quellen nur ein `stat`.
 
 ## 6. Modellprüfung (`check`)
 
 Ablehnungen, Sperrliste, Secret-Leserecht (als handelnder Admin) und Warnungen laufen bei **beiden** Quellen (`file` und `deployed`); bei `deployed` entfallen nur Datei lesen und `config`.
 
-Reihenfolge: Erhöhung → Datei lesen → `config` → Modell dekodieren (≤ 2 MiB, ≤ 64 Dienste, 32 Netzwerke, 64 Volumes) → Ablehnungen → Pfade (§7) → Docker-Zustand (§9, §10) → Warnungen → Nonce. **Nie `--dry-run`** (fragt Registry und startet Provider-Suche).
+Reihenfolge: Erhöhung → Datei lesen → `config` → Eingabeliste (SC-22) → Modell dekodieren (≤ 2 MiB, ≤ 64 Dienste, 32 Netzwerke, 64 Volumes) → Ablehnungen → Pfade (§7) → Docker-Zustand (§9, §10) → Warnungen → Nonce. **Nie `--dry-run`** (fragt Registry und startet Provider-Suche).
 
 **Ablehnungen** (Befund mit Dienst, Schlüssel, Zeile):
 
@@ -231,7 +254,9 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Modell dekodieren (≤ 2
 
 **Änderungen am Modell (abschließend):** `label_file` je Dienst entfernen (die Labels stehen schon unter `labels`; PL Folge 4, einmalige Neuerstellung gegenüber der Konsole, Hinweis); aufgelöste Symlinks bei `secrets`/`configs file:` (§7); `name` = Stack-Name. Sonst bleibt das Modell byte-gleich, `$$` eingeschlossen. Jeder vom Helper eingesetzte String wird mit `$` → `$$` maskiert, weil `up` das Modell erneut interpoliert. **SC-18** Nach dem Ändern werden **alle** Pfade des fertigen Modells entmaskiert und erneut nach §7 geprüft. **SC-11** Nach der Änderung dürfen `label_file`, `env_file`, `extends`, `include`, `build`, `provider` nirgends vorkommen, sonst Abbruch `500`.
 
-**Warnungen (C-2, blockieren nicht):** `privileged`, `use_api_socket`, `devices`, `device_cgroup_rules`, `gpus`, `cap_add`, `pid`/`ipc`/`uts`/`cgroup`/`userns_mode`/`network_mode: host`, `network_mode`/`pid: container:…`, `volumes_from`, `security_opt`, `sysctls`, `cgroup_parent`, `runtime`, `group_add`, privilegierte `post_start`/`pre_stop`, jeder Bind (eigene Stufe **hoch** für `/`, `/etc`, `/var`, `/var/lib`, `/run`, `/root`, `/home`, Docker-Socket, `/var/lib/docker`), Bind-Optionen (`propagation`, `selinux`, `recursive`), Volume mit `driver_opts` (besonders `o: bind`), `bind_unreadable`, `reserved_port`, `name_ignored`, `override_ignored`, `dotenv_differs`, `orphaned_services`, `volume_config_diverged`, dazu:
+**Warnungen (C-2, blockieren nicht):** `privileged`, `use_api_socket`, `devices`, `device_cgroup_rules`, `gpus`, `cap_add`, `pid`/`ipc`/`uts`/`cgroup`/`userns_mode`/`network_mode: host`, `network_mode`/`pid: container:…`, `volumes_from`, `security_opt`, `sysctls`, `cgroup_parent`, `runtime`, `group_add`, privilegierte `post_start`/`pre_stop`, jeder Bind (eigene Stufe **hoch** für `/`, `/etc`, `/var`, `/var/lib`, `/run`, `/root`, `/home`, Docker-Socket, `/var/lib/docker`), Bind-Optionen (`propagation`, `selinux`, `recursive`), Volume mit `driver_opts` (besonders `o: bind`), `bind_unreadable`, `reserved_port`, `name_ignored`, `override_ignored`, `dotenv_differs`, `orphaned_services`, `volume_config_diverged` („Änderung wird nicht angewendet, Daten bleiben“), `dotenv_included`, ein Volume-Treiber ungleich `local` (auch ohne `driver_opts`), dazu:
+
+- `network_config_diverged` (**hoch**): explizit gesetzte Netzeigenschaften weichen vom vorhandenen Netz ab. Keine Ablehnung (Erkennung nur heuristisch). Text: Das Bereitstellen kann den Stack angehalten zurücklassen; ältere Compose-Versionen wenden die Änderung nicht an.
 
 - `bind_contains_project` (**hoch**): beschreibbarer Bind oder beschreibbar eingebundenes Volume mit `device`, das die Compose-, eine Include-, `extends`- oder env-Datei umfasst (z. B. `./:/data`). Der Container kann das nächste Bereitstellen verändern; er zählt für `foreign_draft` als „andere“.
 - `network_driver`: projektinternes Netz mit Treiber `macvlan`, `ipvlan`, `host` oder mit `driver_opts`.
@@ -244,7 +269,9 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Modell dekodieren (≤ 2
 |---|---|
 | Binds, `bind_unreadable`, `bind_contains_project`, `policy_bind_root` | Quelle (aufgelöst), Ziel, `ro`/`rw`, Bind-Optionen |
 | `post_start`/`pre_stop` | Befehl, Benutzer, `privileged`, Umgebung des Hooks |
-| Volume mit `driver_opts`, `network_driver`, `foreign_resource`, `volume_config_diverged` | Name, Treiber, alle Optionen |
+| Volume mit `driver_opts` oder fremdem Treiber, `network_driver`, `foreign_resource`, `volume_config_diverged` | Name, Treiber, alle Optionen |
+| `network_config_diverged` | Name, Optionen, fremde Container |
+| `dotenv_included` | Hash des Pfads und des Inhalts |
 | `logging_remote` | Treiber und Optionen |
 | `reserved_port` | Host-IP, Port, Protokoll |
 | `policy_registry` | Image-Referenz |
@@ -265,12 +292,12 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Modell dekodieren (≤ 2
 | `takeover` | §10, zusätzlich `confirmName` (F-3) |
 | `foreign_draft` | N-1, siehe unten |
 
-**Eingabedateien** sind alle, die `config` liest (Hauptdatei, `include`, `extends`, `env_file`, `label_file`, die `.env` eines Includes, falls Compose sie liest) sowie `secrets`/`configs file:`. Der Worker liefert die Liste und je Datei den SHA-256, vor **und** nach `config`; eine Abweichung → `409 conflict`. Aufgelösten Pfad, UID, GID, Modus und ACL ermittelt der Helper selbst (SC-16). Die Liste stammt aus `config --no-env-resolution` (**zu testen** für 2.30.0; Ausweg: eigener YAML-Lauf über alle eingebundenen Dateien im Config-Worker). Ist sie nicht vollständig bestimmbar → Ablehnung.
+**Eingabedateien** bestimmt SC-22 (§5.2). Aufgelösten Pfad, UID, GID, Modus und ACL ermittelt der Helper selbst (SC-16). Ist die Liste nicht vollständig bestimmbar → Ablehnung.
 
 **`foreign_draft` (N-1)** verlangt beides:
 
 1. **Andere können schreiben:** eine Eingabedatei oder ein Ordner darüber (bis zum Home, außerhalb davon bis `/`; bei Symlinks Link- und Zielkette) gehört weder dem Handelnden noch root, oder ist für g oder o oder per ACL für andere schreibbar; oder ein vorhandener Container **irgendeines** Projekts (auch gestoppt) bindet eine Eingabedatei oder einen Ordner darüber beschreibbar ein (Engine-API, auch Volumes mit `device`); oder im eigenen Modell liegt `bind_contains_project` vor (Bind oder Volume mit `device`); oder der Handelnde ist nicht der Eigentümer (dieser ändert die Variablen).
-2. **Die Eingaben haben sich geändert:** Menge, aufgelöster Pfad oder SHA-256 der Eingabedateien oder `varsRevision` weichen vom letzten erfolgreichen Bereitstellen ab, oder es gibt keines.
+2. **Die Eingaben haben sich geändert:** Menge, aufgelöster Pfad oder SHA-256 der Eingabedateien oder `varsRevision` **oder der Modell-Hash** weichen vom letzten erfolgreichen Bereitstellen ab, oder es gibt keines. Der Modell-Hash sichert gegen Parser-Abweichung und Hin-und-Zurück-Tausch.
 
 Bei `compose_owner_changed` (§3.3) erscheint der Dialog immer. Private Dateien: ein Klick. Bei `source: deployed` werden nur die Secret- und Config-Dateien gelesen: Der Dialog erscheint auch dann, wenn ein anderer Schreibberechtigter (Bedingung 1, auf diese Dateien angewandt) sie seit dem letzten erfolgreichen Bereitstellen geändert haben kann (Hash oder aufgelöster Pfad weicht ab).
 
@@ -294,7 +321,11 @@ Der Dialog zeigt Eigentümer, Zeitpunkt, Images und die Liste der Eingabedateien
 - **SC-12 Sperrliste:** Bind-Quelle, `driver_opts.device`, jeder absolute Pfad in `driver_opts.o` (insbesondere jeder Eintrag von `lowerdir`, `upperdir`, `workdir`) und `secrets`/`configs file:` werden abgelehnt, wenn sie gleich oder unter `/run/dockpit`, `/run/dockpit-compose`, `/var/lib/dockpit`, `/var/lib/dockpit-helper` liegen. **Alles unter `/proc/<Zahl|self|thread-self>` ist abgelehnt, einschließlich dieses Ordners selbst** (Magic-Links wie `/proc/1/root/…` umgehen jede Pfadprüfung). `/proc` selbst, seine nicht numerischen Einträge und `/sys/fs/cgroup` sind Warnung **hoch**. Übergeordnete Ordner (`/`, `/var`, `/run`, `/sys`) bleiben nach C-2 Warnung; der Text sagt, dass sie Dockpits Geheimnisse einschließen.
 - **Auflösung:** durch den root-Helper, Komponente für Komponente, nur Metadaten (`Lstat`, `Readlink`), auch über Links in root-only-Ordnern und über `/var/run`. Bei noch fehlenden Quellen wird der vorhandene Teil aufgelöst und der Rest angehängt. Jeder andere Fehler (Schleife, toter Link, kein Zugriff) = Ablehnung `path_invalid`. Geprüft werden der geschriebene **und** der aufgelöste Pfad.
 - **Bei jedem Schritt der Auflösung**, bevor einem Link gefolgt wird, gelten die `/proc`-Regel, die Sperrliste und `bind_source_unverifiable`, also auch für Zwischenlinks (z. B. `/dev/fd` → `/proc/self/fd`). procfs an anderer Stelle erkennt der Helper per `statfs`; dort gilt dieselbe Regel relativ zum Einhängepunkt. Ist nicht die procfs-Wurzel eingehängt (`mountinfo`), Ablehnung.
-- **Volume-Optionen:** Bei `bind`, `rbind`, `none` und `overlay` müssen `device`, `lowerdir`, `upperdir` und `workdir` absolut sein, sonst Ablehnung `path_invalid`. NFS und CIFS bleiben unberührt. **B0 belegt** das Verhalten von dockerd, auch für den bei overlay üblichen Platzhalter `device: overlay`.
+- **Volume-Optionen (SC-21)** gelten für `driver: local`, im Modell und für vorhandene Volumes (auch `start`). `type` und die an `,` getrennten Teile von `o` werden exakt verglichen. `\` oder `"` in `o` oder `device` → `path_invalid`.
+  1. `o` enthält `bind` oder `rbind`: `device` ist eine Bind-Quelle, unabhängig vom `type` (absolut, Sperrliste, Auflösung, Warnungen).
+  2. Sonst nach `type`: `tmpfs`, `overlay`: `device` ist nur ein Name. `nfs`, `nfs4`, `cifs`: entfernte Quelle. `ext2`, `ext3`, `ext4`, `xfs`, `btrfs`, `vfat`, `exfat`: `device` absolut, Sperrliste und Auflösung, Warnung **hoch** (ganzer Datenträger). `zfs`: Datensatzname, Warnung **hoch**. Weder `type` noch `device`: gewöhnliches Volume.
+  3. **Jede andere Kombination** → Ablehnung `volume_type_unsupported`, darunter `proc`, `sysfs`, `devtmpfs`, `debugfs`, `tracefs`, `cgroup`, `cgroup2`, `securityfs`, `bpf`, `efivarfs`, `binfmt_misc`, `mqueue`. Sie legen Kernel-Schnittstellen an der Sperrliste vorbei offen. Wer `/proc` oder `/sys` braucht, nutzt einen Bind mit Warnung.
+  4. `lowerdir`, `lowerdir+`, `datadir+`, `upperdir`, `workdir`: jeder Eintrag (Trenner `:` und `::`) absolut, Sperrliste je Eintrag.
 - **`volume.subpath`:** Bei Volumes mit `device` wird zusätzlich `device` plus `subpath` wie eine Bind-Quelle geprüft.
 - **Vorhandene Volumes:** Für jedes Volume, das das Modell benutzt und das schon existiert (extern oder projekteigen), prüft der Helper die **tatsächlichen** Optionen aus der Engine-API, nicht nur das Modell. `start` prüft ebenso Mounts und Volume-Optionen der vorhandenen Container.
 - Ob eine für den Admin unsichtbare Quelle existiert, prüft der root-Helper nur per `Lstat` (SC-4), damit dockerd keinen root-Ordner anlegt.
@@ -331,7 +362,7 @@ Der Dialog zeigt Eigentümer, Zeitpunkt, Images und die Liste der Eingabedateien
 
 Nach jedem Ende ohne Erfolg bleibt `deployed.json`; die Antwort nennt den Zustand jedes Dienstes.
 
-**Vorherigen Stand bereitstellen (E-6):** Knopf, wenn `lastOutcome` ∈ {`failed`, `cancelled`, `interrupted`} und `deployed.json` existiert. Ablauf `check {source:"deployed"}` → `deploy`, mit denselben Profilen, `--pull never`. Zeigt ein Image-Tag inzwischen auf eine andere ID als im Stand, setzt der Helper in diesem Lauf `image` auf die gespeicherte `sha256:…` (**zu testen**); fehlt das Image → `compose_previous_unavailable`. Neu hinzugekommene Dienste bleiben als Orphan laufen und werden genannt. Nicht zurückgesetzt: Daten in Volumes und Binds, Inhalte von Secret- und Config-Dateien.
+**Vorherigen Stand bereitstellen (E-6):** Knopf, wenn `lastOutcome` ∈ {`failed`, `cancelled`, `interrupted`} und `deployed.json` existiert. Ablauf `check {source:"deployed"}` → `deploy`, mit denselben Profilen, `--pull never`. Zeigt ein Image-Tag inzwischen auf eine andere ID als im Stand, setzt der Helper in diesem Lauf `image` auf die gespeicherte `sha256:…` (in B0 belegt; die Update-Anzeige muss mit dieser ID-Referenz umgehen, B4); fehlt das Image → `compose_previous_unavailable`. Neu hinzugekommene Dienste bleiben als Orphan laufen und werden genannt. Nicht zurückgesetzt: Daten in Volumes und Binds, Inhalte von Secret- und Config-Dateien.
 
 **Images aktualisieren** (ersetzt `KindStackUpdate`, F-5): `check {source:"deployed", pull:"always"}` → `deploy`. Grundlage ist der bereitgestellte Stand, nie die Datei. Die Oberfläche sagt dabei, dass seither geänderte Variablen und Dateiänderungen **nicht** wirken. **Entfällt:** Auswahl je Image, Bindung an den geprüften Registry-Digest, `imageChanges` und `shared_tag` in der Vorschau, automatischer Rollback, `keepBackup`. Die Registry-Liste der Policy sperrt nicht mehr, sie warnt nur (F-1). Die Update-Anzeige (`GET /api/docker/updates`) bleibt. Der Stand enthält alte Image-IDs für den Rückweg, solange niemand die Images löscht.
 
@@ -355,7 +386,7 @@ Text: „Die bisherigen Container werden ersetzt. Daten ziehen nicht mit um. Das
 
 ## 11. Stoppen, Starten, Entfernen (C-3)
 
-- **Stoppen/Starten:** Engine-API, **nur eigene Container** (SC-19); fremde mit gleichem Projektlabel werden genannt, nicht angefasst. Abhängige zuerst bzw. zuletzt (Label `com.docker.compose.depends_on`; zu testen). Ein Klick, Audit. Start prüft vorher Mounts und Volume-Optionen gegen die Sperrliste.
+- **Stoppen/Starten:** Engine-API, **nur eigene Container** (SC-19); fremde mit gleichem Projektlabel werden genannt, nicht angefasst. Abhängige zuerst bzw. zuletzt (Label `com.docker.compose.depends_on`, Format `dienst:bedingung:restart`, B0 §22.5; mehrere durch Komma getrennt ist nicht gemessen). Ein Klick, Audit. Start prüft vorher Mounts und Volume-Optionen gegen die Sperrliste.
 - **Entfernen (alle erhöhten Admins):** Logik aus stack-remove (Vorschau, Klassen, Journal, Teilfehler), ohne `compose down`. Nur eigene Container (SC-19), statt `io.dockpit.stack`. Netzwerke des Projekts nur, wenn kein fremder Container dran hängt; externe Netze und Volumes nie. Volumes nur mit Häkchen und nur, wenn sie im gespeicherten Stand stehen oder an eigenen Containern hängen; **nie** Volumes mit fremdem Projektlabel oder an fremden Containern. **Namen eintippen**. Danach löscht nur ein Entfernen durch den Eigentümer `deployed.*`; entfernt ein anderer Admin, bleiben sie erhalten. Datei und Ordner im Home bleiben immer.
 - **Registrierung löschen (N-2):** nur der Eigentümer (UID und Name). Gibt es das Konto `ownerName` nicht mehr oder hat es eine andere UID, jeder erhöhte Admin. „Gibt es nicht mehr“ gilt nur bei der eindeutigen Antwort „unbekannter Benutzer“; ein Fehler der Namensauflösung (NSS, LDAP) führt zur Ablehnung. Immer nur ohne eigene Container und Netzwerke; löscht `vars.json` und Stand, **Namen eintippen**, Audit (bei der Ausnahme mit altem Eigentümer und Grund).
 - Einzelne Stack-Container bleiben in Bearbeiten und Entfernen gesperrt (`compose_managed`), mit Verweis auf den Stack.
@@ -370,15 +401,15 @@ Text: „Die bisherigen Container werden ersetzt. Daten ziehen nicht mit um. Das
 
 | | `.deb` heute | `.deb` neu |
 |---|---|---|
-| Compose | `Depends: docker-compose \| docker-compose-v2 \| docker-compose-plugin` | **aus `Depends` entfernt**; `Recommends: docker-compose-plugin (>= 2.30.0)` |
+| Compose | `Depends: docker-compose \| docker-compose-v2 \| docker-compose-plugin` | **aus `Depends` entfernt**; `Recommends: docker-compose-plugin (>= 2.30.2)` |
 | D-Bus | `Recommends: default-dbus-system-bus \| dbus-system-bus` | unverändert `Recommends`; fehlt er, `dbus_missing` |
 | Docker | `Depends: docker.io \| docker-ce` | unverändert |
 
 - `apt install` installiert Empfehlungen standardmäßig mit und übergeht eine unerfüllbare (kein Docker-Repository): Dockpit installiert sich, Stacks bleiben aus. Mit `dpkg -i` oder `--no-install-recommends` ebenso. Maßgeblich ist allein die Prüfung im Helper, nicht der Paketstand; kein Hinweis im `postinst` (die Reihenfolge der Konfiguration ist für Empfehlungen nicht zugesichert).
 - **Zu testen (SC-V-9):** Debians `docker-compose` belegt denselben Pfad wie das Plugin. Ist es installiert und das Docker-Repository eingerichtet, darf die Empfehlung die Installation nicht an einem Dateikonflikt scheitern lassen. `INSTALL.md`: `docker-compose` vorher entfernen; bei bestehenden Installationen nach dem Upgrade nachsehen, ob die Stacks aktiv sind.
-- **RPM** (nur `feature/rpm-test`, experimentell, nicht auf `main`): heute `Recommends: (docker-compose or docker-compose-plugin)`, künftig mit Version: `Recommends: (docker-compose-plugin >= 2.30.0 or docker-compose >= 2.30.0)`, dazu `Recommends: dbus` (bisher kein D-Bus-Eintrag). DNF übergeht unerfüllbare Empfehlungen; auch dort entscheidet der Helper am festen Pfad. Versionsschema der Docker-RPMs, Fedoras eigenes `docker-compose` und transiente Units unter SELinux sind ungeprüft; die Änderung zieht auf dem RPM-Branch nach.
+- **RPM** (nur `feature/rpm-test`, experimentell, nicht auf `main`): heute `Recommends: (docker-compose or docker-compose-plugin)`, künftig mit Version: `Recommends: (docker-compose-plugin >= 2.30.2 or docker-compose >= 2.30.2)`, dazu `Recommends: dbus` (bisher kein D-Bus-Eintrag). DNF übergeht unerfüllbare Empfehlungen; auch dort entscheidet der Helper am festen Pfad. Versionsschema der Docker-RPMs, Fedoras eigenes `docker-compose` und transiente Units unter SELinux sind ungeprüft; die Änderung zieht auf dem RPM-Branch nach.
 - Changelog und `INSTALL.md` nennen Mindestversion, Quelle und das Verhalten ohne Compose.
-- **Helper-Unit:** `RuntimeDirectory=dockpit dockpit-compose` mit Kommentar; Capabilities und übrige Härtung unverändert. Neue Lockerungen als Kommentar: `dockpit-stackfile` (samt `SystemCallFilter=fchown`), `dockpit-stackconfig`, `dockpit-compose-up` (samt `SupplementaryGroups=docker`, falls B0 `DynamicUser` trägt); keine wird von der Helper-Sandbox begrenzt. `systemd-analyze security` für `dockpit-helper.service` und, während eines Laufs, für die drei Units notieren.
+- **Helper-Unit:** `RuntimeDirectory=dockpit dockpit-compose` mit Kommentar; Capabilities und übrige Härtung unverändert. Neue Lockerungen als Kommentar: `dockpit-stackfile` (samt `SystemCallFilter=fchown`), `dockpit-stackconfig`, `dockpit-compose-up` (samt `SupplementaryGroups=<GID des Sockets>`); keine wird von der Helper-Sandbox begrenzt. `systemd-analyze security` für `dockpit-helper.service` und, während eines Laufs, für die drei Units notieren.
 - **postrm purge** löscht `/var/lib/dockpit-helper` (inkl. `projects/`); Dateien im Home und Container bleiben.
 - **S-4:** `stacks/` wird vom neuen Weg nie gelesen oder geändert. `INSTALL.md`: alte Entwürfe liegen dort, Übernahme von Hand (YAML kopieren).
 - Arch: Paket `docker-compose`, anderer Plugin-Pfad, ungeprüft und kein Ziel.
@@ -415,7 +446,7 @@ Je Teilschritt ein PR (nur Backend bzw. nur Paket). Vorher: Go im Container.
 
 | Phase | Inhalt | Prüfung |
 |---|---|---|
-| B0 | Spike auf der VM: alle „zu testen“ aus §4–§11, `up` in der Transient-Unit (`DynamicUser` und root) und zum Vergleich in der Helper-Sandbox; `strace` der `up`-Unit (SC-17); `config` ohne Socket-Familie; Maskierung von `$` durch `config` in Bind- und Secret-Pfaden. `device`-Regel bei `bind`/`none`/`overlay` (§7). Ergebnisse als Nachtrag hier | SC-V-1 |
+| B0 (erledigt, §22) | Spike auf der VM: alle „zu testen“ aus §4–§11, `up` in der Transient-Unit (`DynamicUser` und root) und zum Vergleich in der Helper-Sandbox; `strace` der `up`-Unit (SC-17); `config` ohne Socket-Familie; Maskierung von `$` durch `config` in Bind- und Secret-Pfaden. `device`-Regel bei `bind`/`none`/`overlay` (§7). Ergebnisse als Nachtrag hier | SC-V-1 |
 | B1 | Verfügbarkeitsprüfung (§5.0), Ablage, Name/Ordner-Regeln, Datei-Worker, `list`/`get`/`register`/`save`, Variablen | SC-T-1–4, 18, SC-V-2 |
 | B2 | Config-Worker, Modellprüfung, Pfade, `check` | SC-T-5–9, SC-V-3 |
 | B3 | `deploy`, Job, Ausgabe, Erfolg, Ordner | SC-T-10–13, SC-V-4, 5 |
@@ -433,7 +464,7 @@ Unit (Fake-Engine, Fake-Runner; ohne root, ohne Docker):
 | SC-T-2 | `save` mit veralteter Revision `409`; fremder Eigentümer bei `save`, `vars.save`, `vars.import` `compose_file_readonly`, `check`/`deploy` erlaubt; atomar, Modus erhalten |
 | SC-T-3 | Variablen: gesperrte Namen, NUL/CR/LF, Grenzen; Fuzz für Quoting und `.env`-Leser |
 | SC-T-4 | Werte nie in Antworten (außer `reveal`), Log, Audit, `project.json`, `job.json` |
-| SC-T-5 | Golden-Tests aller argv und Umgebungen; nie die Flags aus SC-8; `SystemCallFilter=fchown` steht **nur** bei der Datei-Unit |
+| SC-T-5 | Golden-Tests aller argv und Umgebungen, auch der up-Unit; nie die Flags aus SC-8; `SystemCallFilter=fchown` steht **nur** bei der Datei-Unit; Negativtest je SC-20-Bedingung |
 | SC-T-6 | Ablehnungen und Warnliste je Schlüssel; jede Policy-Warnung, nie Ablehnung, ungültige Policy `policy_unreadable`; unbekannter Schlüssel sichtbar; SC-11 |
 | SC-T-7 | Sperrliste über `/var/run`, Symlink, `driver_opts.device`; `/` nur Warnung |
 | SC-T-8 | Secret unlesbar → Ablehnung; Bind unlesbar/`docker.sock` → Warnung; fehlend je nach Ort |
@@ -446,31 +477,31 @@ Unit (Fake-Engine, Fake-Runner; ohne root, ohne Docker):
 | SC-T-15 | geändertes Secret → `--force-recreate` |
 | SC-T-16 | `network.create` nur für fehlende Netze; macvlan-Parameter; Übernahme-Erkennung |
 | SC-T-17 | Entfernen/Unregister: fremdes `working_dir`, externe Ressourcen, Namenseingabe |
-| SC-T-18 | Compose fehlt, unsicher, 2.29.9, 2.30.0, unlesbare Version, D-Bus fehlt: `availability`, `503` je Route, `list` und Einzelcontainer gehen; Nachinstallation ohne Neustart erkannt |
+| SC-T-18 | Compose fehlt, unsicher, 2.29.9 und 2.30.1 (abgelehnt), 2.30.2 (erlaubt), unlesbare Version, D-Bus fehlt: `availability`, `503` je Route, `list` und Einzelcontainer gehen; Nachinstallation ohne Neustart erkannt |
 | SC-T-19 | R-1: `seccomp=/pfad`, `seccomp:/pfad`, relativ, `builtin` unter 2.33.0 abgelehnt (beide Quellen); `unconfined`, `builtin` ab 2.33.0 erlaubt |
 | SC-T-20 | R-2: Symlinkziel mit `${X:-..}` abgelehnt; eingesetzte Strings `$$`; Sperrliste auf dem fertigen, entmaskierten Modell |
-| SC-T-21 | R-3, A-1: `/proc/1`, `/proc/1/root/…`, `/proc/self`, `/proc/thread-self` abgelehnt; `/proc`, `/proc/meminfo`, `/sys/fs/cgroup` Warnung hoch; Zwischenlink und `/dev/fd`; procfs an anderer Stelle; relatives `device`/`lowerdir` abgelehnt, NFS/CIFS frei; `volume.subpath`; aufgelöst oder als Zwischenziel unter `/root`, `/run/user`, `/tmp`; Link in root-only-Ordner; `lowerdir=` mit mehreren Pfaden; vorhandenes Volume mit gesperrten Optionen (auch `start`); nicht auflösbar |
-| SC-T-22 | R-4, N-1: fremd beschreibbare Include-/env-Datei oder Elternordner: Dialog nur bei Änderung; private Datei geändert: kein Dialog; Symlinkziel gewechselt: Dialog; aufgelöster Pfad in der Liste; A-2: Container eines fremden Projekts (auch über Volume mit `device`) bindet Eingabeordner rw ein; A-3: Rechte und ACL aus dem Helper, gefälschte Worker-Angaben wirkungslos; A-9: bei `deployed` geänderte fremd beschreibbare Secret-Datei |
+| SC-T-21 | R-3, A-1: `/proc/1`, `/proc/1/root/…`, `/proc/self`, `/proc/thread-self` abgelehnt; `/proc`, `/proc/meminfo`, `/sys/fs/cgroup` Warnung hoch; Zwischenlink und `/dev/fd`; procfs an anderer Stelle; relatives `device`/`lowerdir` abgelehnt, NFS/CIFS frei; jede Zeile von SC-21; `volume.subpath`; aufgelöst oder als Zwischenziel unter `/root`, `/run/user`, `/tmp`; Link in root-only-Ordner; `lowerdir=` mit mehreren Pfaden; vorhandenes Volume mit gesperrten Optionen (auch `start`); nicht auflösbar |
+| SC-T-22 | R-4, N-1: fremd beschreibbare Include-/env-Datei oder Elternordner: Dialog nur bei Änderung; private Datei geändert: kein Dialog; Symlinkziel gewechselt: Dialog; aufgelöster Pfad in der Liste; A-2: Container eines fremden Projekts (auch über Volume mit `device`) bindet Eingabeordner rw ein; A-3: Rechte und ACL aus dem Helper, gefälschte Worker-Angaben wirkungslos; A-9: bei `deployed` geänderte fremd beschreibbare Secret-Datei; SC-22: Variable in jedem der Schlüssel, Wert mit `$`, `${X:?}`, aufgelöst zu gesperrtem Pfad, leer oder entfernter Quelle, kein Variablenwert in `project.json`, Log oder Audit |
 | SC-T-23 | R-5, N-2: gleiche UID mit anderem Namen, gewechselter Dateieigentümer (`compose_owner_changed`, immer Dialog), Home außerhalb `/home`; `unregister` durch Nicht-Eigentümer `403`, bei fehlendem Konto erlaubt; A-5: Fehler der Namensauflösung = Ablehnung; A-6: Entfernen durch Nicht-Eigentümer behält `deployed.*` |
 | SC-T-24 | R-7 bis R-10: Golden-argv mit `@aio`, leerem `RestrictAddressFamilies=`, abweichenden Sockets, ohne Pfade in der argv; feste `cmd.Env`; Ordner mit `$` abgelehnt; übergroße oder unbekannte Worker-Ausgabe |
 | SC-T-25 | R-11: fremdes `working_dir` bei `stop`/`start`/`remove` unberührt; neuer fremder Container nach Bestätigung; Übernahme bei `deployed`; fremdes Volume nicht löschbar (A-7: fremdes Projektlabel oder an fremdem Container); `com.docker.compose.*` abgelehnt |
 | SC-T-26 | R-12: `./:/data` rw meldet `bind_contains_project` und löst bei geänderten Eingaben den Dialog aus; `ro` nicht |
-| SC-T-27 | R-13: geänderter Warnwert zwischen `check` und `deploy` → `409`; je Warncode ein Wertfall |
+| SC-T-27 | R-13: geänderter Warnwert zwischen `check` und `deploy` → `409`; je Warncode ein Wertfall, auch `network_config_diverged` und `volume_config_diverged` |
 | SC-T-28 | R-14 bis R-19: Prüfungen bei `deployed`; `configs: environment:` und Zeileninjektion; neue Warnungen aus R-16; `fchown`/`g-w`/FIFO; keine Werte oder Referenzen in `project.json`/Audit; `deploy_start`-Fehler, `busy` während Job |
 
 VM (Debian 13 Test-VM mit docker-ce; Debian 12 als Wegwerf-VM vor dem Release):
 
 | ID | Nachweis |
 |---|---|
-| SC-V-1 | B0; dazu `PrivateNetwork=yes` mit `include` aus Git/OCI: kein Verbindungsaufbau; `strace -f` der `up`-Unit mit 2.30.0 und aktueller Version: kein Öffnen vom Modell benannter Dateien; je Unit ein `socket()`-Versuch (nur `up` darf `AF_UNIX`) |
+| SC-V-1 | B0; dazu `PrivateNetwork=yes` mit `include` aus Git/OCI: kein Verbindungsaufbau; `strace -f` der `up`-Unit mit 2.30.2 und aktueller Version: kein Öffnen vom Modell benannter Dateien; je Unit ein `socket()`-Versuch (nur `up` darf `AF_UNIX`) |
 | SC-V-2 | Admin A/B mit Home `0700` und Gruppenordner `0775`; Symlink-Tausch während `save` |
-| SC-V-3 | Stack `network` mit und ohne `migration`; `env_file: /etc/shadow` scheitert; `.env` mit `COMPOSE_REMOVE_ORPHANS=1` wirkungslos; `label_file`-Ergänzung nach `check` landet nicht im Container |
+| SC-V-3 | Stack `network` mit und ohne `migration`; `env_file: /etc/shadow` scheitert; `.env` mit `COMPOSE_REMOVE_ORPHANS=1` wirkungslos; `label_file`-Ergänzung nach `check` landet nicht im Container. Korpus für SC-22: Include-`env_file` mit Elternvorrang, Include-`.env`, zwei Include-Ebenen, `extends` über zwei Dateien, `${X:?}`, inaktive Profile, alle übrigen Konstrukte; unter `strace` steht jede von `config` geöffnete Projektdatei in der Liste (2.30.2 und aktuelle Version, erneut je Hauptversion). Include-`.env` mit `COMPOSE_EXPERIMENTAL_GIT_REMOTE=1` löst keinen Abruf aus |
 | SC-V-4 | Bereitstellen, danach `docker compose up` in der Konsole im selben Ordner: welche Dienste werden neu erstellt |
 | SC-V-5 | fehlender Bind-Ordner gehört dem Admin, kein root-Ordner; Abbruch und Helper-Neustart während Pull |
 | SC-V-6 | Portkonflikt v1→v2, danach vorheriger Stand |
 | SC-V-7 | Übernahme eines Wegwerf-Portainer-Projekts; macvlan `lan-net` anlegen. `network` erst nach Datenumzug |
 | SC-V-8 | Entfernen mit und ohne Volumes |
-| SC-V-9 | `.deb` Installation/Upgrade/Purge auf Debian 12 und 13: ohne Docker-Repository installierbar, Stacks aus mit Meldung; mit Repository zieht `apt` das Plugin; mit installiertem Debian-`docker-compose` (Dateikonflikt); `--no-install-recommends`; ohne D-Bus; `lintian`, `systemd-analyze security` |
+| SC-V-9 | `.deb` Installation/Upgrade/Purge auf Debian 12 und 13: ohne Docker-Repository installierbar, Stacks aus mit Meldung; mit Repository zieht `apt` das Plugin; mit installiertem Debian-`docker-compose` (Dateikonflikt); `--no-install-recommends`; ohne D-Bus; `lintian`, `systemd-analyze security`. **Release-Gate:** auf Debian 12 / systemd 252 die ganze up-Unit prüfen, besonders `LoadCredential=` mit `TemporaryFileSystem=/run`; scheitert es, bleiben Stacks dort aus |
 
 ## 18. Offene Nutzerfragen
 
@@ -519,7 +550,7 @@ Keine. F-1 bis F-7, N-1 und N-2 sind entschieden (§0).
 |---|---|---|---|
 | `dockpit-stackfile` | Admin | Pfad beim Registrieren, YAML | §3.3, Sandbox, `O_NOFOLLOW` |
 | `dockpit-stackconfig` | Admin | Compose parst Nutzerdatei | kein Netz, kein Socket, nur lesend |
-| `dockpit-compose-up` | `DynamicUser` + Gruppe `docker` (B0), sonst root ohne Capabilities; Docker-Socket = root | Modell mit beliebigen Containeroptionen (C-4) | festes Programm und argv, feste Umgebung, keine Homes, kein Netz, kein D-Bus, SC-17, Modellprüfung, Bestätigung, Audit |
+| `dockpit-compose-up` | `DynamicUser` + Gruppe des Sockets; Docker-Socket = root | Modell mit beliebigen Containeroptionen (C-4) | festes Programm und argv, feste Umgebung, keine Homes, kein Netz, kein D-Bus, SC-17, Modellprüfung, Bestätigung, Audit |
 | Versionsprüfung (§5.0) | Kindprozess des Helpers, root | Plugin-Binary wird ausgeführt | fester Pfad, nur root-eigen, feste argv, leere Umgebung, 5 s |
 | `vars.reveal` | Helper | Geheimnis an den Browser | Verwaltungszugriff, ein Wert, Rate, Audit |
 | `network.create` (macvlan) | Docker-Socket | Netz im LAN | nur im Modell verlangte Namen, geprüfte Parameter |
@@ -566,6 +597,147 @@ Auflagen der Freigabe (Elena 2026-12-22):
 | A-9 | Dialog bei `deployed` | 6 |
 | A-10 | root-Ausweg enger, SC-17 je Hauptversion | 5.3 |
 | A-11 | Testfälle | 17 |
+| A-12 | Version 2.30.2, `docker_socket_unusable`, Variablen mit `\` | 0, 4, 5.0, 13, 17 |
+| A-13 | up-Unit mit `DynamicUser`, kein root-Rückfall, SC-20 | 5.3, 13, 17, 20 |
+| A-14 | Erlaubnisliste der Volume-Typen (SC-21) | 7 |
+| A-15 | Eingabeliste über Compose-Sonden (SC-22), Modell-Hash als Rückfallsicherung (Nutzer: Verhalten wie Compose/Portainer) | 3.2, 5.2, 6 |
+| A-16 | `network_config_diverged`, `dotenv_included`, SC-17 in B3 erneut, Update-Anzeige mit ID-Referenz | 5.3, 6, 8 |
+
+## 22. Nachtrag B0 (SC-V-1, 2026-12-22)
+
+Gemessen auf der Test-VM: Debian 13, Kernel 6.12.118, systemd 257.13, Docker 29.10.0 (containerd-Image-Store), Compose 5.8.0 (Paket) und die offiziellen Release-Binaries 2.30.0 (SHA-256 geprüft, ebenso alle weiteren genannten Versionen). Nur Wegwerf-Ressourcen `dpb0-*`; `docker-compose` direkt als Unit-Programm (den Worker gibt es noch nicht). **Debian 12 / systemd 252 ist nicht geprüft.** Skripte und `strace`-Protokolle liegen auf der VM unter `~/dockpit-vmtest/b0/work/`.
+
+Wo B0 der damaligen Fassung widersprach, steht unten „**Widerspruch**“ mit Vorschlag. **Alle sind eingearbeitet** (A-12 bis A-16, V-1, V-2); maßgeblich sind §0 bis §21, auch wo sie vom Vorschlag abweichen (Volume-Erlaubnisliste statt `proc`-Verbot, Eingabeliste nach SC-22).
+
+### 22.1 Variante der `up`-Unit: Empfehlung `DynamicUser=yes`
+
+`up` (neu anlegen und zweiter Lauf ohne Änderung; Secrets und Configs aus `file`, `environment`, `content`; Bind, Volume) lief mit `DynamicUser` und als root, jeweils mit 5.8.0, 2.30.3 und, mit `-f /dev/stdin`, 2.30.0 (dort nur Neuanlegen; `builtin` aus dem Modell genommen), in der Helper-Sandbox mit 5.8.0.
+
+| Probe in der Unit (Python mit denselben Eigenschaften) | `DynamicUser` + `docker` | root (Ausweg aus §5.3, angepasst wie unten) | Helper-Sandbox |
+|---|---|---|---|
+| `socket()` | nur `AF_UNIX` | nur `AF_UNIX` | `AF_UNIX`, `AF_NETLINK` |
+| Docker-Socket | erreichbar | erreichbar | erreichbar |
+| D-Bus, `/run/systemd/private`, containerd | fehlt (`ENOENT`) | fehlt | **erreichbar** |
+| `/etc/shadow` | nein | nein (nur durch `InaccessiblePaths=`) | **ja** |
+| SSH-Host-Schlüssel (Beispiel für jede root-Datei) | nein | **ja** | **ja** |
+| Homes, `/var/lib/docker` | nein | nein | **ja** |
+| `io_uring_setup` | `EPERM` | `EPERM` | erlaubt |
+| Capabilities (Effective) | keine | keine | Helper-Satz |
+| `systemd-analyze security` während eines Laufs | **0.6** | 1.1 | – |
+
+Empfehlung: **`DynamicUser`**. Die root-Variante verdeckt nur eine Negativliste, `DynamicUser` trifft bei einem clientseitigen Lesen gar keine root-Datei. Die Helper-Sandbox ist als Ort für `up` ungeeignet; der in §5.3 genannte Ausweg „Kindprozess des Helpers“ wird nicht gebraucht und sollte gestrichen werden. Elena zeichnet ab.
+
+**Widerspruch (§5.3, blockierend): `InaccessiblePaths=-/run/systemd` startet keine Unit.** Jede Unit damit endet mit `226/NAMESPACE` („Failed to remount /run/systemd/incoming with MS_SLAVE: No such file or directory“), in beiden Varianten und auch ohne weitere Sandbox. Das `-` fängt das nicht ab. Statt dessen getestet und vorgeschlagen (Positivliste, strenger als bisher):
+
+```
+DynamicUser=yes
+SupplementaryGroups=docker
+LoadCredential=env:/run/dockpit-compose/<jobId>.env
+TemporaryFileSystem=/run:ro
+BindPaths=<Docker-Socket des Helpers, z. B. /run/docker.sock>
+InaccessiblePaths=-/var/lib/dockpit -/var/lib/dockpit-helper
+ProtectHome=yes   RestrictAddressFamilies=AF_UNIX   CapabilityBoundingSet=
+RuntimeMaxSec=1800   TimeoutStopSec=30   MemoryMax=1G
++ die gemeinsamen Eigenschaften aus §5 (TasksMax=64)
+```
+
+- `InaccessiblePaths=` für `/run/dockpit`, `/run/systemd`, `/run/dbus` entfällt: in `/run` gibt es nur den Socket und die Credentials der Unit. `/etc/shadow` und `/var/lib/docker` sind für den dynamischen Benutzer schon durch Dateirechte gesperrt.
+- `--env-file` ist immer `$CREDENTIALS_DIRECTORY/env` (hier `/run/credentials/dockpit-compose-up.service/env`, `0440 root:root` mit ACL, nicht schreibbar). Ohne Werte ist die Quelldatei leer; ein leeres Credential funktioniert. Damit entfällt „leere Datei | `.env` des Jobs“ in §5.3.
+- Der Socket war `root:docker 0660`. Vorschlag: der Helper prüft das vor dem Start per `Lstat` (Gruppe ≠ 0, `g+rw`), nimmt die Gruppe von dort und meldet sonst einen Grund in §5.0. Ein root-Rückfall als zweiter Codepfad wird nicht empfohlen. Nicht getestet: abweichender `--docker-socket`, anderer Gruppenname.
+- `up -p <name>` über das Plugin-Binary ohne Docker-CLI: funktioniert. Unsichtbares `--project-directory` (`ProtectHome=yes`): funktioniert, der Ausweg `ProtectHome=tmpfs` entfällt. Ein Pull (`--pull missing`) gelingt trotz `PrivateNetwork=yes`.
+- 40 Dienste: 13 bzw. 14 Tasks, rund 27 MiB Spitze. `TasksMax=64` und `MemoryMax=1G` reichen.
+
+### 22.2 SC-17: die `up`-Unit öffnet keine vom Modell benannte Datei (belegt)
+
+`strace -f -e trace=%file`, an den angehaltenen Unit-Prozess gehängt, mit 2.30.0 und 5.8.0, beide Varianten; zusätzlich ohne Sandbox als Admin, damit alle Dateien sichtbar sind.
+
+- Mit dem bereinigten Modell: **kein** `open` auf Secret-, Config-, Bind-, env-, Label- oder seccomp-Datei. Geöffnet werden nur das env-Credential, `$DOCKER_CONFIG/config.json`, das Programm, `/proc/self/*`, `cpu.max`, `hpage_pmd_size`, bei 2.30.0 `/dev/stdin` und `/etc/passwd`.
+- Einziger Zugriff auf eine benannte Datei: **`stat` auf die Quelle von `secrets: file:`** (in der Unit `EACCES`, still). Bind-Quellen prüft Compose nicht. Fehlt die Secret-Datei, lehnt dockerd ab („bind source path does not exist“), es wird nichts angelegt.
+- Gegenproben (Erkennung funktioniert): bleibt `security_opt: seccomp=<pfad>`, `env_file` oder `label_file` im Modell, öffnet Compose die Datei (`label_file` bei 5.8.0; 2.30.0 kennt den Schlüssel nicht). Die Regeln aus §6 (Ablehnung, Entfernen, SC-11) sind also nötig und ausreichend.
+- `seccomp=builtin`: 2.30.3 und 2.32.4 lesen es als Dateinamen, 2.33.0 nicht. §6 ist bestätigt.
+
+Nachtrag Elena: In der root-Variante versucht Compose 2.30.0 außerdem `/root/.kube/config` zu öffnen (`EACCES`). Die Ausgaben der Sonden aus §22.1 sind nicht gespeichert.
+
+### 22.3 Worker-Units, `$`, Variablen
+
+| Frage (§) | Befund | Folge |
+|---|---|---|
+| `config` ohne Socket-Familie (5.2) | Läuft mit 2.30.0, 2.30.3, 5.8.0. `env_file: /etc/shadow` → `permission denied` | wie spezifiziert |
+| `socket()` je Unit (SC-V-1) | `dockpit-stackfile`, `dockpit-stackconfig`: `AF_UNIX`, `AF_INET`, `AF_INET6`, `AF_NETLINK` alle `EAFNOSUPPORT`, `io_uring` `EPERM`; nur `up` darf `AF_UNIX` | wie spezifiziert |
+| `fchown` (5.1) | Ohne Ausnahme `EPERM`; mit `SystemCallFilter=fchown` nach der Sperrzeile gelingt `fchown(-1, gid)` | Lockerung nötig, für Elena |
+| `PrivateNetwork` mit `include` aus Git/OCI (5.2) | Schalter `0`: von Compose abgelehnt. Schalter `1`: kein Verbindungsaufbau (Namensauflösung scheitert; mit leerem `RestrictAddressFamilies=` schon `socket()`) | wie spezifiziert |
+| `$` in Bind- und Secret-Pfaden (6, 7) | `config` gibt jedes literale `$` als `$$` aus, auch aus Variablen und aufgelösten relativen Pfaden | SC-18 (Entmaskieren) bestätigt |
+| `config -f -` mit `--project-directory` (5.2) | Relative `env_file`, `include`, `extends`, Binds werden richtig aufgelöst. **Erst ab 2.30.2** (siehe 22.4) | siehe 22.4 |
+| Wert mit `\` (4) | Zeilenformat `KEY='…'`: Wert mit abschließendem einzelnem `\` oder mit `\'` darin → `config` bricht mit Fehler ab (2.30.3, 5.8.0); nie stille Verfälschung. `\\` am Ende, `\n`, `$`, `#`, Anführungszeichen, Randleerzeichen bleiben byte-genau | Regel fest: Werte, die auf `\` enden oder `\'` enthalten, ablehnen (`compose_variable_invalid`). Das „zu testen“ entfällt |
+
+Gemerkt für B2: `create_host_path` steht bei Kurz-Syntax-Binds in 2.30.0 als `true` im Modell, in 5.8.0 nicht (`bind: {}`).
+
+### 22.4 Abweichungen bei Compose-Versionen
+
+**Widerspruch (§5.2, §5.3, F-6/E-1 „>= 2.30.0“): 2.30.0 und 2.30.1 können `-f -` nicht** (`config` und `up`: `open <cwd>/-: no such file or directory`). Behoben in 2.30.2.
+
+- Weg A: `-f /dev/stdin` in allen Versionen (getestet: 2.30.0 `config` und `up`, 5.8.0 `config`). Bedingung: **der Worker legt die Pipe zu Compose selbst an.** Eine von root angelegte, durchgereichte Pipe ergibt unter anderem Benutzer `permission denied`. F-6 bleibt unverändert.
+- Weg B: Mindestversion auf 2.30.2 heben und `-f -` behalten. Das ändert eine Nutzerentscheidung, also **nur nach Rückfrage**.
+- Empfehlung: Weg B (ein dokumentierter Weg, keine Sonderbehandlung; 2.30.0/2.30.1 dürften kaum noch installiert sein, das ist eine Einschätzung). Ohne Zustimmung Weg A.
+
+**Widerspruch (§6 „Änderungen am Modell“, PL Folge 4):** `label_file` gibt es erst ab **2.32.2**; 2.30.0 bis 2.32.1 lehnen die Compose-Datei ab (`Additional property label_file is not allowed`). Vorschlag: nur dokumentieren; die Meldung aus `composeOutput` reicht.
+
+**Widerspruch (§6 „Eingabedateien“): Die Liste lässt sich nicht aus `config --no-env-resolution` gewinnen.**
+
+- Den Schalter gibt es erst ab **2.35.0** (2.34.0: `unknown flag`).
+- Auch dort enthält die Ausgabe nur `env_file`, `label_file`, Secrets, Configs. **`include`- und `extends`-Dateien fehlen** (auch mit `--no-interpolate`), ebenso die `.env` eines Includes.
+
+Vorschlag: der in §6 genannte Ausweg wird der **einzige** Weg: eigener YAML-Lauf im Config-Worker über Hauptdatei, `include`, `extends` (rekursiv) mit `env_file`, `label_file` und Include-`.env`. Offen für Max/Elena: Pfade mit `$` in diesen Schlüsseln (Vorschlag: ablehnen, statt die Interpolation nachzubauen).
+
+**Widerspruch (§5.2 „damit liest Compose die `.env` des Ordners nicht“, PL §1): gilt nicht für `include`.** Ein `include` ohne eigenes `env_file` liest die `.env` im Ordner der eingebundenen Datei (2.30.3, 5.8.0), auch wenn das der Projektordner ist und `--env-file` gesetzt ist; die Hauptdatei selbst sieht sie nicht. Vorrang: Variablen aus `--env-file` vor Include-`.env`; fehlende füllt die Include-`.env`. `include: {env_file: …}` ersetzt sie. `extends` liest **keine** `.env`. `COMPOSE_PROJECT_NAME` und `COMPOSE_PROFILES` aus einer Include-`.env` änderten weder Name noch Profile. Vorschlag: die Include-`.env` zählt als Eingabedatei (Hash, `foreign_draft`) und löst eine Warnung `dotenv_included` aus; `dotenv_differs` und §3.3 entsprechend präzisieren.
+
+### 22.5 Verhalten von `up` (§5.3, §8, §11)
+
+| Fall | 5.8.0 | 2.30.3 |
+|---|---|---|
+| Volume-Optionen oder -Labels weichen ab, stdin am Ende | Frage „Recreate (data will be lost)?“, EOF = nein; **Daten bleiben**, Exit 0, hängt nicht | keine Frage, Volume bleibt, Exit 0 |
+| Netz weicht ab (`internal`) | Netz wird **entfernt und neu angelegt**, Container neu verbunden, Daten bleiben | Änderung wird **still nicht angewendet**, Exit 0 |
+| wie oben, fremder Container am Netz | `has active endpoints`, Exit 1; **`web` und `db` bleiben gestoppt** | wie oben (Exit 0, alles läuft) |
+
+Folgen (Vorschlag):
+
+- Neue Warnung `network_config_diverged` (§6), bei fremden Containern am Netz Ablehnung oder Stufe **hoch** mit Containernamen: ein gescheitertes `up` kann sonst einen laufenden Stack anhalten.
+- `volume_config_diverged` sagt: „Änderung wird nicht angewendet, Daten bleiben.“ „Erfolg“ (SC-13) heißt nicht, dass abweichende Volume- oder Netzoptionen wirken.
+- **`image: sha256:<ID>` nach verschobenem Tag** (Rückweg, §8): funktioniert mit 2.30.0, 2.30.3, 5.8.0 und `--pull never`; der Container wird neu erstellt und zeigt `Config.Image = sha256:…`. `deployed.json` behält die ursprüngliche Referenz; die Update-Anzeige muss mit der ID-Referenz umgehen.
+- **`com.docker.compose.depends_on`** (§11): Format `dienst:bedingung:restart` (gemessen `db:service_started:true`; dass mehrere durch Komma getrennt stehen, ist nicht gemessen), bei Diensten ohne Abhängigkeit leer. Für die Reihenfolge verwendbar.
+
+### 22.6 Volume-Optionen von dockerd (§7, A-1c)
+
+`dockerd` hat das Arbeitsverzeichnis `/`. Befunde mit `driver local`:
+
+| Optionen | Befund |
+|---|---|
+| `type: none`, `o: bind` bzw. `rbind`, `device` relativ (`home/…`, `./etc`, `etc/apt`, `../../etc/apt`) | Bind **relativ zu `/`** |
+| `o: bind` mit `type` `NONE`, `ext4`, `overlay`, `tmpfs`, `nfs`, `cifs` | **immer ein Bind**, der Typ wird ignoriert |
+| `type: overlay`, `device: overlay`, ein Pfad oder beliebiger Text, ohne `bind` | `device` ist nur ein Name, wird nicht aufgelöst |
+| `lowerdir`, `upperdir`, `workdir` relativ | wirken, relativ zu `/` |
+| `lowerdir+=a,lowerdir+=b` und `lowerdir=a::b` (data-only) | wirken (Kernel 6.12) |
+| `type: none`, `device: overlay`, `o: bind` | wird als Pfad `/overlay` gebunden (hier nicht vorhanden → Fehler) |
+| `type: proc`, `sysfs`, `devtmpfs` | **wird eingehängt**: Host-procfs (mit `/proc/1` = systemd), `/sys`, Geräte im Volume |
+| `type: bind` oder `none` ohne `o: bind` | Fehler `no such device` |
+
+**Widerspruch (§7 „Volume-Optionen“):** Die Regel ist an zwei Stellen falsch: Der übliche Platzhalter `device: overlay` würde abgelehnt, und `o: bind` mit `nfs`/`cifs`/`ext4` wäre nicht erfasst. Vorschlag (ersetzt den Punkt):
+
+> Enthält `o` die Option `bind` oder `rbind`, ist `device` eine Bind-Quelle, unabhängig vom `type`: absolut, sonst `path_invalid`; Sperrliste und Auflösung wie bei Binds. Ohne `bind`/`rbind` ist `device` bei `type: overlay` und `tmpfs` nur ein Name (keine Pfadprüfung), bei `nfs`/`cifs` die entfernte Quelle; bei **jedem anderen** `type` ein Pfad und muss absolut sein. `lowerdir`, `lowerdir+`, `datadir+`, `upperdir`, `workdir` müssen in jedem Eintrag absolut sein (Trenner `:` und `::`, `\:` beachten); Sperrliste je Eintrag.
+
+**Neu für Elena (SC-12, A-1):** `type: proc` umgeht die `/proc`-Regel ohne jeden Pfad. Ein Standard-Container konnte im Test `/proc/1/root` nicht lesen; privilegierte Container und die übrigen Einträge wurden nicht geprüft. Vorschlag: `type: proc` → `path_protected`; `sysfs`, `devtmpfs` Warnung **hoch**. `ext4` o. ä. mit Gerätepfad (ganze Platte im Volume) folgt aus der Relativregel, wurde aber nicht ausprobiert.
+
+### 22.7 Offen
+
+- Debian 12 / systemd 252: `TemporaryFileSystem=` + `BindPaths=` des Sockets, `LoadCredential=`, `DynamicUser`, leeres `RestrictAddressFamilies=`, `SystemCallFilter=fchown` (vor Release, SC-V-9).
+- Start der Units per D-Bus aus dem Helper heraus, `systemctl stop` während eines Pulls, `RuntimeMaxSec`, Helper-Neustart: B3, SC-V-5.
+- Nicht gemessen: Compose zwischen den genannten Versionen, arm64, `--pull always`, `--force-recreate` in der Unit, Netzabweichung mit anderen Eigenschaften als `internal`.
+
+### 22.8 Nachmessungen (2026-12-22)
+
+- **2.30.2** (Release-Binary, SHA-256 geprüft): `config` und `up` über `-f -` laufen.
+- **up-Sandbox** (`DynamicUser`, `TemporaryFileSystem=/run:ro`, `BindPaths=` des Sockets): Netz nur `lo`, `/proc/net/unix` leer, `/run` enthält nur `docker.sock` und ein leeres `systemd/incoming`. Die Socket-Suche im übrigen Dateisystem blieb unvollständig.
+- **Spiegel-Include (SC-22)**, eine Ebene, 5.8.0 und 2.30.2: Die Sonde löst `${F}` zu `from-vars.env` auf, dieselbe Datei öffnet das echte `config` (`strace`). Zwei Ebenen und `extends` sind offen (SC-V-3, vor B2); weicht etwas ab, gilt SC-22 so nicht und geht an Elena zurück.
 
 ## Quellen
 
