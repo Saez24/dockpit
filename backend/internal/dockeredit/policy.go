@@ -139,6 +139,9 @@ func (p *Policy) allowsLabelPrefix(prefix string) bool {
 	return slices.Contains(p.AllowLabelPrefixes, prefix)
 }
 
+// AllowsDevice reports whether the policy releases the host device dev.
+func (p *Policy) AllowsDevice(dev string) bool { return p.allowsDevice(dev) }
+
 func (p *Policy) allowsDevice(dev string) bool {
 	has := func(e string) bool { return slices.Contains(p.AllowDevices, e) }
 	switch {
