@@ -18,7 +18,7 @@ Kennungen: Anforderungen **SC-n**, Tests **SC-T-n** (Unit), **SC-V-n** (VM). „
 | F-2 | Warndialog nur beim ersten Bereitstellen und bei neuen oder geänderten Warnungen, sonst ein Klick |
 | F-3 | Übernahme eines fremden Projekts: Liste der Änderungen, dann Stack-Namen eintippen |
 | F-4 | Nur der Eigentümer der Datei speichert; andere Admins mit Leserecht sehen und stellen bereit |
-| F-5 | Aktualisieren läuft über Compose mit allen Images; Auswahl, Digest-Bindung, Image-Vergleich und automatischer Rückweg entfallen |
+| F-5 | Aktualisieren läuft über Compose mit allen Images; Auswahl, Digest-Bindung, Image-Vergleich und automatischer Rückweg entfallen. *Nur „mit allen Images“ und „Auswahl entfällt“: Ersetzt durch [updates-registry-settings.md](updates-registry-settings.md) §6.3 (zusätzlich Auswahl je Dienst); der Rest gilt weiter* |
 | F-6 | `docker-compose-plugin >= 2.30.2` ist **Recommends**, nicht Depends; der Helper prüft die Version. Fehlt Compose oder ist es zu alt, sind nur die Stacks abgeschaltet, mit klarer Meldung. E-1 (Mindestversion, v1 ausgeschlossen) gilt inhaltlich |
 | F-7 | Die gespeicherten Variablen eines Stacks ändert nur der Eigentümer der Compose-Datei, wie bei der Datei selbst |
 | N-1 | Erweitert F-2: Dialog `foreign_draft`, wenn andere in eingelesene Dateien oder Ordner schreiben können **und** sich die Eingaben seit dem letzten erfolgreichen Bereitstellen geändert haben. Private Dateien: ein Klick |
@@ -32,7 +32,7 @@ Dockpit stellt gewöhnliche Compose-Dateien mit Docker Compose bereit: YAML einf
 
 **Umfang:** registrieren, bearbeiten, prüfen, bereitstellen, vorherigen Stand bereitstellen, Images aktualisieren, stoppen, starten, entfernen, Registrierung löschen, fremde Projekte übernehmen, fehlende externe Netzwerke (bridge, macvlan) und Volumes anlegen.
 
-**Nicht-Ziele:** `build:` (späterer Schritt), `provider`, `models`, OCI- und Git-`include`, Registry-Anmeldung (private Images vorher auf der Konsole laden), mehrere Compose-Dateien und Override-Dateien, eigene seccomp-Profildateien, `credential_spec`, `docker compose watch|run|exec`, Projektordner außerhalb von `/home`, Swarm, Zurücksetzen von Volume-Daten, Versionshistorie.
+**Nicht-Ziele:** `build:` (späterer Schritt), `provider`, `models`, OCI- und Git-`include`, Registry-Anmeldung (private Images vorher auf der Konsole laden; *Ersetzt durch [updates-registry-settings.md](updates-registry-settings.md) §2–§4*), mehrere Compose-Dateien und Override-Dateien, eigene seccomp-Profildateien, `credential_spec`, `docker compose watch|run|exec`, Projektordner außerhalb von `/home`, Swarm, Zurücksetzen von Volume-Daten, Versionshistorie.
 
 **Warnung der Oberfläche (C-4):** „Wer Stacks bereitstellt, hat praktisch root auf diesem Server.“
 
@@ -223,7 +223,7 @@ Variablen geben keine neue Macht: `config` läuft als handelnder Admin ohne Netz
 
 **SC-20 Selbstprüfung:** Vor dem Start von Compose verlangt der Worker: effektive UID ≠ 0; `/run/dbus/system_bus_socket`, `/run/systemd/private` und der Helper-Socket (auch ein abweichend konfigurierter) liefern `ENOENT`; `/proc/self/net/dev` kennt nur `lo`; `/home` ist nicht lesbar. Sonst Abbruch (`sandbox_incomplete`), kein `up`. Der config-Worker verlangt entsprechend, dass `socket()` scheitert. Grund: systemd kann Sandboxing still weglassen.
 
-Programm: `/usr/bin/dockpit-helper compose-up-worker`. Eine transiente Unit erbt die Umgebung des Dienstmanagers (`DefaultEnvironment=`, `systemctl set-environment`); der Worker startet Compose deshalb mit **fester `cmd.Env`** wie §5.2, aber `HOME` leer, `DOCKER_HOST=unix://<-docker-socket des Helpers>`, zusätzlich `COMPOSE_REMOVE_ORPHANS=0`. Auftrag (Name, Ordner, Profile, `pull`, Modell) über stdin.
+Programm: `/usr/bin/dockpit-helper compose-up-worker`. Eine transiente Unit erbt die Umgebung des Dienstmanagers (`DefaultEnvironment=`, `systemctl set-environment`); der Worker startet Compose deshalb mit **fester `cmd.Env`** wie §5.2, aber `HOME` leer, `DOCKER_HOST=unix://<-docker-socket des Helpers>`, zusätzlich `COMPOSE_REMOVE_ORPHANS=0`. Auftrag (Name, Ordner, Profile, `pull`, Modell) über stdin. *`DOCKER_CONFIG` leer in der `up`-Unit: Ersetzt durch [updates-registry-settings.md](updates-registry-settings.md) §4, nur wenn eine Anmeldung passt.*
 
 ```
 docker-compose --ansi never --progress plain -p <name> --project-directory <dir>
@@ -380,7 +380,7 @@ Nach jedem Ende ohne Erfolg bleibt `deployed.json`; die Antwort nennt den Zustan
 
 **Vorherigen Stand bereitstellen (E-6):** Knopf, wenn `lastOutcome` ∈ {`failed`, `cancelled`, `interrupted`} und `deployed.json` existiert. Ablauf `check {source:"deployed"}` → `deploy`, mit denselben Profilen, `--pull never`. Zeigt ein Image-Tag inzwischen auf eine andere ID als im Stand, setzt der Helper in diesem Lauf `image` auf die gespeicherte `sha256:…` (in B0 belegt; die Update-Anzeige muss mit dieser ID-Referenz umgehen, B4); fehlt das Image → `compose_previous_unavailable`. Neu hinzugekommene Dienste bleiben als Orphan laufen und werden genannt. Nicht zurückgesetzt: Daten in Volumes und Binds, Inhalte von Secret- und Config-Dateien.
 
-**Images aktualisieren** (ersetzt `KindStackUpdate`, F-5): `check {source:"deployed", pull:"always"}` → `deploy`. Grundlage ist der bereitgestellte Stand, nie die Datei. Die Oberfläche sagt dabei, dass seither geänderte Variablen und Dateiänderungen **nicht** wirken. **Entfällt:** Auswahl je Image, Bindung an den geprüften Registry-Digest, `imageChanges` und `shared_tag` in der Vorschau, automatischer Rollback, `keepBackup`. Die Registry-Liste der Policy sperrt nicht mehr, sie warnt nur (F-1). Die Update-Anzeige (`GET /api/docker/updates`) bleibt. Der Stand enthält alte Image-IDs für den Rückweg, solange niemand die Images löscht.
+**Images aktualisieren** (ersetzt `KindStackUpdate`, F-5; *ergänzt durch [updates-registry-settings.md](updates-registry-settings.md) §6.3 und §6.4: Auswahl je Dienst, Warnungen `origin_unverified` und `writable_layer`*): `check {source:"deployed", pull:"always"}` → `deploy`. Grundlage ist der bereitgestellte Stand, nie die Datei. Die Oberfläche sagt dabei, dass seither geänderte Variablen und Dateiänderungen **nicht** wirken. **Entfällt:** Auswahl je Image, Bindung an den geprüften Registry-Digest, `imageChanges` und `shared_tag` in der Vorschau, automatischer Rollback, `keepBackup`. Die Registry-Liste der Policy sperrt nicht mehr, sie warnt nur (F-1). Die Update-Anzeige (`GET /api/docker/updates`) bleibt. Der Stand enthält alte Image-IDs für den Rückweg, solange niemand die Images löscht.
 
 **Profile:** Auswahl wird mit dem Stand gespeichert und bei `config`, `up`, Rückweg und Aktualisieren identisch übergeben (PL §4). Laufende Dienste nicht gewählter Profile bleiben und erscheinen als Orphan. Enthält das Modell keinen Dienst, lehnt `check` (beide Quellen) mit `compose_invalid` und `no_service_selected` ab, weil `up` sonst mit „no service selected“ scheitert; bei `file` ein Befund je verfügbarem Profil (`name`).
 
@@ -955,7 +955,7 @@ Debian 13 (systemd 257.13, Docker 29.10.0 mit containerd-Image-Store, Compose 5.
 
 **Beobachtungen:**
 
-- Compose-Pulls belegen keine Herkunft: Container registrierter Stacks stehen in der Update-Liste auf `origin_unconfirmed`, bis ein Admin die Referenz erlaubt. Offen für Schritt 4.
+- Compose-Pulls belegen keine Herkunft: Container registrierter Stacks stehen in der Update-Liste auf `origin_unconfirmed`, bis ein Admin die Referenz erlaubt. Offen für Schritt 4. *Ersetzt durch [updates-registry-settings.md](updates-registry-settings.md) §1 und §6.4: Die Zustimmung je Referenz entfällt; Compose-Läufe mit `pull: always` liefern Belege.*
 - Der Job meldet kurz `phase: done` bei leerem `outcome` (Stand wird gespeichert). Die Oberfläche richtet sich nach `outcome`.
 
 **Nicht gemessen:** SC-V-4, Debian 12.
