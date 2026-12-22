@@ -61,6 +61,8 @@ ReadWritePaths=/etc
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
+# Lockerung: Mit ProtectKernelTunables= und ProtectControlGroups= bleibt /run trotz
+# ProtectSystem=strict beschreibbar (gemessen mit systemd 257, Spec stack-compose §31).
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes

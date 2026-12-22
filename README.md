@@ -129,12 +129,14 @@ Anleitung mit Optionen, Betrieb und Störungsbehebung: [`docs/INSTALL.md`](docs/
 | Architektur | amd64 (`dpkg --print-architecture`) |
 | Netz | vertrauenswürdiges Netz, Port 8443/tcp frei |
 | Docker | `docker.io` oder `docker-ce` |
-| Docker Compose | `docker-compose`, `docker-compose-v2` oder `docker-compose-plugin` |
 | Weitere Pakete | `libc6` (ab 2.34), `libpam0g`, `passwd`, `adduser` |
-| Empfohlen | `smartmontools` (ohne das Paket keine SMART-Werte) |
+| Empfohlen | `smartmontools` (ohne das Paket keine SMART-Werte), `docker-compose-plugin` ab 2.30.2 (ohne das Paket keine Compose-Stacks) |
 
 Die Pakete musst du nicht vorab installieren: `apt` holt fehlende Abhängigkeiten selbst, empfohlene Pakete
-in der Standardeinstellung ebenfalls.
+in der Standardeinstellung ebenfalls. `docker-compose-plugin` gibt es im
+[Docker-Repository](https://docs.docker.com/engine/install/debian/); richte es vor Dockpit ein, wenn du Stacks
+nutzen willst. Das `docker-compose` aus den Debian-Quellen ist zu alt und vorher zu entfernen
+(siehe [Docker Compose](docs/INSTALL.md#docker-compose)).
 
 **Debian 12:** `docker.io` aus Debian 12 (Docker 20.10, API 1.41) ist für Bearbeiten, Entfernen, Image laden
 und Stacks zu alt. Dashboard sowie Start, Stopp und Neustart sind davon nicht betroffen. Für den vollen
