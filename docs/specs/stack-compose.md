@@ -857,6 +857,23 @@ B2 gebaut: Config-Worker, Modell- und Pfadprüfung, `POST /{name}/check`.
 
 **Nach der Sicherheitsprüfung (B2-1 bis B2-4):** gekürzte Warnliste → `model_limit`; Symlinks der Eingabepfade zählen für Schreiber und `bind_contains_project`; Volume-Labels am Dienst sind reserviert; Maskieren vor dem Kürzen; abgelaufene Zeit → `config_timeout` (auf der VM noch nicht erneut gemessen).
 
+## 25. Nachtrag B3 (2026-12-22)
+
+B3 gebaut: `deploy`, Job, Ausgabe, Erfolg, fehlende Bind-Ordner. Die Punkte „Offen für B2“ aus §23 sind am Code erledigt.
+
+**Abweichungen und Festlegungen der Umsetzung:**
+
+- Angelegte Ordner werden nur zurückgebaut, solange `up` nicht gestartet wurde; danach können Container auf sie verweisen.
+- `GET /{name}` liefert zusätzlich `lastJobId`, damit die Oberfläche einen Job nach dem Neuladen wiederfindet.
+- Ungültige Nonce und falscher `confirmName`: `403 denied`; unbekannter oder fremder Job: `404 not_found`.
+- Die bestätigten Container-IDs einer Übernahme werden beim Start des Jobs gespeichert, nicht erst beim Erfolg.
+- Ist die `up`-Unit nicht nachweislich inaktiv: `failed` mit `reason: unit`; der nächste Lauf wird am Unit-Zustand abgewiesen.
+- Ohne Bearbeiten-Modul hat der Weg eine eigene Job-Sperre, sonst die des Helpers.
+
+**Offen für K1:** Die Helper-Unit braucht `RuntimeDirectory=dockpit-compose` (`ProtectSystem=strict`); vorher scheitert `deploy` auf dem Paket mit `reason: state`.
+
+**Offen (VM):** SC-V-4, SC-V-5, SC-17 unter `strace` mit dem echten Worker, `label_file`-Ergänzung gegen den Container.
+
 ## Quellen
 
 systemd.exec(5); `src/core/dbus-execute.c` (v252, v257: leere Allow-Liste) und `src/shared/seccomp-util.c` (`@privileged` enthält `@chown`); `docker/compose` `pkg/compose/create.go` (`parseSecurityOpts`: v2.30.0 bis v2.32.4 ohne `builtin`-Ausnahme, ab v2.33.0 mit); `docker/compose` `docs/reference/compose.md`, `compose_up.md`, `pkg/compose/reconcile.go` (Rückfrage bei abweichendem Volume) und `docker/docs` (`--wait`), context7, 2026-12-22; RPM `Recommends` (`rpm-software-management/rpm`, `docs/manual/tags.md`) und `packaging/rpm/dockpit.spec` auf `feature/rpm-test`; sonst PL.

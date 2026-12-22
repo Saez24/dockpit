@@ -132,6 +132,9 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/compose/{name}/vars/reveal` | Verwaltungszugriff | Compose-Stack: einen Wert anzeigen |
 | `POST /api/docker/compose/{name}/vars/import` | Verwaltungszugriff | Compose-Stack: `.env` des Projektordners übernehmen |
 | `POST /api/docker/compose/{name}/check` | Verwaltungszugriff | Compose-Stack: Modell prüfen und Bestätigung ausstellen |
+| `POST /api/docker/compose/{name}/deploy` | Verwaltungszugriff | Compose-Stack: bestätigtes Modell bereitstellen (`202`, Job) |
+| `GET /api/docker/compose-jobs/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Compose-Stack: Stand und Ausgabe des Jobs |
+| `POST /api/docker/compose-jobs/{jobId}/cancel` | Verwaltungszugriff | Compose-Stack: Job abbrechen |
 
 `{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
@@ -892,7 +895,7 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 
 ### Stacks mit Docker Compose
 
-Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs/stack-compose.md). Die Compose-Datei liegt im Projektordner unter dem Home eines Admins und wird mit dessen Rechten gelesen und geschrieben; Variablen samt Werten liegen beim Helper (root, `0600`). Bereitstellen, Stoppen, Entfernen und das Löschen einer Registrierung folgen in späteren Teilschritten.
+Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs/stack-compose.md). Die Compose-Datei liegt im Projektordner unter dem Home eines Admins und wird mit dessen Rechten gelesen und geschrieben; Variablen samt Werten liegen beim Helper (root, `0600`). Stoppen, Entfernen, der Rückweg auf den bereitgestellten Stand und das Löschen einer Registrierung folgen in späteren Teilschritten.
 
 **Zugriff:** `GET /api/docker/compose` braucht nur eine Session. Alle anderen Routen brauchen Verwaltungszugriff, schreibende zusätzlich `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`. `{name}`: `^[a-z0-9][a-z0-9_-]{0,31}$` ohne `-dockpit-bak-<8 Hex>`, sonst `404 stack_not_found`. Alle Antworten `Cache-Control: no-store`.
 
@@ -908,15 +911,19 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | `POST /api/docker/compose/{name}/vars/reveal` | `{key}` (1 KiB) | `{value}` |
 | `POST /api/docker/compose/{name}/vars/import` | `{overwrite}` (1 KiB) | `{imported[], skipped[{line,reason}], varsRevision}` |
 | `POST /api/docker/compose/{name}/check` | `{source, revision, profiles[], pull, waitSeconds}` (4 KiB) | [Objekt unten](#prüfen-check) |
+| `POST /api/docker/compose/{name}/deploy` | `{confirmNonce, acknowledged[], confirmName?}` (2 KiB) | **`202`** `{jobId}` ([unten](#bereitstellen-und-job)) |
+| `GET /api/docker/compose-jobs/{jobId}?from=` | – | [Job-Objekt](#bereitstellen-und-job) |
+| `POST /api/docker/compose-jobs/{jobId}/cancel` | `{}` (1 KiB) | `{jobId}` |
 
 **`projects[]`:** `{name, registered, adoptable, dir, file, owner, state, containers:{total,running}, foreignContainers, fileState, lastOutcome}`.
 
 - `state`: `not_deployed`, `running`, `partial`, `stopped`, `unknown` (Docker nicht erreichbar).
 - `fileState` registrierter Stacks: `ok`, `missing` (auch: keine reguläre Datei oder nicht ohne Symlink erreichbar), `owner_changed`, `storage_invalid` (dann `dir`, `file`, `owner` leer).
+- `lastOutcome`: Ausgang des letzten Bereitstellens: `""`, `applied`, `failed`, `cancelled`, `interrupted`.
 - `foreignContainers`: Container mit dem Projektnamen, aber anderem Ordner; sie zählen nicht in `containers`.
 - Fremde Compose-Projekte (`registered:false`): nur Name, Status und Zähler; `adoptable`, wenn der Name als Stack-Name taugt. Höchstens 200; Einmal-Container (`compose run`) zählen nicht.
 
-**`GET /{name}`:** `{name, dir, file, owner, yaml, revision, changedOutside, fileState, writable, readonlyReason, acl, profiles[], variables[], varsRevision, lastOutcome, deployed}`. `variables` sind nur Namen. `readonlyReason`: `""`, `not_owner`, `owner_changed`, `account` (das Home des Eigentümers enthält den Ordner nicht mehr). `acl`: Die Datei hat eine POSIX-ACL, die beim Speichern verloren geht. `changedOutside`: Die Datei weicht vom zuletzt über Dockpit gespeicherten Stand ab. `profiles` ist derzeit leer, `deployed` derzeit `null`. Fehlt die Datei, bekommt nur der Eigentümer `200` mit `fileState:"missing"` und leerem `yaml`/`revision`, andere `403 compose_file_unreadable`.
+**`GET /{name}`:** `{name, dir, file, owner, yaml, revision, changedOutside, fileState, writable, readonlyReason, acl, profiles[], variables[], varsRevision, lastOutcome, lastJobId, deployed}`. `variables` sind nur Namen. `readonlyReason`: `""`, `not_owner`, `owner_changed`, `account` (das Home des Eigentümers enthält den Ordner nicht mehr). `acl`: Die Datei hat eine POSIX-ACL, die beim Speichern verloren geht. `changedOutside`: Die Datei weicht vom zuletzt über Dockpit gespeicherten Stand ab. `profiles` sind die Profile des letzten erfolgreichen Bereitstellens, `deployed` ist `null` oder `{at, by, revision, varsRevision, profiles[]}` dieses Standes. `lastJobId` (`""` oder 22 Zeichen) benennt den letzten Job; abrufen kann ihn nur, wer ihn gestartet hat, und nur solange er im Speicher ist (1 h, nicht über einen Neustart). Fehlt die Datei, bekommt nur der Eigentümer `200` mit `fileState:"missing"` und leerem `yaml`/`revision`, andere `403 compose_file_unreadable`.
 
 **Registrieren:** `file` ist `compose.yaml`, `compose.yml`, `docker-compose.yaml` oder `docker-compose.yml`. `dir` liegt unter dem eigenen Home (selbst unter `/home/`), absolut und bereinigt, ohne Steuerzeichen, `$` und Punkt-Ordner, höchstens 4096 Byte und 32 Ebenen, kein Symlink im Pfad, je Ordner ein Stack. Mit `yaml` (auch leer) legt Dockpit Ordner (`0750`) und Datei (`0640`) an; existiert dort schon eine der vier Dateien, `409 compose_file_exists`. Ohne `yaml` wird die vorhandene Datei übernommen; Ordner und Datei müssen dem Handelnden gehören.
 
@@ -932,6 +939,9 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 |---|---|---|
 | 400 | `bad_request` | Body, `file` oder `baseRevision` ungültig (`415` bei falschem `Content-Type`) |
 | 403 | `elevation_required` | Verwaltungszugriff fehlt |
+| 403 | `denied` | `deploy`: Bestätigung unbekannt, abgelaufen, schon benutzt oder nicht zu diesem Stack und Zugriff; bei einer Übernahme `confirmName` nicht gleich dem Stack-Namen |
+| 404 | `not_found` | Job unbekannt, abgelaufen oder von einem anderen Benutzer |
+| 409 | `compose_ack_required` | Eine Angabe aus `needsAck` fehlt in `acknowledged` |
 | 403 | `compose_file_unreadable` | Datei für den Handelnden nicht lesbar; `account`: Konto oder Home nicht verwendbar |
 | 403 | `compose_file_readonly` | Nicht Eigentümer oder kein Schreibrecht; `account`, `owner` (Ordner oder Datei gehört beim Übernehmen nicht dem Handelnden) |
 | 403 | `compose_owner_changed` | Datei oder Ordner gehört nicht mehr dem Eigentümer |
@@ -940,7 +950,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | 409 | `compose_file_exists` | Im Zielordner liegt schon eine Compose-Datei |
 | 409 | `stack_exists`, `stack_revision_conflict` | Name vergeben; Datei oder Variablen inzwischen geändert |
 | 409 | `stack_storage_invalid` | Ablage des Helpers unbrauchbar (nur dieser Stack, sofern nicht das ganze Verzeichnis) |
-| 409 | `busy` | Ein anderer Dateizugriff läuft, mit `Retry-After` |
+| 409 | `busy` | Ein anderer Dateizugriff oder Job läuft (während eines Jobs auch: Registrieren, Speichern, Variablen und Import dieses Stacks), mit `Retry-After` |
 | 422 | `stack_limit` | 64 Stacks erreicht |
 | 422 | `compose_file_invalid` | Symlink, keine reguläre Datei, über 256 KiB oder kein UTF-8 |
 | 422 | `compose_dir_invalid` | `form`, `outside_home`, `hidden`, `symlink`, `not_directory`, `in_use` |
@@ -950,7 +960,35 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | 502 | `docker_error`, `helper_unavailable` | Ungültige Helper-Antwort bzw. Helper nicht erreichbar |
 | 503 | `compose_unavailable` | Siehe Verfügbarkeit |
 
-**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe.
+**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,deploy,job_cancel,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe. Der Helper schreibt `deploy_start` vor dem ersten Schreibzugriff (scheitert das, läuft nichts) und am Ende `deploy` mit `outcome` `success`, `failed`, `cancelled` oder `interrupted`, Job-ID, Modell-Hash, Autor eines fremden Entwurfs, angelegten Ordnern und Image-IDs mit Tags und Digests. Das Abrufen eines Jobs wird nicht protokolliert, nur eine Verweigerung.
+
+#### Bereitstellen und Job
+
+`deploy` wiederholt die Prüfung, die `confirmNonce` bestätigt hat, und startet den Job nur, wenn sich nichts geändert hat (`409 conflict`, auch bei geänderter Datei). Vom Client kommt kein Modell. Die Nonce gilt genau einmal, auch bei einer Ablehnung. `acknowledged` muss alle Einträge aus `needsAck` enthalten (`warnings`, `takeover`, `foreign_draft`); bei `takeover` ist `confirmName` der getippte Stack-Name. Die Anfrage kann bis zu 60 s dauern. Weitere Fehler wie bei `check`, dazu `503 compose_unavailable` mit `reason: "docker_socket_unusable"`.
+
+**Job-Objekt:**
+
+```
+{
+  "jobId": "<22>", "stack": "web",
+  "phase": "folders" | "up" | "verify" | "done",
+  "outcome": "" | "applied" | "failed" | "cancelled" | "interrupted",
+  "reason":  "" | "state" | "folders" | "sandbox" | "unit" | "up" | "timeout" | "verify",
+  "forceRecreate": false,
+  "services": [{ "name", "state", "ok", "expected", "containers", "exitCode", "restarts" }],
+  "createdFolders": ["/home/…"],
+  "lines": ["…"], "from": 0, "next": 0,
+  "startedAt": "<RFC 3339>", "finishedAt": null | "<RFC 3339>"
+}
+```
+
+- Der Job läuft, solange `outcome` leer ist; dann ist `finishedAt` gesetzt und `phase` `done`. Schließen des Browsers beendet ihn nicht.
+- `reason` ist nur bei `failed` gesetzt: `state` (Stand nicht schreibbar), `folders` (Bind-Ordner nicht angelegt), `sandbox` (Unit nicht abgeriegelt, nichts ausgeführt), `unit` (Unit nicht zu Ende gelaufen), `up` (Compose mit Fehler, siehe `lines`), `timeout` (30 Minuten), `verify` (siehe `services`).
+- `services[].state`: `running`, `completed`, `disabled` (0 Replikate), `starting`, `unhealthy`, `restarting`, `exited`, `created`, `paused`, `dead`, `missing`, `unknown`. Nur `running`, `completed` und `disabled` können `ok` sein; `running` mit `ok: false` läuft noch keine 10 s ohne Neustart. `exitCode` gilt für den ersten Container ohne `ok`. Vor der Phase `verify` steht `unknown`; nach einem Ende ohne Erfolg ist es der Stand beim Ende.
+- Erfolg: `up` endet mit 0 und jeder Dienst hat alle Container `running` (mit Healthcheck `healthy`) seit 10 s ohne Neustart oder mit Code 0 beendet bei Restart-Policy `no`/`on-failure`. Gewartet wird höchstens `waitSeconds`, für Container, denen nur noch die 10 s fehlen, 10 s länger.
+- `lines` sind die Zeilen ab Nummer `from`; die nächste Abfrage nimmt `?from=<next>` (höchstens 12 Ziffern, sonst `400`). Ist `from` größer als angefragt, fehlen ältere Zeilen (Ringpuffer 500, Zeile höchstens 1 KiB, ohne ANSI- und Steuerzeichen, gespeicherte Werte ab 6 Zeichen maskiert; Hilfsschutz, keine Garantie).
+- `createdFolders` sind die angelegten Bind-Ordner. Sie werden nur entfernt, wenn der Job vor `up` endet und sie leer sind.
+- Abbrechen und ein Ende des Helpers (`interrupted`) setzen nichts zurück: schon erstellte Container bleiben, der zuletzt erfolgreiche Stand bleibt gespeichert. `cancel` eines beendeten Jobs ändert nichts.
 
 #### Prüfen (`check`)
 
