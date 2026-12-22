@@ -124,7 +124,6 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/stack-folders/apply` | Verwaltungszugriff | Secrets-Ordner: freigeben |
 | `POST /api/docker/stack-folders/{id}/revoke/preview` | Verwaltungszugriff | Secrets-Ordner: Widerruf prüfen, Nonce |
 | `POST /api/docker/stack-folders/{id}/revoke` | Verwaltungszugriff | Secrets-Ordner: Freigabe entfernen |
-
 | `GET /api/docker/compose` | Session | Compose-Stacks: Liste und Verfügbarkeit ([Abschnitt](#stacks-mit-docker-compose)) |
 | `GET /api/docker/compose/{name}` | Verwaltungszugriff | Compose-Stack: Datei und Metadaten |
 | `POST /api/docker/compose/{name}` | Verwaltungszugriff | Compose-Stack: registrieren (Datei anlegen oder übernehmen) |

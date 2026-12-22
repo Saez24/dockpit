@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -544,4 +545,62 @@ func TestRates(t *testing.T) {
 	if _, err := e.reveal("alice", "web", "A"); err != nil {
 		t.Errorf("after a minute: %v", err)
 	}
+}
+
+// The ACL is lost, and with it the group bits, which were its mask.
+func TestSaveACL(t *testing.T) {
+	e := newEnv(t)
+	rev := e.project("web", "a: 1\n")
+	const file = "/home/alice/compose/web/compose.yaml"
+	if err := os.Chmod(e.real(file), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	e.acl = true
+	if _, err := e.save("alice", "web", "a: 2\n", rev); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(e.real(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o604 {
+		t.Errorf("mode = %o, want 604", got)
+	}
+}
+
+// A failure to store the project after the file was written is no refusal.
+func TestStoreFailsAfterWrite(t *testing.T) {
+	e := newEnv(t)
+	rev := e.project("web", "a: 1\n")
+	// A folder that is not private is not written to.
+	spoil := func(name string) func() {
+		return func() {
+			if err := os.Chmod(filepath.Join(e.state, "projects", name), 0o755); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	unknown := func(err error) {
+		t.Helper()
+		wantCode(t, err, CodeInternal)
+		if ce, ok := errors.AsType[*Error](err); !ok || !ce.Unknown {
+			t.Errorf("outcome of %v is not unknown", err)
+		}
+	}
+
+	e.afterRun = spoil("web")
+	_, err := e.save("alice", "web", "a: 2\n", rev)
+	unknown(err)
+	if got := e.read("/home/alice/compose/web/compose.yaml"); got != "a: 2\n" {
+		t.Errorf("file = %q", got)
+	}
+
+	e.afterRun = func() {
+		if err := os.MkdirAll(filepath.Join(e.state, "projects", "new", projectFile), 0o700); err != nil {
+			t.Error(err)
+		}
+	}
+	yaml := "a: 1\n"
+	_, err = e.register("alice", "new", "/home/alice/compose/new", &yaml)
+	unknown(err)
 }

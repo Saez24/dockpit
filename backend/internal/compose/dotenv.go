@@ -18,6 +18,9 @@ const (
 // maxSkipped bounds the reported lines; the count of the audit is complete.
 const maxSkipped = 200
 
+// dotenvSpace is the white space Compose skips before a value.
+const dotenvSpace = " \t\v\f\r\u0085\u00a0"
+
 // dotenvEntry is one variable of a .env file.
 type dotenvEntry struct {
 	line       int
@@ -28,16 +31,30 @@ type dotenvEntry struct {
 // forms whose value is the same as for Compose on the console. Everything else
 // is skipped. A name given twice counts with its last line, also if that one is
 // skipped.
+//
+// A quote that stays open continues the value on the following lines for
+// Compose. Those lines are part of one skipped statement: nothing in them is a
+// variable, and nothing of them is reported.
 func parseDotenv(data []byte) (entries []dotenvEntry, skipped []Skipped) {
 	last := map[string]int{} // key -> index in entries, -1 once overruled
 	line := 0
+	var open byte // quote of a value that is still open
 	for text := range strings.SplitSeq(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
 		line++
 		text = strings.TrimRight(strings.TrimSuffix(text, "\r"), " \t")
+		if open != 0 {
+			if end := closingQuote(text, open); end >= 0 {
+				open = openQuote(text[end+1:])
+			}
+			continue
+		}
 		if trimmed := strings.TrimLeft(text, " \t"); trimmed == "" || trimmed[0] == '#' {
 			continue
 		}
 		key, value, reason := parseLine(text)
+		if open = openQuote(text); open != 0 {
+			reason = SkipSyntax
+		}
 		if i, ok := last[key]; ok && i >= 0 {
 			entries[i].line = 0
 			last[key] = -1
@@ -99,4 +116,41 @@ func parseLine(text string) (key, value, reason string) {
 		return k, "", SkipValue
 	}
 	return k, value, ""
+}
+
+// openQuote returns the quote with which a value in text starts that is not
+// closed in text, or 0. As for Compose, a value follows "=" or ":", and another
+// statement may follow a closing quote.
+func openQuote(text string) byte {
+	for {
+		if strings.HasPrefix(strings.TrimLeft(text, dotenvSpace), "#") {
+			return 0
+		}
+		i := strings.IndexAny(text, "=:")
+		if i < 0 {
+			return 0
+		}
+		value := strings.TrimLeft(text[i+1:], dotenvSpace)
+		if value == "" || value[0] != '\'' && value[0] != '"' {
+			return 0
+		}
+		end := closingQuote(value[1:], value[0])
+		if end < 0 {
+			return value[0]
+		}
+		text = value[end+2:]
+	}
+}
+
+// closingQuote returns the index of the first quote in s that no backslash
+// escapes, or -1.
+func closingQuote(s string, quote byte) int {
+	escaped := false
+	for i := range len(s) {
+		if s[i] == quote && !escaped {
+			return i
+		}
+		escaped = !escaped && s[i] == '\\'
+	}
+	return -1
 }

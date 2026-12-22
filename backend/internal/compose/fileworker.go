@@ -217,6 +217,11 @@ func (w fileWorker) write(p filePlan) fileAnswer {
 	err = writeNew(dir, tmp, p.Content, func(fd int) error {
 		// Never o+w, setuid, setgid or sticky.
 		mode := old.st.Mode & 0o777 &^ 0o002
+		if old.acl {
+			// The group bits are the mask of the ACL, which is lost: they would
+			// give the owning group rights it may never have had.
+			mode &^= 0o070
+		}
 		if w.chown(fd, int(old.st.Gid)) != nil {
 			mode &^= 0o020 // the group stays ours, so it may not write
 		}

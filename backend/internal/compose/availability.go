@@ -3,7 +3,6 @@ package compose
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -200,19 +199,26 @@ func (c *checker) version(ctx context.Context, binary string) (version string, o
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	cmd.WaitDelay = time.Second
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
+	// A writer instead of a pipe: Run then ends after WaitDelay also if a
+	// child of the binary keeps stdout open.
+	out := &boundedWriter{max: maxVersionOutput + 1}
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil || len(out.data) > maxVersionOutput {
 		return "", false, false
 	}
-	if err := cmd.Start(); err != nil {
-		return "", false, false
-	}
-	data, rerr := io.ReadAll(io.LimitReader(pipe, maxVersionOutput+1))
-	_, _ = io.Copy(io.Discard, pipe)
-	if err := cmd.Wait(); err != nil || rerr != nil || len(data) > maxVersionOutput {
-		return "", false, false
-	}
-	return parseVersion(string(data))
+	return parseVersion(string(out.data))
+}
+
+// boundedWriter keeps the first max bytes and discards the rest.
+type boundedWriter struct {
+	data []byte
+	max  int
+}
+
+// Write implements io.Writer.
+func (w *boundedWriter) Write(p []byte) (int, error) {
+	w.data = append(w.data, p[:min(len(p), w.max-len(w.data))]...)
+	return len(p), nil
 }
 
 // parseVersion reports the version in out, whether it is at least

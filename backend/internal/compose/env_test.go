@@ -46,8 +46,11 @@ type env struct {
 	plans []filePlan
 	// chownErr and runErr make the worker fail.
 	chownErr, runErr error
-	containers       []dockeredit.StackContainer
-	engineErr        error
+	// acl makes every file have an ACL; afterRun runs when the worker is done.
+	acl        bool
+	afterRun   func()
+	containers []dockeredit.StackContainer
+	engineErr  error
 }
 
 func (e *env) ContainersByLabel(context.Context, ...string) ([]dockeredit.StackContainer, error) {
@@ -74,7 +77,7 @@ func (e *env) Run(_ context.Context, user string, p filePlan) (fileAnswer, error
 	}
 	uid := int(testUsers[user].uid)
 	w := fileWorker{fs: e.s.fs, uid: uid, euid: uid,
-		acl:   func(int) bool { return false },
+		acl:   func(int) bool { return e.acl },
 		chown: func(int, int) error { return e.chownErr }}
 	in, err := encodeJSON(p)
 	if err != nil {
@@ -90,6 +93,9 @@ func (e *env) Run(_ context.Context, user string, p filePlan) (fileAnswer, error
 	}
 	var got fileAnswer
 	err = dockeredit.DecodeStrict(strings.NewReader(rest), maxAnswer, &got)
+	if e.afterRun != nil {
+		e.afterRun()
+	}
 	return got, err
 }
 

@@ -337,6 +337,9 @@ func (s *Service) Register(ctx context.Context, actor, name string, in RegisterR
 	p := project{Version: 1, Name: name, Dir: in.Dir, File: in.File, OwnerUID: a.uid, OwnerName: a.name,
 		CreatedBy: a.name, CreatedAt: now, SavedRevision: got.Revision, SavedBy: a.name, SavedAt: now, Profiles: []string{}}
 	if err := s.writeProject(&p); err != nil {
+		if plan.Op == opCreate {
+			err = written(err)
+		}
 		return none, err
 	}
 	return RevisionResult{Revision: got.Revision}, nil
@@ -383,6 +386,13 @@ func (s *Service) writeProject(p *project) error {
 	return nil
 }
 
+// written reports a failure after the compose file was written: the change is
+// there although the request failed, so the outcome is unknown and not a
+// refusal.
+func written(err error) error {
+	return &Error{Code: CodeInternal, Unknown: true, Err: err}
+}
+
 // Save replaces the compose file if it still has the base revision.
 func (s *Service) Save(ctx context.Context, actor, name string, in SaveRequest, ev *AuditEvent) (RevisionResult, error) {
 	var none RevisionResult
@@ -425,7 +435,7 @@ func (s *Service) Save(ctx context.Context, actor, name string, in SaveRequest, 
 	ev.Revision = got.Revision
 	p.SavedRevision, p.SavedBy, p.SavedAt = got.Revision, a.name, s.now().UTC()
 	if err := s.writeProject(p); err != nil {
-		return none, err
+		return none, written(err)
 	}
 	return RevisionResult{Revision: got.Revision}, nil
 }

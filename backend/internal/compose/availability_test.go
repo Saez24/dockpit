@@ -204,6 +204,24 @@ func TestVersionCache(t *testing.T) {
 	}
 }
 
+// A child that keeps stdout open does not outlast the deadline.
+func TestVersionGrandchild(t *testing.T) {
+	for name, script := range map[string]string{
+		"binary ends":  "/bin/sleep 8 & echo 2.30.2",
+		"binary hangs": "/bin/sleep 8; echo 2.30.2",
+	} {
+		p := newProbe(t, script)
+		p.timeout = 500 * time.Millisecond
+		start := time.Now()
+		if got := p.check(t.Context()); got.OK {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if d := time.Since(start); d > 4*time.Second {
+			t.Errorf("%s: check took %v", name, d)
+		}
+	}
+}
+
 func FuzzVersion(f *testing.F) {
 	for _, s := range []string{"2.30.2\n", "v2.40.0", "5.8.0+ds1-1", "2.30.2-rc.1", "x"} {
 		f.Add(s)

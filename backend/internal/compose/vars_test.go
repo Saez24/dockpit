@@ -227,6 +227,34 @@ func FuzzQuoteRoundtrip(f *testing.F) {
 	})
 }
 
+// Lines inside a quoted value are no variables, and nothing of them is
+// reported (SC-6).
+func TestParseDotenvMultiline(t *testing.T) {
+	pem := "\"-----BEGIN KEY-----\nabcSECRETTAIL=\nPOSTGRES_PASSWORD=inside\n# x\n-----END KEY-----\""
+	for input, want := range map[string]int{
+		"TLS_KEY=" + pem:                    1,
+		"export TLS_KEY=" + pem:             1,
+		"TLS_KEY: " + pem:                   1,
+		"TLS_KEY = " + pem:                  1,
+		"PATH=" + pem:                       1,
+		"A='x\nSECRETTAIL=\n'":              1,
+		"A='x\\'\nSECRETTAIL=\n'":           1,
+		"A=\"x\\\"\nSECRETTAIL=\n\"":        1,
+		"A=\"1\" B=\"x\nSECRETTAIL=\n\"":    1,
+		"A=\"x\nSECRETTAIL=\n\" B='y\n=\n'": 1,
+	} {
+		entries, skipped := parseDotenv([]byte(input + "\nAFTER=1"))
+		if len(entries) != 1 || entries[0].key != "AFTER" || len(skipped) != want || skipped[0] != (Skipped{Line: 1, Reason: SkipSyntax}) {
+			t.Errorf("%q: entries %+v, skipped %+v", input, entries, skipped)
+		}
+	}
+	// Without an end the rest is dropped.
+	entries, skipped := parseDotenv([]byte("B=1\nA=\"x\nSECRETTAIL=\nC=2"))
+	if len(entries) != 1 || entries[0].key != "B" || len(skipped) != 1 || skipped[0].Line != 2 {
+		t.Errorf("unclosed: entries %+v, skipped %+v", entries, skipped)
+	}
+}
+
 func FuzzDotenv(f *testing.F) {
 	for _, s := range []string{"A=1", "A='x'\nA=\"y\"", "export A=1", "A=$x", "\ufeffA=1\r\n", "A='", `A="`, "=", "A=1 #", "A=\\"} {
 		f.Add([]byte(s))
@@ -239,6 +267,12 @@ func FuzzDotenv(f *testing.F) {
 				t.Errorf("invalid entry %q=%q line %d", e.key, e.value, e.line)
 			}
 			seen[e.key] = true
+		}
+		// Nothing inside a quoted value of several lines is read.
+		body := strings.NewReplacer(`"`, "", `\`, "").Replace(string(data))
+		inner, one := parseDotenv([]byte("X=\"\n" + body + "\n\"\nAFTER=1"))
+		if len(inner) != 1 || inner[0].key != "AFTER" || !slices.Equal(one, []Skipped{{Line: 1, Reason: SkipSyntax}}) {
+			t.Errorf("open quote: %+v, %+v", inner, one)
 		}
 		for _, s := range skipped {
 			if s.Line < 1 || !slices.Contains([]string{SkipSyntax, SkipInterpolation, SkipReserved, SkipValue}, s.Reason) {
