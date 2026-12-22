@@ -362,6 +362,29 @@ func (s store) load(name string) (*project, *variables, error) {
 	return &p, &v, nil
 }
 
+// files returns the file names of the project name.
+func (s store) files(name string) ([]string, error) {
+	root, err := s.root()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := openDirIn(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	list, err := entries(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, e := range list {
+		out = append(out, e.Name())
+	}
+	return out, nil
+}
+
 // read reads file of the project name strictly.
 func (s store) read(name, file string, limit int64, v any) error {
 	root, err := s.root()

@@ -124,7 +124,7 @@ func (s *Service) look(ctx context.Context, d *deployment, seen map[string]obser
 	if err != nil {
 		return nil, nil, pending, err
 	}
-	own := (&dockerState{project: all}).projectOf(d.job.stack, d.plan.Dir, d.takeover)
+	own := (&dockerState{project: all}).projectOf(d.job.stack, d.plan.Dir, d.confirmed)
 	images = map[string]string{}
 	now := s.now()
 	pending = pendingState{settling: true, hopeless: true}

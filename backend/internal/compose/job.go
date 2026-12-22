@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -125,7 +126,7 @@ func (s *Service) Cancel(user, id string, ev *AuditEvent) (CancelResult, error) 
 	}
 	ev.Stack = j.stack
 	j.cancel(errCancelled)
-	return CancelResult{JobID: id}, nil
+	return CancelResult{JobID: id, Stack: j.stack}, nil
 }
 
 // Interrupt ends the running jobs because the helper is stopping; no new one
@@ -150,6 +151,9 @@ type deployment struct {
 	gid      uint32
 	plan     upPlan
 
+	// confirmed are the containers that count as own: those of earlier
+	// takeovers and of this one.
+	confirmed []string
 	// made are the folders the job created, with their identity.
 	made []dockeredit.StackFolderEntry
 	// upStarted: from then on containers may use the folders.
@@ -163,6 +167,9 @@ func (s *Service) runJob(ctx context.Context, d *deployment) {
 	outcome := JobApplied
 	switch cause := context.Cause(ctx); {
 	case reason == "":
+	case reason == JobReasonUnit:
+		// Also after a cancel: the unit may still be running.
+		outcome = JobFailed
 	case errors.Is(cause, errInterrupted):
 		outcome, reason = JobInterrupted, ""
 	case errors.Is(cause, errCancelled):
@@ -202,6 +209,13 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 		return JobReasonUp
 	}
 
+	// Only now, so a job that fails earlier confirms nothing.
+	undo, err := s.confirmTakeover(d)
+	if err != nil {
+		s.log.Error("compose deploy: state", "stack", j.stack, "error", err)
+		return JobReasonState
+	}
+
 	j.set(func() { j.phase = PhaseUp })
 	d.upStarted = true
 	start := s.now()
@@ -209,6 +223,9 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 		line = maskLine(line, cut, vars)
 		j.set(func() { j.out.add(line) })
 	})
+	if res.notStarted || res.ended && res.code == upSandbox {
+		undo()
+	}
 	switch {
 	case !res.inactive:
 		s.log.Error("compose deploy: up unit not proven inactive", "stack", j.stack, "error", res.err)
@@ -222,6 +239,9 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 	case res.ended && res.code == "":
 		return JobReasonUp
 	default:
+		if ctx.Err() != nil {
+			return JobReasonUp // stopped by the cancel or the shutdown
+		}
 		s.log.Warn("compose deploy: up unit", "stack", j.stack, "error", res.err)
 		return JobReasonUnit
 	}
@@ -252,17 +272,31 @@ func (s *Service) update(name string, change func(p *project)) error {
 	return s.writeProject(p)
 }
 
-// begin records the job and the confirmed takeover, before up can make
-// containers that would otherwise count as foreign.
+// begin records the job.
 func (s *Service) begin(d *deployment) error {
-	return s.update(d.job.stack, func(p *project) {
-		p.LastJobID = d.job.id
-		if len(d.takeover) > 0 {
-			ids := slices.Concat(p.takeoverIDs(), d.takeover)
-			slices.Sort(ids)
-			p.Takeover = &takeover{ContainerIDs: slices.Compact(ids), By: d.actor.name, At: s.now().UTC()}
-		}
+	return s.update(d.job.stack, func(p *project) { p.LastJobID = d.job.id })
+}
+
+// confirmTakeover records the confirmed containers right before up, which can
+// make containers that would otherwise count as foreign. undo restores the
+// earlier record; it is for a run that provably did not start Compose.
+func (s *Service) confirmTakeover(d *deployment) (undo func(), err error) {
+	if len(d.takeover) == 0 {
+		return func() {}, nil
+	}
+	var previous *takeover
+	err = s.update(d.job.stack, func(p *project) {
+		previous = p.Takeover
+		ids := slices.Concat(p.takeoverIDs(), d.takeover)
+		slices.Sort(ids)
+		p.Takeover = &takeover{ContainerIDs: slices.Compact(ids), By: d.actor.name, At: s.now().UTC()}
 	})
+	undo = func() {
+		if err := s.update(d.job.stack, func(p *project) { p.Takeover = previous }); err != nil {
+			s.log.Error("compose deploy: takeover not reverted", "stack", d.job.stack, "error", err)
+		}
+	}
+	return undo, err
 }
 
 // makeFolders creates the missing bind folders as the admin (E-5).
@@ -279,6 +313,16 @@ func (s *Service) makeFolders(ctx context.Context, d *deployment) error {
 	}
 	ids, err := s.folders.Make(ctx, d.actor.name, d.actor.uid, folders)
 	if err != nil {
+		// Some may exist already. All were missing at the check, so what is
+		// there now is named; without its identity nothing is removed.
+		left := []string{}
+		for _, f := range folders {
+			if _, serr := os.Lstat(filepath.Join("/", s.fs.base, f.Path)); serr == nil {
+				left = append(left, f.Path)
+			}
+		}
+		d.ev.CreatedDirs = left
+		d.job.set(func() { d.job.folders = left })
 		return err
 	}
 	for i := range min(len(ids), len(folders)) {
@@ -325,8 +369,65 @@ func (s *Service) saveDeployed(d *deployment) error {
 	ctx, cancel := context.WithTimeout(context.Background(), engineTimeout)
 	defer cancel()
 	for _, svc := range d.as.services {
-		id := d.images[svc.name]
-		record.Services = append(record.Services, deployedService{Name: svc.name, Ref: hashHex([]byte(svc.ref)), ImageID: id})
+		record.Services = append(record.Services,
+			deployedService{Name: svc.name, Ref: hashHex([]byte(svc.ref)), ImageID: d.images[svc.name]})
+	}
+	s.auditImages(ctx, d, d.images)
+	vars := d.as.vars.asMap()
+	env := map[string]string{}
+	for _, name := range d.as.envNames {
+		if v, ok := vars[name]; ok {
+			env[name] = v
+		}
+	}
+	// New files per job; project.json names them, so writing it switches the
+	// whole state at once.
+	record.State = d.job.id
+	defer s.pruneDeployed(d.job.stack)
+	modelFile, envFile := deployedFiles(record.State)
+	if err := s.store.write(d.job.stack, modelFile, d.as.model); err != nil {
+		return err
+	}
+	if err := s.store.write(d.job.stack, envFile, encodeEnv(env)); err != nil {
+		return err
+	}
+	return s.update(d.job.stack, func(p *project) {
+		p.Deployed = &record
+		p.Profiles = append([]string{}, record.Profiles...)
+	})
+}
+
+// pruneDeployed removes the deployed files project.json does not name.
+func (s *Service) pruneDeployed(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, _, err := s.store.load(name)
+	if err != nil {
+		return
+	}
+	var keep []string
+	if p.Deployed != nil && p.Deployed.State != "" {
+		modelFile, envFile := deployedFiles(p.Deployed.State)
+		keep = []string{modelFile, envFile}
+	}
+	files, err := s.store.files(name)
+	for _, f := range files {
+		if reDeployedFile.MatchString(f) && !slices.Contains(keep, f) {
+			err = errors.Join(err, s.store.remove(name, f))
+		}
+	}
+	if err != nil {
+		s.log.Warn("compose deploy: old state not removed", "stack", name, "error", err)
+	}
+}
+
+// auditImages adds the images of the services to the audit event of the job.
+func (s *Service) auditImages(ctx context.Context, d *deployment, images map[string]string) {
+	if len(d.ev.Images) > 0 {
+		return
+	}
+	for _, svc := range d.as.services {
+		id := images[svc.name]
 		image := AuditImage{Service: svc.name, Ref: hashHex([]byte(svc.ref)), ImageID: id}
 		if id != "" {
 			image.RepoTags, image.RepoDigests = s.imageNames(ctx, id)
@@ -335,23 +436,6 @@ func (s *Service) saveDeployed(d *deployment) error {
 			d.ev.Images = append(d.ev.Images, image)
 		}
 	}
-	vars := d.as.vars.asMap()
-	env := map[string]string{}
-	for _, name := range d.as.envNames {
-		if v, ok := vars[name]; ok {
-			env[name] = v
-		}
-	}
-	if err := s.store.write(d.job.stack, deployedFile, d.as.model); err != nil {
-		return err
-	}
-	if err := s.store.write(d.job.stack, deployedEnvFile, encodeEnv(env)); err != nil {
-		return err
-	}
-	return s.update(d.job.stack, func(p *project) {
-		p.Deployed = &record
-		p.Profiles = append([]string{}, record.Profiles...)
-	})
 }
 
 // finish removes what the job left, records the outcome and publishes it.
@@ -361,11 +445,14 @@ func (s *Service) finish(d *deployment, outcome, reason string) {
 		s.rollback(d)
 		// Every end without success names the state of each service.
 		ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
-		status, _, _, err := s.look(ctx, d, map[string]observation{})
-		cancel()
+		status, images, _, err := s.look(ctx, d, map[string]observation{})
 		if err == nil {
 			j.set(func() { j.services = status })
+		} else {
+			images = d.images
 		}
+		s.auditImages(ctx, d, images)
+		cancel()
 	}
 	if err := s.update(j.stack, func(p *project) { p.LastOutcome, p.LastJobID = outcome, j.id }); err != nil {
 		s.log.Error("compose deploy: outcome not stored", "stack", j.stack, "error", err)
@@ -441,12 +528,31 @@ func (s *Service) removeRuntime(name string) {
 	}
 }
 
+// recover ends what an earlier process left. Until that has worked, nothing is
+// deployed; it reports whether it has.
+func (s *Service) recover() bool {
+	if !s.recoverMu.TryLock() {
+		return false
+	}
+	defer s.recoverMu.Unlock()
+	if !s.recovering.Load() {
+		return true
+	}
+	if !s.recoverJobs() {
+		s.audit(AuditEvent{Operation: OpRecovery, Outcome: OutcomeFailed, Reason: JobReasonUnit})
+		return false
+	}
+	s.recovering.Store(false)
+	return true
+}
+
 // recoverJobs ends what a killed helper left: the unit is stopped, the job
-// counts as interrupted and the runtime files go. Nothing is run again.
-func (s *Service) recoverJobs() {
+// counts as interrupted and the runtime files go. Nothing is run again. It
+// reports false while the up unit is not proven inactive.
+func (s *Service) recoverJobs() bool {
 	if !s.up.Settle() {
 		s.log.Error("compose recovery: up unit not proven inactive")
-		return
+		return false
 	}
 	if s.folders != nil && !s.folders.Settle() {
 		s.log.Warn("compose recovery: folder unit not proven inactive")
@@ -456,6 +562,7 @@ func (s *Service) recoverJobs() {
 		s.log.Warn("compose recovery", "error", err)
 	}
 	for _, name := range names {
+		s.pruneDeployed(name)
 		var m jobFile
 		switch err := s.store.read(name, jobFileName, maxJobFile, &m); {
 		case errors.Is(err, fs.ErrNotExist):
@@ -471,15 +578,36 @@ func (s *Service) recoverJobs() {
 		if err := s.store.remove(name, jobFileName); err != nil {
 			s.log.Warn("compose recovery", "stack", name, "error", err)
 		}
-		s.audit(AuditEvent{Operation: OpDeploy, Outcome: JobInterrupted, User: m.User, Stack: name, JobID: m.JobID})
+		s.audit(AuditEvent{Operation: OpDeploy, Outcome: JobInterrupted, User: m.User, Stack: name, JobID: m.JobID,
+			Images: s.runningImages(name)})
 	}
 	entries, err := os.ReadDir(s.runDir)
 	if err != nil {
-		return
+		return true
 	}
 	for _, e := range entries {
 		if id, ok := strings.CutSuffix(e.Name(), ".env"); ok && ValidJobID(id) {
 			s.removeRuntime(e.Name())
 		}
 	}
+	return true
+}
+
+// runningImages are the images of the containers of a stack, for a job whose
+// model is gone.
+func (s *Service) runningImages(name string) []AuditImage {
+	if s.engine == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
+	defer cancel()
+	all, err := s.engine.ContainersByLabel(ctx, labelProject+"="+name)
+	if err != nil {
+		return nil
+	}
+	var out []AuditImage
+	for _, c := range all[:min(len(all), maxModelServices)] {
+		out = append(out, AuditImage{Service: clipText(c.Labels[labelService]), ImageID: clipText(c.ImageID)})
+	}
+	return out
 }

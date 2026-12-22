@@ -595,6 +595,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		ev.Findings = append(ev.Findings, finding.Code)
 	}
 	ev.NeedsAck, ev.Containers, ev.ForceRecreate = needsAck, takeoverIDs, result.Plan.ForceRecreate
+	if takeoverReport != nil {
+		ev.OriginDirs = boundDirs(takeoverReport.OriginDirs)
+	}
 
 	as := &assessment{result: result, bound: bound, project: p, vars: e.vars, model: encoded,
 		envNames: envNames(m), folders: folders, services: expectedServices(m),

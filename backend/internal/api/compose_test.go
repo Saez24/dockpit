@@ -72,7 +72,7 @@ func validComposeJob() map[string]any {
 func composeFake(e *stackEnv) {
 	e.fake.set("POST "+composeHlp+"/web/deploy", stackJSON(202, map[string]any{"jobId": composeJobID}))
 	e.fake.set("GET "+composeHlp+"-jobs/"+composeJobID, stackJSON(200, validComposeJob()))
-	e.fake.set("POST "+composeHlp+"-jobs/"+composeJobID+"/cancel", stackJSON(200, map[string]any{"jobId": composeJobID}))
+	e.fake.set("POST "+composeHlp+"-jobs/"+composeJobID+"/cancel", stackJSON(200, map[string]any{"jobId": composeJobID, "stack": "web"}))
 	e.fake.set("GET "+composeHlp, stackJSON(200, validComposeList()))
 	e.fake.set("GET "+composeHlp+"/web", stackJSON(200, validComposeGet()))
 	e.fake.set("POST "+composeHlp+"/web", stackJSON(200, map[string]any{"revision": composeRev}))
@@ -321,7 +321,7 @@ func TestComposeJobRoutes(t *testing.T) {
 	e.logs.Reset()
 	w = e.do("POST", job+"/cancel", "{}", nil, e.s)
 	if w.Code != 200 || !strings.Contains(e.logs.String(), `"audit":"compose_job_cancel"`) ||
-		!strings.Contains(e.logs.String(), composeJobID) {
+		!strings.Contains(e.logs.String(), composeJobID) || !strings.Contains(e.logs.String(), `"stack":"web"`) {
 		t.Errorf("cancel = %d %s, log %s", w.Code, w.Body, e.logs.String())
 	}
 	before = e.fake.callCount()

@@ -18,6 +18,8 @@ type deployed struct {
 	Secrets      []deployedSecret  `json:"secrets"`
 	Services     []deployedService `json:"services"`
 	Volumes      []string          `json:"volumes"`
+	// State names the files of this state, see deployedFiles.
+	State string `json:"state,omitempty"`
 }
 
 type deployedInput struct {
@@ -54,7 +56,7 @@ func (d *deployed) valid() bool {
 	if d == nil {
 		return true
 	}
-	ok := !d.At.IsZero() && ValidRevision(d.Revision) && reSHA256(d.ModelHash)
+	ok := !d.At.IsZero() && ValidRevision(d.Revision) && reSHA256(d.ModelHash) && (d.State == "" || ValidJobID(d.State))
 	for _, in := range d.Inputs {
 		ok = ok && reSHA256(in.Path) && reSHA256(in.Resolved) && (in.Content == "" || reSHA256(in.Content))
 	}

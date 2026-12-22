@@ -14,7 +14,9 @@ const (
 	OpDeploy      = "deploy"
 	OpDeployStart = "deploy_start"
 	OpJobCancel   = "job_cancel"
-	OpDenied      = "denied"
+	// OpRecovery ends what an earlier helper process left.
+	OpRecovery = "recovery"
+	OpDenied   = "denied"
 )
 
 // Outcomes of an event.
@@ -62,6 +64,8 @@ type AuditEvent struct {
 	// draft that was acknowledged.
 	JobID, DraftAuthor string
 	Images             []AuditImage
+	// OriginDirs are the folders the taken over containers were made in.
+	OriginDirs []string
 }
 
 // AuditImage names the image a service runs, without its reference.

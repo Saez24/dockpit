@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"time"
 )
@@ -22,11 +23,17 @@ type jobFile struct {
 }
 
 const (
-	jobFileName     = "job.json"
-	deployedFile    = "deployed.json"
-	deployedEnvFile = "deployed.env"
-	maxJobFile      = 4 << 10
+	jobFileName = "job.json"
+	maxJobFile  = 4 << 10
 )
+
+// reDeployedFile matches the files of a deployed state, also of older ones.
+var reDeployedFile = regexp.MustCompile(`^deployed(-[A-Za-z0-9_-]{22})?\.(json|env)$`)
+
+// deployedFiles names the model and the env file of the state a job left.
+func deployedFiles(state string) (model, env string) {
+	return "deployed-" + state + ".json", "deployed-" + state + ".env"
+}
 
 // same reports whether both checks saw the same things.
 func (c *checked) same(o *checked) bool {
@@ -86,7 +93,7 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 	}
 
 	busy := &Error{Code: CodeBusy, RetryAfter: 5}
-	if s.recovering.Load() {
+	if s.recovering.Load() && !s.recover() {
 		return none, busy
 	}
 	release, ok := s.lock()
@@ -159,7 +166,8 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 	}
 	d := &deployment{
 		actor: a, job: j, as: as, ev: *ev, takeover: bound.TakeoverIDs,
-		wait: time.Duration(req.WaitSeconds) * time.Second, gid: gid,
+		confirmed: slices.Concat(as.project.takeoverIDs(), bound.TakeoverIDs),
+		wait:      time.Duration(req.WaitSeconds) * time.Second, gid: gid,
 		plan: upPlan{Name: name, Dir: as.project.Dir, Profiles: req.Profiles, Pull: req.Pull,
 			ForceRecreate: forceRecreate, Socket: socket, HelperSocket: s.helperSocket, Model: as.model},
 	}

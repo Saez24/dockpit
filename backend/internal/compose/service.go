@@ -73,6 +73,7 @@ type Service struct {
 	audit  func(AuditEvent)
 	// recovering is set while a killed job is being ended.
 	recovering atomic.Bool
+	recoverMu  sync.Mutex
 
 	// mu serialises changes and guards the fields below.
 	mu sync.Mutex
@@ -138,10 +139,7 @@ func (s *Service) Start() {
 		u.start(s.wg.Done)
 	}
 	s.recovering.Store(true)
-	s.wg.Go(func() {
-		defer s.recovering.Store(false)
-		s.recoverJobs()
-	})
+	s.wg.Go(func() { s.recover() })
 }
 
 // Wait waits for the background work of [Service.Start] and the running jobs.

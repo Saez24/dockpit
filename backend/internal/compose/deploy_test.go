@@ -155,11 +155,12 @@ func TestDeploy(t *testing.T) {
 		if _, ok := d.stateFile(jobFileName); ok {
 			t.Error("job.json left")
 		}
-		model, ok := d.stateFile(deployedFile)
+		modelFile, envFile := deployedFiles(st.JobID)
+		model, ok := d.stateFile(modelFile)
 		if !ok || model != string(d.up.runs[0].plan.Model) {
-			t.Error("deployed.json is not the model that ran")
+			t.Error("the stored model is not the one that ran")
 		}
-		if _, ok := d.stateFile(deployedEnvFile); !ok {
+		if _, ok := d.stateFile(envFile); !ok {
 			t.Error("no deployed.env")
 		}
 		if left, _ := os.ReadDir(d.s.runDir); len(left) != 0 {
@@ -292,8 +293,9 @@ func TestDeployVerify(t *testing.T) {
 				if st.Outcome != c.outcome || st.Reason != reason || st.Services[0].State != c.state {
 					t.Errorf("status = %+v", st)
 				}
-				if _, ok := d.stateFile(deployedFile); ok != (c.outcome == JobApplied) {
-					t.Errorf("deployed.json exists = %t", ok)
+				modelFile, _ := deployedFiles(st.JobID)
+				if _, ok := d.stateFile(modelFile); ok != (c.outcome == JobApplied) {
+					t.Errorf("model stored = %t", ok)
 				}
 			})
 		})
@@ -529,4 +531,183 @@ func TestDecodeDeploy(t *testing.T) {
 			t.Errorf("DecodeDeploy(%.60s) = %v", c.body, err)
 		}
 	}
+}
+
+// takenOver is a stack with one foreign container the admin confirms.
+func takenOver(t *testing.T, model string) (*deployEnv, DeployRequest) {
+	t.Helper()
+	d := deployed1(t, model)
+	d.container("running", 0, "always", "")
+	d.containers[0].Labels[labelWorkingDir] = "/srv/other"
+	req := d.request(t)
+	req.ConfirmName = "web"
+	if !slices.Contains(req.Acknowledged, AckTakeover) {
+		t.Fatalf("needsAck = %v", req.Acknowledged)
+	}
+	return d, req
+}
+
+func (d *deployEnv) confirmedIDs(t *testing.T) []string {
+	t.Helper()
+	p, _, err := d.s.store.load("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.takeoverIDs()
+}
+
+type brokenFolders struct {
+	folderFake
+	e *env
+}
+
+// Make creates the first folder and fails.
+func (f brokenFolders) Make(_ context.Context, _ string, _ uint32,
+	folders []dockeredit.StackFolderEntry) ([]dockeredit.StackFolderID, error) {
+	f.e.mkdir(folders[0].Path)
+	return nil, errors.New("worker failed")
+}
+
+// The takeover is stored only when up may have run.
+func TestDeployTakeover(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		result  upResult
+		folders bool
+		kept    bool
+	}{
+		{"folder error", upResult{}, true, false},
+		{"sandbox", upResult{ended: true, inactive: true, code: upSandbox}, false, false},
+		{"not started", upResult{inactive: true, notStarted: true}, false, false},
+		{"up failed", upResult{ended: true, inactive: true, exit: 1}, false, true},
+		{"not proven inactive", upResult{}, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d, req := takenOver(t, bindService("/home/alice/data/db"))
+				if c.folders {
+					d.s.folders = brokenFolders{e: d.env}
+				}
+				d.up.run = func(context.Context, func(string, bool)) upResult { return c.result }
+				out, err := d.deploy(req, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.s.wg.Wait()
+				st, err := d.s.Job("alice", out.JobID, 0)
+				if err != nil || st.Outcome != JobFailed {
+					t.Fatalf("status = %+v, %v", st, err)
+				}
+				if got := len(d.confirmedIDs(t)) == 1; got != c.kept {
+					t.Errorf("takeover stored = %t, want %t", got, c.kept)
+				}
+				again, err := d.check("alice", d.rev)
+				if err != nil || slices.Contains(again.NeedsAck, AckTakeover) == c.kept {
+					t.Errorf("needsAck = %v, %v", again.NeedsAck, err)
+				}
+				last := d.events[len(d.events)-1]
+				if !slices.Equal(last.OriginDirs, []string{"/srv/other"}) || len(last.Images) != 1 {
+					t.Errorf("audit = %+v", last)
+				}
+				if c.folders && (!slices.Equal(last.CreatedDirs, []string{"/home/alice/data"}) ||
+					!slices.Equal(st.CreatedFolders, last.CreatedDirs) || len(d.up.runs) != 0) {
+					t.Errorf("folders = %v, %v", last.CreatedDirs, st.CreatedFolders)
+				}
+			})
+		})
+	}
+}
+
+// A unit that is not proven inactive is a failure, whatever stopped the job.
+func TestDeployUnprovenAfterStop(t *testing.T) {
+	for _, stop := range []string{JobCancelled, JobInterrupted} {
+		t.Run(stop, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := deployed1(t, service(""))
+				d.up.run = func(ctx context.Context, _ func(string, bool)) upResult {
+					<-ctx.Done()
+					return upResult{inactive: false, err: ctx.Err()}
+				}
+				out, err := d.deploy(d.request(t), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if stop == JobCancelled {
+					if _, err := d.s.Cancel("alice", out.JobID, &AuditEvent{}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					d.s.Interrupt()
+				}
+				d.s.wg.Wait()
+				st, err := d.s.Job("alice", out.JobID, 0)
+				if err != nil || st.Outcome != JobFailed || st.Reason != JobReasonUnit {
+					t.Errorf("status = %+v, %v", st, err)
+				}
+			})
+		})
+	}
+}
+
+// A failing write of project.json keeps the earlier state whole.
+func TestDeployedStateSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := deployed1(t, service(""))
+		first := d.start(t)
+		d.containers = nil
+		second := d.start(t)
+		if first.Outcome != JobApplied || second.Outcome != JobApplied {
+			t.Fatalf("outcomes %s %s", first.Outcome, second.Outcome)
+		}
+		oldModel, oldEnv := deployedFiles(first.JobID)
+		newModel, newEnv := deployedFiles(second.JobID)
+		for name, want := range map[string]bool{oldModel: false, oldEnv: false, newModel: true, newEnv: true} {
+			if _, ok := d.stateFile(name); ok != want {
+				t.Errorf("%s exists = %t", name, ok)
+			}
+		}
+		// Files of a job that never reached project.json go at the next start.
+		orphan, _ := deployedFiles(newJobID())
+		if err := d.s.store.write("web", orphan, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		d.s.recoverJobs()
+		if _, ok := d.stateFile(orphan); ok {
+			t.Error("orphan left")
+		}
+		if _, ok := d.stateFile(newModel); !ok {
+			t.Error("state removed")
+		}
+	})
+}
+
+type stuckUp struct {
+	*upFake
+	stuck bool
+}
+
+func (s *stuckUp) Settle() bool { return !s.stuck }
+
+// Without the proof that the unit is inactive nothing is deployed until a
+// later attempt has it.
+func TestDeployAfterFailedRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := deployed1(t, service(""))
+		up := &stuckUp{upFake: d.up, stuck: true}
+		d.s.up = up
+		d.s.recovering.Store(true)
+		if d.s.recover() {
+			t.Fatal("recovered")
+		}
+		if ev := d.events[0]; ev.Operation != OpRecovery || ev.Outcome != OutcomeFailed {
+			t.Errorf("audit = %+v", ev)
+		}
+		_, err := d.deploy(d.request(t), nil)
+		wantCode(t, err, CodeBusy)
+		up.stuck = false
+		if st := d.start(t); st.Outcome != JobApplied {
+			t.Errorf("status = %+v", st)
+		}
+	})
 }

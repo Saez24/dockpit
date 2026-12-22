@@ -45,7 +45,10 @@ type upResult struct {
 	code  string
 	// inactive reports that the unit is proven inactive.
 	inactive bool
-	err      error
+	// notStarted reports that the worker provably never got the plan, so
+	// Compose did not run.
+	notStarted bool
+	err        error
 }
 
 // upRunner runs one up; emit gets every line of output and may be called until
@@ -121,15 +124,15 @@ func (u *upUnit) Settle() bool { return u.state.Settle(u.config) }
 // Run implements [upRunner].
 func (u *upUnit) Run(ctx context.Context, r upRun, emit func(line string, cut bool)) upResult {
 	if u.state.Open() && !u.state.Settle(u.config) {
-		return upResult{err: unitrun.ErrBusy}
+		return upResult{notStarted: true, err: unitrun.ErrBusy}
 	}
 	args, err := u.args(r)
 	if err != nil {
-		return upResult{inactive: true, err: err}
+		return upResult{inactive: true, notStarted: true, err: err}
 	}
 	plan, err := encodeJSON(r.plan)
 	if err != nil || len(plan) > maxUpPlan {
-		return upResult{inactive: true, err: errors.New("plan too large")}
+		return upResult{inactive: true, notStarted: true, err: errors.New("plan too large")}
 	}
 	// The reader may outlive Run.
 	var mu sync.Mutex
@@ -143,7 +146,7 @@ func (u *upUnit) Run(ctx context.Context, r upRun, emit func(line string, cut bo
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	res := upResult{inactive: out.Inactive, err: out.Err}
+	res := upResult{inactive: out.Inactive, notStarted: out.Inactive && !out.Sent, err: out.Err}
 	if end.End {
 		res.ended, res.exit, res.code = true, end.Exit, end.Code
 	}

@@ -111,6 +111,7 @@ type DeployResult struct {
 // CancelResult answers job.cancel.
 type CancelResult struct {
 	JobID string `json:"jobId"`
+	Stack string `json:"stack"`
 }
 
 // DecodeCancel reads the empty object of job.cancel.

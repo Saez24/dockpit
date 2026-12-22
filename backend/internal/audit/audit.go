@@ -397,5 +397,6 @@ func composeAttrs(ev compose.AuditEvent) []any {
 	add("job", ev.JobID, ev.JobID != "")
 	add("draft_author", ev.DraftAuthor, ev.DraftAuthor != "")
 	add("images", ev.Images, len(ev.Images) > 0)
+	add("origin_dirs", ev.OriginDirs, len(ev.OriginDirs) > 0)
 	return attrs
 }

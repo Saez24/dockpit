@@ -142,9 +142,10 @@ func (s *Server) cancelJob(c *composeRequest, id string) error {
 	if err := s.edit.ComposeCancel(c.r.Context(), id, c.token, &out); err != nil {
 		return err
 	}
-	if out.JobID != id {
+	if out.JobID != id || !compose.ValidName(out.Stack) {
 		return errComposeProjection
 	}
+	c.ev.Stack = out.Stack
 	writeComposeJSON(c.w, out)
 	return nil
 }
