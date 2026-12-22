@@ -113,8 +113,11 @@ const check = obj({
   takeover: nullable(takeover),
   draft: nullable(obj({ owner: str, reasons: strings, containers: strings })),
   parentInterfaces: strings, confirmNonce: str, expiresAt: str,
+  /** Nur Anzeige: Registry-Namen und Gründe. Leere Listen heißen nicht „keine Anmeldung nötig“. */
+  registryLogins: obj({ used: strings, skipped: arr(obj({ registry: str, reason: str })), storeUnreadable: bool }),
 });
 export type CheckResult = Infer<typeof check>;
+export type RegistryLogins = CheckResult['registryLogins'];
 export const parseCheck: (v: unknown) => CheckResult = check;
 
 const job = obj({

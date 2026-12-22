@@ -53,6 +53,7 @@
   }
   @case ('job') {
     <div class="card stack-card">
+      @if (jobLogins(); as logins) { <app-compose-registry-logins [logins]="logins" /> }
       <app-compose-job [jobId]="jobId()" [name]="name" [hints]="hints()" [notes]="jobNotes()" [canPrevious]="canRedeploy()" [update]="jobUpdate()"
         (finished)="onJobFinished()" (closed)="closeJob()" (previous)="redeployAfterJob()" (startAgain)="startAfterJob()" />
     </div>
@@ -84,10 +85,11 @@
       }
       @if (stale()) { <p class="hint warn">{{ locale.t('compose.editor.findings.stale') }}</p> }
       @if (check(); as result) {
-        @if (result.warnings.length) {
+        @if (result.warnings.length || hasLogins(result.registryLogins)) {
           <section class="warnings" aria-labelledby="compose-result-title">
             <h3 id="compose-result-title" tabindex="-1">{{ locale.t('compose.page.checkResult') }}</h3>
-            <app-compose-warnings [warnings]="result.warnings" (goto)="goTo($event)" />
+            @if (result.warnings.length) { <app-compose-warnings [warnings]="result.warnings" (goto)="goTo($event)" /> }
+            <app-compose-registry-logins [logins]="result.registryLogins" />
           </section>
         }
       }

@@ -4,13 +4,13 @@ import {
   MAT_DIALOG_DATA, MatDialog, MatDialogActions, MatDialogContent, MatDialogRef, MatDialogTitle,
 } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
-import { LocaleService } from '../../../../core/i18n/locale.service';
-import { SafeText } from '../../../../shared/safe-text/safe-text';
+import { LocaleService } from '../../core/i18n/locale.service';
+import { SafeText } from '../safe-text/safe-text';
 
 export interface ConfirmNameData {
   title: string;
   intro: string;
-  /** Vollständige Liste dessen, was verloren geht (nie gekürzt). */
+  /** Was betroffen ist. Kürzt der Server die Liste, sagt `intro` das. */
   items: string[];
   /** Einzutippender Name. */
   name: string;
@@ -49,7 +49,9 @@ export async function openConfirmName(injector: Injector, data: ConfirmNameData)
     <h2 mat-dialog-title tabindex="-1">{{ data.title }}</h2>
     <mat-dialog-content>
       <p>{{ data.intro }}</p>
-      <ul>@for (item of data.items; track item) { <li><app-safe-text [text]="item" [note]="false" /></li> }</ul>
+      @if (data.items.length) {
+        <ul>@for (item of data.items; track item) { <li><app-safe-text [text]="item" [note]="false" /></li> }</ul>
+      }
       <label for="confirm-name">{{ locale.format('confirm.typeName', { name: data.name }) }}</label>
       <input id="confirm-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" [value]="typed()"
         (input)="typed.set($any($event.target).value)" />

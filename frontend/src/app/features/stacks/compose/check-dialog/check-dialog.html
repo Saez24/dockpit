@@ -69,6 +69,8 @@
     </details>
   }
 
+  <app-compose-registry-logins [logins]="result.registryLogins" [showLink]="false" />
+
   @if (result.plan.forceRecreate) { <p>{{ locale.t('compose.deploy.forceRecreate') }}</p> }
   @if (result.plan.folders.length) {
     <p>{{ locale.t('compose.plan.created') }}:</p>

@@ -1,0 +1,90 @@
+<h2>{{ locale.t('settings.title') }}</h2>
+
+<section class="card stack-card" aria-labelledby="registries-title">
+  <h3 id="registries-title" #heading tabindex="-1">{{ locale.t('settings.registries.title') }}</h3>
+  <p class="hint">{{ locale.t('settings.registries.intro') }}</p>
+
+  @switch (phase()) {
+    @case ('locked') {
+      <div data-state="elevation">
+        <p role="alert">{{ locale.t('errors.elevation_required') }}</p>
+        @if (auth.canElevate()) {
+          <button matButton="filled" type="button" data-action="elevate" (click)="requestElevation()">{{ locale.t('compose.page.requestElevation') }}</button>
+        }
+      </div>
+    }
+    @case ('loading') { <p class="muted" role="status">{{ locale.t('common.loading') }}</p> }
+    @case ('unavailable') { <p class="err" role="alert" data-state="unavailable">{{ loadError() }}</p> }
+    @case ('loadError') {
+      <div data-state="load-error">
+        <p class="err" role="alert">{{ loadError() }}</p>
+        <button matButton="outlined" type="button" data-action="retry" (click)="retry()">{{ locale.t('common.retry') }}</button>
+      </div>
+    }
+    @case ('ready') {
+      <div role="status" data-notice>
+        @if (notice(); as n) {
+          <p><app-safe-text [note]="false" [text]="noticeText(n)" /></p>
+          @if ('unverified' in n) {
+            @if (n.unverified) { <p class="warn" data-unverified><span aria-hidden="true">▲ </span>{{ locale.t('settings.registries.unverified') }}</p> }
+            @if (n.registryAllowed) { <p data-allowed>{{ locale.t('settings.registries.registryAllowed') }}</p> }
+          }
+        }
+      </div>
+      <div role="alert">@if (error()) { <p class="err" data-error>{{ error() }}</p> }</div>
+
+      @if (entries()!.length) {
+        <ul class="entries">
+          @for (e of entries(); track e.registry) {
+            <li [attr.data-registry]="e.registry">
+              <div class="row">
+                <div>
+                  <p class="mono name"><app-safe-text [text]="e.registry" [note]="false" /></p>
+                  <p><app-safe-text [text]="e.username" /></p>
+                </div>
+                <div>
+                  @if (e.usedBy.count) {
+                    <details>
+                      <summary>{{ containersText(e.usedBy.count) }}</summary>
+                      <ul>@for (name of e.usedBy.names; track name) { <li><app-safe-text [text]="name" [note]="false" /></li> }</ul>
+                      @if (e.usedBy.count > e.usedBy.names.length) {
+                        <p>{{ locale.format('settings.registries.usedBy.more', { n: e.usedBy.count - e.usedBy.names.length }) }}</p>
+                      }
+                    </details>
+                  } @else if (e.usedBy.complete) {
+                    <p>{{ containersText(0) }}</p>
+                  }
+                  @if (!e.usedBy.complete) { <p class="hint" data-incomplete>{{ locale.t('settings.registries.usedBy.incomplete') }}</p> }
+                </div>
+                <p class="muted">
+                  <app-safe-text [note]="false" [text]="locale.format('settings.registries.updated', { date: (e.updatedAt | date: 'dd.MM.yyyy, HH:mm') ?? '', name: e.updatedBy })" />
+                </p>
+                <div class="inline-actions">
+                  <button matButton="outlined" type="button" data-action="replace" [attr.aria-expanded]="replacing() === e.registry"
+                    [attr.aria-label]="locale.format('settings.registries.replaceAria', { registry: e.registry })"
+                    (click)="startReplace(e.registry)">{{ locale.t('settings.registries.replace') }}</button>
+                  <button matButton="outlined" type="button" data-action="remove" disabledInteractive [disabled]="!!removing()"
+                    [attr.aria-label]="locale.format('settings.registries.removeAria', { registry: e.registry })"
+                    (click)="remove(e)">{{ locale.t(removing() === e.registry ? 'settings.registries.delete.submitBusy' : 'settings.registries.remove') }}</button>
+                </div>
+              </div>
+              @if (e.lastError === 'registry_auth_failed') {
+                <p class="warn" data-last-error><span aria-hidden="true">▲ </span>{{ locale.t('errors.registry_auth_failed') }}</p>
+              } @else if (e.lastError === 'registry_auth_mirror') {
+                <p class="warn" data-last-error><span aria-hidden="true">▲ </span>{{ locale.t('errors.registry_auth_mirror') }}</p>
+              }
+              @if (replacing() === e.registry) {
+                <app-registry-form [replace]="e" (saved)="onSaved($event, true)" (cancelled)="cancelReplace()" />
+              }
+            </li>
+          }
+        </ul>
+      } @else {
+        <p data-empty>{{ locale.t('settings.registries.empty') }}</p>
+      }
+
+      <app-registry-form class="add" [existing]="names()" (saved)="onSaved($event, false)" />
+      <p class="hint">{{ locale.t('settings.registries.hint.storage') }} {{ locale.t('settings.registries.hint.admins') }}</p>
+    }
+  }
+</section>

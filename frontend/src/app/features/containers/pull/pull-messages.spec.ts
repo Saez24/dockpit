@@ -38,6 +38,7 @@ describe('Pull-Meldungen', () => {
     ['image_not_found', 'pull.code.image_not_found'],
     ['registry_rate_limited', 'pull.code.registry_rate_limited'],
     ['registry_unreachable', 'pull.code.registry_unreachable'],
+    ['registry_auth_failed', 'pull.code.registry_auth_failed'],
     ['size_limit_exceeded', 'pull.code.size_limit_exceeded'],
     ['insufficient_space', 'pull.code.insufficient_space'],
     ['timeout', 'pull.code.timeout'],

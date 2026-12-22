@@ -18,7 +18,7 @@ Ohne gültige Session antwortet **jeder** nicht öffentliche Pfad unter `/api/` 
 
 - **CSRF:** Mit Session braucht jede nicht-GET-Anfrage den Header `X-CSRF-Token: <csrfToken>` (aus `login`/`me`/`elevate`). Fehlt er oder ist er falsch → `403 forbidden`.
 - **Cross-Origin-Schutz:** Browser-Anfragen mit `Sec-Fetch-Site: cross-site|same-site` oder fremdem `Origin` werden abgewiesen (`403 forbidden`), auch für öffentliche Endpunkte.
-- **JSON-Bodies:** `Content-Type: application/json` ist Pflicht (`415 unsupported_media_type`), höchstens 4 KiB, genau ein JSON-Wert, **unbekannte Felder sind ein Fehler** (`400 bad_request`). Die 4-KiB-Grenze gilt global für jede Anfrage, bevor Sitzung oder Verwaltungszugriff geprüft sind. Größere Bodies gibt es nur nach beiden Prüfungen: Bearbeiten/Anlegen-Vorschau (256 KiB), Stack speichern und prüfen (1600 KiB, siehe [Stacks](#stacks)) sowie Compose-Stacks registrieren und speichern (1600 KiB) und Variablen speichern (512 KiB, siehe [Stacks mit Docker Compose](#stacks-mit-docker-compose)).
+- **JSON-Bodies:** `Content-Type: application/json` ist Pflicht (`415 unsupported_media_type`), höchstens 4 KiB, genau ein JSON-Wert, **unbekannte Felder sind ein Fehler** (`400 bad_request`). Die 4-KiB-Grenze gilt global für jede Anfrage, bevor Sitzung oder Verwaltungszugriff geprüft sind. Größere Bodies gibt es nur nach beiden Prüfungen: Bearbeiten/Anlegen-Vorschau (256 KiB), Stack speichern und prüfen (1600 KiB, siehe [Stacks](#stacks)) sowie Compose-Stacks registrieren und speichern (1600 KiB) und Variablen speichern (512 KiB, siehe [Stacks mit Docker Compose](#stacks-mit-docker-compose)). Außerdem nehmen die Routen der [Registry-Anmeldungen](#registry-anmeldungen) nach beiden Prüfungen bis zu 8 KiB an.
 - POSTs ohne Body (logout, drop-elevation, Container-Aktionen) senden keinen Body.
 
 ### Fehlerformat
@@ -103,6 +103,9 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/images/pull/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Image laden: Jobstatus |
 | `GET /api/docker/images/pull/{jobId}/stream` | Verwaltungszugriff (ohne Verlängerung) | Image laden: Fortschritt (SSE) |
 | `POST /api/docker/images/pull/{jobId}/cancel` | Verwaltungszugriff | Image laden: abbrechen |
+| `GET /api/registries` | Verwaltungszugriff (ohne Verlängerung) | Registry-Anmeldungen: Liste ohne Tokens ([Abschnitt](#registry-anmeldungen)) |
+| `PUT /api/registries/{registry}` | Verwaltungszugriff | Registry-Anmeldung speichern oder Token ersetzen |
+| `DELETE /api/registries/{registry}` | Verwaltungszugriff | Registry-Anmeldung entfernen |
 | `GET /api/docker/stacks` | Session | Stacks: Liste mit Dienststatus und nicht verwalteten Compose-Projekten ([Abschnitt](#stacks)) |
 | `GET /api/docker/stacks/{name}/status` | Session | Stacks: Dienststatus eines Stacks |
 | `GET /api/docker/stacks/{name}` | Verwaltungszugriff | Stacks: Entwurf (YAML) und Metadaten laden |
@@ -425,7 +428,7 @@ Legt einen neuen Einzelcontainer ohne Compose-Bezug an, auch für „Duplizieren
 
 ### Image laden
 
-Lädt ein lokal **fehlendes** Image aus einer Registry der Host-Policy (`registries` in `/etc/dockpit/container-policy.json`, siehe `INSTALL.md`), für die Plattform des Servers und ohne Anmeldung. Rein additiv: Ist die Referenz lokal auflösbar, gibt es keinen Pull (`image_present`), es wird nie ein Tag verschoben. Kein Vorschau-/Nonce-Schritt, weil kein Container geändert wird. Spec: [image-pull.md](specs/image-pull.md). Alle Routen verlangen Verwaltungszugriff; POST zusätzlich `X-CSRF-Token` und zulässige Origin. `{jobId}`: 22 Base64url-Zeichen (sonst `400 bad_request`). Alle Antworten `Cache-Control: no-store`.
+Lädt ein lokal **fehlendes** Image aus einer Registry der Host-Policy (`registries` in `/etc/dockpit/container-policy.json`, siehe `INSTALL.md`), für die Plattform des Servers. Gibt es für genau diese Registry eine [Anmeldung](#registry-anmeldungen), wird sie mitgegeben, sonst läuft der Pull anonym. Rein additiv: Ist die Referenz lokal auflösbar, gibt es keinen Pull (`image_present`), es wird nie ein Tag verschoben. Kein Vorschau-/Nonce-Schritt, weil kein Container geändert wird. Spec: [image-pull.md](specs/image-pull.md). Alle Routen verlangen Verwaltungszugriff; POST zusätzlich `X-CSRF-Token` und zulässige Origin. `{jobId}`: 22 Base64url-Zeichen (sonst `400 bad_request`). Alle Antworten `Cache-Control: no-store`.
 
 | Route | Request | Erfolg |
 |---|---|---|
@@ -461,7 +464,8 @@ Job-Codes (nur im Feld `code` des Jobstatus, keine HTTP-Fehlercodes):
 |---|---|---|
 | `pulled` | – | Image geladen |
 | `cancelled` | `cancelled` · `shutdown` | Abbruch durch den Nutzer · Helper wurde beendet (nur im Audit sichtbar) |
-| `failed` | `image_not_found` | Image fehlt oder ist nicht öffentlich (Docker unterscheidet das nicht verlässlich) |
+| `failed` | `image_not_found` | Image nicht gefunden oder kein Zugriff (Docker unterscheidet das nicht verlässlich) |
+| `failed` | `registry_auth_failed` | Die Registry hat die gespeicherte Anmeldung abgelehnt; sie pausiert bis zum erneuten Speichern |
 | `failed` | `registry_rate_limited` · `registry_unreachable` | Registry begrenzt Downloads · nicht erreichbar |
 | `failed` | `platform_unavailable` | Kein Image für die Plattform des Servers; ein schon geladenes bleibt gespeichert |
 | `failed` | `size_limit_exceeded` · `insufficient_space` | Über 10 GiB · Platzreserve unterschritten |
@@ -496,6 +500,7 @@ Bei einem Abbruch bleiben vollständig geladene Layer im Docker-Speicher; Dockpi
 | 422 | `invalid_input` | Befunde in `violations[]` an `ref`: `ref_invalid`, `ref_tag_required`, `registry_not_allowed` |
 | 422 | `pull_unsupported` | `registries` fehlt oder leer, Docker-API < 1.44 (Debian 12 `docker.io` 20.10), Speicherlage unklar |
 | 422 | `registry_insecure` | Registry steht in Docker unter `insecure-registries` |
+| 422 | `registry_auth_failed` | `422 registry_auth_failed`: die Anmeldung dieser Registry pausiert nach einer Ablehnung; neu speichern |
 | 422 | `insufficient_space` | Startreserve unter `DockerRootDir` unterschritten, kein Docker-Aufruf |
 | 429 | `rate_limited` | Mehr als 3 Starts je Minute, `Retry-After: 10` |
 | 500 | `internal` | Unerwartete Helper-Antwort |
@@ -504,6 +509,70 @@ Bei einem Abbruch bleiben vollständig geladene Layer im Docker-Speicher; Dockpi
 | 503 | `too_many_streams` | Stream-Limit erreicht |
 
 **Audit:** `dockpitd` schreibt `docker_image_pull_*` (Start und Abbruch immer, `config`/Status nur bei `denied`; Ergebnisse u. a. `started`, `joined`, Ablehnungscode), der Helper `helper_docker_image_pull_*` (`start`, `end` mit `outcome`, `code`, `imageId`, `repoDigest`, Bytes, Layern, Dauer; `cancel`). Beim geordneten Beenden schreibt jeder laufende Pull `end` mit `code=shutdown`. Abgelehnte Eingaben erscheinen nie roh, bei `registry_not_allowed`/`ref_tag_required` nur bereinigt und gekürzt. Nie im Audit: Registry-Rohtexte, Tokens.
+
+### Registry-Anmeldungen
+
+Gespeicherte Anmeldungen für private Registries, eine je Registry, höchstens 16. Nur der Helper liest die Datei (`root 0600`, unverschlüsselt). **Keine Antwort enthält ein Token, auch nicht teilweise**; Ersetzen heißt neu eingeben. Spec: [updates-registry-settings.md](specs/updates-registry-settings.md). Alle drei Routen verlangen Verwaltungszugriff (die Liste verlängert ihn nicht); `PUT` und `DELETE` zusätzlich `X-CSRF-Token` und zulässige Origin. `PUT` und `DELETE` erwarten `Content-Type: application/json`, höchstens 8 KiB, strikt dekodiert.
+
+`{registry}`: DNS-Name in Kleinbuchstaben mit Punkt, ohne Port, kein IP-Literal. Docker Hub heißt `docker.io` (`index.docker.io` und `registry-1.docker.io` sind unzulässig).
+
+#### `GET /api/registries`
+
+Antwort `200`, nach Registry sortiert:
+
+```json
+[{ "registry": "ghcr.io", "username": "alex", "updatedAt": "2026-12-22T10:00:00Z", "updatedBy": "alex",
+   "lastError": "", "usedBy": { "count": 1, "names": ["web-app-1"], "complete": true } }]
+```
+
+- `lastError`: `""`, `registry_auth_failed` (abgelehnt, pausiert bis zum erneuten Speichern) oder `registry_auth_mirror` (nur `docker.io`: Docker hat Mirrors, die Anmeldung wird nie mitgesendet).
+- `usedBy`: alle Container mit Images dieser Registry, auch Stack-Dienste und fremde. `names` enthält höchstens 50, `count` die Gesamtzahl. `complete: false`: nicht alle Container waren lesbar, die Angabe ist unvollständig.
+
+#### `PUT /api/registries/{registry}`
+
+```json
+{ "username": "alex", "token": "…" }
+```
+
+`username`: 1 bis 255 Byte ohne Leerraum, Steuerzeichen und `:`, nicht gleich dem Token und nicht mit dem Präfix eines Tokens. `token`: 8 bis 2048 druckbare ASCII-Zeichen ohne Leerzeichen. `dockpitd` löst den Namen selbst auf und speichert nichts. Der Helper prüft die Anmeldung mit `POST /auth`; lehnt die Registry ab, wird nichts gespeichert. Antwort `200`:
+
+```json
+{ "registry": "ghcr.io", "result": "created", "unverified": false, "registryAllowed": false }
+```
+
+- `result`: `created` oder `replaced`.
+- `unverified`: gespeichert, obwohl die Registry nicht gefragt werden konnte. Kein Fehlercode.
+- `registryAllowed`: die Registry steht nicht in der Policy und ist erst durch die Anmeldung freigegeben.
+
+#### `DELETE /api/registries/{registry}`
+
+```json
+{ "confirmName": "ghcr.io" }
+```
+
+`confirmName` muss gleich `{registry}` sein. Antwort `200 {}`. Der nächste Pull läuft ohne Anmeldung.
+
+#### Fehler
+
+| Fehler | Bedeutung |
+|---|---|
+| `400 invalid_input` | Body nicht lesbar, mit unbekannten Feldern oder über 8 KiB |
+| `403 elevation_required` | Kein Verwaltungszugriff |
+| `403 forbidden` | CSRF/Origin |
+| `415 unsupported_media_type` | Body ist nicht `application/json` |
+| `422 invalid_input` | Registry, Benutzername, Token oder `confirmName` unzulässig |
+| `422 registry_unreachable` | `PUT`: Name nicht auflösbar, nichts gespeichert |
+| `422 registry_insecure` | `PUT`: Docker führt die Registry als unsicher, nichts gespeichert |
+| `422 registry_auth_failed` | `PUT`: Die Registry lehnt die Anmeldung ab, nichts gespeichert |
+| `404 not_found` | `DELETE`: keine Anmeldung für diese Registry |
+| `409 credentials_full` | Schon 16 Registries gespeichert |
+| `429 rate_limited` | Mehr als 5 Speichervorgänge je Minute und Benutzer, `Retry-After: 60` |
+| `503 credentials_unavailable` | Die Datei ist unlesbar oder ungültig (sie wird nicht überschrieben), oder der Helper hat das Modul nicht |
+| `503 docker_unavailable` | Docker nicht erreichbar |
+| `500 internal` | Unerwartete Helper-Antwort |
+| `502 helper_unavailable` | Helper nicht erreichbar |
+
+**Audit:** `dockpitd` schreibt `registry_credential_set` und `registry_credential_delete` (immer) und `registry_credential_list` (nur bei `denied`), der Helper dieselben Namen mit Präfix `helper_`; vor jeder Änderung steht dort ein Eintrag mit `requested` (lässt er sich nicht schreiben, ändert sich nichts). Felder: Ergebnis, Registry, Benutzername, `created`/`replaced`, `registry_allowed`, `unverified`. Nie ein Token.
 
 ### Einzelcontainer entfernen
 
@@ -1092,6 +1161,7 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
   },
   "draft": null | { "owner", "reasons": [], "containers": [] },
   "parentInterfaces": [],
+  "registryLogins": { "used": [], "skipped": [{ "registry", "reason" }], "storeUnreadable": false },
   "confirmNonce": "<22>", "expiresAt": "<RFC 3339>"
 }
 ```
@@ -1100,6 +1170,7 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
 - `parentInterfaces` ist nur bei `network_missing` gefüllt: die Schnittstellen, die ein macvlan-Netz nutzen kann (physisch, Bond, Bridge, VLAN; ohne die Bridges von Docker).
 - `warnings[].level`: `normal`, `high`. `value` ist kanonisches JSON als Zeichenkette, höchstens 2 KiB; ein längerer Wert ist mit `…` abgeschnitten und dann kein gültiges JSON. `new`: beim letzten erfolgreichen Bereitstellen nicht vorhanden.
 - `needsAck`: welche Bestätigungen das Bereitstellen verlangen wird.
+- `registryLogins`: welche gespeicherten [Anmeldungen](#registry-anmeldungen) das Bereitstellen für die Images der gewählten Dienste benutzen würde, nur Registry-Namen und feste Gründe, beide Listen sortiert und nie `null`. `used`: wird mitgegeben. `skipped`: gespeichert, aber nicht mitgegeben, `reason` ist `mirror`, `insecure`, `paused` oder `unavailable` (Docker nennt seine Registry-Konfiguration nicht). `storeUnreadable: true`: die Datei war nicht lesbar; dann sind beide Listen leer, obwohl es Anmeldungen geben kann. **Leere Listen heißen deshalb nicht „keine Anmeldung nötig“.** Bei `source: "deployed"` mit `pull: "missing"` wird nichts geladen und nichts mitgegeben. `skipped` und `storeUnreadable` sind nur Anzeige; ändert sich `used` zwischen `check` und `deploy`, folgt `409 conflict`.
 - `draft.reasons`: `others_writable`, `not_owner`, `owner_changed`, `container_writable`, `bind_contains_project`.
 - `confirmNonce` gilt 2 Minuten, für diesen Benutzer und Verwaltungszugriff; eine neue Prüfung desselben Stacks ersetzt die ältere.
 - `variables` ist leer, wenn Compose sie nicht auflisten kann (etwa bei einer Variable in einem Include-Pfad).
@@ -1112,6 +1183,7 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
 |---|---|---|
 | 409 | `conflict` | Eine Eingabedatei hat sich während der Prüfung geändert, oder zu viele zu ersetzende Container |
 | 409 | `compose_previous_unavailable` | Kein bereitgestellter Stand vorhanden oder sein Image fehlt |
+| 422 | `compose_api_socket_credentials` | `422 compose_api_socket_credentials`: Der Lauf bekäme eine Registry-Anmeldung, und ein Dienst setzt `use_api_socket`, das sie in den Container geben würde |
 | 409 | `stack_storage_invalid` | Der gespeicherte Stand ist nicht vertrauenswürdig |
 | 429 | `too_many_confirmations` | Zu viele offene Bestätigungen, mit `Retry-After` |
 | 503 | `docker_unavailable` | Docker nicht erreichbar |
@@ -1197,7 +1269,7 @@ Fragt keine Registry an. Antwort:
 - `lastRunAt`, `nextRunAt` und `checkedAt` fehlen, wenn es keinen Wert gibt.
 - `compose: true` (sonst fehlt das Feld): Container eines registrierten [Compose-Stacks](#stacks-mit-docker-compose). `stack` und `service` sind gesetzt, aktualisiert wird er über `check` mit `source: "deployed"`, `pull: "always"`, **nicht** über die Routen der bisherigen Stacks. Läuft er mit einer festgehaltenen Image-ID, gilt `ref` die Referenz des bereitgestellten Standes.
 - `status`: `current`, `update_available`, `pinned`, `local`, `not_allowed`, `unsupported_ref`, `unmanaged_compose`, `unknown`, `error`.
-- `code`: `""`, `origin_unconfirmed` (bei `unknown`: die Referenz wird erst nach Zustimmung abgefragt), bei `error`: `image_not_found`, `registry_rate_limited`, `registry_unreachable`, `registry_insecure`, `timeout`, `check_failed`.
+- `code`: `""`, `origin_unconfirmed` (bei `unknown`: die Referenz wird erst nach Zustimmung abgefragt), bei `error`: `image_not_found` (nicht gefunden oder kein Zugriff), `registry_auth_failed` (die Registry hat die gespeicherte Anmeldung abgelehnt), `registry_rate_limited`, `registry_unreachable`, `registry_insecure`, `timeout`, `check_failed`.
 - `origin`: `""`, `pulled` (Dockpit hat das Image selbst geladen), `consent` (Zustimmung).
 - `hints`: `tag_moved` (der Tag zeigt lokal auf ein anderes Image), `tag_ignored` (`tag@digest`, der Tag wird nicht verfolgt).
 - `ref` ist die kanonische Referenz (mit Registry); `""`, wenn die Angabe des Containers keine Referenz ist. Höchstens 1024 Container.
@@ -1346,7 +1418,7 @@ Zusätzlich bzw. abweichend zu den Fehlern der [Stacks](#stacks):
 
 ## Helper-Operationen (Unix-Socket)
 
-Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper` über `/run/dockpit/helper.sock` an (`0660`, Gruppe des Web-Dienstes). Jede Verbindung wird per `SO_PEERCRED` geprüft; nur die UID von `dockpitd` ist erlaubt, alle anderen bekommen `403`. Feste Routen ohne Exec- oder Datei-Endpunkt. JSON-Bodys: `MaxBytesReader` 4 KiB + `DisallowUnknownFields`.
+Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper` über `/run/dockpit/helper.sock` an (`0660`, Gruppe des Web-Dienstes). Jede Verbindung wird per `SO_PEERCRED` geprüft; nur die UID von `dockpitd` ist erlaubt, alle anderen bekommen `403`. Feste Routen ohne Exec- oder Datei-Endpunkt. JSON-Bodys: `MaxBytesReader` 4 KiB + `DisallowUnknownFields` (Registry-Anmeldungen: 8 KiB).
 
 | Operation | Parameter | Wirkung | Erhöhung / Audit |
 |---|---|---|---|
@@ -1372,6 +1444,9 @@ Intern, nicht Teil der öffentlichen API. Nur `dockpitd` spricht `dockpit-helper
 | `GET /v1/docker/stack-folders` | Bearer-Token | Secrets-Ordner: Liste ([Abschnitt](#secrets-ordner)) | PAM-Verwaltungsfreigabe ohne Verlängerung (`peek`) / nur `denied` |
 | `POST /v1/docker/stack-folders/preview`, `…/apply` | wie öffentlich, Bearer-Token | Secrets-Ordner: prüfen bzw. Freigabe in der Ablage des Helpers speichern | PAM-Verwaltungsfreigabe / `helper_docker_stack_folder_*` |
 | `POST /v1/docker/stack-folders/{id}/revoke/preview`, `…/revoke` | wie öffentlich, Bearer-Token | Secrets-Ordner: Widerruf prüfen bzw. Eintrag entfernen | PAM-Verwaltungsfreigabe / `helper_docker_stack_folder_*` |
+| `GET /v1/registries` | Bearer-Token | Registry-Anmeldungen: Liste ohne Tokens ([Abschnitt](#registry-anmeldungen)) | PAM-Verwaltungsfreigabe ohne Verlängerung (`peek`) / nur `denied` |
+| `PUT /v1/registries/{registry}` | `{username, token, addresses[]}`, Bearer-Token | Prüft Felder, Adressen und `POST /auth`, speichert die Anmeldung. `addresses[]` ermittelt `dockpitd` | PAM-Verwaltungsfreigabe / `helper_registry_credential_set` |
+| `DELETE /v1/registries/{registry}` | `{confirmName}`, Bearer-Token | Entfernt die Anmeldung | PAM-Verwaltungsfreigabe / `helper_registry_credential_delete` |
 | `GET /v1/power` | keine | liest RAPL `energy_uj` unter `/sys/class/powercap`, gemeinsam für 250 ms gecacht und auf 100.000 µJ abgerundet | nur lesend: keine / kein Audit |
 | `GET /v1/drives/smart` | keine | SMART-Kurzstatus, siehe unten | nur lesend: keine / kein Audit |
 | `GET /v1/setup/status` | keine | `{"needed":bool}` | – / – |

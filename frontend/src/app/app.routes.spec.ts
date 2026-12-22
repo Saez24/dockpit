@@ -30,6 +30,13 @@ describe('app.routes', () => {
     expect(await route.loadComponent!()).toBe(ContainerEdit);
   });
 
+  it('Einstellungen: hinter dem Auth-Guard und lazy', async () => {
+    const route = shell.children!.find((r) => r.path === 'settings')!;
+    expect(route.component).toBeUndefined();
+    const { Settings } = await import('./features/settings/settings');
+    expect(await route.loadComponent!()).toBe(Settings);
+  });
+
   it('Compose-Stacks: Liste, Anlegen (vor :name) und Stack-Seite sind lazy, Entwurfsseiten fragen beim Verlassen', async () => {
     const paths = shell.children!.map((r) => r.path);
     expect(paths.indexOf('stacks/new')).toBeLessThan(paths.indexOf('stacks/:name'));

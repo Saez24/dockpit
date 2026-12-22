@@ -8,6 +8,7 @@ import { CheckResult } from '../../../../core/api/compose';
 import { createCountdown } from '../../../../core/api/retry-after';
 import { LocaleService } from '../../../../core/i18n/locale.service';
 import { SafeText } from '../../../../shared/safe-text/safe-text';
+import { ComposeRegistryLogins } from '../shared/registry-logins';
 import { ComposeWarnings } from '../shared/warnings';
 
 export interface CheckDialogData {
@@ -45,7 +46,7 @@ export async function openCheckDialog(injector: Injector, data: CheckDialogData)
 
 @Component({
   selector: 'app-compose-check-dialog',
-  imports: [ComposeWarnings, MatButton, MatDialogActions, MatDialogContent, MatDialogTitle, SafeText],
+  imports: [ComposeRegistryLogins, ComposeWarnings, MatButton, MatDialogActions, MatDialogContent, MatDialogTitle, SafeText],
   styleUrl: './check-dialog.scss',
   templateUrl: './check-dialog.html',
 })
