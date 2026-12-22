@@ -1,6 +1,6 @@
 # Spezifikation: Stacks mit Docker Compose
 
-Status: **Elena 2026-12-22: freigegeben mit Auflagen. Nach B0 (§22) ist die up-Unit mit `DynamicUser` abgezeichnet, A-12 bis A-16 sind eingearbeitet.** Review 1 (R-1 bis R-20) und die Auflagen stehen in §21. B1 ist frei (A-12 im selben PR). Vor B2 muss noch die Spiegel-Include-Messung mit zwei Ebenen und `extends` bestehen (SC-V-3, §22.8). F-1 bis F-7, N-1, N-2, V-1 und V-2 vom Nutzer entschieden (§0). Noch kein Code.
+Status: **Elena 2026-12-22: freigegeben mit Auflagen. Nach B0 (§22) ist die up-Unit mit `DynamicUser` abgezeichnet, A-12 bis A-16 sind eingearbeitet.** Review 1 (R-1 bis R-20) und die Auflagen stehen in §21. B1 ist fertig und von Elena freigegeben (2026-12-22, siehe „Nachtrag B1“ am Ende). Vor B2 muss noch die Spiegel-Include-Messung mit zwei Ebenen und `extends` bestehen (SC-V-3, §22.8). F-1 bis F-7, N-1, N-2, V-1 und V-2 vom Nutzer entschieden (§0).
 
 Grundlagen: [stack-compose-engine.md](stack-compose-engine.md) (C-1 bis C-4, Elenas Vorgaben), [stack-compose-probelauf.md](stack-compose-probelauf.md) („PL“, Befunde, Folgen 1–16, E-1 bis E-6). Wiederverwendet: [stack-env-folders.md](stack-env-folders.md) §5, [stack-remove.md](stack-remove.md), [stack-folders.md](stack-folders.md) §7 (Protokoll transienter Units), `linux-standards` §1, §4, §9, `security-standards` §14.
 
@@ -738,6 +738,31 @@ Folgen (Vorschlag):
 - **2.30.2** (Release-Binary, SHA-256 geprüft): `config` und `up` über `-f -` laufen.
 - **up-Sandbox** (`DynamicUser`, `TemporaryFileSystem=/run:ro`, `BindPaths=` des Sockets): Netz nur `lo`, `/proc/net/unix` leer, `/run` enthält nur `docker.sock` und ein leeres `systemd/incoming`. Die Socket-Suche im übrigen Dateisystem blieb unvollständig.
 - **Spiegel-Include (SC-22)**, eine Ebene, 5.8.0 und 2.30.2: Die Sonde löst `${F}` zu `from-vars.env` auf, dieselbe Datei öffnet das echte `config` (`strace`). Zwei Ebenen und `extends` sind offen (SC-V-3, vor B2); weicht etwas ab, gilt SC-22 so nicht und geht an Elena zurück.
+
+## 23. Nachtrag B1 (2026-12-22)
+
+B1 fertig: `fb3e90e` (Lauf transienter Units nach `internal/unitrun`), `da22de2` (Verfügbarkeit, Ablage, Datei-Worker, Variablen), `24743a0` (Befunde der Sicherheitsprüfung); Frontend-Fehlertexte PR #88. Elena: freigegeben.
+
+SC-V-2 auf Debian 13 (systemd 257, Compose 5.8.0): 74 PASS, 0 FAIL. `systemd-analyze security`: `dockpit-stackfile` 0.9, `dockpit-helper` 4.5. Debian 12 offen (SC-V-9).
+
+Offen für B2:
+
+| Punkt | Inhalt |
+|---|---|
+| E-6 (B1-Review) | `VarsSave` ohne Kontext; Audit-Seiten weichen ab |
+| E-7 (B1-Review) | `get` ohne Rate |
+| E-8 (B1-Review) | bei `fchown`-Fehler `g-rwx` statt `g-w` (§3.3) |
+| E-10 (B1-Review) | 500 statt `readonly`/`account` |
+| Register | Metadatenfehler nach `create` als `unknown` melden |
+| VM | Datei-Worker: `InaccessiblePaths=-/run/lock -/dev/mqueue` |
+| VM | `dockpitd`-Audit meldet bei unklarem `save` `failed` statt `unknown` (§12 klären) |
+| VM | `.dockpit-tmp-*`-Reste nach Timeout/Kill aufräumen |
+
+Offen für Schritt 4: UI-Hinweis „ACL und Gruppenrechte entfallen“; Anzeige der zu löschenden Variablennamen (L-17).
+
+Vor B2 weiterhin: Spiegel-Include-Messung mit zwei Ebenen und `extends` (SC-22, §22.8).
+
+Nutzer 2026-12-22: B2 bis B5, K1 und Schritt 4 laufen am Stück bis zum Browser-Test mit neuem Test-Stack.
 
 ## Quellen
 
