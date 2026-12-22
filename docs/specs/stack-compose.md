@@ -910,6 +910,23 @@ Debian 13 (systemd 257.13, Kernel 6.12.118, Docker 29.10.0, Compose 5.8.0 und da
 
 **Offen:** SC-V-4 (Konsolen-`up` nach dem Bereitstellen) ist nicht gemessen: Die Auto-Mode-Prüfung der Arbeitssitzung hat den Lauf abgelehnt, er braucht die Freigabe des Nutzers. Außerdem Debian 12.
 
+## 27. Nachtrag B4 (2026-12-22)
+
+B4 gebaut: Quelle `deployed` (vorherigen Stand bereitstellen, Images aktualisieren), `network.create`, `volume.create`, Update-Anzeige für registrierte Projekte. Die Übernahme (§10, SC-19) war mit B2/B3 vollständig; sie läuft auch bei `deployed`. `deploy` nimmt jetzt erst die Job-Sperre und holt dann eine gescheiterte Bereinigung nach.
+
+**Abweichungen und Festlegungen der Umsetzung:**
+
+- Gespeichert wird immer das Modell mit den Image-Referenzen; die ID steht nur im Modell, das `up` bekommt. So bewertet der nächste Rückweg und das Aktualisieren wieder die Referenz.
+- Bei `deployed` liest der Config-Worker ohne Compose-Lauf die Secret- und Config-Dateien und probiert die Bind-Quellen (`access` im Plan, argv unverändert).
+- Die Datei muss auch bei `deployed` für den Handelnden lesbar sein (§3.3); fehlt sie oder ist sie unbrauchbar, handelt nur der Eigentümer.
+- Werte für `secrets: environment:` kommen aus `deployed-<jobId>.env`. Die Warnungen, die nur das Lesen der Dateien findet (`name_ignored`, `dotenv_differs`, `dotenv_included`), und die Eingabe-Hashes werden in den neuen Stand übernommen.
+- `bind_contains_project` prüft bei `deployed` die Secret-/Config-Dateien und die Compose-Datei, nicht die übrigen Eingabedateien (ihre Pfade sind nicht gespeichert).
+- §4: `check` liefert zusätzlich `parentInterfaces` und `plan.services[].previousImage`, die Liste `home` (von `dockpitd`).
+- §9: Ohne `parent` aus Bridges von Docker (`docker0`, `docker_gwbridge`, `br-<12 Hex>`). Adressen nur IPv4. Fehler als `invalid_input` + `reason`, `conflict` + `exists`; keine neuen Codes. Anlegen hält die Job-Sperre.
+- §15: Der Update-Check erkennt registrierte Projekte (nur eigene Container) zusätzlich zu `io.dockpit.stack` und kennzeichnet sie mit `compose`.
+
+**Offen (VM, SC-V-6/7):** `up` mit `sha256:`-Referenz und `--pull never` gegen den echten Daemon; ob die `ImageID` der Containerliste im containerd-Image-Store der ID von `image inspect` entspricht; macvlan-Anlage; die Schnittstellenliste aus der Sandbox der Helper-Unit.
+
 ## Quellen
 
 systemd.exec(5); `src/core/dbus-execute.c` (v252, v257: leere Allow-Liste) und `src/shared/seccomp-util.c` (`@privileged` enthält `@chown`); `docker/compose` `pkg/compose/create.go` (`parseSecurityOpts`: v2.30.0 bis v2.32.4 ohne `builtin`-Ausnahme, ab v2.33.0 mit); `docker/compose` `docs/reference/compose.md`, `compose_up.md`, `pkg/compose/reconcile.go` (Rückfrage bei abweichendem Volume) und `docker/docs` (`--wait`), context7, 2026-12-22; RPM `Recommends` (`rpm-software-management/rpm`, `docs/manual/tags.md`) und `packaging/rpm/dockpit.spec` auf `feature/rpm-test`; sonst PL.
