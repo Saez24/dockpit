@@ -200,7 +200,7 @@ Laut Docker-Doku (context7, `docker/docs`): `env_file.required` ab 2.24.0, `env_
 
 | Nr. | Frage | Entscheidung |
 |---|---|---|
-| E-1 | Mindestversion und Paketquelle | `docker-compose-plugin (>= 2.30.0)` aus dem Docker-Repository, v1 ausgeschlossen. Debians `docker.io` allein reicht nicht |
+| E-1 | Mindestversion und Paketquelle | `docker-compose-plugin (>= 2.30.0)` aus dem Docker-Repository, v1 ausgeschlossen. Debians `docker.io` allein reicht nicht. **Seit 2026-12-22 gilt 2.30.2** (V-1 in [stack-compose.md](stack-compose.md) §0, Befund B0) |
 | E-2 | `.env` neben der Datei | nicht automatisch nutzen, Werte in die Variablentabelle übernehmen, `COMPOSE_*` ablehnen |
 | E-3 | Übernahme von `network` | die Datei aus `~/compose/network` gilt. Daten zieht der Nutzer selbst um |
 | E-4 | Secret- oder Bind-Quelle, die der Admin nicht lesen darf | ablehnen |
