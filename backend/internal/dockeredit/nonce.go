@@ -54,6 +54,9 @@ type Plan struct {
 	// Stack is the checked stack plan (Kind stack only). ContainerID and
 	// Name hold the stack name, PlanHash its digest (stack spec §10.2).
 	Stack *stackPlan
+	// Compose is the checked state of a stack check (compose package), opaque
+	// here.
+	Compose any
 	// Removal is the request of a stack removal (Kind stack_remove); PlanHash
 	// binds its plan.
 	Removal *removeRequest
@@ -138,6 +141,18 @@ func (s *NonceStore) Take(nonce, user string, grantHash [sha256.Size]byte, kind,
 	return p, nil
 }
 
+// Drop invalidates all nonces whose plan matches, for a newer preview of the
+// same object by the same user.
+func (s *NonceStore) Drop(match func(*Plan) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, e := range s.entries {
+		if match(e.plan) {
+			delete(s.entries, k)
+		}
+	}
+}
+
 // DropGrant invalidates all nonces bound to an elevation grant (on
 // elevate/drop and grant expiry).
 func (s *NonceStore) DropGrant(grantHash [sha256.Size]byte) {
@@ -176,6 +191,15 @@ type previewGate struct {
 type bucket struct {
 	tokens float64
 	last   time.Time
+}
+
+// PreviewGate bounds concurrent previews (1 per user, 2 in all) and their rate
+// (6 per minute and user). The zero value is ready.
+type PreviewGate struct{ gate previewGate }
+
+// Acquire returns a release function, [ErrPreviewBusy] or [ErrPreviewRate].
+func (g *PreviewGate) Acquire(user string, now time.Time) (func(), error) {
+	return g.gate.acquire(user, now)
 }
 
 // acquire returns a release function or an error.

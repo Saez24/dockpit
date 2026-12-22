@@ -131,6 +131,7 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `PUT /api/docker/compose/{name}/vars` | Verwaltungszugriff | Compose-Stack: Variablen speichern |
 | `POST /api/docker/compose/{name}/vars/reveal` | Verwaltungszugriff | Compose-Stack: einen Wert anzeigen |
 | `POST /api/docker/compose/{name}/vars/import` | Verwaltungszugriff | Compose-Stack: `.env` des Projektordners übernehmen |
+| `POST /api/docker/compose/{name}/check` | Verwaltungszugriff | Compose-Stack: Modell prüfen und Bestätigung ausstellen |
 
 `{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
@@ -906,6 +907,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | `PUT /api/docker/compose/{name}/vars` | `{set:{K:V}, delete:[K], baseVarsRevision}` (512 KiB) | `{varsRevision, variables[]}` |
 | `POST /api/docker/compose/{name}/vars/reveal` | `{key}` (1 KiB) | `{value}` |
 | `POST /api/docker/compose/{name}/vars/import` | `{overwrite}` (1 KiB) | `{imported[], skipped[{line,reason}], varsRevision}` |
+| `POST /api/docker/compose/{name}/check` | `{source, revision, profiles[], pull, waitSeconds}` (4 KiB) | [Objekt unten](#prüfen-check) |
 
 **`projects[]`:** `{name, registered, adoptable, dir, file, owner, state, containers:{total,running}, foreignContainers, fileState, lastOutcome}`.
 
@@ -914,7 +916,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 - `foreignContainers`: Container mit dem Projektnamen, aber anderem Ordner; sie zählen nicht in `containers`.
 - Fremde Compose-Projekte (`registered:false`): nur Name, Status und Zähler; `adoptable`, wenn der Name als Stack-Name taugt. Höchstens 200; Einmal-Container (`compose run`) zählen nicht.
 
-**`GET /{name}`:** `{name, dir, file, owner, yaml, revision, changedOutside, fileState, writable, readonlyReason, acl, profiles[], variables[], varsRevision, lastOutcome, deployed}`. `variables` sind nur Namen. `readonlyReason`: `""`, `not_owner`, `owner_changed`. `acl`: Die Datei hat eine POSIX-ACL, die beim Speichern verloren geht. `changedOutside`: Die Datei weicht vom zuletzt über Dockpit gespeicherten Stand ab. `profiles` ist derzeit leer, `deployed` derzeit `null`. Fehlt die Datei, bekommt nur der Eigentümer `200` mit `fileState:"missing"` und leerem `yaml`/`revision`, andere `403 compose_file_unreadable`.
+**`GET /{name}`:** `{name, dir, file, owner, yaml, revision, changedOutside, fileState, writable, readonlyReason, acl, profiles[], variables[], varsRevision, lastOutcome, deployed}`. `variables` sind nur Namen. `readonlyReason`: `""`, `not_owner`, `owner_changed`, `account` (das Home des Eigentümers enthält den Ordner nicht mehr). `acl`: Die Datei hat eine POSIX-ACL, die beim Speichern verloren geht. `changedOutside`: Die Datei weicht vom zuletzt über Dockpit gespeicherten Stand ab. `profiles` ist derzeit leer, `deployed` derzeit `null`. Fehlt die Datei, bekommt nur der Eigentümer `200` mit `fileState:"missing"` und leerem `yaml`/`revision`, andere `403 compose_file_unreadable`.
 
 **Registrieren:** `file` ist `compose.yaml`, `compose.yml`, `docker-compose.yaml` oder `docker-compose.yml`. `dir` liegt unter dem eigenen Home (selbst unter `/home/`), absolut und bereinigt, ohne Steuerzeichen, `$` und Punkt-Ordner, höchstens 4096 Byte und 32 Ebenen, kein Symlink im Pfad, je Ordner ein Stack. Mit `yaml` (auch leer) legt Dockpit Ordner (`0750`) und Datei (`0640`) an; existiert dort schon eine der vier Dateien, `409 compose_file_exists`. Ohne `yaml` wird die vorhandene Datei übernommen; Ordner und Datei müssen dem Handelnden gehören.
 
@@ -943,12 +945,122 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | 422 | `compose_file_invalid` | Symlink, keine reguläre Datei, über 256 KiB oder kein UTF-8 |
 | 422 | `compose_dir_invalid` | `form`, `outside_home`, `hidden`, `symlink`, `not_directory`, `in_use` |
 | 422 | `compose_variable_invalid` | `name`, `reserved`, `value`, `limit`, `unknown`; `key` nur bei formgültigem Namen, nie der Wert |
-| 429 | `rate_limited` | Je Benutzer und Minute 20 Änderungen (registrieren, speichern, Variablen, Import) bzw. 30 Anzeigen, mit `Retry-After` |
+| 429 | `rate_limited` | Je Benutzer und Minute 20 Änderungen (registrieren, speichern, Variablen, Import) bzw. 30 Anzeigen, mit `Retry-After`; außerdem 60 Lesezugriffe (`GET /{name}`); beim Prüfen ein Lauf je Benutzer, zwei insgesamt, 6 je Minute |
 | 500 | `internal` | Interner Fehler, auch: Audit-Eintrag beim Anzeigen nicht schreibbar (dann kein Wert) |
 | 502 | `docker_error`, `helper_unavailable` | Ungültige Helper-Antwort bzw. Helper nicht erreichbar |
 | 503 | `compose_unavailable` | Siehe Verfügbarkeit |
 
-**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert.
+**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe.
+
+#### Prüfen (`check`)
+
+Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer eigenen Unit als handelnder Admin, prüft Modell und Pfade und stellt eine Bestätigung aus. Es wird nichts an Docker oder am Host geändert.
+
+**Request:** `source` ist `file` oder `deployed`; bei `file` ist `revision` (aus `GET /{name}`) Pflicht, bei `deployed` sind `revision` und `profiles` verboten. `profiles`: höchstens 16, `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, ohne Doppelte. `pull`: `missing` (Vorgabe) oder `always`. `waitSeconds`: 10 bis 600 (Vorgabe 60). `deployed` antwortet derzeit immer mit dem Code `compose_previous_unavailable`.
+
+**Antwort `200`:**
+
+```
+{
+  "source": "file", "revision": "<43>", "varsRevision": "<22 oder leer>",
+  "modelHash": "<64 hex>", "profiles": [], "availableProfiles": [],
+  "pull": "missing", "waitSeconds": 60,
+  "variables": [{ "name", "required", "hasDefault", "set" }],
+  "findings":  [{ "code", "service"?, "key"?, "line"?, "name"?, "path"?, "command"? }],
+  "warnings":  [{ "code", "level", "service"?, "key"?, "line"?, "value", "new" }],
+  "needsAck":  ["warnings" | "takeover" | "foreign_draft"],
+  "plan": {
+    "services": [{ "name", "image" }],
+    "networks": [{ "key", "name", "external", "exists", "driver" }],
+    "volumes":  [{ "key", "name", "external", "exists", "driver" }],
+    "folders": [], "orphans": [], "forceRecreate": false
+  },
+  "inputs": [{ "path", "missing", "writableByOthers" }],
+  "binds":  [{ "service", "source", "target", "readOnly", "exists" }],
+  "takeover": null | {
+    "originDirs": [], "remaining": [], "emptyVolumes": [], "foreignVolumes": [],
+    "services": [{ "service", "replaced": [{ "id", "name" }], "newName",
+      "old": { "image", "mounts": [{ "type", "source", "target" }], "networks": [], "ports": [] },
+      "new": { … wie old } }]
+  },
+  "draft": null | { "owner", "reasons": [], "containers": [] },
+  "confirmNonce": "<22>", "expiresAt": "<RFC 3339>"
+}
+```
+
+- `findings` in einer `200` enthält nur, was sich vor dem Bereitstellen beheben lässt: `network_missing`, `volume_missing`.
+- `warnings[].level`: `normal`, `high`. `value` ist kanonisches JSON als Zeichenkette, höchstens 2 KiB; ein längerer Wert ist mit `…` abgeschnitten und dann kein gültiges JSON. `new`: beim letzten erfolgreichen Bereitstellen nicht vorhanden.
+- `needsAck`: welche Bestätigungen das Bereitstellen verlangen wird.
+- `draft.reasons`: `others_writable`, `not_owner`, `owner_changed`, `container_writable`, `bind_contains_project`.
+- `confirmNonce` gilt 2 Minuten, für diesen Benutzer und Verwaltungszugriff; eine neue Prüfung desselben Stacks ersetzt die ältere.
+- `variables` ist leer, wenn Compose sie nicht auflisten kann (etwa bei einer Variable in einem Include-Pfad).
+
+**Ablehnung:** Status 422 mit `{"error":"compose_invalid","findings":[…],"composeOutput":"…"}`. `composeOutput` (der Anfang der Compose-Meldung, höchstens 8 KiB; gespeicherte Werte ab 6 Zeichen werden vor dem Kürzen maskiert) fehlt, wenn die Ablehnung nicht von Compose stammt.
+
+**Weitere Fehler:**
+
+| Status | `error` | Bedeutung |
+|---|---|---|
+| 409 | `conflict` | Eine Eingabedatei hat sich während der Prüfung geändert, oder zu viele zu ersetzende Container |
+| 409 | `compose_previous_unavailable` | Kein bereitgestellter Stand vorhanden |
+| 429 | `too_many_confirmations` | Zu viele offene Bestätigungen, mit `Retry-After` |
+| 503 | `docker_unavailable` | Docker nicht erreichbar |
+
+Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabelle oben.
+
+**Befundcodes** (`findings[].code`; `service`, `key`, `line` nur, wenn zuordenbar):
+
+| Code | Zusatzfelder | Bedeutung |
+|---|---|---|
+| `compose_key_unsupported` | `service`, `key` | Unbekannter oder nicht unterstützter Schlüssel (auch `jobs`, `pre_start`) |
+| `provider_unsupported`, `models_unsupported`, `build_unsupported` | `service`, `key` | `provider`, `models`, `build` |
+| `credential_spec_unsupported`, `seccomp_profile_unsupported`, `image_missing` | `service`, `key` | `credential_spec`; eigenes seccomp-Profil; Dienst ohne `image` |
+| `label_reserved` | `service`, `key`, `name` | Label mit `com.docker.compose.` oder `io.dockpit.`, auch unter `volumes[].volume.labels` eines Dienstes (`key: "volumes"`) |
+| `env_name_invalid` | `key` | `environment:` eines Secrets oder Configs ist kein zulässiger Name |
+| `container_name_in_use` | `service`, `key`, `name` | `container_name` gehört einem anderen Container |
+| `resource_name_invalid` | `key`, `name` | Ungültiger Netzwerk- oder Volume-Name |
+| `model_limit` | (`service`, `key`) | Zu viele Dienste, Netzwerke, Volumes, neue Ordner oder Warnungen (mehr als 500) oder Modell zu groß |
+| `config_timeout` | – | Die Prüfung mit Compose lief länger als 28 s |
+| `config_failed` | – | `docker-compose config` ist gescheitert, Ausgabe in `composeOutput` |
+| `variable_missing` | `name` | Pflichtvariable ohne Wert (zusammen mit `config_failed`) |
+| `profile_unknown` | `name` | Gewähltes Profil kommt nicht vor |
+| `remote_source_disabled` | `path` | Entfernte Quelle (Git, OCI, URL) |
+| `include_too_deep` | `path` | Dritte Include-Ebene braucht Compose 5.8.0 |
+| `include_project_directory_invalid` | `path` | `project_directory` ist kein Ordner |
+| `include_cycle` | `path` | Zyklus in `include` oder `extends` |
+| `input_limit`, `input_unsupported`, `input_unreadable` | `path` | Zu viele oder zu große Eingabedateien; nicht unterstützte Form; nicht lesbar |
+| `inputs_incomplete` | `path` | Compose nennt eine Datei, die die Prüfung nicht erfasst hat |
+| `path_invalid`, `path_protected`, `bind_source_unverifiable` | `service`, `key`, `name`, `path` | Pfad nicht auflösbar oder mit `$`; Geheimnisse von Dockpit oder `/proc`; unter `/tmp`, `/var/tmp`, `/root`, `/run/user`, unterhalb von `/usr/lib/modules` und `/run/credentials` |
+| `bind_source_missing` | `service`, `key`, `name`, `path`, `command` | Quelle fehlt und wird nicht angelegt; `command` ist ein Befehl zum Kopieren |
+| `secret_file_unreadable` | `key`, `path` | Datei eines Secrets oder Configs fehlt oder ist nicht lesbar |
+| `volume_type_unsupported` | `service`, `key`, `name` | Mount-Typ oder Volume-Optionen nicht unterstützt |
+| `network_missing`, `volume_missing` | `service`, `key`, `name` | Externes Netzwerk oder Volume fehlt (nur in einer `200`) |
+
+**Warncodes** (`warnings[].code`; in Klammern der Inhalt von `value`):
+
+| Code | `value` |
+|---|---|
+| `privileged`, `use_api_socket` (hoch) | `true` |
+| `devices`, `device_cgroup_rules`, `gpus`, `cap_add`, `volumes_from`, `sysctls`, `cgroup_parent`, `runtime`, `group_add`, `security_opt` | Wert des Schlüssels im Modell; `devices` aus `deploy.resources.reservations` als `{devices?, generic_resources?}` |
+| `pid`, `ipc`, `uts`, `cgroup`, `userns_mode`, `network_mode` | Zeichenkette (`host` oder `container:…`) |
+| `post_start`, `pre_stop` (hoch bei `privileged`) | Hook-Objekt, `environment` nur als Namensliste |
+| `bind`, `bind_docker_socket`, `bind_option`, `bind_unreadable`, `policy_bind_root` | `{source, target, mode, options}`; `bind_unreadable` eines Volumes nur `{source}` |
+| `bind_contains_project` (hoch) | `{source, target, mode}` |
+| `bind_owner_manual` | `{source, user}` |
+| `source_parent_writable` | `{source}` |
+| `volume_driver_opts`, `volume_config_diverged` | `{name, driver, options}`, Passwörter in `o` maskiert; `key` ist das Volume |
+| `volume_driver` | `{name, driver, options}`, Optionen nur als Namensliste |
+| `network_driver` | `{name, driver, options}`; `key` ist das Netzwerk |
+| `network_config_diverged` (hoch) | `{name, foreignContainers[]}` |
+| `foreign_resource` | `{name, driver, options}`; `key` ist `networks.<k>` oder `volumes.<k>` |
+| `logging_remote` | `{driver, options}`, Optionen nur als Namensliste |
+| `reserved_port` | `{hostIp, port, protocol}` |
+| `name_ignored` | Name aus der Datei |
+| `override_ignored`, `dotenv_differs`, `orphaned_services` | Liste der Dateinamen, Variablennamen bzw. Dienste |
+| `dotenv_included` | `{path}` |
+| `unreviewed_key` | `{path}` |
+| `policy_registry`, `policy_host_network`, `policy_cap_add`, `policy_device` | Image, `host`, Capability bzw. Gerätepfad |
+| `policy_unreadable` | `null` |
 
 ### Update-Check
 

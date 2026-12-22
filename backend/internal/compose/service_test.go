@@ -258,7 +258,7 @@ func TestSave(t *testing.T) {
 		{0o666, nil, 0o664},
 		{0o4755, nil, 0o755},
 		{0o3660, nil, 0o660},
-		{0o664, syscall.EPERM, 0o644},
+		{0o664, syscall.EPERM, 0o604}, // E-8: the group gets nothing
 	} {
 		e.chownErr = c.chownErr
 		if err := syscall.Chmod(e.real(webFile), c.before); err != nil {

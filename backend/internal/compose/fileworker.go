@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -190,6 +191,41 @@ func writeNew(dirfd int, name string, data []byte, finish func(fd int) error) (e
 	return errors.Join(werr, f.Close())
 }
 
+const maxTempScan = 10000
+
+var reTempFile = regexp.MustCompile(`^\.dockpit-tmp-[0-9a-f]{16}$`)
+
+// removeTemp deletes what a killed run left in the folder behind dirfd. The
+// unit name is fixed, so no other worker writes now. Best effort.
+func removeTemp(dirfd int, mine func(name string, st *syscall.Stat_t) bool) {
+	fd, err := syscall.Openat(dirfd, ".", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	d := os.NewFile(uintptr(fd), "folder")
+	defer d.Close() // read-only
+	for seen := 0; seen < maxTempScan; {
+		names, err := d.Readdirnames(256)
+		for _, name := range names {
+			if !reTempFile.MatchString(name) {
+				continue
+			}
+			f, st, serr := statAt(dirfd, name)
+			if serr != nil {
+				continue
+			}
+			syscall.Close(f) // O_PATH descriptor
+			if st.Mode&syscall.S_IFMT == syscall.S_IFREG && mine(name, &st) {
+				_ = syscall.Unlinkat(dirfd, name)
+			}
+		}
+		if err != nil {
+			return
+		}
+		seen += len(names)
+	}
+}
+
 func (w fileWorker) write(p filePlan) fileAnswer {
 	dir, dst, err := w.fs.openDir(p.Dir)
 	if err != nil {
@@ -211,6 +247,9 @@ func (w fileWorker) write(p filePlan) fileAnswer {
 	if revision(old.data) != p.BaseRevision {
 		return answer(answerConflict)
 	}
+	removeTemp(dir, func(name string, st *syscall.Stat_t) bool {
+		return w.fs.owner(path.Join(p.Dir, name), st) == me
+	})
 	var random [8]byte
 	rand.Read(random[:])
 	tmp := tempName + hex.EncodeToString(random[:])
@@ -223,7 +262,8 @@ func (w fileWorker) write(p filePlan) fileAnswer {
 			mode &^= 0o070
 		}
 		if w.chown(fd, int(old.st.Gid)) != nil {
-			mode &^= 0o020 // the group stays ours, so it may not write
+			// The group stays ours, so it gets nothing.
+			mode &^= 0o070
 		}
 		return syscall.Fchmod(fd, mode)
 	})

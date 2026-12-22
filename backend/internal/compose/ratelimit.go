@@ -9,6 +9,7 @@ import (
 const (
 	changeRate = 20
 	revealRate = 30
+	getRate    = 60
 )
 
 // limiter allows limit calls per user within a sliding minute. The zero value

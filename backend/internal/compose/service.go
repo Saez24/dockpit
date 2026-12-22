@@ -15,11 +15,6 @@ import (
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
 
-// Engine is what the list needs of the Docker Engine.
-type Engine interface {
-	ContainersByLabel(ctx context.Context, labels ...string) ([]dockeredit.StackContainer, error)
-}
-
 // Config wires a [Service] in the root helper.
 type Config struct {
 	// StateDir is the state directory of the helper.
@@ -30,6 +25,14 @@ type Config struct {
 	IsAdmin func(name string) bool
 	Engine  Engine
 	Log     *slog.Logger
+	// Policy is the host policy, nil if it was rejected; for stacks it only
+	// warns (F-1).
+	Policy *dockeredit.Policy
+	// Reserved are the host ports of Dockpit and SSH.
+	Reserved dockeredit.PortSet
+	// Folders decides which missing bind folders may be created; nil creates
+	// none.
+	Folders FolderRules
 	// Probe replaces the availability check (tests); nil checks the host.
 	Probe func(context.Context) Availability
 }
@@ -47,10 +50,20 @@ type Service struct {
 	probe   func(context.Context) Availability
 	runner  fileRunner
 	now     func() time.Time
+	// The parts of the check.
+	config                               configRunner
+	mounts                               func() ([]dockeredit.MountEntry, error)
+	policy                               *dockeredit.Policy
+	reserved                             dockeredit.PortSet
+	folders                              FolderRules
+	stateDir, helperSocket, dockerSocket string
+	gate                                 dockeredit.PreviewGate
+	nonces                               dockeredit.NonceStore
 
 	mu      sync.Mutex
 	changes limiter
 	reveals limiter
+	gets    limiter
 	wg      sync.WaitGroup
 }
 
@@ -67,7 +80,10 @@ func New(c Config) *Service {
 	return &Service{
 		store: store{stateDir: c.StateDir}, lookup: c.Lookup, isAdmin: c.IsAdmin, engine: c.Engine, log: log,
 		probe: probe, runner: newFileUnit(c.HelperSocket, c.DockerSocket), now: time.Now,
-		changes: limiter{limit: changeRate}, reveals: limiter{limit: revealRate},
+		config: newConfigUnit(c.HelperSocket, c.DockerSocket), mounts: readMounts, policy: c.Policy,
+		reserved: c.Reserved, folders: c.Folders, stateDir: c.StateDir, helperSocket: c.HelperSocket,
+		dockerSocket: c.DockerSocket,
+		changes:      limiter{limit: changeRate}, reveals: limiter{limit: revealRate}, gets: limiter{limit: getRate},
 	}
 }
 
@@ -78,6 +94,10 @@ func (s *Service) Start() {
 		s.log.Warn("compose storage", "error", err)
 	}
 	if u, ok := s.runner.(*fileUnit); ok {
+		s.wg.Add(1)
+		u.start(s.wg.Done)
+	}
+	if u, ok := s.config.(*configUnit); ok {
 		s.wg.Add(1)
 		u.start(s.wg.Done)
 	}
@@ -199,6 +219,9 @@ func (s *Service) writable(a account, p *project) error {
 		return fail(CodeOwnerChanged, "", nil)
 	case !isOwner(a, p):
 		return fail(CodeFileReadonly, "", nil)
+	case dirBelow(a.home, p.Dir) != "":
+		// Not an internal error: the worker writes below the home only.
+		return fail(CodeFileReadonly, ReasonAccount, nil)
 	case m.irregular:
 		return fail(CodeFileInvalid, "", nil)
 	case !m.fileExists:
@@ -225,6 +248,9 @@ func (s *Service) Get(ctx context.Context, actor, name string, ev *AuditEvent) (
 	if err != nil {
 		return none, err
 	}
+	if err := s.gets.allow(actor, s.now()); err != nil {
+		return none, err
+	}
 	p, v, err := s.load(name)
 	if err != nil {
 		return none, err
@@ -241,6 +267,9 @@ func (s *Service) Get(ctx context.Context, actor, name string, ev *AuditEvent) (
 		out.FileState, out.ReadonlyReason = FileOwnerChanged, ReadonlyOwnerChanged
 	case !isOwner(a, p):
 		out.ReadonlyReason = ReadonlyNotOwner
+	case dirBelow(a.home, p.Dir) != "":
+		// The home of the owner moved away from the folder.
+		out.ReadonlyReason = ReadonlyAccount
 	default:
 		out.Writable = true
 	}
@@ -325,22 +354,26 @@ func (s *Service) Register(ctx context.Context, actor, name string, in RegisterR
 	if err := answerError(plan, got.Code); err != nil {
 		return none, err
 	}
-	// The files are what the worker saw; root looks at their owner again.
+	// The files are what the worker saw; root looks at their owner again. A
+	// created file is there whatever happens now.
+	after := func(err error) error {
+		if plan.Op == opCreate {
+			return written(err)
+		}
+		return err
+	}
 	if m, err = s.metadata(in.Dir, in.File); err != nil {
-		return none, err
+		return none, after(err)
 	}
 	if !m.dirExists || !m.fileExists || !m.ownedBy(a.uid) {
-		return none, foreign
+		return none, after(foreign)
 	}
 	ev.Revision = got.Revision
 	now := s.now().UTC()
 	p := project{Version: 1, Name: name, Dir: in.Dir, File: in.File, OwnerUID: a.uid, OwnerName: a.name,
 		CreatedBy: a.name, CreatedAt: now, SavedRevision: got.Revision, SavedBy: a.name, SavedAt: now, Profiles: []string{}}
 	if err := s.writeProject(&p); err != nil {
-		if plan.Op == opCreate {
-			err = written(err)
-		}
-		return none, err
+		return none, after(err)
 	}
 	return RevisionResult{Revision: got.Revision}, nil
 }
@@ -467,7 +500,7 @@ func (s *Service) storeVars(name, actor string, old *variables, next map[string]
 }
 
 // VarsSave sets and deletes variables of a project of the actor.
-func (s *Service) VarsSave(actor, name string, in VarsSaveRequest, ev *AuditEvent) (VarsResult, error) {
+func (s *Service) VarsSave(ctx context.Context, actor, name string, in VarsSaveRequest, ev *AuditEvent) (VarsResult, error) {
 	var none VarsResult
 	if !ValidName(name) {
 		return none, fail(CodeNotFound, "", nil)
@@ -496,8 +529,13 @@ func (s *Service) VarsSave(actor, name string, in VarsSaveRequest, ev *AuditEven
 			return none, variableError(ReasonValue, k)
 		}
 	}
+	// Both audit sides name what was asked for, also if it fails.
+	ev.Vars, ev.Removed = slices.Sorted(maps.Keys(in.Set)), slices.Sorted(slices.Values(in.Delete))
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return none, &Error{Code: CodeBusy, RetryAfter: 2}
+	}
 	p, v, err := s.load(name)
 	if err != nil {
 		return none, err
@@ -509,28 +547,15 @@ func (s *Service) VarsSave(actor, name string, in VarsSaveRequest, ev *AuditEven
 	if in.BaseVarsRevision != v.VarsRevision {
 		return none, fail(CodeRevision, "", nil)
 	}
-	old := v.asMap()
-	next := maps.Clone(old)
-	var set, removed []string
-	for k, val := range in.Set {
-		if cur, ok := old[k]; !ok || cur != val {
-			set = append(set, k)
-		}
-		next[k] = val
-	}
+	next := maps.Clone(v.asMap())
+	maps.Copy(next, in.Set)
 	for _, k := range in.Delete {
-		if _, ok := next[k]; ok {
-			delete(next, k)
-			removed = append(removed, k)
-		}
+		delete(next, k)
 	}
 	stored, err := s.storeVars(name, a.name, v, next)
 	if err != nil {
 		return none, err
 	}
-	slices.Sort(set)
-	slices.Sort(removed)
-	ev.Vars, ev.Removed = set, removed
 	return VarsResult{VarsRevision: stored.VarsRevision, Variables: stored.names()}, nil
 }
 
@@ -650,7 +675,7 @@ func (s *Service) VarsImport(ctx context.Context, actor, name string, in ImportR
 	}
 	slices.Sort(out.Imported)
 	slices.SortFunc(skipped, func(x, y Skipped) int { return x.Line - y.Line })
-	ev.Vars, ev.Skipped = out.Imported, len(skipped)
+	ev.Vars, ev.Skipped = out.Imported, min(len(skipped), maxSkipped)
 	out.Skipped = append([]Skipped{}, skipped[:min(len(skipped), maxSkipped)]...)
 	out.VarsRevision = stored.VarsRevision
 	return out, nil

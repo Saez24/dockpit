@@ -8,6 +8,7 @@ const (
 	OpVarsSave   = "vars_save"
 	OpVarsReveal = "vars_reveal"
 	OpVarsImport = "vars_import"
+	OpCheck      = "check"
 	OpDenied     = "denied"
 )
 
@@ -28,6 +29,9 @@ const (
 // maxAuditDirs bounds the bytes of the created folders in one event.
 const maxAuditDirs = 8 << 10
 
+// maxAuditWarnings bounds the warnings named in one event.
+const maxAuditWarnings = 100
+
 // AuditEvent is one record of a compose operation. It never holds values, YAML
 // or lines of a .env file.
 type AuditEvent struct {
@@ -40,6 +44,19 @@ type AuditEvent struct {
 	Skipped       int
 	CreatedDirs   []string
 	Reason        string
+	// The fields of a check. Warnings are "code:service", never a value.
+	Source, Pull, ModelHash      string
+	Profiles, Warnings, NeedsAck []string
+	Findings, Containers         []string
+	ForceRecreate                bool
+	DurationMS                   int64
+}
+
+// addWarning records a warning by code and service.
+func (e *AuditEvent) addWarning(code, service string) {
+	if len(e.Warnings) < maxAuditWarnings {
+		e.Warnings = append(e.Warnings, code+":"+service)
+	}
 }
 
 func boundDirs(dirs []string) []string {

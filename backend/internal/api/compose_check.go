@@ -1,0 +1,163 @@
+package api
+
+import (
+	"regexp"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/Saez24/dockpit/internal/compose"
+)
+
+// Projection of the answers of compose.check: every code, level, reason and
+// bound is checked before anything reaches the browser. Values of warnings and
+// paths are text the admin's own files produced; they are only bounded.
+
+const (
+	maxComposeText     = 4096
+	maxComposeList     = 1024
+	maxAuditedWarnings = 100
+)
+
+var (
+	composeFindingCodes = setOf(
+		compose.FindKeyUnsupported, compose.FindProvider, compose.FindModels, compose.FindBuild,
+		compose.FindLabelReserved, compose.FindSeccomp, compose.FindCredentialSpec, compose.FindEnvName,
+		compose.FindImageMissing, compose.FindContainerName, compose.FindModelLimit, compose.FindRemoteSource,
+		compose.FindIncludeTooDeep, compose.FindIncludeProjectDir, compose.FindIncludeCycle, compose.FindInputLimit,
+		compose.FindInputUnsupported, compose.FindInputUnreadable, compose.FindInputsIncomplete,
+		compose.FindProfileUnknown, compose.FindVariableMissing, compose.FindConfigFailed, compose.FindNetworkMissing,
+		compose.FindVolumeMissing, compose.FindResourceName, compose.FindPathInvalid, compose.FindPathProtected,
+		compose.FindPathUnverifiable, compose.FindBindMissing, compose.FindSecretUnreadable,
+		compose.FindVolumeUnsupported, compose.FindConfigTimeout)
+	composeWarningCodes = setOf(
+		"privileged", "use_api_socket", compose.WarnDevices, "device_cgroup_rules", "gpus", "cap_add",
+		"volumes_from", "sysctls", "cgroup_parent", "runtime", "group_add", "security_opt", "pid", "ipc", "uts",
+		"cgroup", "userns_mode", "network_mode", "post_start", "pre_stop",
+		compose.WarnBind, compose.WarnBindSocket, compose.WarnBindOption, compose.WarnBindUnreadable,
+		compose.WarnBindProject, compose.WarnBindOwnerManual, compose.WarnParentWritable, compose.WarnVolumeOpts,
+		compose.WarnVolumeDriver, compose.WarnVolumeDiverged, compose.WarnNetworkDiverged, compose.WarnNetworkDriver,
+		compose.WarnForeignResource, compose.WarnLoggingRemote, compose.WarnReservedPort, compose.WarnNameIgnored,
+		compose.WarnOverrideIgnored, compose.WarnDotenvDiffers, compose.WarnDotenvIncluded, compose.WarnOrphaned,
+		compose.WarnUnreviewed, compose.WarnPolicyBindRoot, compose.WarnPolicyRegistry,
+		compose.WarnPolicyHostNetwork, compose.WarnPolicyCapAdd, compose.WarnPolicyDevice,
+		compose.WarnPolicyUnreadable)
+	composeLevels       = setOf(compose.LevelNormal, compose.LevelHigh)
+	composeAcks         = setOf(compose.AckWarnings, compose.AckTakeover, compose.AckForeignDraft)
+	composeReasonsDraft = setOf(compose.DraftOthersWritable, compose.DraftNotOwner, compose.DraftOwnerChanged,
+		compose.DraftContainerWrites, compose.DraftBindProject)
+
+	reModelHash   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	reNonce       = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+	reContainerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+func shortText(values ...string) bool {
+	for _, v := range values {
+		if len(v) > maxComposeText || !utf8.ValidString(v) {
+			return false
+		}
+	}
+	return true
+}
+
+// texts is a non-null list of bounded strings.
+func texts(list []string) bool {
+	return list != nil && len(list) <= maxComposeList && shortText(list...)
+}
+
+func validFindings(list []compose.Finding) bool {
+	return len(list) <= compose.MaxFindings && !slices.ContainsFunc(list, func(f compose.Finding) bool {
+		return !composeFindingCodes[f.Code] || f.Line < 0 ||
+			!shortText(f.Service, f.Key, f.Name, f.Path, f.Command)
+	})
+}
+
+func validSide(s compose.TakeoverSide) bool {
+	return s.Mounts != nil && len(s.Mounts) <= maxComposeList && shortText(s.Image) && texts(s.Networks) &&
+		texts(s.Ports) && !slices.ContainsFunc(s.Mounts, func(m compose.TakeoverMount) bool {
+		return !shortText(m.Type, m.Source, m.Target)
+	})
+}
+
+func validTakeover(t *compose.Takeover) bool {
+	if t == nil {
+		return true
+	}
+	if !texts(t.OriginDirs) || !texts(t.Remaining) || !texts(t.EmptyVolumes) || !texts(t.ForeignVolumes) ||
+		t.Services == nil || len(t.Services) > 64 {
+		return false
+	}
+	for _, s := range t.Services {
+		if !shortText(s.Service, s.NewName) || !validSide(s.Old) || !validSide(s.New) || s.Replaced == nil ||
+			len(s.Replaced) > 64 || slices.ContainsFunc(s.Replaced, func(c compose.TakeoverContainer) bool {
+			return !reContainerID.MatchString(c.ID) || !shortText(c.Name)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkComposeCheck validates the answer to req.
+func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error {
+	ok := out.Source == req.Source && out.Revision == req.Revision && out.Pull == req.Pull &&
+		out.WaitSeconds == req.WaitSeconds && slices.Equal(out.Profiles, req.Profiles) && out.Profiles != nil &&
+		texts(out.AvailableProfiles) && validVarsRevision(out.VarsRevision) && reModelHash.MatchString(out.ModelHash) &&
+		reNonce.MatchString(out.ConfirmNonce) && !out.ExpiresAt.IsZero() && out.Variables != nil &&
+		len(out.Variables) <= 512 && out.Findings != nil && validFindings(out.Findings) && out.Warnings != nil &&
+		len(out.Warnings) <= compose.MaxWarnings && texts(out.NeedsAck) && out.Inputs != nil &&
+		len(out.Inputs) <= compose.MaxInputs+1 && out.Binds != nil && len(out.Binds) <= compose.MaxBinds &&
+		texts(out.Plan.Folders) && texts(out.Plan.Orphans) && out.Plan.Services != nil && len(out.Plan.Services) <= 64 &&
+		out.Plan.Networks != nil && len(out.Plan.Networks) <= 32 && out.Plan.Volumes != nil &&
+		len(out.Plan.Volumes) <= 64 && validTakeover(out.Takeover)
+	ok = ok && !slices.ContainsFunc(out.NeedsAck, func(a string) bool { return !composeAcks[a] })
+	ok = ok && !slices.ContainsFunc(out.Variables, func(v compose.CheckVariable) bool {
+		return !compose.ValidKeyForm(v.Name)
+	})
+	ok = ok && !slices.ContainsFunc(out.Warnings, func(w compose.Warning) bool {
+		return !composeWarningCodes[w.Code] || !composeLevels[w.Level] || w.Line < 0 ||
+			!shortText(w.Service, w.Key, w.Value)
+	})
+	ok = ok && !slices.ContainsFunc(out.Plan.Services, func(s compose.PlanService) bool {
+		return !shortText(s.Name, s.Image)
+	})
+	for _, r := range slices.Concat(out.Plan.Networks, out.Plan.Volumes) {
+		ok = ok && shortText(r.Key, r.Name, r.Driver)
+	}
+	ok = ok && !slices.ContainsFunc(out.Inputs, func(i compose.CheckInput) bool { return !shortText(i.Path) })
+	ok = ok && !slices.ContainsFunc(out.Binds, func(b compose.CheckBind) bool {
+		return !shortText(b.Service, b.Source, b.Target)
+	})
+	if d := out.Draft; d != nil {
+		ok = ok && validFolderOwner(d.Owner) && texts(d.Containers) && texts(d.Reasons) &&
+			!slices.ContainsFunc(d.Reasons, func(r string) bool { return !composeReasonsDraft[r] })
+	}
+	if !ok {
+		return errComposeProjection
+	}
+	return nil
+}
+
+// auditCheck fills the event from a checked answer; never a value.
+func auditCheck(ev *compose.AuditEvent, out *compose.CheckResult) {
+	ev.Revision, ev.ModelHash, ev.NeedsAck = out.Revision, out.ModelHash, out.NeedsAck
+	ev.ForceRecreate = out.Plan.ForceRecreate
+	for _, w := range out.Warnings[:min(len(out.Warnings), maxAuditedWarnings)] {
+		// A service name is the only text of the model that is logged.
+		service := w.Service
+		if len(service) > 64 {
+			service = service[:64]
+		}
+		ev.Warnings = append(ev.Warnings, w.Code+":"+service)
+	}
+	for _, f := range out.Findings {
+		ev.Findings = append(ev.Findings, f.Code)
+	}
+	if out.Takeover != nil {
+		for _, s := range out.Takeover.Services {
+			for _, c := range s.Replaced {
+				ev.Containers = append(ev.Containers, c.ID)
+			}
+		}
+	}
+}
