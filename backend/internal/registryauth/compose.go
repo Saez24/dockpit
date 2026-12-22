@@ -11,13 +11,44 @@ import (
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
 
+// Why a stored credential is not given to a run.
+const (
+	SkipMirror      = "mirror"
+	SkipInsecure    = "insecure"
+	SkipPaused      = "paused"
+	SkipUnavailable = "unavailable"
+)
+
+// SkippedLogin is a registry whose stored credential a run does not get: its
+// name and one of the Skip reasons, never anything of the credential.
+type SkippedLogin struct {
+	Registry string `json:"registry"`
+	Reason   string `json:"reason"`
+}
+
 // ComposeAuth is what one compose up run gets of the stored credentials, taken
 // from one read of the file (spec §4). The zero value means none.
 type ComposeAuth struct {
 	// Registries are the names of the registries with a credential, sorted.
 	Registries []string
+	// Skipped are the registries with a stored credential the run does not
+	// get, sorted by name.
+	Skipped []SkippedLogin
+	// Unreadable reports that the store could not be read: which registries
+	// have a credential is unknown.
+	Unreadable bool
 	config     Secret
 	forms      []Secret
+}
+
+// Unavailable is the outcome for registries, all of which have a stored
+// credential, if it cannot be told whether it may be sent.
+func Unavailable(registries []string) ComposeAuth {
+	var out ComposeAuth
+	for _, r := range slices.Sorted(slices.Values(registries)) {
+		out.Skipped = append(out.Skipped, SkippedLogin{r, SkipUnavailable})
+	}
+	return out
 }
 
 // IsZero reports that the run gets no credential.
@@ -39,8 +70,9 @@ func (a ComposeAuth) Forms() []Secret { return slices.Clone(a.forms) }
 // ForCompose returns the logins of those of domains that have a credential
 // which may be sent, with the rules of [Store.Select] (UR-4 to UR-6): an exactly
 // equal registry, not Docker Hub while the daemon has mirrors, not an insecure
-// or paused one. Anything else, an unreadable file included, is anonymous: an
-// empty list of logins is never written.
+// or paused one. Those held back are named in Skipped. Anything else, an
+// unreadable file included, is anonymous: an empty list of logins is never
+// written.
 func (s *Store) ForCompose(domains []string, cfg RegistryConfig) ComposeAuth {
 	var none ComposeAuth
 	if s == nil {
@@ -50,7 +82,7 @@ func (s *Store) ForCompose(domains []string, cfg RegistryConfig) ComposeAuth {
 	defer s.mu.Unlock()
 	list, err := s.loadLocked()
 	if err != nil {
-		return none
+		return ComposeAuth{Unreadable: true}
 	}
 	type login struct {
 		Auth string `json:"auth"`
@@ -62,15 +94,19 @@ func (s *Store) ForCompose(domains []string, cfg RegistryConfig) ComposeAuth {
 			continue
 		}
 		ic, known := cfg.IndexConfigs[c.Registry]
+		skip := func(reason, message string) {
+			s.log.Warn(message, "registry", c.Registry)
+			out.Skipped = append(out.Skipped, SkippedLogin{c.Registry, reason})
+		}
 		switch {
 		case len(cfg.Mirrors) > 0 && c.Registry == dockeredit.DockerHub:
-			s.log.Warn("compose: a mirror is configured, no credential is used", "registry", c.Registry)
+			skip(SkipMirror, "compose: a mirror is configured, no credential is used")
 			continue
 		case known && !ic.Secure:
-			s.log.Warn("compose: registry is configured insecure, no credential is used", "registry", c.Registry)
+			skip(SkipInsecure, "compose: registry is configured insecure, no credential is used")
 			continue
 		case s.paused[c.Registry]:
-			s.log.Warn("compose: registry refused the credential before, no credential is used", "registry", c.Registry)
+			skip(SkipPaused, "compose: registry refused the credential before, no credential is used")
 			continue
 		}
 		basic := base64.StdEncoding.EncodeToString([]byte(c.Username + ":" + c.Token.Reveal()))
@@ -78,8 +114,9 @@ func (s *Store) ForCompose(domains []string, cfg RegistryConfig) ComposeAuth {
 		out.Registries = append(out.Registries, c.Registry)
 		out.forms = append(out.forms, maskForms(c)...)
 	}
+	slices.SortFunc(out.Skipped, func(a, b SkippedLogin) int { return strings.Compare(a.Registry, b.Registry) })
 	if len(auths) == 0 {
-		return none
+		return ComposeAuth{Skipped: out.Skipped}
 	}
 	data, err := json.Marshal(map[string]any{"auths": auths})
 	if err != nil {

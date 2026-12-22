@@ -21,7 +21,7 @@ const (
 	fileName    = "registry-auth.json"
 	fileVersion = 1
 	maxFileSize = 64 << 10
-	maxEntries  = 16
+	MaxEntries  = 16
 )
 
 // hubServerAddress is the serveraddress Docker expects for Docker Hub.
@@ -160,7 +160,7 @@ func (s *Store) loadLocked() ([]Credential, error) {
 func parse(data []byte) ([]Credential, bool) {
 	var f fileData
 	if dockeredit.DecodeStrict(bytes.NewReader(data), maxFileSize, &f) != nil ||
-		f.Version != fileVersion || len(f.Entries) > maxEntries {
+		f.Version != fileVersion || len(f.Entries) > MaxEntries {
 		return nil, false
 	}
 	out := make([]Credential, 0, len(f.Entries))
@@ -216,15 +216,22 @@ func (s *Store) Entries() ([]Credential, error) {
 
 // Domains returns the registries with a usable credential.
 func (s *Store) Domains() []string {
+	out, _ := s.Stored() // an unreadable store has no usable credential
+	return out
+}
+
+// Stored returns the registries with a credential, or [ErrUnavailable] if the
+// store cannot be read and they are unknown.
+func (s *Store) Stored() ([]string, error) {
 	list, err := s.Entries()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	for _, c := range list {
 		out = append(out, c.Registry)
 	}
-	return out
+	return out, nil
 }
 
 // Put stores c, replacing the credential of the same registry, and ends its
@@ -246,7 +253,7 @@ func (s *Store) Put(c Credential) (replaced bool, err error) {
 	switch {
 	case i >= 0:
 		list[i] = c
-	case len(list) >= maxEntries:
+	case len(list) >= MaxEntries:
 		return false, ErrFull
 	default:
 		list = append(list, c)

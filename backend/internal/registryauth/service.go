@@ -285,7 +285,7 @@ func (s *Service) set(ctx context.Context, user, registry string, req SetRequest
 	ev.Result = ResultCreated
 	if slices.ContainsFunc(list, func(c Credential) bool { return c.Registry == registry }) {
 		ev.Result = ResultReplaced
-	} else if len(list) >= maxEntries {
+	} else if len(list) >= MaxEntries {
 		return nil, fail(http.StatusConflict, CodeCredentialsFull)
 	}
 	ictx, cancel := context.WithTimeout(ctx, infoTimeout)

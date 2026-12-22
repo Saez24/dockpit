@@ -4,6 +4,8 @@ import (
 	"io"
 	"regexp"
 	"time"
+
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Sources and pull policies of a check.
@@ -241,6 +243,17 @@ type Takeover struct {
 	ForeignVolumes []string `json:"foreignVolumes"`
 }
 
+// RegistryLogins says which stored registry logins deploying would use, for
+// the images of the selected services only. It holds registry names and fixed
+// reason codes, nothing of a credential. The lists are never null and sorted.
+type RegistryLogins struct {
+	Used    []string                    `json:"used"`
+	Skipped []registryauth.SkippedLogin `json:"skipped"`
+	// StoreUnreadable: the login store could not be read, so both lists are
+	// empty although there may be logins for these images.
+	StoreUnreadable bool `json:"storeUnreadable"`
+}
+
 // CheckResult answers compose.check.
 type CheckResult struct {
 	Source            string          `json:"source"`
@@ -261,6 +274,9 @@ type CheckResult struct {
 	Binds    []CheckBind  `json:"binds"`
 	Takeover *Takeover    `json:"takeover"`
 	Draft    *Draft       `json:"draft"`
+	// RegistryLogins is informational; only the set of used names is bound to
+	// the confirmation.
+	RegistryLogins RegistryLogins `json:"registryLogins"`
 	// ParentInterfaces are the interfaces a macvlan network can use, filled if
 	// a network is missing.
 	ParentInterfaces []string  `json:"parentInterfaces"`

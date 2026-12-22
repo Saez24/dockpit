@@ -615,7 +615,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		Findings: append([]Finding{}, blocking.list...), Warnings: warnings, NeedsAck: needsAck,
 		Plan: checkPlan(m, docker, paths, gone, last, set), ParentInterfaces: []string{},
 		Inputs: []CheckInput{}, Binds: []CheckBind{},
-		Takeover: takeoverReport, Draft: draft}
+		Takeover: takeoverReport, Draft: draft, RegistryLogins: registryLogins(auth)}
 	for _, v := range e.answer.Variables {
 		_, isSet := set[v.Name]
 		result.Variables = append(result.Variables, CheckVariable{v.Name, v.Required, v.HasDefault, isSet})
