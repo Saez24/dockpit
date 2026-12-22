@@ -35,6 +35,7 @@ const (
 	FindInputUnreadable     = "input_unreadable"
 	FindInputsIncomplete    = "inputs_incomplete"
 	FindProfileUnknown      = "profile_unknown"
+	FindNoService           = "no_service_selected"
 	FindVariableMissing     = "variable_missing"
 	FindConfigFailed        = "config_failed"
 	FindConfigTimeout       = "config_timeout"

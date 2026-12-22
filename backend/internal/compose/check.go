@@ -421,6 +421,16 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 			f.list[i].Line = e.answer.Lines["services/"+finding.Service+"/"+key]
 		}
 	}
+	// Without a service up would fail with "no service selected". Other
+	// findings come first: they can be the reason.
+	if len(f.list) == 0 && len(m.services) == 0 {
+		// Of the deployed state the answer names only the selected profiles.
+		var available []string
+		if e.previous == nil {
+			available = e.answer.Profiles
+		}
+		noService(&f, available)
+	}
 	if len(f.list) > 0 {
 		return none, &Error{Code: CodeInvalid, Findings: f.list}
 	}
@@ -675,6 +685,18 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		as.draftAuthor = draft.Owner
 	}
 	return as, nil
+}
+
+// noService reports a model without a service. There is one finding per profile
+// that can be selected, named after it; a refused check has no other place for
+// them.
+func noService(f *findings, profiles []string) {
+	for _, p := range profiles {
+		f.add(Finding{Code: FindNoService, Name: p})
+	}
+	if len(profiles) == 0 {
+		f.add(Finding{Code: FindNoService})
+	}
 }
 
 // mergeInputs keeps the inputs of the deployed state: a file read again

@@ -956,7 +956,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | 403 | `compose_file_readonly` | Nicht Eigentümer oder kein Schreibrecht; `account`, `owner` (Ordner oder Datei gehört beim Übernehmen nicht dem Handelnden) |
 | 403 | `compose_owner_changed` | Datei oder Ordner gehört nicht mehr dem Eigentümer |
 | 404 | `stack_not_found` | Stack nicht registriert oder Name ungültig |
-| 404 | `compose_file_missing` | Compose-Datei bzw. `.env` fehlt |
+| 404 | `compose_file_missing` | Compose-Datei oder Projektordner fehlt; mit `reason: "dotenv"` (nur `vars/import`) sind beide da und nur die `.env` fehlt |
 | 409 | `compose_file_exists` | Im Zielordner liegt schon eine Compose-Datei |
 | 409 | `stack_exists`, `stack_revision_conflict` | Name vergeben; Datei oder Variablen inzwischen geändert |
 | 409 | `stack_storage_invalid` | Ablage des Helpers unbrauchbar (nur dieser Stack, sofern nicht das ganze Verzeichnis) |
@@ -1134,6 +1134,7 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `config_failed` | – | `docker-compose config` ist gescheitert, Ausgabe in `composeOutput` |
 | `variable_missing` | `name` | Pflichtvariable ohne Wert (zusammen mit `config_failed`) |
 | `profile_unknown` | `name` | Gewähltes Profil kommt nicht vor |
+| `no_service_selected` | (`name`) | Mit dieser Profilauswahl bleibt kein Dienst, `up` würde scheitern. Ein Befund je verfügbarem Profil, `name` ist das Profil (die `422` hat kein `availableProfiles`); ohne `name`, wenn die Datei keine Profile hat oder bei `source: "deployed"`. Erscheint nur, wenn es keine anderen Befunde gibt |
 | `remote_source_disabled` | `path` | Entfernte Quelle (Git, OCI, URL) |
 | `include_too_deep` | `path` | Dritte Include-Ebene braucht Compose 5.8.0 |
 | `include_project_directory_invalid` | `path` | `project_directory` ist kein Ordner |

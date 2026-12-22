@@ -281,3 +281,25 @@ func FuzzDotenv(f *testing.F) {
 		}
 	})
 }
+
+// A missing .env file is told apart from a missing compose file or folder.
+func TestVarsImportMissing(t *testing.T) {
+	for _, c := range []struct{ name, remove, reason string }{
+		{"no .env", "", ReasonDotenv},
+		{"no compose file", "/compose.yaml", ""},
+		{"no folder", "/", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.project("web", yaml)
+			const dir = "/home/alice/compose/web"
+			if c.remove != "" {
+				if err := os.RemoveAll(e.real(dir + c.remove)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := e.importEnv("alice", "web", false)
+			wantCode(t, err, CodeFileMissing, c.reason)
+		})
+	}
+}

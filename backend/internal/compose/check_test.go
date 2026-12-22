@@ -660,3 +660,30 @@ func TestMaskCutOutput(t *testing.T) {
 		t.Errorf("value cut before masking: %q", got[len(got)-20:])
 	}
 }
+
+// A model without a service is refused; the findings name the profiles to
+// choose from.
+func TestCheckNoService(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		profiles []string
+		want     []Finding
+	}{
+		{"all behind profiles", []string{"db", "debug"},
+			[]Finding{{Code: FindNoService, Name: "db"}, {Code: FindNoService, Name: "debug"}}},
+		{"no profile at all", nil, []Finding{{Code: FindNoService}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, rev := checkEnv(t, `{"name":"web","services":{}}`)
+			e.answer = func(ConfigPlan) ConfigAnswer {
+				return ConfigAnswer{Code: ConfigOK, Model: json.RawMessage(`{"name":"web","services":{}}`),
+					Profiles: c.profiles}
+			}
+			_, err := e.check("alice", rev)
+			got, ok := errors.AsType[*Error](err)
+			if !ok || got.Code != CodeInvalid || !slices.Equal(got.Findings, c.want) {
+				t.Errorf("check = %v (%+v), want compose_invalid %+v", err, got, c.want)
+			}
+		})
+	}
+}
