@@ -375,6 +375,87 @@ func TestRemoveStopFails(t *testing.T) {
 		if st.Outcome != JobFailed || st.Reason != JobReasonStop || !slices.Equal(d.calls, want) {
 			t.Errorf("remove = %+v, calls %v", st, d.calls)
 		}
+
+		// A restart that fails does not leave the others stopped.
+		d.calls, d.fail = nil, map[string]error{"stop d": errors.New("boom"), "start d": errors.New("boom")}
+		st = d.removeAll(t, "alice", false)
+		if st.Outcome != JobRemovePartial || !slices.Equal(d.calls, want) || !slices.Equal(st.Notes, []string{NoteRestartFailed}) {
+			t.Errorf("failed restart = %+v, calls %v", st, d.calls)
+		}
+	})
+}
+
+// Every network and volume is recorded before it goes; without the record it
+// stays.
+func TestRemoveResourceAudit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := stack(t)
+		var records []AuditEvent
+		d.s.auditSync = func(ev AuditEvent) error {
+			records = append(records, ev)
+			return errors.New("journal down")
+		}
+		st := d.removeAll(t, "alice", true)
+		if st.Outcome != JobRemoved || !slices.Equal(d.calls, []string{"stop a", "stop d", "rm a", "rm d"}) {
+			t.Fatalf("remove = %+v, calls %v", st, d.calls)
+		}
+		if !slices.Equal(st.Notes, []string{NoteNetworkKept, NoteVolumeKept}) ||
+			!slices.Contains(results(st), "network web_default kept") || !slices.Contains(results(st), "volume web_data kept") {
+			t.Errorf("objects = %v, notes %v", results(st), st.Notes)
+		}
+		if d.project1(t).Deployed == nil {
+			t.Error("deployed state gone")
+		}
+
+		d.calls, records = nil, nil
+		d.s.auditSync = func(ev AuditEvent) error {
+			// Nothing of this object has been deleted yet.
+			if n := len(d.calls); n != len(records) {
+				t.Errorf("record %d after calls %v", len(records), d.calls)
+			}
+			records = append(records, ev)
+			return nil
+		}
+		st = d.removeAll(t, "alice", true)
+		var got []string
+		for _, ev := range records {
+			if ev.JobID != st.JobID || ev.User != "alice" || ev.Stack != "web" {
+				t.Errorf("record = %+v", ev)
+			}
+			got = append(got, ev.Operation+" "+strings.Join(slices.Concat(ev.Networks, ev.Volumes), ","))
+		}
+		want := []string{"network_remove_start web_default", "volume_remove_start web_data"}
+		if !slices.Equal(got, want) || !slices.Equal(d.calls, []string{"rmnet 1", "rmvol web_data"}) {
+			t.Errorf("records = %v, calls %v", got, d.calls)
+		}
+	})
+}
+
+// A source that became forbidden after the job began is not started; a paused
+// container is left alone.
+func TestStartCheckedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := stack(t)
+		d.stop(t, "alice")
+		d.calls = nil
+		d.onCall = func(c string) {
+			if c == "start d" {
+				d.inspects[appID] = `{"Mounts":[{"Type":"bind","Source":"/proc/1/root"}]}`
+			}
+		}
+		out, err := d.startAll("alice")
+		st := d.wait(t, "alice", out, err)
+		if st.Outcome != JobFailed || st.Reason != JobReasonStart || !slices.Equal(d.calls, []string{"start d"}) {
+			t.Fatalf("start = %+v, calls %v", st, d.calls)
+		}
+
+		d.calls, d.onCall = nil, nil
+		d.setState(appID, "paused")
+		out, err = d.startAll("alice")
+		st = d.wait(t, "alice", out, err)
+		if st.Outcome != JobApplied || len(d.calls) != 0 || !slices.Contains(results(st), "container web-app-1 unchanged") {
+			t.Errorf("paused = %+v, calls %v", st, d.calls)
+		}
 	})
 }
 
@@ -400,6 +481,20 @@ func (d *deployEnv) unregister(actor, name string) (AuditEvent, error) {
 	_, err := d.s.Unregister(d.t.Context(), actor, "web", UnregisterRequest{name}, &AuditEvent{},
 		func(ev AuditEvent) error { recorded = ev; return nil })
 	return recorded, err
+}
+
+func TestUnregisterWhileRecovering(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := stack(t)
+		d.containers, d.all, d.netList = nil, nil, nil
+		d.s.recovering.Store(true)
+		_, err := d.unregister("alice", "web")
+		wantCode(t, err, CodeBusy)
+		d.s.recovering.Store(false)
+		if _, err := d.unregister("alice", "web"); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // SC-T-17, SC-T-23 (N-2, A-5).

@@ -469,15 +469,16 @@ func (s *Service) Remove(ctx context.Context, actor string, grantHash [sha256.Si
 			objects = append(objects, o)
 		}
 	}
+	base := *ev
 	out, err := s.startOp(KindRemove, PhaseStopping, a.name, name, objects, ev, record, release,
-		func(ctx context.Context, j *job) opEnd { return s.runRemove(ctx, j, plan) })
+		func(ctx context.Context, j *job) opEnd { return s.runRemove(ctx, j, base, plan) })
 	started = err == nil
 	return out, err
 }
 
 // runRemove stops, then removes containers, networks and volumes. The objects
-// of j are in the order of the plan.
-func (s *Service) runRemove(ctx context.Context, j *job, plan *removalPlan) opEnd {
+// of j are in the order of the plan, ev is the event of the request.
+func (s *Service) runRemove(ctx context.Context, j *job, ev AuditEvent, plan *removalPlan) opEnd {
 	ended := func(outcome, reason string) opEnd {
 		return opEnd{outcome: outcome, reason: reason, change: func(p *project) { p.LastOutcome = outcome }}
 	}
@@ -500,19 +501,30 @@ func (s *Service) runRemove(ctx context.Context, j *job, plan *removalPlan) opEn
 		}
 		s.log.Warn("compose remove: stop failed", "stack", j.stack, "container", c.ID, "error", err)
 		out := ended(JobFailed, JobReasonStop)
-		// Also the one whose stop failed may have stopped.
+		// Also the one whose stop failed may have stopped. One that does not
+		// start again does not keep the others stopped.
 		for _, c := range slices.Backward(append(stopped, c)) {
 			if err := s.startContainer(ctx, c.ID); err != nil && !errors.Is(err, dockeredit.ErrNotFound) {
 				s.log.Error("compose remove: restart failed", "stack", j.stack, "container", c.ID, "error", err)
-				j.note(NoteRestartFailed)
-				out = ended(JobRemovePartial, JobReasonStop)
-				break
+				if out.outcome != JobRemovePartial {
+					j.note(NoteRestartFailed)
+					out = ended(JobRemovePartial, JobReasonStop)
+				}
 			}
 		}
 		return out
 	}
 
 	j.set(func() { j.phase = PhaseRemoving })
+	// record is the audit written right before one network or volume goes.
+	record := func(op string, names func(*AuditEvent)) func() error {
+		return func() error {
+			e := ev
+			e.Operation, e.Outcome, e.User, e.JobID = op+startSuffix, OutcomeSuccess, j.user, j.id
+			names(&e)
+			return s.auditSync(e)
+		}
+	}
 	failed := false
 	i := 0
 	for _, c := range plan.Containers {
@@ -540,7 +552,8 @@ func (s *Service) runRemove(ctx context.Context, j *job, plan *removalPlan) opEn
 			return ended(JobRemovePartial, "")
 		}
 		if n.Remove {
-			result := s.removeNetwork(ctx, j.stack, n)
+			result := s.removeNetwork(ctx, j.stack, n,
+				record(OpNetworkRemove, func(e *AuditEvent) { e.Networks = []string{n.Name} }))
 			j.result(i, result)
 			if result != ResultRemoved && result != ResultAlreadyGone {
 				j.note(NoteNetworkKept)
@@ -554,7 +567,8 @@ func (s *Service) runRemove(ctx context.Context, j *job, plan *removalPlan) opEn
 			return ended(JobRemovePartial, "")
 		}
 		if v.Remove {
-			result := s.removeVolume(ctx, v)
+			result := s.removeVolume(ctx, j.stack, v,
+				record(OpVolumeRemove, func(e *AuditEvent) { e.Volumes = []string{v.Name} }))
 			j.result(i, result)
 			if result != ResultRemoved && result != ResultAlreadyGone {
 				j.note(NoteVolumeKept)
@@ -573,8 +587,8 @@ func (s *Service) runRemove(ctx context.Context, j *job, plan *removalPlan) opEn
 }
 
 // removeNetwork looks at the network again right before deleting it by its ID:
-// unchanged, empty and referenced by no container.
-func (s *Service) removeNetwork(ctx context.Context, stack string, n plannedResource) string {
+// unchanged, empty and referenced by no container. It stays if record fails.
+func (s *Service) removeNetwork(ctx context.Context, stack string, n plannedResource, record func() error) string {
 	ctx, cancel := context.WithTimeout(ctx, engineTimeout*6)
 	defer cancel()
 	gone := func(err error) string {
@@ -601,6 +615,10 @@ func (s *Service) removeNetwork(ctx context.Context, stack string, n plannedReso
 	}) {
 		return ResultKept
 	}
+	if err := record(); err != nil {
+		s.log.Error("compose remove: network kept, audit not written", "stack", stack, "network", n.ID, "error", err)
+		return ResultKept
+	}
 	if err := s.engine.NetworkRemove(ctx, n.ID); err != nil {
 		return gone(err)
 	}
@@ -608,8 +626,8 @@ func (s *Service) removeNetwork(ctx context.Context, stack string, n plannedReso
 }
 
 // removeVolume deletes a volume only while it is the one of the preview and no
-// container uses it: Docker removes volumes by name.
-func (s *Service) removeVolume(ctx context.Context, v plannedResource) string {
+// container uses it: Docker removes volumes by name. It stays if record fails.
+func (s *Service) removeVolume(ctx context.Context, stack string, v plannedResource, record func() error) string {
 	ctx, cancel := context.WithTimeout(ctx, engineTimeout*6)
 	defer cancel()
 	gone := func(err error) string {
@@ -626,6 +644,10 @@ func (s *Service) removeVolume(ctx context.Context, v plannedResource) string {
 	all, err := s.engine.ContainerList(ctx)
 	if hash, ok := dockeredit.VolumeFingerprint(now); err != nil || !ok || hash != v.Fingerprint ||
 		slices.ContainsFunc(all, func(c dockeredit.ContainerSummary) bool { return mounts(c, v.Name) }) {
+		return ResultKept
+	}
+	if err := record(); err != nil {
+		s.log.Error("compose remove: volume kept, audit not written", "stack", stack, "volume", v.Name, "error", err)
 		return ResultKept
 	}
 	switch err := s.engine.VolumeRemove(ctx, v.Name); {

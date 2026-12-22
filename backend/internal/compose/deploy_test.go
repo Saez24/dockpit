@@ -71,6 +71,7 @@ func deployed1(t *testing.T, model string) *deployEnv {
 	e.s.socket = func() (string, uint32, bool) { return "/run/docker.sock", 999, true }
 	e.s.runDir = filepath.Join(t.TempDir(), "run")
 	e.s.audit = func(ev AuditEvent) { d.events = append(d.events, ev) }
+	e.s.auditSync = func(ev AuditEvent) error { d.events = append(d.events, ev); return nil }
 	// up creates one running container for "app".
 	d.up.run = func(_ context.Context, emit func(string, bool)) upResult {
 		emit(" Container web-app-1  Started", false)

@@ -72,6 +72,8 @@ type env struct {
 	// calls are the other changes, fail their errors.
 	calls []string
 	fail  map[string]error
+	// onCall runs before a change takes effect.
+	onCall func(string)
 }
 
 func (e *env) NetworkList(context.Context) ([]dockeredit.StackNetworkInfo, error) {
@@ -124,6 +126,9 @@ func (e *env) VolumeInspect(_ context.Context, name string) ([]byte, error) {
 // makes one of them fail, and each takes effect on the fake state.
 func (e *env) call(c string) error {
 	e.calls = append(e.calls, c)
+	if e.onCall != nil {
+		e.onCall(c)
+	}
 	return e.fail[c]
 }
 

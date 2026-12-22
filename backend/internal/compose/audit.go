@@ -27,6 +27,10 @@ const (
 	OpRemovePreview = "remove_preview"
 	OpRemove        = "remove"
 	OpUnregister    = "unregister"
+	// OpNetworkRemove and OpVolumeRemove name the one object a removal job is
+	// about to delete; they are only written with startSuffix.
+	OpNetworkRemove = "network_remove"
+	OpVolumeRemove  = "volume_remove"
 	startSuffix     = "_start"
 )
 

@@ -37,6 +37,10 @@ func (s *Service) Unregister(ctx context.Context, actor, name string, in Unregis
 	// loads it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// What a killed job left is not ended yet.
+	if s.recovering.Load() {
+		return none, &Error{Code: CodeBusy, RetryAfter: 5}
+	}
 	if err := s.idle(name); err != nil {
 		return none, err
 	}

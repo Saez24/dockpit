@@ -38,6 +38,9 @@ type Config struct {
 	JobLock func() (release func(), ok bool)
 	// Audit receives the records of jobs, which end after their request.
 	Audit func(AuditEvent)
+	// AuditSync reports a failed write. Without it a removal keeps every
+	// network and volume.
+	AuditSync func(AuditEvent) error
 	// Probe replaces the availability check (tests); nil checks the host.
 	Probe func(context.Context) Availability
 }
@@ -72,6 +75,8 @@ type Service struct {
 	lock   func() (func(), bool)
 	runDir string
 	audit  func(AuditEvent)
+	// auditSync writes a record that must exist before a job goes on.
+	auditSync func(AuditEvent) error
 	// recovering is set while a killed job is being ended.
 	recovering atomic.Bool
 	recoverMu  sync.Mutex
@@ -103,6 +108,10 @@ func New(c Config) *Service {
 	if audit == nil {
 		audit = func(AuditEvent) {}
 	}
+	auditSync := c.AuditSync
+	if auditSync == nil {
+		auditSync = func(AuditEvent) error { return errors.New("no audit") }
+	}
 	lock := c.JobLock
 	if lock == nil {
 		var own sync.Mutex
@@ -114,7 +123,7 @@ func New(c Config) *Service {
 		}
 	}
 	return &Service{
-		up: newUpUnit(), socket: checks.socket, lock: lock, runDir: composeRunDir, audit: audit, jobs: map[string]*job{},
+		up: newUpUnit(), socket: checks.socket, lock: lock, runDir: composeRunDir, audit: audit, auditSync: auditSync, jobs: map[string]*job{},
 		store: store{stateDir: c.StateDir}, lookup: c.Lookup, isAdmin: c.IsAdmin, engine: c.Engine, log: log,
 		probe: probe, runner: newFileUnit(c.HelperSocket, c.DockerSocket), now: time.Now,
 		config: newConfigUnit(c.HelperSocket, c.DockerSocket), mounts: readMounts, sysNet: "/sys/class/net", policy: c.Policy,

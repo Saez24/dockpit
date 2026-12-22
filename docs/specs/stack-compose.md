@@ -404,7 +404,7 @@ Text: „Die bisherigen Container werden ersetzt. Daten ziehen nicht mit um. Das
 
 - **Stoppen/Starten:** Engine-API, **nur eigene Container** (SC-19); fremde mit gleichem Projektlabel werden genannt, nicht angefasst. Abhängige zuerst bzw. zuletzt (Label `com.docker.compose.depends_on`, Format `dienst:bedingung:restart`, B0 §22.5; mehrere durch Komma getrennt ist nicht gemessen). Ein Klick, Audit. Start prüft vorher Mounts und Volume-Optionen gegen die Sperrliste.
 - **Entfernen (alle erhöhten Admins):** Logik aus stack-remove (Vorschau, Klassen, Journal, Teilfehler), ohne `compose down`. Nur eigene Container (SC-19), statt `io.dockpit.stack`. Netzwerke des Projekts nur, wenn kein fremder Container dran hängt; externe Netze und Volumes nie. Volumes nur mit Häkchen und nur, wenn sie im gespeicherten Stand stehen oder an eigenen Containern hängen; **nie** Volumes mit fremdem Projektlabel oder an fremden Containern. **Namen eintippen**. Danach löscht nur ein Entfernen durch den Eigentümer `deployed.*`; entfernt ein anderer Admin, bleiben sie erhalten. Datei und Ordner im Home bleiben immer.
-- **Registrierung löschen (N-2):** nur der Eigentümer (UID und Name). Gibt es das Konto `ownerName` nicht mehr oder hat es eine andere UID, jeder erhöhte Admin. „Gibt es nicht mehr“ gilt nur bei der eindeutigen Antwort „unbekannter Benutzer“; ein Fehler der Namensauflösung (NSS, LDAP) führt zur Ablehnung. Immer nur ohne eigene Container und Netzwerke; löscht `vars.json` und Stand, **Namen eintippen**, Audit (bei der Ausnahme mit altem Eigentümer und Grund).
+- **Registrierung löschen (N-2):** nur der Eigentümer (UID und Name). Gibt es das Konto `ownerName` nicht mehr oder hat es eine andere UID, jeder erhöhte Admin. „Gibt es nicht mehr“ gilt nur bei der eindeutigen Antwort „unbekannter Benutzer“; ein Fehler der Namensauflösung (NSS, LDAP) führt zur Ablehnung. Immer nur ohne eigene Container und Netzwerke; löscht `vars.json` und Stand, **Namen eintippen**, Audit (bei der Ausnahme mit altem Eigentümer und Grund). Grenze: Fällt LDAP/SSSD aus, kann die Namensauflösung fälschlich „unbekannter Benutzer“ statt eines Fehlers melden; dann darf ein anderer erhöhter Admin die Registrierung löschen (nie Datei, Ordner oder laufende Ressourcen).
 - Einzelne Stack-Container bleiben in Bearbeiten und Entfernen gesperrt (`compose_managed`), mit Verweis auf den Stack.
 
 ## 12. Audit
@@ -973,6 +973,10 @@ B5 gebaut: Stoppen, Starten, `remove.preview`/`remove`, `unregister`; dazu B4-5 
 - `unregister` verlangt: keine eigenen Container und kein Netzwerk, das ein Entfernen jetzt löschen würde. Netze, an denen fremde Container hängen, sperren nicht.
 - Starten wartet auf `service_healthy` und `service_completed_successfully` (höchstens 60 s); ein Erfolgsnachweis nach SC-13 findet nicht statt.
 - Stoppen und Starten ändern `lastOutcome` nicht.
+- Vor jedem gelöschten Netzwerk und Volume schreibt der Job synchron `network_remove_start` bzw. `volume_remove_start` (Job-ID, Name), erst nach den Prüfungen und direkt vor dem Aufruf. Lässt sich der Eintrag nicht schreiben, bleibt das Objekt (`kept`, `network_kept`/`volume_kept`).
+- Starten prüft die Sperrliste vor dem Job für alle Container und im Job je Container noch einmal direkt vor dem Start; schlägt die zweite Prüfung an: `failed`/`start`. Pausierte Container bleiben pausiert (`unchanged`).
+- Scheitert beim Entfernen ein Stopp, versucht der Wiederanlauf jeden gestoppten Container, auch wenn einer nicht startet.
+- `unregister` antwortet `busy`, solange ein unterbrochener Job nicht beendet ist.
 - Neue Werte: `no_changes` (422, bestehender Code), `conflict` mit `reason: resources`, Job-Felder `kind`, `objects`, `notes`.
 
 **Nicht gemessen:** SC-V-8, `depends_on`-Label mit mehreren Einträgen (§22.5).

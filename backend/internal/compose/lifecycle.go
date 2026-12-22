@@ -298,11 +298,17 @@ func (s *Service) StartStack(ctx context.Context, actor, name string, ev *AuditE
 				switch {
 				case ctx.Err() != nil:
 					return stoppedBy(ctx)
-				case c.State == "running" || c.State == "restarting":
+				// A paused one is not resumed, and the engine refuses to start it.
+				case active(c):
 					j.result(i, ResultUnchanged)
 					continue
 				}
 				err := s.waitDependencies(ctx, c, order)
+				// Again: a link or a volume may have changed while the job
+				// started and waited for others.
+				if err == nil {
+					err = s.startable(ctx, a, []dockeredit.StackContainer{c})
+				}
 				if err == nil {
 					err = s.startContainer(ctx, c.ID)
 				}
@@ -396,7 +402,7 @@ func (s *Service) startable(ctx context.Context, a account, list []dockeredit.St
 	}
 	var f findings
 	for _, c := range list {
-		if c.State == "running" || c.State == "restarting" {
+		if active(c) {
 			continue
 		}
 		raw, err := s.engine.ContainerInspect(ctx, c.ID, false)
