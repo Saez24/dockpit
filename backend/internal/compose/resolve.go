@@ -30,6 +30,16 @@ var protectedRoots = []string{"/run/dockpit", composeRunDir, webStateDir, helper
 // unverifiableRoots are seen differently by the helper than by dockerd.
 var unverifiableRoots = []string{"/tmp", "/var/tmp", "/root", "/run/user"}
 
+// hiddenTrees exist for the helper, but its unit hides what is in them
+// (ProtectKernelModules, InaccessiblePaths of systemd): the folder itself can
+// be judged, nothing below it.
+var hiddenTrees = []string{"/usr/lib/modules", "/run/credentials"}
+
+// hidden reports a path below one of the hidden trees.
+func hidden(p string) bool {
+	return slices.ContainsFunc(hiddenTrees, func(root string) bool { return p != root && within(p, root) })
+}
+
 // highWarningExact are bind sources that get the level high by themselves,
 // highWarningTrees with everything below them (spec §6, §7).
 var (
@@ -90,7 +100,7 @@ func (r *resolver) rules(p string) string {
 	switch {
 	case withinAny(p, r.protected):
 		return FindPathProtected
-	case withinAny(p, unverifiableRoots):
+	case withinAny(p, unverifiableRoots), hidden(p):
 		return FindPathUnverifiable
 	}
 	if procEntry(p, "/proc") {

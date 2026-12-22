@@ -188,6 +188,8 @@ func TestCheckFindings(t *testing.T) {
 		{"protected", bindService("/var/lib/dockpit/tls"), "", []string{FindPathProtected}},
 		{"process", bindService("/proc/1/root"), "", []string{FindPathProtected}},
 		{"unverifiable", bindService("/tmp/x"), "", []string{FindPathUnverifiable}},
+		{"hidden from the helper", bindService("/usr/lib/modules/6.12/kernel"), "",
+			[]string{FindPathUnverifiable}},
 		{"missing outside home", bindService("/srv/data"), "", []string{FindBindMissing}},
 		{"dollar", bindService("/home/alice/a$$b"), "", []string{FindPathInvalid}},
 		{"volume type", service(`"volumes":[{"type":"other","source":"x","target":"/x"}]`), "",
