@@ -661,7 +661,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 			deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()})
 	}
 	if e.previous != nil {
-		as.record.Inputs = append(as.record.Inputs, last.Inputs...)
+		as.record.Inputs = mergeInputs(last.Inputs, as.record.Inputs)
 		for _, known := range last.Warnings {
 			if fileWarnings[known.Code] {
 				as.record.Warnings = append(as.record.Warnings, known)
@@ -675,6 +675,19 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		as.draftAuthor = draft.Owner
 	}
 	return as, nil
+}
+
+// mergeInputs keeps the inputs of the deployed state: a file read again
+// replaces its entry. No path is added: a secrets file that is no input of the
+// files would make the next check of the folder see a change.
+func mergeInputs(last, read []deployedInput) []deployedInput {
+	out := slices.Clone(last)
+	for _, in := range read {
+		if i := slices.IndexFunc(out, func(o deployedInput) bool { return o.Path == in.Path }); i >= 0 {
+			out[i] = in
+		}
+	}
+	return out
 }
 
 // secretHashes are the hashes of everything a container gets as a secret or

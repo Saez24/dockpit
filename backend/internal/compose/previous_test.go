@@ -101,6 +101,12 @@ func TestPrevious(t *testing.T) {
 		if up.Pull != PullNever || !strings.Contains(string(up.Model), `"image":"`+oldImage+`"`) {
 			t.Errorf("up = %s %s", up.Pull, up.Model)
 		}
+		// The start and the end name the effective pull policy.
+		for _, ev := range d.events[len(d.events)-2:] {
+			if ev.Pull != PullNever {
+				t.Errorf("audit %s pull = %q", ev.Operation, ev.Pull)
+			}
+		}
 		// The state keeps the reference, so the next run judges it again.
 		modelFile, _ := deployedFiles(st.JobID)
 		stored, ok := d.stateFile(modelFile)
@@ -139,6 +145,15 @@ func TestUpdateImages(t *testing.T) {
 	})
 }
 
+func TestMergeInputs(t *testing.T) {
+	last := []deployedInput{{Path: "a", Content: "1"}, {Path: "b", Content: "1"}}
+	got := mergeInputs(last, []deployedInput{{Path: "b", Content: "2"}, {Path: "c", Content: "2"}})
+	want := []deployedInput{{Path: "a", Content: "1"}, {Path: "b", Content: "2"}}
+	if !slices.Equal(got, want) || last[1].Content != "1" {
+		t.Errorf("mergeInputs = %+v, last %+v", got, last)
+	}
+}
+
 func TestPreviousUnavailable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := deployed1(t, service(""))
@@ -156,6 +171,22 @@ func TestPreviousUnavailable(t *testing.T) {
 		}
 		_, err = d.checkDeployed("alice", "")
 		wantCode(t, err, CodeStorage)
+
+		// A record without an image ID does not vouch for the image of today.
+		d = applied(t, service(""))
+		if p, _, err = d.s.store.load("web"); err != nil {
+			t.Fatal(err)
+		}
+		p.Deployed.Services[0].ImageID = ""
+		data, err := encodeJSON(p)
+		if err == nil {
+			err = d.s.store.write("web", projectFile, data)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.checkDeployed("alice", "")
+		wantCode(t, err, CodePreviousUnavailable)
 	})
 }
 
@@ -232,6 +263,31 @@ func TestPreviousSecrets(t *testing.T) {
 		changed = hashHex([]byte("one"))
 		if res, err = d.checkDeployed("alice", ""); err != nil || res.Draft != nil {
 			t.Fatalf("shared, unchanged = %+v, %v", res, err)
+		}
+
+		// Deploying the state again keeps one entry per input path.
+		inputs := func() int {
+			p, _, err := e.s.store.load("web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(p.Deployed.Inputs)
+		}
+		first := inputs()
+		for _, content := range []string{"two", "three"} {
+			changed = hashHex([]byte(content))
+			if _, st := d.startDeployed(t, ""); st.Outcome != JobApplied || inputs() != first {
+				t.Fatalf("%s: %+v, inputs %d, first %d", content, st, inputs(), first)
+			}
+		}
+		// The file source sees the same inputs: nothing changed, no draft.
+		e.answer = func(p ConfigPlan) ConfigAnswer {
+			out := answer(p)
+			out.Files = []ModelFile{{Path: secret, State: FileReadOK, SHA256: changed}}
+			return out
+		}
+		if res, err = d.check("alice", d.rev); err != nil || res.Draft != nil {
+			t.Fatalf("file check = %+v, %v", res, err)
 		}
 	})
 }
@@ -336,8 +392,12 @@ func TestCreateResources(t *testing.T) {
 		t.Fatalf("made = %v", d.madeNets)
 	}
 	// The nonce is not used up.
-	if err := create(func(*NetworkCreateRequest) {}); err != nil {
+	var ev AuditEvent
+	if _, err := d.s.NetworkCreate(t.Context(), "alice", grant, "web", good, &ev); err != nil {
 		t.Fatal(err)
+	}
+	if ev.Gateway != "192.168.1.1" || ev.IPRange != "192.168.1.192/27" {
+		t.Errorf("audit = %+v", ev)
 	}
 	if n := d.madeNets; len(n) != 1 || n[0].Parent != "eth0" || n[0].Pool.IPRange != "192.168.1.192/27" {
 		t.Errorf("made = %+v", n)

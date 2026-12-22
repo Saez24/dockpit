@@ -68,9 +68,10 @@ type AuditEvent struct {
 	JobID, DraftAuthor string
 	Images             []AuditImage
 	// Networks and Volumes are the external resources asked to be created,
-	// with driver, parent and subnet of a network.
+	// with driver, parent and addresses of a network.
 	Networks, Volumes      []string
 	Driver, Parent, Subnet string
+	Gateway, IPRange       string
 	// OriginDirs are the folders the taken over containers were made in.
 	OriginDirs []string
 }

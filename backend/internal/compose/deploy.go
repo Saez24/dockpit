@@ -148,6 +148,13 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 			s.log.Error("compose job file not removed", "stack", name, "error", err)
 		}
 	}
+	forceRecreate, pull := as.result.Plan.ForceRecreate, req.Pull
+	if req.Source == SourceDeployed && pull == PullMissing {
+		// Bringing the deployed state back fetches nothing (E-6).
+		pull = PullNever
+	}
+	// The audit names what Compose is told, not what was asked for.
+	ev.Pull = pull
 	ev.JobID, ev.DraftAuthor = j.id, as.draftAuthor
 	start := *ev
 	start.Operation, start.Outcome = OpDeployStart, OutcomeSuccess
@@ -160,11 +167,6 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		return none, fail(CodeInternal, "", fmt.Errorf("audit: %w", err))
 	}
 
-	forceRecreate, pull := as.result.Plan.ForceRecreate, req.Pull
-	if req.Source == SourceDeployed && pull == PullMissing {
-		// Bringing the deployed state back fetches nothing (E-6).
-		pull = PullNever
-	}
 	j.phase, j.force = PhaseFolders, forceRecreate
 	j.started = s.now().UTC()
 	j.services = []ServiceStatus{}

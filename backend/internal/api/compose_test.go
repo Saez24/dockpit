@@ -300,6 +300,17 @@ func TestComposeDeployedAndCreate(t *testing.T) {
 			t.Errorf("reason %s = %d %s", reason, w.Code, w.Body)
 		}
 	}
+	// Name and addresses are recorded also if the helper refuses.
+	e.fake.set("POST "+composeHlp+"/web/networks", stackJSON(403, map[string]any{"error": "denied"}))
+	e.logs.Reset()
+	e.do("POST", composeBase+"/web/networks", `{"network":"lan-net","driver":"macvlan","parent":"eth0",`+
+		`"subnet":"192.168.1.0/24","gateway":"192.168.1.1","ipRange":"192.168.1.192/27",`+
+		`"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`, nil, e.s)
+	for _, want := range []string{"lan-net", `"gateway":"192.168.1.1"`, `"ip_range":"192.168.1.192/27"`} {
+		if !strings.Contains(e.logs.String(), want) {
+			t.Errorf("audit misses %s: %s", want, e.logs.String())
+		}
+	}
 	// The helper never names a home; dockpitd does.
 	list := validComposeList()
 	list["home"] = "/home/RAW"

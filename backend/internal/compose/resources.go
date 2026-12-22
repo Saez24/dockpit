@@ -53,6 +53,14 @@ var (
 // ValidInterface reports whether name has the form of an interface name.
 func ValidInterface(name string) bool { return reInterface.MatchString(name) }
 
+// ValidNetworkName reports whether name has the form of a network to create.
+func ValidNetworkName(name string) bool {
+	return reExternalNetwork.MatchString(name) && !reNetworkIDForm.MatchString(name)
+}
+
+// ValidVolumeName reports whether name has the form of a volume to create.
+func ValidVolumeName(name string) bool { return reResourceName.MatchString(name) }
+
 // NetworkCreateRequest creates a missing external network of the check that
 // issued the nonce. Parent, Subnet, Gateway and IPRange belong to macvlan.
 type NetworkCreateRequest struct {
@@ -203,7 +211,7 @@ func (s *Service) NetworkCreate(ctx context.Context, actor string, grantHash [sh
 		return none, err
 	}
 	n := in.Network
-	if !slices.Contains(bound.MissingNetworks, n) || !reExternalNetwork.MatchString(n) || reNetworkIDForm.MatchString(n) ||
+	if !slices.Contains(bound.MissingNetworks, n) || !ValidNetworkName(n) ||
 		n == "bridge" || n == "host" || n == "none" || n == "default" {
 		return none, invalid(ReasonName)
 	}
@@ -223,6 +231,7 @@ func (s *Service) NetworkCreate(ctx context.Context, actor string, grantHash [sh
 			return none, err
 		}
 		ev.Parent, ev.Subnet = in.Parent, body.Pool.Subnet
+		ev.Gateway, ev.IPRange = body.Pool.Gateway, body.Pool.IPRange
 	default:
 		return none, invalid(ReasonDriver)
 	}
@@ -270,7 +279,7 @@ func (s *Service) VolumeCreate(ctx context.Context, actor string, grantHash [sha
 		return none, err
 	}
 	n := in.Volume
-	if !slices.Contains(bound.MissingVolumes, n) || !reResourceName.MatchString(n) {
+	if !slices.Contains(bound.MissingVolumes, n) || !ValidVolumeName(n) {
 		return none, invalid(ReasonName)
 	}
 	ctx, cancel := context.WithTimeout(ctx, engineTimeout*5)

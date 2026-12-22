@@ -144,6 +144,16 @@ func (s *Server) composeNetworkCreate(c *composeRequest) error {
 	if p, err := netip.ParsePrefix(req.Subnet); err == nil {
 		c.ev.Subnet = p.String()
 	}
+	if g, err := netip.ParseAddr(req.Gateway); err == nil && g.Zone() == "" {
+		c.ev.Gateway = g.String()
+	}
+	if p, err := netip.ParsePrefix(req.IPRange); err == nil {
+		c.ev.IPRange = p.String()
+	}
+	// Recorded also if the helper refuses or does not answer.
+	if compose.ValidNetworkName(req.Network) {
+		c.ev.Networks = []string{req.Network}
+	}
 	var out compose.NetworkResult
 	if err := s.edit.ComposeNetworkCreate(c.r.Context(), c.name, c.token, &req, &out); err != nil {
 		return err
@@ -151,7 +161,6 @@ func (s *Server) composeNetworkCreate(c *composeRequest) error {
 	if out.Network != req.Network || !shortText(out.Network) {
 		return errComposeProjection
 	}
-	c.ev.Networks = []string{out.Network}
 	writeComposeJSON(c.w, out)
 	return nil
 }
@@ -161,6 +170,9 @@ func (s *Server) composeVolumeCreate(c *composeRequest) error {
 	if err != nil {
 		return err
 	}
+	if compose.ValidVolumeName(req.Volume) {
+		c.ev.Volumes = []string{req.Volume}
+	}
 	var out compose.VolumeResult
 	if err := s.edit.ComposeVolumeCreate(c.r.Context(), c.name, c.token, &req, &out); err != nil {
 		return err
@@ -168,7 +180,6 @@ func (s *Server) composeVolumeCreate(c *composeRequest) error {
 	if out.Volume != req.Volume || !shortText(out.Volume) {
 		return errComposeProjection
 	}
-	c.ev.Volumes = []string{out.Volume}
 	writeComposeJSON(c.w, out)
 	return nil
 }

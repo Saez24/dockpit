@@ -199,7 +199,7 @@ func (s *Service) pin(ctx context.Context, m *model, last *deployed) (map[string
 			return nil, err
 		}
 		switch {
-		case record.ImageID == "" && now != "", now != "" && now == record.ImageID:
+		case now != "" && now == record.ImageID:
 			continue
 		case !isImageID(record.ImageID):
 			return nil, gone(name)

@@ -379,6 +379,8 @@ func composeAttrs(ev compose.AuditEvent) []any {
 	add("driver", ev.Driver, ev.Driver != "")
 	add("parent", ev.Parent, ev.Parent != "")
 	add("subnet", ev.Subnet, ev.Subnet != "")
+	add("gateway", ev.Gateway, ev.Gateway != "")
+	add("ip_range", ev.IPRange, ev.IPRange != "")
 	add("dir", ev.Dir, ev.Dir != "")
 	add("file", ev.File, ev.File != "")
 	add("owner_uid", ev.OwnerUID, ev.OwnerUID != 0)
