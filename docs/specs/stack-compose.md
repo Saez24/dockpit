@@ -81,7 +81,7 @@ Neues Verzeichnis neben dem alten `stacks/` (S-4):
 - **Anlegen („YAML einfügen“):** der Datei-Worker (§5.1) legt fehlende Ordner (`0750`) und die Datei (`0640`, `O_EXCL`) als Admin an. Existiert eine der vier Dateien schon → `compose_file_exists`, die Oberfläche bietet „Vorhandene Datei übernehmen“ an.
 - **Eigentümer** ist das Konto `ownerUid`/`ownerName` aus `project.json`. `register` setzt es auf den Handelnden und verlangt auch beim Übernehmen, dass Ordner und Datei seiner UID gehören.
 - **Schreiben** (Datei und Variablen, F-4/F-7) nur, wenn UID **und** Name des Handelnden dem Eigentümer entsprechen und Ordner und Datei dieser UID gehören, sonst `compose_file_readonly`. Gehört die Datei oder der Ordner inzwischen einer anderen UID → fail closed `compose_owner_changed` (auch für den Eingetragenen); `check`/`deploy` bleiben möglich, dann **immer** mit `foreign_draft` (§6).
-- **Schreibweg:** Temp-Datei im selben Ordner (`O_EXCL`), Gruppe der alten Datei per `fchown(-1, gid)`; gelingt das nicht, wird `g-w` entfernt. Modus der alten Datei ohne `o-w`, setuid, setgid und Sticky; `fsync`, `rename`, `fsync` des Ordners. ACLs der alten Datei gehen dabei verloren, und mit ihnen die Gruppenrechte: Bei einer Datei mit ACL sind die Gruppenbits die ACL-Maske, deshalb wird `g-rwx` gesetzt (strenger als vorher). Die Oberfläche nennt das beim Speichern einer Datei mit ACL.
+- **Schreibweg:** Temp-Datei im selben Ordner (`O_EXCL`), Gruppe der alten Datei per `fchown(-1, gid)`; gelingt das nicht, wird `g-rwx` entfernt (die Gruppe ist dann die des Schreibenden und bekommt nichts). Modus der alten Datei ohne `o-w`, setuid, setgid und Sticky; `fsync`, `rename`, `fsync` des Ordners. ACLs der alten Datei gehen dabei verloren, und mit ihnen die Gruppenrechte: Bei einer Datei mit ACL sind die Gruppenbits die ACL-Maske, deshalb wird `g-rwx` gesetzt (strenger als vorher). Die Oberfläche nennt das beim Speichern einer Datei mit ACL.
 - **Lesen:** `O_NOFOLLOW|O_NONBLOCK` für jede Komponente unterhalb des Homes (ein FIFO blockiert so nicht; gilt auch für Secret- und Config-Dateien), reguläre Datei, ≤ 256 KiB, gültiges UTF-8. Symlink als Compose-Datei → `compose_file_invalid`.
 - **Revision** = base64url(SHA-256 der Bytes). `save` verlangt `baseRevision`; weicht die Datei ab (Konsole, git) → `409 stack_revision_conflict`, die Oberfläche lädt neu. Das Zeitfenster zwischen Vergleich und `rename` bleibt (nur gegenüber Prozessen mit Schreibrecht im Ordner).
 - **Externe Änderung:** kein Fehler. `get` zeigt `changedOutside`, wenn die Revision nicht `savedRevision` ist. Bereitgestellt wird immer, was geprüft wurde.
@@ -328,7 +328,7 @@ Der Dialog zeigt Eigentümer, Zeitpunkt, Images und die Liste der Eingabedateien
 | Bind, vorhanden | Warnungen nach §6 |
 | Bind fehlt, unter `/home/<Admin>/` | anlegen (E-5): Regeln EF-10/EF-11 und Unit `dockpit-stackdir` aus stack-env-folders §5 (inkl. Ausschlüsse `~/bin`, Name mit Punkt, `read_only`) |
 | Bind fehlt, sonst | **Ablehnung** `bind_source_missing` mit Befehl zum Kopieren, wo sicher möglich |
-| unter `/tmp`, `/var/tmp`, `/root`, `/run/user`: geschrieben, aufgelöst **oder** als Zwischenziel eines Links | Ablehnung `bind_source_unverifiable` (Helper sieht eigene Ansicht) |
+| unter `/tmp`, `/var/tmp`, `/root`, `/run/user`: geschrieben, aufgelöst **oder** als Zwischenziel eines Links; **unterhalb** von `/usr/lib/modules` (auch über `/lib`) und `/run/credentials` (die Ordner selbst bleiben erlaubt, §24) | Ablehnung `bind_source_unverifiable` (Helper sieht eigene Ansicht) |
 
 - **SC-12 Sperrliste:** Bind-Quelle, `driver_opts.device`, jeder absolute Pfad in `driver_opts.o` (insbesondere jeder Eintrag von `lowerdir`, `upperdir`, `workdir`) und `secrets`/`configs file:` werden abgelehnt, wenn sie gleich oder unter `/run/dockpit`, `/run/dockpit-compose`, `/var/lib/dockpit`, `/var/lib/dockpit-helper` liegen. **Alles unter `/proc/<Zahl|self|thread-self>` ist abgelehnt, einschließlich dieses Ordners selbst** (Magic-Links wie `/proc/1/root/…` umgehen jede Pfadprüfung). `/proc` selbst, seine nicht numerischen Einträge und `/sys/fs/cgroup` sind Warnung **hoch**. Übergeordnete Ordner (`/`, `/var`, `/run`, `/sys`) bleiben nach C-2 Warnung; der Text sagt, dass sie Dockpits Geheimnisse einschließen.
 - **Auflösung:** durch den root-Helper, Komponente für Komponente, nur Metadaten (`Lstat`, `Readlink`), auch über Links in root-only-Ordnern und über `/var/run`. Bei noch fehlenden Quellen wird der vorhandene Teil aufgelöst und der Rest angehängt. Jeder andere Fehler (Schleife, toter Link, kein Zugriff) = Ablehnung `path_invalid`. Geprüft werden der geschriebene **und** der aufgelöste Pfad.
@@ -820,6 +820,38 @@ Offen für Schritt 4: UI-Hinweis „ACL und Gruppenrechte entfallen“; Anzeige 
 K-1 bis K-6 sind Teil von B2/B3 (§5.2, §6).
 
 Nutzer 2026-12-22: B2 bis B5, K1 und Schritt 4 laufen am Stück bis zum Browser-Test mit neuem Test-Stack.
+
+## 24. Nachtrag B2 (2026-12-22)
+
+B2 gebaut: Config-Worker, Modell- und Pfadprüfung, `POST /{name}/check`.
+
+**SC-V-3 auf Debian 13** (systemd 257.13, Kernel 6.12.118, Compose 5.8.0 und das Release-Binary 2.30.2), echter Helper und `dockpitd`, Units unter `/run`, Wegwerfkonten:
+
+| Nachweis | Befund |
+|---|---|
+| Unit | `dockpit-stackconfig` startet aus dem Helper; argv ohne Stack-Name und Projektpfad; Compose läuft als Admin ohne Capability, `NoNewPrivs`, Seccomp, feste Umgebung, Arbeitsverzeichnis = Projektordner |
+| Sandbox (Probe mit denselben Eigenschaften) | `socket()` für `AF_UNIX`, `AF_INET`, `AF_INET6`, `AF_NETLINK`, `AF_PACKET` `EAFNOSUPPORT`, `io_uring` `EPERM`, nur `lo`, nichts schreibbar, `/etc/shadow`, Dockpit-Zustand und Sockets nicht zu öffnen |
+| SC-20 | Mit per Drop-in erlaubtem `AF_UNIX` bricht der Worker ab (`sandbox_incomplete`, `500`) |
+| `systemd-analyze security` | `dockpit-stackconfig` 0.7, `dockpit-helper` 4.5 |
+| Laufzeit | höchstens 1,3 s; eine blockierende Datei (FIFO als `env_file`) endet nach 28 s mit `config_failed`, die Unit ist danach inaktiv, ein zweiter Admin wartet so lange und bekommt sein Ergebnis |
+| Fremde Dateien | `env_file` (auch über Variable und Symlink), `include`, `extends`, `label_file` auf `/etc/shadow`: `permission denied`; `secrets`/`configs file:` `secret_file_unreadable`; nie Inhalt in der Antwort |
+| `.env` | `COMPOSE_REMOVE_ORPHANS`, `_PROJECT_NAME`, `_FILE`, `_PROFILES` ohne Wirkung, `dotenv_differs`. Entfernte `include` (Git, OCI, SSH), auch mit Schaltern in einer Include-`.env`: `remote_source_disabled` |
+| SC-22 unter `strace` | Jede von Compose geöffnete Projektdatei steht in der Liste (beide Versionen). D-1: ab Tiefe 3 unter 2.30.2 `include_too_deep`, wo schon `config` scheitert `config_failed` wie auf der Konsole. D-2: `include_project_directory_invalid`. D-3, D-4: 5.8.0 `compose_key_unsupported`, 2.30.2 lehnt Compose die Schlüssel selbst ab |
+| Alle übrigen Schlüssel | unter beiden Versionen ohne `compose_key_unsupported` (2.30.2 kennt `label_file`, `pull_refresh_after`, `umask`, `use_api_socket` nicht; `gpus` nur als Liste) |
+| Pfade, Übernahme, Entwurf | Sperrliste, `/proc`, `volume_type_unsupported`, fehlende Ordner, Warnungen, `takeover`, `container_name_in_use`, `container_writable` (Bind und Volume mit `device`), zweiter Admin (`not_owner`, `compose_file_unreadable`) wie beschrieben; Variablenwerte nicht in Antwort, Journal oder Audit |
+
+**Behoben:** `ProtectKernelModules=` verdeckt dem Helper `/usr/lib/modules`. Ein vorhandener Unterordner als Bind wurde als `bind_source_missing` gemeldet; jetzt `bind_source_unverifiable` (§7). `/lib/modules` selbst geht. Sonst sieht der Helper jeden geprüften Pfad wie der Host, auch nach seinem Start eingehängte Dateisysteme. Soll ein Unterordner erlaubt werden, braucht es eine Änderung der Helper-Unit (Elena).
+
+**Abweichungen der Umsetzung:**
+
+- `config --variables` nur nach bestem Wissen: Scheitert es (Variable in einem `include`-Pfad), bleibt die Liste leer und das echte `config` entscheidet. 2.30.2 ignoriert `--format json` und liefert eine Tabelle, die der Worker liest.
+- Sonden laufen nur, wenn ein Rohwert `$` enthält; sonst ist der Wert schon das Ergebnis.
+- Scheitert `fchown` beim Speichern, entfallen alle Gruppenrechte (`g-rwx`, §3.3 angepasst).
+- `GET /{name}` hat eine Rate von 60/min je Benutzer.
+
+**Nicht nachgewiesen:** Stack `network` mit und ohne `migration` (nicht angefasst); `label_file`-Ergänzung nach `check` gegen den Container (braucht `deploy`, B3); Inhalt der Variablenliste unter 2.30.2 auf der VM; Debian 12.
+
+**Offen:** Eine abgelaufene Zeit erscheint als `config_failed` ohne Text; ein eigener Befund wäre verständlicher.
 
 ## Quellen
 

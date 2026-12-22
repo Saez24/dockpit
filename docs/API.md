@@ -1029,7 +1029,7 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `include_cycle` | `path` | Zyklus in `include` oder `extends` |
 | `input_limit`, `input_unsupported`, `input_unreadable` | `path` | Zu viele oder zu große Eingabedateien; nicht unterstützte Form; nicht lesbar |
 | `inputs_incomplete` | `path` | Compose nennt eine Datei, die die Prüfung nicht erfasst hat |
-| `path_invalid`, `path_protected`, `bind_source_unverifiable` | `service`, `key`, `name`, `path` | Pfad nicht auflösbar oder mit `$`; Geheimnisse von Dockpit oder `/proc`; unter `/tmp`, `/var/tmp`, `/root`, `/run/user` |
+| `path_invalid`, `path_protected`, `bind_source_unverifiable` | `service`, `key`, `name`, `path` | Pfad nicht auflösbar oder mit `$`; Geheimnisse von Dockpit oder `/proc`; unter `/tmp`, `/var/tmp`, `/root`, `/run/user`, unterhalb von `/usr/lib/modules` und `/run/credentials` |
 | `bind_source_missing` | `service`, `key`, `name`, `path`, `command` | Quelle fehlt und wird nicht angelegt; `command` ist ein Befehl zum Kopieren |
 | `secret_file_unreadable` | `key`, `path` | Datei eines Secrets oder Configs fehlt oder ist nicht lesbar |
 | `volume_type_unsupported` | `service`, `key`, `name` | Mount-Typ oder Volume-Optionen nicht unterstützt |
