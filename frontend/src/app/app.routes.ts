@@ -27,6 +27,7 @@ export const routes: Routes = [
         path: 'stacks/:name', canDeactivate: [confirmLeave],
         loadComponent: () => import('./features/stacks/compose/page/page').then((m) => m.ComposeStackPage),
       },
+      { path: 'settings', loadComponent: () => import('./features/settings/settings').then((m) => m.Settings) },
     ],
   },
   { path: '**', redirectTo: '' },

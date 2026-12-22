@@ -20,6 +20,7 @@ export class Shell {
     { path: '/dashboard', labelKey: 'nav.dashboard' },
     { path: '/containers', labelKey: 'nav.containers' },
     { path: '/stacks', labelKey: 'nav.stacks' },
+    { path: '/settings', labelKey: 'nav.settings' },
   ];
 
   protected async logout() {

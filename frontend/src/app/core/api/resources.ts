@@ -4,6 +4,8 @@ import { DOCUMENT } from '@angular/common';
 import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import { ContainerInfo } from './api.service';
 import { ComposeList, parseComposeList } from './compose';
+import { RegistryEntry, parseRegistryList } from './registry';
+import { REGISTRIES_URL } from './registry.service';
 import { COMPOSE_URL } from './compose.service';
 import { DiskInfo, DockerNetwork, DockerSummary, DriveInfo } from './types';
 import { parseSecretFolderList, SecretFolderList } from './secret-folder';
@@ -63,6 +65,16 @@ export const secretFoldersResource = (owner: () => string | null): HttpResourceR
   httpResource<SecretFolderList>(
     () => (owner() ? { url: SECRET_FOLDERS_URL, context: new HttpContext().set(NO_ELEVATION_PROMPT, true) } : undefined),
     { parse: parseSecretFolderList },
+  );
+
+/**
+ * `GET /api/registries` (Verwaltungszugriff ohne Verlängerung). `owner` wie bei den Secrets-Ordnern: ohne
+ * Verwaltungszugriff keine Abfrage, und der Wert wird verworfen. Kein Passwort-Dialog und kein Polling.
+ */
+export const registriesResource = (owner: () => string | null): HttpResourceRef<RegistryEntry[] | undefined> =>
+  httpResource<RegistryEntry[]>(
+    () => (owner() ? { url: REGISTRIES_URL, context: new HttpContext().set(NO_ELEVATION_PROMPT, true) } : undefined),
+    { parse: parseRegistryList },
   );
 
 /**

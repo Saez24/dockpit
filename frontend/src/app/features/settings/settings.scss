@@ -1,0 +1,54 @@
+@use '../stacks/compose/shared/compose';
+
+:host {
+  @include compose.page(960px);
+}
+@include compose.card;
+h3 {
+  margin: 0;
+  font-size: var(--ed-h3);
+}
+.hint {
+  margin: var(--space-1) 0 var(--space-3);
+  font-size: var(--ed-hint);
+  color: var(--muted);
+}
+.warn {
+  color: var(--warn);
+}
+.entries {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+
+  > li {
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+}
+.row {
+  display: grid;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+@container compose (min-width: 600px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+}
+.name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+summary {
+  min-block-size: var(--ed-ctl);
+  align-content: center;
+  cursor: pointer;
+}
+app-registry-form {
+  margin-top: var(--space-3);
+}
+app-registry-form.add {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}

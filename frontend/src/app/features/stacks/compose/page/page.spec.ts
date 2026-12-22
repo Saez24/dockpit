@@ -93,6 +93,56 @@ describe('ComposeStackPage', () => {
     warnings: [{ code: 'bind', level: 'normal', value: '{"source":"/a‮…', new: true, line: 3 }],
   });
 
+  const LOGINS = {
+    used: ['ghcr.io'], skipped: [{ registry: 'docker.io', reason: 'paused' }], storeUnreadable: false,
+  };
+  const loginsIn = (scope: string) => (el.querySelector(scope) ?? document.querySelector(scope))
+    ?.querySelector('[data-registry-logins]') ?? null;
+
+  it('registryLogins: im Prüfergebnis auch ohne Warnungen, mit Link zu den Einstellungen', async () => {
+    await open(composeDetail());
+    await click('[data-action="check"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck({ registryLogins: LOGINS }));
+    const section = loginsIn('section.warnings')!;
+    expect(section.textContent).toContain('ghcr.io');
+    expect(section.textContent).toContain(de['compose.registryLogins.reason.paused']);
+    expect(section.querySelector('a')?.getAttribute('href')).toBe('/settings');
+  });
+
+  it('registryLogins: leere Listen zeigen nichts, storeUnreadable sagt „unbekannt“', async () => {
+    await open(composeDetail());
+    await click('[data-action="check"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck());
+    expect(el.querySelector('section.warnings')).toBeNull();
+    expect(el.querySelector('[data-registry-logins]')).toBeNull();
+    await click('[data-action="check"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck({ registryLogins: { used: [], skipped: [], storeUnreadable: true } }));
+    expect(el.querySelector('[data-unreadable]')?.textContent).toContain(de['compose.registryLogins.storeUnreadable']);
+  });
+
+  it('registryLogins: im Bestätigungsdialog ohne Link', async () => {
+    await open(composeDetail());
+    await click('[data-action="deploy"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck({
+      needsAck: ['warnings'], warnings: [{ code: 'privileged', level: 'high', value: 'true', new: true }], registryLogins: LOGINS,
+    }));
+    await vi.waitFor(() => expect(loginsIn('app-compose-check-dialog')).not.toBeNull());
+    expect(loginsIn('app-compose-check-dialog')!.textContent).toContain('docker.io');
+    expect(loginsIn('app-compose-check-dialog')!.querySelector('a')).toBeNull();
+    await click('app-compose-check-dialog [data-action="cancel"]');
+  });
+
+  it('registryLogins: ohne Dialog bleibt die weggelassene Anmeldung in der Job-Ansicht', async () => {
+    await open(composeDetail());
+    await click('[data-action="deploy"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck({ registryLogins: LOGINS }));
+    await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    expect(document.querySelector('app-compose-check-dialog')).toBeNull();
+    expect(el.querySelector('app-compose-job')).not.toBeNull();
+    expect(el.querySelector('[data-registry-logins]')?.textContent).toContain('docker.io');
+    http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+  });
+
   it('needsAck: Dialog, gekürzter Wert und Bidi-Zeichen sichtbar, deploy erst nach dem Klick', async () => {
     await open(composeDetail());
     await click('[data-action="deploy"]');

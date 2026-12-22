@@ -1,0 +1,65 @@
+<form novalidate (submit)="submit($event)" [attr.aria-labelledby]="prefix() + '-title'">
+  <h4 [id]="prefix() + '-title'">
+    @if (replace(); as entry) {
+      <app-safe-text [note]="false" [text]="locale.format('settings.registries.form.titleReplace', { registry: entry.registry })" />
+    } @else {
+      {{ locale.t('settings.registries.form.title') }}
+    }
+  </h4>
+
+  @if (!replace()) {
+    <div class="field-row">
+      <label [for]="prefix() + '-registry'">{{ locale.t('settings.registries.form.registry.label') }}</label>
+      <div>
+        <input [id]="prefix() + '-registry'" type="text" class="text-input wide mono" [formField]="f.registry"
+          [attr.list]="prefix() + '-list'" autocomplete="off" autocapitalize="off" spellcheck="false"
+          [attr.aria-invalid]="showErrors(f.registry) || null"
+          [attr.aria-describedby]="prefix() + '-registry-help' + (showErrors(f.registry) ? ' ' + prefix() + '-registry-err' : '')" />
+        <datalist [id]="prefix() + '-list'">
+          @for (s of suggestions; track s) { <option [value]="s"></option> }
+        </datalist>
+        <app-field-errors [field]="f.registry" [errorId]="prefix() + '-registry-err'" />
+        <p class="hint" [id]="prefix() + '-registry-help'">{{ locale.t('settings.registries.form.registry.help') }}</p>
+      </div>
+    </div>
+  }
+
+  <div class="field-row">
+    <label [for]="prefix() + '-username'">{{ locale.t('settings.registries.form.username.label') }}</label>
+    <div>
+      <input [id]="prefix() + '-username'" type="text" class="text-input wide" [formField]="f.username" autocomplete="off"
+        autocapitalize="off" spellcheck="false" [attr.aria-invalid]="showErrors(f.username) || null"
+        [attr.aria-describedby]="prefix() + '-username-help' + (showErrors(f.username) ? ' ' + prefix() + '-username-err' : '')" />
+      <app-field-errors [field]="f.username" [errorId]="prefix() + '-username-err'" />
+      <p class="hint" [id]="prefix() + '-username-help'">{{ locale.t('settings.registries.form.username.help') }}</p>
+    </div>
+  </div>
+
+  <div class="field-row">
+    <label [for]="prefix() + '-token'">{{ locale.t('settings.registries.form.token.label') }}</label>
+    <div>
+      <input #token [id]="prefix() + '-token'" type="password" class="text-input wide mono" autocomplete="new-password"
+        autocapitalize="off" spellcheck="false" (input)="tokenError.set('')" [attr.aria-invalid]="!!tokenError() || null"
+        [attr.aria-describedby]="prefix() + '-token-help' + (tokenError() ? ' ' + prefix() + '-token-err' : '')" />
+      @if (tokenError()) { <p class="err field-err" [id]="prefix() + '-token-err'">{{ locale.t(tokenError()) }}</p> }
+      <p class="hint" [id]="prefix() + '-token-help'">
+        {{ locale.t('settings.registries.form.token.help') }}
+        @if (registryName() === 'ghcr.io') { {{ locale.t('settings.registries.hint.ghcr') }} }
+        @if (registryName() === 'docker.io') { {{ locale.t('settings.registries.hint.hub') }} }
+      </p>
+    </div>
+  </div>
+
+  <div role="alert">
+    @if (error()) { <p class="err" data-form-error>{{ error() }}</p> }
+    @if (retry.seconds() > 0) { <p class="muted">{{ locale.format('common.retryIn', { seconds: retry.seconds() }) }}</p> }
+  </div>
+
+  <div class="buttons">
+    @if (replace()) {
+      <button matButton="outlined" type="button" data-action="cancel" (click)="cancelled.emit()">{{ locale.t('common.cancel') }}</button>
+    }
+    <button matButton="filled" type="submit" data-action="save" disabledInteractive [disabled]="busy() || retry.seconds() > 0"
+      [attr.aria-busy]="busy()">{{ locale.t('common.save') }}</button>
+  </div>
+</form>

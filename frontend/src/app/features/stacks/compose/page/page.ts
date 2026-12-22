@@ -10,7 +10,7 @@ import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   COMPOSE_WAIT_DEFAULT, COMPOSE_WAIT_MAX, COMPOSE_WAIT_MIN, COMPOSE_YAML_MAX_BYTES, CheckResult, ComposeDetail,
-  Finding, JOB_ID, Warning, isComposeName, parseFindings,
+  Finding, JOB_ID, RegistryLogins, Warning, isComposeName, parseFindings,
 } from '../../../../core/api/compose';
 import { ComposeService } from '../../../../core/api/compose.service';
 import { composeListResource, reloadEvery } from '../../../../core/api/resources';
@@ -27,6 +27,7 @@ import { ComposeFindings } from '../shared/findings';
 import { canStart, canStop } from '../shared/lifecycle';
 import { confirmDiscard } from '../shared/leave';
 import { imperativeState } from '../shared/nav-state';
+import { ComposeRegistryLogins, hasRegistryLogins } from '../shared/registry-logins';
 import { ComposeWarnings } from '../shared/warnings';
 import { YamlEditor } from '../shared/yaml-editor';
 import { ComposeVars } from '../vars/vars';
@@ -49,7 +50,7 @@ const RECHECK_ERRORS: ReadonlySet<string> = new Set(['conflict', 'compose_ack_re
  */
 @Component({
   imports: [
-    ComposeFindings, ComposeJobView, ComposeMissing, ComposeVars, ComposeWarnings, DatePipe, FormField, MatButton,
+    ComposeFindings, ComposeJobView, ComposeMissing, ComposeRegistryLogins, ComposeVars, ComposeWarnings, DatePipe, FormField, MatButton,
     NgTemplateOutlet, RouterLink, SafeText, YamlEditor,
   ],
   host: { '(window:beforeunload)': 'onBeforeUnload($event)' },
@@ -121,6 +122,9 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected readonly jobUpdate = signal(false);
   protected readonly hints = signal<Warning[]>([]);
   protected readonly jobNotes = signal<string[]>([]);
+  /** Anmeldungen der Prüfung zum Job: ohne Dialog sähe sonst niemand eine weggelassene. */
+  protected readonly jobLogins = signal<RegistryLogins | null>(null);
+  protected readonly hasLogins = hasRegistryLogins;
   private origin: Origin = 'file';
   /** i18n-Key zum Befundbereich, wenn das Starten abgelehnt wurde. */
   protected readonly findingsIntro = signal('');
@@ -392,7 +396,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       names?.length ? this.locale.t('compose.unregister.variables') : names ? this.locale.t('compose.unregister.noVariables') : '',
       this.isOwner() ? '' : this.locale.t('compose.unregister.foreign'),
     ].filter(Boolean).join(' ');
-    const { openConfirmName } = await import('../shared/confirm-name-dialog');
+    const { openConfirmName } = await import('../../../../shared/confirm-name-dialog/confirm-name-dialog');
     const confirmed = await openConfirmName(this.injector, {
       title: this.locale.format('compose.unregister.title', { name: this.name }),
       intro,
@@ -428,7 +432,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     if (!this.writable()) return true;
     const names = this.vars.toDelete();
     if (names.length) {
-      const { openConfirmName } = await import('../shared/confirm-name-dialog');
+      const { openConfirmName } = await import('../../../../shared/confirm-name-dialog/confirm-name-dialog');
       const confirmed = await openConfirmName(this.injector, {
         title: this.locale.format('compose.vars.deleteTitle', { name: this.name }),
         intro: this.locale.t('compose.vars.pendingDelete.title'),
@@ -507,7 +511,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       this.hints.set(result.warnings.filter((w) => !w.new));
       this.jobNotes.set(this.notesFor(result));
       this.resetCheck();
-      this.showJob(jobId, this.origin === 'update');
+      this.showJob(jobId, this.origin === 'update', result.registryLogins);
     } catch (error) {
       if (changed || !RECHECK_ERRORS.has(composeErrorBody(error).error)) throw error;
       await this.recheckAndDeploy();
@@ -565,7 +569,8 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.focus('#compose-error');
   }
 
-  private showJob(jobId: string, update = false) {
+  private showJob(jobId: string, update = false, logins: RegistryLogins | null = null) {
+    this.jobLogins.set(logins);
     this.jobUpdate.set(update);
     this.jobId.set(jobId);
     this.phase.set('job');
@@ -578,6 +583,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected async closeJob() {
     this.jobId.set('');
     this.jobNotes.set([]);
+    this.jobLogins.set(null);
     this.list.reload();
     await this.load(this.dirty());
     this.focus('#compose-heading');
@@ -618,6 +624,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.vars.clear();
     this.resetCheck();
     this.hints.set([]);
+    this.jobLogins.set(null);
   }
 
   canLeave(nextUrl: string): boolean | Promise<boolean> {
