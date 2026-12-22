@@ -3,7 +3,7 @@ import {
   signal, untracked, viewChild, runInInjectionContext,
 } from '@angular/core';
 import { MatButton } from '@angular/material/button';
-import { Warning } from '../../../../core/api/compose';
+import { ComposeJob, Warning } from '../../../../core/api/compose';
 import { ComposeService } from '../../../../core/api/compose.service';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { LocaleService } from '../../../../core/i18n/locale.service';
@@ -13,6 +13,25 @@ import { ComposeWarnings } from '../shared/warnings';
 import { ComposeJobPoller } from './job-poller';
 
 const DEPLOY_STEPS = ['folders', 'up', 'verify', 'done'] as const;
+type Step = (typeof DEPLOY_STEPS)[number];
+/** Gründe, die den gescheiterten Schritt eindeutig benennen. */
+const REASON_STEP: Readonly<Record<string, Step>> = {
+  folders: 'folders', sandbox: 'up', unit: 'up', up: 'up', timeout: 'up', verify: 'verify',
+};
+const STEP_MARKS = { done: '✓', current: '●', failed: '✗', open: '○' } as const;
+
+/**
+ * Schritt, an dem ein Job ohne Erfolg endete. Ohne eindeutigen Grund (`state`, abgebrochen,
+ * unterbrochen) zählt die zuletzt gesehene Phase, sonst ob Compose schon etwas ausgegeben hat.
+ */
+function stoppedAt(job: ComposeJob, seen: ComposeJob['phase'] | null): Step {
+  if (Object.hasOwn(REASON_STEP, job.reason)) return REASON_STEP[job.reason];
+  const ran = seen === 'up' || seen === 'verify' || (!seen && job.next > 0);
+  // `state` nach dem Start von Compose: erst das Speichern des Stands ist gescheitert.
+  if (job.reason === 'state') return ran ? 'done' : 'folders';
+  if (seen === 'folders' || seen === 'up' || seen === 'verify') return seen;
+  return ran ? 'up' : 'folders';
+}
 
 /**
  * Fortschritt und Ergebnis eines Jobs (stack-compose-ui.md §8). Ausgabe ausschließlich als Text.
@@ -38,6 +57,8 @@ export class ComposeJobView implements OnInit {
   readonly notes = input<string[]>([]);
   /** Es gibt einen bereitgestellten Stand, der angeboten werden darf. */
   readonly canPrevious = input(false);
+  /** Der Lauf aktualisiert den bereitgestellten Stand. */
+  readonly update = input(false);
   readonly previous = output<void>();
   readonly startAgain = output<void>();
   readonly closed = output<void>();
@@ -63,13 +84,26 @@ export class ComposeJobView implements OnInit {
     const job = this.job();
     return job?.kind === 'start' && job.outcome === 'failed' && job.reason === 'start';
   });
-  protected readonly title = computed(() =>
-    this.locale.format(`compose.job.title.${this.job()?.kind ?? 'deploy'}`, { name: this.name() }));
+  private readonly action = computed(() => {
+    const kind = this.job()?.kind ?? 'deploy';
+    return kind === 'deploy' && this.update() ? 'update' : kind;
+  });
+  protected readonly title = computed(() => {
+    const running = `compose.job.title.${this.action()}`;
+    const ended = `${running}.${this.job()?.outcome}`;
+    return this.locale.format(this.locale.has(ended) ? ended : running, { name: this.name() });
+  });
   protected readonly steps = computed(() => {
     const job = this.job();
     if (job && job.kind !== 'deploy') return [];
-    const at = DEPLOY_STEPS.indexOf((job?.phase ?? 'folders') as (typeof DEPLOY_STEPS)[number]);
-    return DEPLOY_STEPS.map((step, i) => ({ step, done: i < at || (step === 'done' && at === i), current: i === at }));
+    const failed = !!job?.outcome && job.outcome !== 'applied';
+    const phase = job?.phase ?? 'folders';
+    const at = DEPLOY_STEPS.indexOf(failed ? stoppedAt(job, this.poller()!.lastPhase()) : (phase as Step));
+    return DEPLOY_STEPS.map((step, i) => {
+      const state: keyof typeof STEP_MARKS = job?.outcome === 'applied' || i < at ? 'done'
+        : i > at ? 'open' : failed ? 'failed' : 'current';
+      return { step, state, mark: STEP_MARKS[state], outcome: state === 'failed' ? job!.outcome : '' };
+    });
   });
   /** Text für die Status-Region: Phase während des Laufs, sonst Ergebnis. */
   protected readonly statusText = computed(() => {
@@ -78,7 +112,10 @@ export class ComposeJobView implements OnInit {
     if (!job.outcome) return this.locale.t(`compose.job.phase.${job.phase}`);
     if (job.outcome === 'removed') return this.locale.format('compose.remove.done', { name: this.name() });
     if (job.outcome === 'remove_partial') return this.locale.t('compose.remove.partial');
-    if (job.kind === 'deploy') return this.locale.t(`compose.job.outcome.${job.outcome}`);
+    if (job.kind === 'deploy') {
+      const update = `compose.job.update.${job.outcome}`;
+      return this.locale.t(this.update() && this.locale.has(update) ? update : `compose.job.outcome.${job.outcome}`);
+    }
     if (job.outcome === 'applied') {
       return this.locale.format(job.kind === 'stop' ? 'compose.action.done' : 'compose.action.startedDone', { name: this.name() });
     }

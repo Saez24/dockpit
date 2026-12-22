@@ -33,6 +33,8 @@ export class ComposeJobPoller {
   readonly lines = signal<JobLine[]>([]);
   readonly gap = signal(false);
   readonly state = signal<JobPollState>('polling');
+  /** Letzte beobachtete Phase vor `done`; am Ende liefert der Server immer `done`. */
+  readonly lastPhase = signal<ComposeJob['phase'] | null>(null);
   private next = 0;
   private failures = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -80,6 +82,7 @@ export class ComposeJobPoller {
       if (this.stopped) return;
       this.failures = 0;
       this.append(job);
+      if (job.phase !== 'done') this.lastPhase.set(job.phase);
       this.job.set(job);
       if (job.outcome) this.state.set('done');
       else this.schedule(COMPOSE_JOB_POLL_MS);

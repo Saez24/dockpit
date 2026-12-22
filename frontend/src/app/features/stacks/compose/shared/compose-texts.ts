@@ -49,7 +49,8 @@ export function composeErrorText(locale: LocaleService, err: unknown): string {
   const pick = (name: string, params: Record<string, string> = {}): string | null =>
     locale.has(name) ? locale.format(name, params) : null;
   let text: string | null = null;
-  if (error === 'compose_unavailable') {
+  if (error === 'compose_file_missing' && code) text = pick(`compose.error.file_missing.${code}`);
+  else if (error === 'compose_unavailable') {
     text = pick(`compose.unavailable.reason.${code === 'compose_outdated' ? 'compose_outdatedUnknown' : code}`);
   } else if (error === 'compose_dir_invalid') text = pick(`compose.error.dir.${code}`);
   else if (error === 'compose_file_readonly') text = pick(`compose.error.readonly.${code}`);
@@ -63,8 +64,18 @@ export function composeErrorText(locale: LocaleService, err: unknown): string {
   return text ?? (Object.hasOwn(DIRECT, error) ? locale.t(DIRECT[error]) : locale.errorText(err));
 }
 
+export const NO_SERVICE = 'no_service_selected';
+
+/** `no_service_selected` kommt je verfügbarem Profil einmal: eine Meldung, die Namen getrennt. */
+export function mergeNoService(findings: Finding[]): { findings: Finding[]; profiles: string[] } {
+  const profiles = findings.flatMap((f) => (f.code === NO_SERVICE && f.name ? [f.name] : []));
+  const first = findings.findIndex((f) => f.code === NO_SERVICE);
+  return { findings: findings.filter((f, i) => f.code !== NO_SERVICE || i === first), profiles };
+}
+
 export function findingText(locale: LocaleService, f: Finding): string {
-  const key = `composeFindings.${f.code}`;
+  // Ohne Profil (`name`) gibt es nichts auszuwählen.
+  const key = `composeFindings.${f.code}${f.code === NO_SERVICE && !f.name ? '.none' : ''}`;
   if (!CODE.test(f.code) || !locale.has(key)) return locale.t('compose.finding.unknown');
   return locale.format(key, { name: f.name ?? '…', path: f.path ?? '…' });
 }
