@@ -117,4 +117,4 @@ Description: Web-Oberfläche für Docker und Systemauslastung
  .
  Platten, Benutzer, SMB-Freigaben, Updates und System bleiben bei Cockpit.
 CTL
-mkdir -p dist && dpkg-deb --root-owner-group -b "$ROOT" "dist/dockpit_${VERSION}_${ARCH}.deb"
+mkdir -p dist && dpkg-deb --root-owner-group -Zxz -b "$ROOT" "dist/dockpit_${VERSION}_${ARCH}.deb"
