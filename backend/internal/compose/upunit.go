@@ -30,10 +30,11 @@ const (
 // upRun is one run of the unit.
 type upRun struct {
 	plan upPlan
-	// gid is the group of the Docker socket, envFile the source of the
-	// credential.
-	gid     uint32
-	envFile string
+	// gid is the group of the Docker socket, envFile the source of the env
+	// credential, authFile that of the registry logins, "" without any.
+	gid      uint32
+	envFile  string
+	authFile string
 }
 
 // upResult is what a run left behind.
@@ -75,7 +76,9 @@ func newUpUnit() *upUnit {
 func (u *upUnit) args(r upRun) ([]string, error) {
 	// The values go into unit properties, where "%" and ":" have a meaning.
 	if r.gid == 0 || !reSocket.MatchString(r.plan.Socket) || !reSocket.MatchString(r.envFile) ||
-		path.Clean(r.envFile) != r.envFile || path.Clean(r.plan.Socket) != r.plan.Socket {
+		path.Clean(r.envFile) != r.envFile || path.Clean(r.plan.Socket) != r.plan.Socket ||
+		r.plan.Auth != (r.authFile != "") ||
+		r.authFile != "" && (!reSocket.MatchString(r.authFile) || path.Clean(r.authFile) != r.authFile) {
 		return nil, errors.New("invalid unit values")
 	}
 	args := []string{"--no-ask-password", "--unit=" + u.config.Name, "--quiet", "--wait", "--collect", "--pipe"}
@@ -83,6 +86,11 @@ func (u *upUnit) args(r upRun) ([]string, error) {
 	property("DynamicUser=yes")
 	property("SupplementaryGroups=" + strconv.FormatUint(uint64(r.gid), 10))
 	property("LoadCredential=env:" + r.envFile)
+	if r.authFile != "" {
+		property("LoadCredential=" + upAuthName + ":" + r.authFile)
+	}
+	// A core dump would hold the values and logins of the run (S-8).
+	property("LimitCORE=0")
 	property("NoNewPrivileges=yes")
 	property("CapabilityBoundingSet=")
 	property("ProtectSystem=strict")

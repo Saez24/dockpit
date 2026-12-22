@@ -118,6 +118,8 @@ func TestPullCredentialSelection(t *testing.T) {
 		{name: "other registry", ref: "quay.io/a/b:1"},
 		{name: "hub", ref: "nginx:1", sent: true},
 		{name: "hub with mirror", ref: "nginx:1", info: func(i *Info) { i.RegistryConfig.Mirrors = []string{"https://m.example/"} }},
+		// E-R1-6: without RegistryConfig nothing is sent.
+		{name: "no RegistryConfig", ref: "ghcr.io/a/b:1", info: func(i *Info) { i.RegistryConfig = nil }},
 		{name: "insecure", ref: "ghcr.io/a/b:1", code: CodeRegistryInsecure, info: func(i *Info) {
 			i.RegistryConfig.IndexConfigs = map[string]IndexConfig{"ghcr.io": {Name: "ghcr.io"}}
 		}},

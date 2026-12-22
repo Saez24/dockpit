@@ -1,8 +1,12 @@
 package helperapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -76,5 +80,40 @@ func TestRegistryRoutes(t *testing.T) {
 	}
 	if err := c.RegistryDelete(t.Context(), grant, "ghcr.io", "ghcr.io"); err != nil {
 		t.Fatal(err)
+	}
+
+	// E-R1-8: a broken body with a token is not quoted anywhere.
+	logs := &bytes.Buffer{}
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	raw := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	for _, body := range []string{`{"username":"anna","token":"S3cretTokenValue`, `{"S3cretTokenValue":1}`} {
+		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+			req, err := http.NewRequestWithContext(t.Context(), method, "http://helper/v1/registries/ghcr.io",
+				strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+grant)
+			resp, err := raw.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != http.StatusBadRequest || strings.Contains(string(answer), "S3cret") {
+				t.Errorf("%s: %d %s %v", method, resp.StatusCode, answer, err)
+			}
+		}
+	}
+	seen, err := json.Marshal(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := logs.String() + string(seen); strings.Contains(all, "S3cret") {
+		t.Errorf("token logged: %s", all)
 	}
 }

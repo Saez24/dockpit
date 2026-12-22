@@ -35,6 +35,7 @@ func TestUpUnitArgs(t *testing.T) {
 -p DynamicUser=yes
 -p SupplementaryGroups=999
 -p LoadCredential=env:/run/dockpit-compose/x.env
+-p LimitCORE=0
 -p NoNewPrivileges=yes
 -p CapabilityBoundingSet=
 -p ProtectSystem=strict
@@ -83,6 +84,49 @@ compose-up-worker`
 		if _, err := newUpUnit().args(r); err == nil {
 			t.Errorf("args(%d, %q, %q) accepted", r.gid, r.envFile, r.plan.Socket)
 		}
+	}
+}
+
+// UR-T-5: the second credential only with registry logins.
+func TestUpUnitLogins(t *testing.T) {
+	plan := testUpPlan
+	plan.Auth = true
+	args, err := newUpUnit().args(upRun{plan: plan, gid: 999, envFile: "/run/x.env", authFile: "/run/x.auth"})
+	if err != nil || !slices.Contains(args, "LoadCredential=config.json:/run/x.auth") {
+		t.Errorf("args = %v, %v", args, err)
+	}
+	for _, r := range []upRun{
+		{plan: plan, gid: 999, envFile: "/run/x.env"},
+		{plan: testUpPlan, gid: 999, envFile: "/run/x.env", authFile: "/run/x.auth"},
+		{plan: plan, gid: 999, envFile: "/run/x.env", authFile: "/run/a:b"},
+		{plan: plan, gid: 999, envFile: "/run/x.env", authFile: "/run/../x"},
+	} {
+		if _, err := newUpUnit().args(r); err == nil {
+			t.Errorf("args with %q accepted", r.authFile)
+		}
+	}
+	// DOCKER_CONFIG is the credential folder; without the file nothing runs.
+	var env []string
+	var missing error
+	w := upWorker{sandbox: lockedView(),
+		readFile: func(name string) ([]byte, error) {
+			if name == "/run/credentials/dockpit-compose-up.service/config.json" {
+				return nil, missing
+			}
+			return nil, nil
+		},
+		run: func(_ context.Context, _, e []string, _ []byte, _ io.Writer) (int, error) { env = e; return 0, nil }}
+	serveUp(t, w, plan)
+	if !slices.Contains(env, "DOCKER_CONFIG=/run/credentials/dockpit-compose-up.service") {
+		t.Errorf("env = %v", env)
+	}
+	missing, env = fs.ErrNotExist, nil
+	if got := serveUp(t, w, plan); len(got) != 1 || got[0].Code != upFailed || env != nil {
+		t.Errorf("frames = %+v", got)
+	}
+	serveUp(t, w, testUpPlan)
+	if slices.Contains(env, "DOCKER_CONFIG=/run/credentials/dockpit-compose-up.service") || env == nil {
+		t.Errorf("env without logins = %v", env)
 	}
 }
 
@@ -254,7 +298,7 @@ func FuzzReadFrames(f *testing.F) {
 	f.Add([]byte("{\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		readFrames(bytes.NewReader(data), func(line string, cut bool) {
-			maskLine(line, cut, map[string]string{"A": "secretvalue"})
+			maskLine(line, cut, map[string]string{"A": "secretvalue"}, true)
 		})
 	})
 }

@@ -120,6 +120,9 @@ type InputFile struct {
 type KeyUse struct {
 	Service string `json:"service"`
 	Key     string `json:"key"`
+	// On is set for a use_api_socket of a service that is not literally false
+	// or empty (UR-8).
+	On bool `json:"on,omitempty"`
 }
 
 // ModelFile is the result of the access check, as the admin, of a secrets or

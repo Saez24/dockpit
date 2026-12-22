@@ -121,6 +121,10 @@ func Open(dir string, owner dockeredit.OwnerFunc, log *slog.Logger) *Store {
 		log.Warn("registry credentials off: state directory unusable", "error", err)
 		return s
 	}
+	// An interrupted write can have left a copy of the tokens (spec §13).
+	if err := files.RemoveTemp(); err != nil {
+		log.Warn("registry credentials: temporary state files not removed", "error", err)
+	}
 	s.files = files
 	return s
 }

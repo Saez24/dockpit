@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -116,6 +120,38 @@ func TestRegistryRoutes(t *testing.T) {
 	defer mu.Unlock()
 	if len(calls) != n || len(resolved) != lookups {
 		t.Errorf("calls %d->%d, lookups %d->%d", n, len(calls), lookups, len(resolved))
+	}
+}
+
+// E-R1-8: a broken body that holds a token is refused without quoting it in
+// the answer or any log, and nothing reaches the helper.
+func TestRegistryBrokenBody(t *testing.T) {
+	calls := 0
+	e := newPullEnv(t, func(http.ResponseWriter, *http.Request) { calls++ })
+	app := &bytes.Buffer{}
+	e.srv.log = slog.New(slog.NewTextHandler(app, nil))
+	log.SetOutput(app)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	s := e.loginAs(t, "alex")
+	for _, body := range []string{
+		`{"username":"anna","token":"S3cretTokenValue`,
+		`{"username":"anna","token":S3cretTokenValue}`,
+		`{"username":"anna","token":["S3cretTokenValue"]}`,
+		`{"username":"anna","S3cretTokenValue":"x"}`,
+		`{"username":"anna","token":"S3cretTokenValue"} trailing`,
+	} {
+		for _, m := range []string{"PUT", "DELETE"} {
+			w := e.do(m, "/api/registries/ghcr.io", body, nil, s)
+			if w.Code != 400 || strings.Contains(w.Body.String(), "S3cret") {
+				t.Errorf("%s %s: %d %s", m, body, w.Code, w.Body)
+			}
+		}
+	}
+	if all := app.String() + e.logs.String(); strings.Contains(all, "S3cret") {
+		t.Errorf("token logged: %s", all)
+	}
+	if calls != 0 {
+		t.Errorf("%d helper calls", calls)
 	}
 }
 

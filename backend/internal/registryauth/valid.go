@@ -18,7 +18,8 @@ const (
 
 // tokenPrefixes are the forms of well-known access tokens: a user name that
 // starts like one is a token in the wrong field (S-15).
-var tokenPrefixes = []string{"ghp_", "github_pat_", "glpat-", "dckr_pat_"}
+var tokenPrefixes = []string{"ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_", "glpat-",
+	"dckr_pat_", "dckr_oat_"}
 
 // ValidRegistry reports whether r may name the registry of a credential: a
 // registry of the host policy form that is not registry-1.docker.io. Docker

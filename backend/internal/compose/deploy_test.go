@@ -498,7 +498,7 @@ func TestOutputRing(t *testing.T) {
 func TestMaskLineCut(t *testing.T) {
 	// A cut line may end in half a value.
 	line := strings.Repeat("a", 100) + "half-of-a-value"
-	if got := maskLine(line, true, nil); strings.Contains(got, "half") {
+	if got := maskLine(line, true, nil, false); strings.Contains(got, "half") {
 		t.Errorf("maskLine = %q", got)
 	}
 }

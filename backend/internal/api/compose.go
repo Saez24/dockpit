@@ -403,6 +403,7 @@ var composeAllowed = map[string]struct {
 	compose.CodeDockerUnavailable:    {http.StatusServiceUnavailable, compose.OutcomeUnavailable},
 	compose.CodeTooManyConfirmations: {http.StatusTooManyRequests, compose.OutcomeRateLimited},
 	compose.CodeAckRequired:          {http.StatusConflict, compose.OutcomeConflict},
+	compose.CodeAPISocketCredentials: {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 	compose.CodeDenied:               {http.StatusForbidden, compose.OutcomeDenied},
 	compose.CodeJobNotFound:          {http.StatusNotFound, compose.OutcomeInvalid},
 	compose.CodeNoChanges:            {http.StatusUnprocessableEntity, compose.OutcomeInvalid},

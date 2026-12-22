@@ -236,8 +236,10 @@ func (s *Service) Pull(ctx context.Context, user, ref string) (res *Started, cre
 	if ierr != nil {
 		return fail(CodePullUnsupported, pullErr(http.StatusUnprocessableEntity, CodePullUnsupported, fmt.Errorf("docker info: %w", ierr)))
 	}
-	if ic, ok := info.RegistryConfig.IndexConfigs[p.Domain]; ok && !ic.Secure {
-		return fail(CodeRegistryInsecure, pullErr(http.StatusUnprocessableEntity, CodeRegistryInsecure, nil))
+	if rc := info.RegistryConfig; rc != nil {
+		if ic, ok := rc.IndexConfigs[p.Domain]; ok && !ic.Secure {
+			return fail(CodeRegistryInsecure, pullErr(http.StatusUnprocessableEntity, CodeRegistryInsecure, nil))
+		}
 	}
 	// 5: one pull helper-wide; the same user and reference joins.
 	if !s.run.TryLock() {
@@ -308,15 +310,21 @@ func (s *Service) prepare(ctx context.Context, base context.Context, p dockeredi
 		return nil, pullErr(http.StatusUnprocessableEntity, CodePullUnsupported, fmt.Errorf("image inspect: %w", err))
 	}
 	// 6a: the credential of exactly this registry, if any (registry spec §3).
-	ic, known := info.RegistryConfig.IndexConfigs[p.Domain]
-	auth, err := s.Credentials.Select(p.Domain, known && !ic.Secure, len(info.RegistryConfig.Mirrors) > 0)
+	// Without RegistryConfig neither mirrors nor insecure registries are
+	// known: the pull stays anonymous (E-R1-6).
+	var auth registryauth.Auth
+	var serr error
+	if rc := info.RegistryConfig; rc != nil {
+		ic, known := rc.IndexConfigs[p.Domain]
+		auth, serr = s.Credentials.Select(p.Domain, known && !ic.Secure, len(rc.Mirrors) > 0)
+	}
 	switch {
-	case errors.Is(err, registryauth.ErrInsecure):
+	case errors.Is(serr, registryauth.ErrInsecure):
 		return nil, pullErr(http.StatusUnprocessableEntity, CodeRegistryInsecure, nil)
-	case errors.Is(err, registryauth.ErrPaused):
+	case errors.Is(serr, registryauth.ErrPaused):
 		return nil, pullErr(http.StatusUnprocessableEntity, CodeRegistryAuthFailed, nil)
-	case err != nil:
-		return nil, pullErr(http.StatusUnprocessableEntity, CodePullUnsupported, err)
+	case serr != nil:
+		return nil, pullErr(http.StatusUnprocessableEntity, CodePullUnsupported, serr)
 	}
 	// 7: storage location and start reserve (spec §6.3).
 	ws, err := openSpace(s.Space, info)

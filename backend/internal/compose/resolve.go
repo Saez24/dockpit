@@ -25,7 +25,9 @@ const (
 
 // protectedRoots hold the secrets of Dockpit (SC-12); nothing equal to or
 // below them is ever handed to a container.
-var protectedRoots = []string{"/run/dockpit", composeRunDir, webStateDir, helperStateDir}
+// /run/credentials holds the credentials of units, the registry logins of a
+// running up among them.
+var protectedRoots = []string{"/run/dockpit", composeRunDir, "/run/credentials", webStateDir, helperStateDir}
 
 // unverifiableRoots are seen differently by the helper than by dockerd.
 var unverifiableRoots = []string{"/tmp", "/var/tmp", "/root", "/run/user"}
@@ -33,7 +35,7 @@ var unverifiableRoots = []string{"/tmp", "/var/tmp", "/root", "/run/user"}
 // hiddenTrees exist for the helper, but its unit hides what is in them
 // (ProtectKernelModules, InaccessiblePaths of systemd): the folder itself can
 // be judged, nothing below it.
-var hiddenTrees = []string{"/usr/lib/modules", "/run/credentials"}
+var hiddenTrees = []string{"/usr/lib/modules"}
 
 // hidden reports a path below one of the hidden trees.
 func hidden(p string) bool {

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 	"github.com/Saez24/dockpit/internal/unitrun"
 )
 
@@ -47,6 +48,9 @@ type checked struct {
 	// it keeps.
 	State string
 	Pins  map[string]string
+	// Registries are those whose stored login the run gets; the set is
+	// confirmed with the rest (UR-8).
+	Registries []string
 }
 
 // readMounts returns the mounts of the helper; an error refuses the check.
@@ -247,6 +251,8 @@ type assessment struct {
 	model, stored []byte
 	// mask are the values hidden in the output of the job.
 	mask map[string]string
+	// auth are the registry logins of the run, taken once with the check.
+	auth registryauth.ComposeAuth
 	// envNames are the variables of secrets and configs with environment:.
 	envNames []string
 	// folders are the missing bind folders, parents first.
@@ -444,6 +450,17 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	modelHash := hashHex(encoded)
 	ev.ModelHash = modelHash
 
+	// The logins of this run, before images are pinned. Bringing the deployed
+	// state back pulls nothing (--pull never) and gets none.
+	var auth registryauth.ComposeAuth
+	if e.previous == nil || e.in.Pull != PullMissing {
+		auth = s.composeAuth(ctx, m)
+	}
+	ev.Registries = auth.Registries
+	if !auth.IsZero() && usesAPISocket(m, e.answer.Keys) {
+		return none, fail(CodeAPISocketCredentials, "", nil)
+	}
+
 	// Warnings of the model, of Docker and of the folder.
 	m.serviceWarnings(w, s.policy, s.reserved)
 	own, foreign := docker.split(p.Dir, p.takeoverIDs())
@@ -640,7 +657,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	bound := &checked{Name: e.name, Source: e.in.Source, Revision: e.in.Revision, VarsRevision: e.vars.VarsRevision,
 		Pull: e.in.Pull, Profiles: e.in.Profiles, WaitSeconds: e.in.WaitSeconds, ModelHash: modelHash,
 		WarningsHash: w.hash(), InputsHash: inputsHash(inputs), NeedsAck: needsAck, TakeoverIDs: takeoverIDs,
-		StateDigest: stateDigest(docker, paths, mounts, inputs, r)}
+		StateDigest: stateDigest(docker, paths, mounts, inputs, r), Registries: auth.Registries}
 	for _, finding := range blocking.list {
 		if finding.Code == FindNetworkMissing {
 			bound.MissingNetworks = append(bound.MissingNetworks, finding.Name)
@@ -659,7 +676,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	}
 
 	as := &assessment{result: result, bound: bound, project: p, vars: e.vars, model: upModel, stored: encoded,
-		mask: maps.Clone(set), envNames: names, folders: folders, services: services,
+		mask: maps.Clone(set), auth: auth, envNames: names, folders: folders, services: services,
 		record: deployed{Revision: e.in.Revision, VarsRevision: e.vars.VarsRevision, ModelHash: modelHash,
 			Profiles: e.in.Profiles, Inputs: []deployedInput{}, Warnings: []deployedWarning{},
 			Secrets: secrets, Services: []deployedService{}, Volumes: []string{}}}

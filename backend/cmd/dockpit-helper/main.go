@@ -214,7 +214,7 @@ func main() {
 		StateDir: *stateDir, HelperSocket: *sock, DockerSocket: *dockerSocket,
 		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Engine: dockeredit.NewHTTPEngine(*dockerSocket), Log: editLog,
 		Policy: pol, Reserved: stackPorts, Folders: srv.Folders.DirMaker(), Audit: journalAudit.HelperCompose,
-		AuditSync: journalAudit.HelperComposeSync,
+		AuditSync: journalAudit.HelperComposeSync, Credentials: credentials, Registries: dockerLogin,
 	}
 	// One lock for every changing job of the helper; without the edit module
 	// the stacks have their own.

@@ -113,7 +113,17 @@ func scan(ctx context.Context, resolve resolveFunc, version, dir, file string, c
 		out.keys = append(out.keys, k)
 	}
 	slices.SortFunc(out.keys, func(a, b compose.KeyUse) int {
-		return strings.Compare(a.Service+"\x00"+a.Key, b.Service+"\x00"+b.Key)
+		if c := strings.Compare(a.Service+"\x00"+a.Key, b.Service+"\x00"+b.Key); c != 0 {
+			return c
+		}
+		// The same pair from two files may differ in On only.
+		switch {
+		case a.On == b.On:
+			return 0
+		case b.On:
+			return -1
+		}
+		return 1
 	})
 	return out, nil
 }
@@ -143,18 +153,25 @@ func (s *scanner) mainDocuments(docs []*node) {
 	}
 }
 
-func (s *scanner) use(service, key string) error {
+func (s *scanner) use(service, key string, value *node) error {
 	if len(s.keys) >= 2000 || len(service) > 256 || len(key) > 256 {
 		return reject(compose.FindInputLimit, "")
 	}
-	s.keys[compose.KeyUse{Service: service, Key: key}] = true
+	use := compose.KeyUse{Service: service, Key: key}
+	// Also a service of an inactive profile, which the model leaves out, must
+	// not get the registry logins (UR-8).
+	if service != "" && key == "use_api_socket" {
+		off := value.null() || value.kind == scalar && value.tag == tagBool && strings.EqualFold(value.text, "false")
+		use.On = !off
+	}
+	s.keys[use] = true
 	return nil
 }
 
 func (s *scanner) topKeys(docs []*node) error {
 	for _, doc := range docs {
 		for _, k := range doc.keyList() {
-			if err := s.use("", k); err != nil {
+			if err := s.use("", k, nil); err != nil {
 				return err
 			}
 		}
@@ -443,7 +460,7 @@ func (s *scanner) file(ctx context.Context, sc scope, docs []*node, name string,
 		for _, service := range section.keyList() {
 			n := section.field(service)
 			for _, k := range n.keyList() {
-				if err := s.use(service, k); err != nil {
+				if err := s.use(service, k, n.field(k)); err != nil {
 					return err
 				}
 			}
@@ -534,7 +551,7 @@ func (s *scanner) service(ctx context.Context, sc scope, r *serviceRefs, docs []
 		}
 		found = true
 		for _, k := range n.keyList() {
-			if err := s.use(r.service, k); err != nil {
+			if err := s.use(r.service, k, n.field(k)); err != nil {
 				return err
 			}
 		}

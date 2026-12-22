@@ -92,6 +92,8 @@ type AuditEvent struct {
 	// OldOwner is named when someone else than the owner unregisters; Reason
 	// says why that was allowed.
 	OldOwner string
+	// Registries are the registries whose stored login a run gets, names only.
+	Registries []string
 }
 
 // AuditImage names the image a service runs, without its reference.
