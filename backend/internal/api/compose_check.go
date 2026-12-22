@@ -70,7 +70,9 @@ func texts(list []string) bool {
 func validFindings(list []compose.Finding) bool {
 	return len(list) <= compose.MaxFindings && !slices.ContainsFunc(list, func(f compose.Finding) bool {
 		return !composeFindingCodes[f.Code] || f.Line < 0 ||
-			!shortText(f.Service, f.Key, f.Name, f.Path, f.Command)
+			!shortText(f.Service, f.Key, f.Name, f.Path, f.Command) ||
+			// Name is offered to the client as a profile to select.
+			(f.Code == compose.FindNoService && f.Name != "" && !compose.ValidProfile(f.Name))
 	})
 }
 

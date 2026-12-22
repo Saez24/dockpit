@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Saez24/dockpit/internal/audit"
+	"github.com/Saez24/dockpit/internal/compose"
 )
 
 const (
@@ -466,6 +467,14 @@ func TestComposeRemovePreviewProjection(t *testing.T) {
 		w := e.do("POST", composeBase+"/web/remove/preview", `{"deleteVolumes":true}`, nil, e.s)
 		if w.Code != 502 || strings.Contains(w.Body.String(), "RAW") {
 			t.Errorf("%s = %d %s", name, w.Code, w.Body)
+		}
+	}
+}
+
+func TestValidFindingsNoServiceProfile(t *testing.T) {
+	for name, want := range map[string]bool{"": true, "debug": true, "a b": false, "-x": false} {
+		if got := validFindings([]compose.Finding{{Code: compose.FindNoService, Name: name}}); got != want {
+			t.Errorf("validFindings(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
