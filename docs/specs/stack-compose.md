@@ -925,7 +925,33 @@ B4 gebaut: Quelle `deployed` (vorherigen Stand bereitstellen, Images aktualisier
 - §9: Ohne `parent` aus Bridges von Docker (`docker0`, `docker_gwbridge`, `br-<12 Hex>`). Adressen nur IPv4. Fehler als `invalid_input` + `reason`, `conflict` + `exists`; keine neuen Codes. Anlegen hält die Job-Sperre.
 - §15: Der Update-Check erkennt registrierte Projekte (nur eigene Container) zusätzlich zu `io.dockpit.stack` und kennzeichnet sie mit `compose`.
 
-**Offen (VM, SC-V-6/7):** `up` mit `sha256:`-Referenz und `--pull never` gegen den echten Daemon; ob die `ImageID` der Containerliste im containerd-Image-Store der ID von `image inspect` entspricht; macvlan-Anlage; die Schnittstellenliste aus der Sandbox der Helper-Unit.
+**VM (SC-V-6/7):** gemessen, siehe §28.
+
+## 28. VM-Nachweis B4 (2026-12-22)
+
+Debian 13 (systemd 257.13, Docker 29.10.0 mit containerd-Image-Store, Compose 5.8.0), Stand `306725b`, echter Helper und `dockpitd`, Units unter `/run`, Helper unter `/usr/bin/dockpit-helper` (`WorkerPath`), Wegwerfkonten, Rückbau vollständig.
+
+| Nachweis | Befund |
+|---|---|
+| SC-V-6 Portkonflikt v1→v2 | `failed`/`up`, `deployed` bleibt v1; `check {source:"deployed"}` und `deploy` `applied` |
+| Verschobener Tag | `previousImage` = alte ID, `up` mit `sha256:…` und `--pull never` `applied`; `Config.Image` ist die ID. Auch wenn das alte Image nur noch ohne Tag und ohne Container vorliegt (Container von v2 schon neu erstellt) |
+| `sha256:` mit 2.30.2 | Release-Binary direkt (nicht in der `up`-Unit): `up --pull never` startet |
+| containerd-Store | `ImageID` der Containerliste = `Id` von `image inspect` = gespeicherte `imageId` |
+| Fehlendes Image | `409 compose_previous_unavailable`, auch wenn der Tag auf ein anderes Image zeigt; `pull: always` wird weiter geprüft |
+| Aktualisieren | `pull: always` zieht das Image, Container neu mit der Tag-Referenz |
+| Update-Liste | Container mit ID-Referenz erscheint mit `compose` und der Referenz des Stands; nach bestätigter Herkunft `current`, nach verschobenem lokalen Tag `update_available` mit `tag_moved` |
+| `parentInterfaces` aus der Helper-Unit | die physische Schnittstelle und eine Wegwerf-Bridge; keine `docker0`, `br-…`, `veth…`, `lo` |
+| `network.create` | bridge und macvlan angelegt; `lo`, `docker0` `parent`, belegtes Subnetz `overlap`, zweites Anlegen `exists`, fremder Name `name`. Docker 29 erlaubt ein zweites macvlan auf demselben Parent |
+| `volume.create` | angelegt (`local`, ohne Optionen und Labels); `exists`, `name` |
+| Nonce nach dem Anlegen | `deploy` `409 conflict`, neues `check` nötig |
+| SC-V-7 Übernahme | Konsolen-Projekt mit anderem `working_dir`: `takeover` mit Gegenüberstellung, leeres Volume, `remaining`; keine Inspect-Werte; ohne oder mit falschem `confirmName` `403`; danach Container ersetzt, IDs in `project.json`; ein neuer fremder Container verlangt auch bei `deployed` eine neue Bestätigung |
+
+**Beobachtungen:**
+
+- Compose-Pulls belegen keine Herkunft: Container registrierter Stacks stehen in der Update-Liste auf `origin_unconfirmed`, bis ein Admin die Referenz erlaubt. Offen für Schritt 4.
+- Der Job meldet kurz `phase: done` bei leerem `outcome` (Stand wird gespeichert). Die Oberfläche richtet sich nach `outcome`.
+
+**Nicht gemessen:** SC-V-4, Debian 12.
 
 ## Quellen
 
