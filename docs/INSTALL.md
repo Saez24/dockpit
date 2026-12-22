@@ -11,6 +11,28 @@ Dienste (`dockpit-helper`, `dockpitd`) ein und startet sie. Am Ende steht die Ad
 
 **`https://<server-ip>:8443`** (selbstsigniertes Zertifikat: Browser-Warnung einmalig bestätigen)
 
+### Nach der Installation: Firewall und SSH-Port
+
+**Firewall:** Ist `ufw` aktiv, ist `https://<server-ip>:8443` erst nach einer Freigabe erreichbar. Gib den Port nur für dein LAN frei
+(`<LAN-Netz>` z. B. `192.168.1.0/24`):
+```bash
+sudo ufw allow from <LAN-Netz> to any port 8443 proto tcp
+```
+
+**SSH-Port:** `/etc/default/dockpit` enthält voreingestellt `DOCKPIT_HELPER_ARGS="-reserved-ports 22/tcp,8443/tcp"`. Dort muss dein echter
+SSH-Port stehen. So prüfst du ihn:
+```bash
+sudo sshd -T | grep -i '^port '
+```
+Lautet er z. B. `4422`, ändere die Zeile in `DOCKPIT_HELPER_ARGS="-reserved-ports 4422/tcp,8443/tcp"` und starte den Helper neu:
+```bash
+sudo systemctl restart dockpit-helper
+```
+Die Liste nennt Host-Ports, die Container nicht belegen sollen: Beim Anlegen und Bearbeiten von Containern lehnt Dockpit sie ab, bei
+Compose-Stacks warnt es nur. An SSH und Firewall ändert sie nichts. `22/tcp` gilt immer als reserviert, auch wenn es nicht in der Liste steht.
+Die Datei ist ein Conffile: Die Paketskripte überschreiben sie nicht; hat sich beim Upgrade auch die Paketvorlage geändert, entscheidet
+`dpkg` (Rückfrage), welche Fassung gilt.
+
 ### Ersteinrichtung (auf einem frischen Debian ohne weiteren Benutzer)
 Beim ersten Aufruf erscheint die Einrichtungsseite, solange noch kein Administrator existiert.
 Den **Einrichtungscode** liest du auf dem Dockpit-Server mit:
@@ -122,7 +144,7 @@ Bei einem abweichenden `-listen` in `/etc/default/dockpit` passe auch `-reserved
 Beispiel für Port 8080: `DOCKPIT_HELPER_ARGS="-reserved-ports 22/tcp,8080/tcp"`. Starte danach beide Dienste neu.
 Prüfe beim Upgrade einer angepassten Konfigurationsdatei, ob der neue Eintrag übernommen wurde.
 
-Firewall: Port 8443/tcp freigeben, falls eine Firewall aktiv ist (z. B. `sudo ufw allow 8443/tcp`).
+Firewall und SSH-Port: siehe [Nach der Installation](#nach-der-installation-firewall-und-ssh-port); bei abweichendem `-listen` gib dort den gewählten Port frei.
 Deinstallieren: `sudo apt remove dockpit` (mit `purge` auch Konfiguration, Zustand, Logs und die Gruppe `dockpit-admin` entfernen). Der Systembenutzer `dockpit` und seine Gruppe bleiben auch nach `purge` bestehen; der Benutzer wird gesperrt, damit seine UID nicht neu vergeben wird. Eine Neuinstallation verwendet ihn weiter. Kann `purge` das Konto nicht sperren (oder hat ein Konto `dockpit` ein anderes Home als `/var/lib/dockpit` und bleibt deshalb unangetastet), erscheint ein Hinweis.
 
 Nach `apt purge` und Neuinstallation sind die Mitgliedschaften in `dockpit-admin` verloren. Automatisch wieder aufgenommen wird nur der Benutzer, der die Installation mit `sudo` ausführt; bei einer Installation direkt als root (z. B. nach `su -`) niemand. Alle anderen nimmst du erneut auf: `sudo usermod -aG dockpit-admin BENUTZER`.
