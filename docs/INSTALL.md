@@ -5,8 +5,8 @@
 ```bash
 sudo apt install ./dockpit_<version>_amd64.deb
 ```
-`apt` installiert dabei automatisch fehlende Abhängigkeiten: **Docker** (`docker.io` oder `docker-ce`) und **Docker Compose**
-(`docker-compose`, `docker-compose-v2` oder `docker-compose-plugin`). Das Paket legt den Benutzer `dockpit` an, richtet beide
+`apt` installiert dabei automatisch fehlende Abhängigkeiten, vor allem **Docker** (`docker.io` oder `docker-ce`).
+**Docker Compose** ist keine Abhängigkeit, sondern eine Empfehlung (siehe [Docker Compose](#docker-compose)). Das Paket legt den Benutzer `dockpit` an, richtet beide
 Dienste (`dockpit-helper`, `dockpitd`) ein und startet sie. Am Ende steht die Adresse im Terminal:
 
 **`https://<server-ip>:8443`** (selbstsigniertes Zertifikat: Browser-Warnung einmalig bestätigen)
@@ -33,10 +33,41 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 - Weiteren Benutzer freischalten: `sudo usermod -aG dockpit-admin BENUTZER` (nur ansehen) bzw. zusätzlich `-aG sudo` (Verwaltungszugriff).
 
 ### Docker-Versionen
-- Debian 13 (trixie): `docker-compose` ist Compose v2.
-- Debian 12 (bookworm): `docker-compose` aus den Debian-Quellen ist die alte Version 1.29. Wer Compose v2 möchte,
-  installiert vorher Docker aus dem offiziellen Docker-Repository (`docker-ce` + `docker-compose-plugin`); dann wird nichts doppelt installiert.
 - Die Container-Bearbeitung benötigt Docker-API 1.44. Das `docker.io`-Paket auf Debian 12 (Docker 20.10, API 1.41) ist dafür zu alt. Verwende Docker CE oder Debian 13, wenn du Container bearbeiten möchtest. Dasselbe gilt für „Image laden“ (`pull_unsupported` auf Debian 12 mit `docker.io`) und „Container entfernen“ (`remove_unsupported`).
+
+### Docker Compose
+
+Compose-Stacks brauchen **Docker Compose ab 2.30.2** an der festen Stelle
+`/usr/libexec/docker/cli-plugins/docker-compose` und den System-D-Bus (Paket `dbus`). Die Quelle ist
+`docker-compose-plugin` aus dem [Docker-Repository](https://docs.docker.com/engine/install/debian/). Das
+`docker-compose` aus den Debian-Quellen ist zu alt (Debian 13: 2.26.1, Debian 12: 1.29).
+
+- **Neu installieren:** zuerst das Docker-Repository einrichten, dann Dockpit. `apt` installiert die Empfehlung mit.
+- **Ohne Compose** (kein Docker-Repository, `dpkg -i`, `--no-install-recommends`) installiert und läuft Dockpit.
+  Nur Compose-Stacks sind abgeschaltet; die Oberfläche nennt den Grund. Container, Netzwerke und Monitoring
+  sind davon nicht betroffen. Eine spätere Installation wirkt ohne Neustart von Dockpit.
+- **Debians `docker-compose` vorher entfernen**, wenn das Docker-Repository eingerichtet ist:
+
+  ```bash
+  dpkg -l docker-compose 2>/dev/null | grep ^ii && sudo apt remove docker-compose
+  ```
+
+  Beide Pakete liefern dieselbe Datei, ohne sich gegenseitig auszuschließen. `apt` bricht sonst beim
+  Installieren oder Upgrade mit „trying to overwrite …/cli-plugins/docker-compose“ ab. Ist das passiert:
+  `sudo apt remove docker-compose && sudo apt --fix-broken install`.
+- **Nach einem Upgrade** prüfen, ob die Stacks aktiv sind:
+
+  ```bash
+  /usr/libexec/docker/cli-plugins/docker-compose version --short   # mindestens 2.30.2
+  ```
+
+  Fehlt die Datei: `sudo apt install docker-compose-plugin`.
+- **Stack-Entwürfe der bisherigen Funktion** liegen unter `/var/lib/dockpit-helper/stacks/`. Die neuen
+  Compose-Stacks lesen und ändern diesen Ordner nicht. Übernahme von Hand: das YAML in eine `compose.yaml`
+  in einem Ordner unter deinem Home kopieren und dort registrieren.
+- Ein Downgrade oder `apt remove` lässt `projects/` liegen; `apt purge` löscht Registrierungen, Variablen und
+  bereitgestellte Stände. Projektdateien im Home und laufende Container bleiben in jedem Fall.
+- Ungeprüft: Debian 12 (systemd 252).
 
 ### Betrieb
 ```bash

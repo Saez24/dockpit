@@ -8,7 +8,11 @@ RequiresMountsFor=/home
 [Service]
 EnvironmentFile=-/etc/default/dockpit
 ExecStart=/usr/bin/dockpit-helper $DOCKPIT_HELPER_ARGS
-RuntimeDirectory=dockpit
+# dockpit: Socket und Einrichtungscode. dockpit-compose (root:root, nur root):
+# kurzlebige Werte-Dateien eines Compose-Jobs, die PID 1 per LoadCredential= in
+# dockpit-compose-up.service liest. systemd legt beide an und räumt sie beim
+# Stoppen weg.
+RuntimeDirectory=dockpit dockpit-compose
 RuntimeDirectoryMode=0750
 StateDirectory=dockpit-helper
 StateDirectoryMode=0700
@@ -33,6 +37,18 @@ PrivateTmp=yes
 # sie erbt NICHTS von hier: Diese Sandbox begrenzt den Helper damit nicht.
 # Ebenso dockpit-stackdir.service (docs/specs/stack-env-folders.md, §5): legt beim
 # Bereitstellen eines Stacks fehlende Bind-Ordner unter /home/<admin> an.
+# Lockerungen für Compose-Stacks (docs/specs/stack-compose.md, §5, §13). Auch
+# diese transienten Units erben nichts von hier; ihre Eigenschaften stehen fest
+# im Helper (backend/internal/compose/unit.go, upunit.go):
+# - dockpit-stackfile.service: als handelnder Admin, liest bzw. schreibt
+#   Projektdateien (Schreiben: nur /home/<admin>). Zusätzlich
+#   SystemCallFilter=fchown, sonst scheitert der Erhalt der Dateigruppe.
+# - dockpit-stackconfig.service: als handelnder Admin, "compose config", /home
+#   nur lesbar, kein Netz, keine Socket-Familie.
+# - dockpit-compose-up.service: DynamicUser= mit SupplementaryGroups=<GID des
+#   Docker-Sockets>, sieht von /run nur den Socket. Der Socket ist root-gleich:
+#   Die Sandbox begrenzt nicht, was das Modell darüber anlegt; dafür gibt es
+#   Modellprüfung, Bestätigung und Audit.
 # Sicherheitsgrenze sind Operationskatalog und Parameterprüfung im Helper.
 # systemd-run --wait --pipe braucht den System-D-Bus (Paket: Recommends).
 # Nur /home für die Metadatenprüfung von Bind-Quellen lesbar machen.
@@ -45,6 +61,8 @@ ReadWritePaths=/etc
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
+# Lockerung: Mit ProtectKernelTunables= und ProtectControlGroups= bleibt /run trotz
+# ProtectSystem=strict beschreibbar (gemessen mit systemd 257, Spec stack-compose §31).
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes

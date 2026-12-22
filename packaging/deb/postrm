@@ -9,6 +9,8 @@ if [ "$1" = "purge" ]; then
         deb-systemd-helper purge dockpitd.service dockpit-helper.service >/dev/null || true
         deb-systemd-helper unmask dockpitd.service dockpit-helper.service >/dev/null || true
     fi
+    # Enthält auch die Registrierungen und bereitgestellten Stände der
+    # Compose-Stacks (projects/). Projektdateien im Home und Container bleiben.
     rm -rf /var/lib/dockpit /var/lib/dockpit-helper /var/log/dockpit
     # Benutzer und Gruppe dockpit nie löschen: eine freie UID/GID könnte neu
     # vergeben werden und übrig gebliebene Dateien besitzen. Stattdessen sperren.

@@ -1008,6 +1008,31 @@ Debian 13 (systemd 257.13, Kernel 6.12.118, Docker 29.10.0, Compose 5.8.0), Stan
 
 **Nicht gemessen:** SIGTERM und Abbruch während `stop`/`start`/`remove`, Teilfehler der Engine beim Entfernen, Fehler der Namensauflösung bei `unregister`, SC-V-4, Debian 12.
 
+## 31. Nachtrag K1: Paket und Unit, SC-V-9 (2026-12-22)
+
+Debian 13 (systemd 257.13, Docker CE 29.10.0, Compose 5.8.0), Paket aus Stand `3af8e49`, installiert mit den Paket-Units, Wegwerfkonto `dpbkadm`. Rückbau: Pakete, Container, Images, Netzwerke und Volumes wie vorher, Docker und containerd nicht neu gestartet; es bleibt das gesperrte Systemkonto `dockpit` (linux-standards §5).
+
+**Gebaut:** Compose nicht mehr in `Depends`, `Recommends: docker-compose-plugin (>= 2.30.2)`; `RuntimeDirectory=dockpit dockpit-compose`; Kommentare zu den Lockerungen; Changelog, `INSTALL.md`, `dockpit-helper(8)`; Paket fest mit `xz` (unter Ubuntu gebaut wäre es `zstd`). `postrm purge` löschte `projects/` schon.
+
+| SC-V-9 | Ergebnis |
+|---|---|
+| Ohne Docker-Repository (`apt-get -s`, Status ohne Docker-Pakete) | installierbar mit `docker.io`, Plugin nur als Empfehlung genannt |
+| Mit Repository (simuliert, Plugin fehlt) | `apt` nimmt `docker-compose-plugin` mit |
+| **Mit Debians `docker-compose` und Repository** | **nicht erfüllt:** `apt` wählt das Plugin dazu (simuliert), `dpkg` scheitert mit „trying to overwrite …/cli-plugins/docker-compose“ (nachgestellt mit `dpkg --root`). Keines der beiden Pakete erklärt `Conflicts`/`Replaces` |
+| `--no-install-recommends` | installiert und läuft |
+| Ohne Compose bzw. ohne D-Bus (Pfad nur im Namespace des Helpers verdeckt) | `compose_missing` bzw. `dbus_missing`, `503` je Route, Containerliste `200`; nach Rückbau ohne Paketänderung wieder `ok` |
+| Upgrade, Downgrade, `remove`, Neuinstallation, `purge` | je Exit 0; `remove` behält `projects/`, `purge` entfernt Zustand, Konfiguration und Laufzeitordner |
+| `lintian` 2.122.0 | nur `aliased-location` für `lib/systemd/system` (schon vor K1, Pfad absichtlich stabil) |
+| `systemd-analyze security` | `dockpit-helper` 4.5, `dockpitd` 1.3, `dockpit-stackfile` 0.7, `dockpit-stackconfig` 0.7, `dockpit-compose-up` 0.6 |
+
+**Ablauf mit der Paket-Unit:** registrieren, Variable setzen, prüfen, bereitstellen (`applied`, fehlender Bind-Ordner gehört dem Admin, Secret aus Variable im Container), stoppen, starten, entfernen mit Volume, `unregister`: alles erfolgreich. Während `up` lag die `.env` (`0600 root:root`) in `/run/dockpit-compose` (`0750 root:root`), danach war der Ordner leer; in der `up`-Unit war von `/run` nur Socket und Credential sichtbar, `/run` `ro`. Vor dem Löschen standen `helper_compose_network_remove_start` und `helper_compose_volume_remove_start` mit Job-ID und Name im Journal, der Variablenwert weder in Journal noch Audit-Log.
+
+**Pfadprüfung unter der Paket-Sandbox:** `/var/lib/dockpit-helper`, `/var/lib/dockpit/`, `/run/dockpit`, `/run/dockpit-compose`, `/var/run/dockpit-compose`, `/proc/1/root/etc` → `path_protected`; `/root`, `/run/user/1000`, `/tmp` → `bind_source_unverifiable`; `/etc`, `/` → Warnungen `bind`, `policy_bind_root`.
+
+**Elenas Auflage, `/run` im Helper:** `/proc/<pid>/mountinfo` zeigt `/run` als `rw` (auch `/run/lock`); Schreiben nach `/run` gelingt, nach `/usr` nicht. Ursache: `ProtectKernelTunables=yes` und `ProtectControlGroups=yes` lassen `/run` auf systemd 257 trotz `ProtectSystem=strict` beschreibbar (je einzeln mit `systemd-run` gemessen; mit `strict` allein ist `/run` `ro`). Die Helper-Sandbox begrenzt Schreibzugriffe unter `/run` also nicht. Mit zusätzlich `ReadOnlyPaths=/run` war `/run` in einer Testunit `ro` und deren `RuntimeDirectory` `rw`; **nicht** in die Helper-Unit übernommen, weil ungeprüft ist, was der Helper und PAM unter `/run` sonst schreiben. Entscheidung Elena 2026-12-22: jetzt nicht übernehmen (keine zusätzliche Macht für den ohnehin als root laufenden Helper; ungetestet könnte die Sperre PAM oder die Anmeldung brechen). Eigener Härtungspunkt mit VM-Test.
+
+**Offen:** Debian 12 samt Release-Gate aus SC-V-9 (keine VM); Dateikonflikt oben; `INSTALL.md` nennt bis dahin die Abhilfe.
+
 ## Quellen
 
 systemd.exec(5); `src/core/dbus-execute.c` (v252, v257: leere Allow-Liste) und `src/shared/seccomp-util.c` (`@privileged` enthält `@chown`); `docker/compose` `pkg/compose/create.go` (`parseSecurityOpts`: v2.30.0 bis v2.32.4 ohne `builtin`-Ausnahme, ab v2.33.0 mit); `docker/compose` `docs/reference/compose.md`, `compose_up.md`, `pkg/compose/reconcile.go` (Rückfrage bei abweichendem Volume) und `docker/docs` (`--wait`), context7, 2026-12-22; RPM `Recommends` (`rpm-software-management/rpm`, `docs/manual/tags.md`) und `packaging/rpm/dockpit.spec` auf `feature/rpm-test`; sonst PL.
