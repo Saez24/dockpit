@@ -196,15 +196,15 @@ Laut Docker-Doku (context7, `docker/docs`): `env_file.required` ab 2.24.0, `env_
 15. Fehlende externe Netze und Volumes selbst vorab prüfen, die Meldung nennt weder Dienst noch Zeile. Zeilennummern muss Dockpit selbst bestimmen.
 16. Die Helper-Unit hat `ProtectHome=tmpfs` mit `/home` nur lesbar und `RestrictAddressFamilies=AF_UNIX AF_NETLINK`. Ob `compose up` darin läuft, ist nicht geprüft (Test in Schritt 3).
 
-## Offene Entscheidungen (Nutzer)
+## Entscheidungen (Nutzer, 2026-12-22)
 
-| Nr. | Frage | Vorschlag |
+| Nr. | Frage | Entscheidung |
 |---|---|---|
-| E-1 | Mindestversion und Paketquelle. Debian 12 `main` hat kein Compose v2, Debian 13 `main` nur 2.26.1 | `docker-compose-plugin (>= 2.30.0)` aus dem Docker-Repository, v1 ausschließen. Folge: Debian-`docker.io` allein reicht nicht |
-| E-2 | `.env` neben der Datei | nicht automatisch nutzen, Werte in die Variablentabelle übernehmen |
-| E-3 | Übernahme von `network` | Datei zuerst an die Binds und `lan-net` des laufenden Stands angleichen, sonst startet NPM mit anderen Daten |
+| E-1 | Mindestversion und Paketquelle | `docker-compose-plugin (>= 2.30.0)` aus dem Docker-Repository, v1 ausgeschlossen. Debians `docker.io` allein reicht nicht |
+| E-2 | `.env` neben der Datei | nicht automatisch nutzen, Werte in die Variablentabelle übernehmen, `COMPOSE_*` ablehnen |
+| E-3 | Übernahme von `network` | die Datei aus `~/compose/network` gilt. Daten zieht der Nutzer selbst um |
 | E-4 | Secret- oder Bind-Quelle, die der Admin nicht lesen darf | ablehnen |
-| E-5 | Fehlende Bind-Ordner | wie bisher als Admin anlegen, außerhalb des Home ablehnen |
+| E-5 | Fehlende Bind-Ordner | als Admin anlegen, außerhalb des Home ablehnen |
 | E-6 | Nach Teilfehler | Knopf „vorherigen Stand bereitstellen“, kein automatischer Rückweg |
 
 ## Aufräumen auf der VM
