@@ -11,12 +11,13 @@ import (
 	"syscall"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/unitrun"
 )
 
 // The protocol between helper and folder worker (SF-16): the worker writes
 // [workerReady], only then the helper sends the [workerPlan] on stdin and
 // closes it, and the worker answers with one result line on stdout.
-const workerReady = "ready\n"
+const workerReady = unitrun.Ready
 
 // Results of a worker run. They are a hint for the cause only: the helper
 // checks the state of the file system itself.
@@ -28,23 +29,13 @@ const (
 	resultFailed  = "failed"
 )
 
-var errProtocol = errors.New("worker protocol violated")
+var errProtocol = unitrun.ErrProtocol
 
 // resultLine is the only form of a result; the helper accepts nothing else.
 func resultLine(result string) string { return `{"result":"` + result + `"}` + "\n" }
 
-// readReady reads exactly the ready line from the output of the worker, which
-// is untrusted. It never reads past it.
-func readReady(r io.Reader) error {
-	buf := make([]byte, len(workerReady))
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return fmt.Errorf("read ready: %w", err)
-	}
-	if string(buf) != workerReady {
-		return errProtocol
-	}
-	return nil
-}
+// readReady reads exactly the ready line, see [unitrun.ReadReady].
+func readReady(r io.Reader) error { return unitrun.ReadReady(r) }
 
 // readResult reads the rest of the output of the worker, which is untrusted,
 // and returns its result. Without an error it has seen EOF; after an error

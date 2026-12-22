@@ -1,0 +1,196 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/Saez24/dockpit/internal/audit"
+)
+
+const (
+	composeBase = "/api/docker/compose"
+	composeHlp  = "/v1/docker/compose"
+	composeRev  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	composeVRev = "BBBBBBBBBBBBBBBBBBBBBB"
+)
+
+func validComposeList() map[string]any {
+	return map[string]any{
+		"availability":      map[string]any{"ok": true, "reason": "", "version": "v2.40.0", "minVersion": "2.30.2"},
+		"dockerUnavailable": false,
+		"projects": []any{map[string]any{"name": "web", "registered": true, "adoptable": false, "dir": "/home/alex/web",
+			"file": "compose.yaml", "owner": "alex", "state": "not_deployed", "containers": map[string]any{"total": 0, "running": 0},
+			"foreignContainers": 0, "fileState": "ok", "lastOutcome": ""}},
+	}
+}
+
+func validComposeGet() map[string]any {
+	return map[string]any{"name": "web", "dir": "/home/alex/web", "file": "compose.yaml", "owner": "alex", "yaml": "x",
+		"revision": composeRev, "changedOutside": false, "fileState": "ok", "writable": true, "readonlyReason": "",
+		"acl": false, "profiles": []any{}, "variables": []any{"A"}, "varsRevision": composeVRev, "lastOutcome": "", "deployed": nil}
+}
+
+var composeCalls = []struct{ method, path, body string }{
+	{"GET", "/web", ""},
+	{"POST", "/web", `{"dir":"/home/alex/web","file":"compose.yaml","yaml":"x"}`},
+	{"PUT", "/web", `{"yaml":"x","baseRevision":"` + composeRev + `"}`},
+	{"PUT", "/web/vars", `{"set":{"A":"SECRET_VALUE"},"delete":["B"],"baseVarsRevision":""}`},
+	{"POST", "/web/vars/reveal", `{"key":"A"}`},
+	{"POST", "/web/vars/import", `{"overwrite":true}`},
+}
+
+func composeFake(e *stackEnv) {
+	e.fake.set("GET "+composeHlp, stackJSON(200, validComposeList()))
+	e.fake.set("GET "+composeHlp+"/web", stackJSON(200, validComposeGet()))
+	e.fake.set("POST "+composeHlp+"/web", stackJSON(200, map[string]any{"revision": composeRev}))
+	e.fake.set("PUT "+composeHlp+"/web", stackJSON(200, map[string]any{"revision": composeRev}))
+	e.fake.set("PUT "+composeHlp+"/web/vars", stackJSON(200, map[string]any{"varsRevision": composeVRev, "variables": []any{"A"}}))
+	e.fake.set("POST "+composeHlp+"/web/vars/reveal", stackJSON(200, map[string]any{"value": "SECRET_VALUE"}))
+	e.fake.set("POST "+composeHlp+"/web/vars/import", stackJSON(200, map[string]any{"imported": []any{"A"},
+		"skipped": []any{map[string]any{"line": 2, "reason": "exists"}}, "varsRevision": composeVRev}))
+}
+
+// The public compose routes: CSRF, elevation, forwarding and one audit event
+// without values.
+func TestComposeRoutes(t *testing.T) {
+	e := newStackEnv(t)
+	composeFake(e)
+	for _, c := range composeCalls {
+		e.logs.Reset()
+		w := e.do(c.method, composeBase+c.path, c.body, nil, e.s)
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s = %d %s", c.method, c.path, w.Code, w.Body)
+			continue
+		}
+		if _, body, auth := e.fake.last(); body != c.body || auth != stGrant {
+			t.Errorf("%s %s forwarded %q with %q", c.method, c.path, body, auth)
+		}
+		logs := e.logs.String()
+		if strings.Count(logs, `"audit":"compose_`) != 1 || strings.Contains(logs, "SECRET_VALUE") {
+			t.Errorf("%s %s: audit %s", c.method, c.path, logs)
+		}
+		before := e.fake.callCount()
+		if c.method != "GET" {
+			w = e.do(c.method, composeBase+c.path, c.body, map[string]string{"X-CSRF-Token": "wrong"}, e.s)
+			if w.Code != http.StatusForbidden || e.fake.callCount() != before {
+				t.Errorf("%s %s with a wrong token = %d", c.method, c.path, w.Code)
+			}
+		}
+	}
+	// A body beyond the global limit of 4 KiB passes only here.
+	large := `{"yaml":"` + strings.Repeat("a", 100<<10) + `","baseRevision":"` + composeRev + `"}`
+	if w := e.do("PUT", composeBase+"/web", large, nil, e.s); w.Code != 200 {
+		t.Errorf("large save = %d %s", w.Code, w.Body)
+	}
+	for _, c := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"GET", "/Web", "", 404},
+		{"PUT", "/web", `{"yaml":"x","baseRevision":"x"}`, 400},
+		{"PUT", "/web", `{"yaml":"x","baseRevision":"` + composeRev + `","x":1}`, 400},
+		{"POST", "/web/vars/reveal", `{"key":"` + strings.Repeat("A", 2000) + `"}`, 400},
+	} {
+		before := e.fake.callCount()
+		if w := e.do(c.method, composeBase+c.path, c.body, nil, e.s); w.Code != c.status || e.fake.callCount() != before {
+			t.Errorf("%s %s %.40s = %d %s", c.method, c.path, c.body, w.Code, w.Body)
+		}
+	}
+	w := e.do("GET", composeBase, "", nil, e.s)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"web"`) {
+		t.Errorf("list = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestComposeElevation(t *testing.T) {
+	e := newStackEnv(t)
+	composeFake(e)
+	plain := e.login(t)
+	before := e.fake.callCount()
+	for _, c := range composeCalls {
+		e.logs.Reset()
+		w := e.do(c.method, composeBase+c.path, c.body, nil, plain)
+		if w.Code != 403 || errCode(t, w) != "elevation_required" || !strings.Contains(e.logs.String(), `"audit":"compose_denied"`) {
+			t.Errorf("%s %s = %d %s", c.method, c.path, w.Code, w.Body)
+		}
+	}
+	if e.fake.callCount() != before {
+		t.Error("helper was called")
+	}
+	if w := e.do("GET", composeBase, "", nil, plain); w.Code != 200 {
+		t.Errorf("list without elevation = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestComposeHelperAnswers(t *testing.T) {
+	e := newStackEnv(t)
+	with := func(m map[string]any, key string, value any) map[string]any { m[key] = value; return m }
+	project := func(key string, value any) map[string]any {
+		m := validComposeList()
+		m["projects"].([]any)[0].(map[string]any)[key] = value
+		return m
+	}
+	for _, c := range []struct {
+		name, path, route string
+		answer            func(http.ResponseWriter, *http.Request)
+		status            int
+		code              string
+	}{
+		{"missing route", "/web", "/web", stackRaw(404, "text/plain; charset=utf-8", "404 page not found"), 503, "compose_unavailable"},
+		{"unavailable", "/web", "/web", stackJSON(503, map[string]any{"error": "compose_unavailable", "reason": "dbus_missing"}), 503, "compose_unavailable"},
+		{"known code", "/web", "/web", stackJSON(403, map[string]any{"error": "compose_file_unreadable"}), 403, "compose_file_unreadable"},
+		{"unknown reason", "/web", "/web", stackJSON(503, map[string]any{"error": "compose_unavailable", "reason": "RAW"}), 502, "docker_error"},
+		{"unknown code", "/web", "/web", stackJSON(409, map[string]any{"error": "RAW"}), 502, "docker_error"},
+		{"other status", "/web", "/web", stackJSON(500, map[string]any{"error": "busy"}), 502, "docker_error"},
+		{"error field", "/web", "/web", stackJSON(409, map[string]any{"error": "busy", "message": "RAW"}), 502, "docker_error"},
+		{"unknown field", "/web", "/web", stackJSON(200, with(validComposeGet(), "RAW", 1)), 502, "docker_error"},
+		{"other name", "/web", "/web", stackJSON(200, with(validComposeGet(), "name", "db")), 502, "docker_error"},
+		{"dir", "/web", "/web", stackJSON(200, with(validComposeGet(), "dir", "/etc/RAW")), 502, "docker_error"},
+		{"deployed", "/web", "/web", stackJSON(200, with(validComposeGet(), "deployed", map[string]any{})), 502, "docker_error"},
+		{"variable name", "/web", "/web", stackJSON(200, with(validComposeGet(), "variables", []any{"RAW=1"})), 502, "docker_error"},
+		{"list state", "", "", stackJSON(200, project("state", "RAW")), 502, "docker_error"},
+		{"list owner", "", "", stackJSON(200, project("owner", "RAW x")), 502, "docker_error"},
+		{"foreign with dir", "", "", stackJSON(200, project("registered", false)), 502, "docker_error"},
+		{"reason of the list", "", "", stackJSON(200, with(validComposeList(), "availability", map[string]any{"ok": false, "reason": "RAW", "version": "", "minVersion": "2.30.2"})), 502, "docker_error"},
+	} {
+		e.fake.set("GET "+composeHlp+c.route, c.answer)
+		w := e.do("GET", composeBase+c.path, "", nil, e.s)
+		if w.Code != c.status || errCode(t, w) != c.code || strings.Contains(w.Body.String(), "RAW") {
+			t.Errorf("%s = %d %s, want %d %s", c.name, w.Code, w.Body, c.status, c.code)
+		}
+	}
+	e.fake.set("GET "+composeHlp+"/web", stackJSON(403, map[string]any{"error": "elevation_required"}))
+	if w := e.do("GET", composeBase+"/web", "", nil, e.s); w.Code != 403 {
+		t.Errorf("elevation lost = %d", w.Code)
+	}
+	before := e.fake.callCount()
+	if w := e.do("GET", composeBase+"/web", "", nil, e.s); w.Code != 403 || e.fake.callCount() != before {
+		t.Errorf("after elevation lost = %d", w.Code)
+	}
+}
+
+// failingAudit fails for the record of a reveal.
+type failingAudit struct{ w io.Writer }
+
+func (f failingAudit) Write(p []byte) (int, error) {
+	var rec map[string]any
+	if json.Unmarshal(p, &rec) == nil && rec["audit"] == "compose_vars_reveal" {
+		return 0, errors.New("disk full")
+	}
+	return f.w.Write(p)
+}
+
+// SC-T-4: without an audit record there is no value.
+func TestComposeRevealAudit(t *testing.T) {
+	e := newStackEnv(t)
+	composeFake(e)
+	e.srv.audit = audit.New(failingAudit{e.logs})
+	w := e.do("POST", composeBase+"/web/vars/reveal", `{"key":"A"}`, nil, e.s)
+	if w.Code != 500 || errCode(t, w) != "internal" || strings.Contains(w.Body.String(), "SECRET_VALUE") {
+		t.Errorf("reveal = %d %s", w.Code, w.Body)
+	}
+}

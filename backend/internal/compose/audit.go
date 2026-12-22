@@ -1,0 +1,53 @@
+package compose
+
+// Operations of the audit (spec §12).
+const (
+	OpGet        = "get"
+	OpRegister   = "register"
+	OpSave       = "save"
+	OpVarsSave   = "vars_save"
+	OpVarsReveal = "vars_reveal"
+	OpVarsImport = "vars_import"
+	OpDenied     = "denied"
+)
+
+// Outcomes of an event.
+const (
+	OutcomeSuccess     = "success"
+	OutcomeDenied      = "denied"
+	OutcomeInvalid     = "invalid"
+	OutcomeConflict    = "conflict"
+	OutcomeBusy        = "busy"
+	OutcomeRateLimited = "rate_limited"
+	OutcomeUnavailable = "unavailable"
+	OutcomeFailed      = "failed"
+	// OutcomeUnknown: the file may or may not have been written.
+	OutcomeUnknown = "unknown"
+)
+
+// maxAuditDirs bounds the bytes of the created folders in one event.
+const maxAuditDirs = 8 << 10
+
+// AuditEvent is one record of a compose operation. It never holds values, YAML
+// or lines of a .env file.
+type AuditEvent struct {
+	Operation, Outcome, User, RequestID string
+	Stack, Dir, File                    string
+	Revision, BaseRevision              string
+	OwnerUID                            uint32
+	// Vars are the names set, imported or revealed, Removed the deleted ones.
+	Vars, Removed []string
+	Skipped       int
+	CreatedDirs   []string
+	Reason        string
+}
+
+func boundDirs(dirs []string) []string {
+	size := 0
+	for i, d := range dirs {
+		if size += len(d); size > maxAuditDirs {
+			return dirs[:i]
+		}
+	}
+	return dirs
+}

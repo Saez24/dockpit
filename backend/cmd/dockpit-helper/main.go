@@ -30,6 +30,7 @@ import (
 
 	"github.com/Saez24/dockpit/internal/audit"
 	"github.com/Saez24/dockpit/internal/auth"
+	"github.com/Saez24/dockpit/internal/compose"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/dockerproxy"
 	"github.com/Saez24/dockpit/internal/drivesmart"
@@ -57,6 +58,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == stackdirWorkerCommand {
 		os.Exit(folderWorker(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, secretfolder.RunDirWorker))
+	}
+	if len(os.Args) > 1 && os.Args[1] == compose.WorkerCommand {
+		os.Exit(runWorker(compose.WorkerCommand, os.Args[2:], os.Stdin, os.Stdout, os.Stderr, compose.RunFileWorker))
 	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli(os.Args[1], os.Args[2:]))
@@ -146,6 +150,14 @@ func main() {
 		HelperSocket: *sock, DockerSocket: *dockerSocket,
 	})
 	srv.Folders.Start()
+	// Stacks with Docker Compose: independent of the policy, a rejected one
+	// must not switch them off.
+	srv.Compose = compose.New(compose.Config{
+		StateDir: *stateDir, HelperSocket: *sock, DockerSocket: *dockerSocket,
+		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Engine: dockeredit.NewHTTPEngine(*dockerSocket), Log: editLog,
+	})
+	srv.ComposeAudit, srv.ComposeAuditSync = journalAudit.HelperCompose, journalAudit.HelperComposeSync
+	srv.Compose.Start()
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
 	// Built before the pull service starts: its jobs record the origin proof.
 	updates := updatecheck.New(updatecheck.Config{
@@ -242,6 +254,7 @@ func main() {
 		cancel()
 	}
 	pull.Wait()
+	srv.Compose.Wait()
 	updates.Wait()
 	log.Print("dockpit-helper beendet")
 }

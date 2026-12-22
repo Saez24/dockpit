@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/compose"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/drivesmart"
 	"github.com/Saez24/dockpit/internal/httpjson"
@@ -278,6 +279,12 @@ type Server struct {
 	Folders *secretfolder.Service
 	// FolderAudit receives their audit events.
 	FolderAudit func(secretfolder.AuditEvent)
+	// Compose implements the stacks with Docker Compose (optional).
+	Compose *compose.Service
+	// ComposeAudit receives their audit events, ComposeAuditSync those that
+	// must be written before the answer.
+	ComposeAudit     func(compose.AuditEvent)
+	ComposeAuditSync func(compose.AuditEvent) error
 	// StartProbe reads container labels for the checked start (IP-6). Nil
 	// refuses start and restart of every container (fail closed).
 	StartProbe LabelProbe
@@ -364,6 +371,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Folders != nil {
 		s.registerFolderRoutes(mux)
+	}
+	if s.Compose != nil {
+		s.registerComposeRoutes(mux)
 	}
 	if s.Edit != nil {
 		mux.HandleFunc("GET /v1/docker/containers/{id}/edit", s.handleEditInspect)

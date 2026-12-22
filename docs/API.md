@@ -18,7 +18,7 @@ Ohne gültige Session antwortet **jeder** nicht öffentliche Pfad unter `/api/` 
 
 - **CSRF:** Mit Session braucht jede nicht-GET-Anfrage den Header `X-CSRF-Token: <csrfToken>` (aus `login`/`me`/`elevate`). Fehlt er oder ist er falsch → `403 forbidden`.
 - **Cross-Origin-Schutz:** Browser-Anfragen mit `Sec-Fetch-Site: cross-site|same-site` oder fremdem `Origin` werden abgewiesen (`403 forbidden`), auch für öffentliche Endpunkte.
-- **JSON-Bodies:** `Content-Type: application/json` ist Pflicht (`415 unsupported_media_type`), höchstens 4 KiB, genau ein JSON-Wert, **unbekannte Felder sind ein Fehler** (`400 bad_request`). Die 4-KiB-Grenze gilt global für jede Anfrage, bevor Sitzung oder Verwaltungszugriff geprüft sind. Größere Bodies gibt es nur nach beiden Prüfungen: Bearbeiten/Anlegen-Vorschau (256 KiB) sowie Stack speichern und prüfen (1600 KiB, siehe [Stacks](#stacks)).
+- **JSON-Bodies:** `Content-Type: application/json` ist Pflicht (`415 unsupported_media_type`), höchstens 4 KiB, genau ein JSON-Wert, **unbekannte Felder sind ein Fehler** (`400 bad_request`). Die 4-KiB-Grenze gilt global für jede Anfrage, bevor Sitzung oder Verwaltungszugriff geprüft sind. Größere Bodies gibt es nur nach beiden Prüfungen: Bearbeiten/Anlegen-Vorschau (256 KiB), Stack speichern und prüfen (1600 KiB, siehe [Stacks](#stacks)) sowie Compose-Stacks registrieren und speichern (1600 KiB) und Variablen speichern (512 KiB, siehe [Stacks mit Docker Compose](#stacks-mit-docker-compose)).
 - POSTs ohne Body (logout, drop-elevation, Container-Aktionen) senden keinen Body.
 
 ### Fehlerformat
@@ -124,6 +124,13 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/stack-folders/apply` | Verwaltungszugriff | Secrets-Ordner: freigeben |
 | `POST /api/docker/stack-folders/{id}/revoke/preview` | Verwaltungszugriff | Secrets-Ordner: Widerruf prüfen, Nonce |
 | `POST /api/docker/stack-folders/{id}/revoke` | Verwaltungszugriff | Secrets-Ordner: Freigabe entfernen |
+| `GET /api/docker/compose` | Session | Compose-Stacks: Liste und Verfügbarkeit ([Abschnitt](#stacks-mit-docker-compose)) |
+| `GET /api/docker/compose/{name}` | Verwaltungszugriff | Compose-Stack: Datei und Metadaten |
+| `POST /api/docker/compose/{name}` | Verwaltungszugriff | Compose-Stack: registrieren (Datei anlegen oder übernehmen) |
+| `PUT /api/docker/compose/{name}` | Verwaltungszugriff | Compose-Stack: Datei speichern |
+| `PUT /api/docker/compose/{name}/vars` | Verwaltungszugriff | Compose-Stack: Variablen speichern |
+| `POST /api/docker/compose/{name}/vars/reveal` | Verwaltungszugriff | Compose-Stack: einen Wert anzeigen |
+| `POST /api/docker/compose/{name}/vars/import` | Verwaltungszugriff | Compose-Stack: `.env` des Projektordners übernehmen |
 
 `{id}`: Container-ID, eindeutiges ID-Präfix ab 12 Zeichen oder Name, `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` (sonst `400`). Unbekannte oder mehrdeutige Angaben ergeben `404`. Andere Aktionen gibt es nicht (`404`).
 
@@ -881,6 +888,67 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 | `503 secret_folders_unavailable` | Ablage oder Policy unbrauchbar, Prüfung nicht abschließbar (Zeitgrenze), Helper-Modul fehlt oder Änderung angefordert (dann `changesUnavailable: true`) |
 
 **Audit:** `dockpitd` und Helper protokollieren `docker_stack_folder_{preview,apply_start,apply,revoke_preview,revoke,denied}` (Spec §11). Die Liste protokolliert nur der Helper, und nur bei Ablehnung. Ein `GET` ohne Verwaltungszugriff weist `dockpitd` ohne Folder-Audit ab, der Helper wird dabei nicht erreicht.
+
+### Stacks mit Docker Compose
+
+Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs/stack-compose.md). Die Compose-Datei liegt im Projektordner unter dem Home eines Admins und wird mit dessen Rechten gelesen und geschrieben; Variablen samt Werten liegen beim Helper (root, `0600`). Bereitstellen, Stoppen, Entfernen und das Löschen einer Registrierung folgen in späteren Teilschritten.
+
+**Zugriff:** `GET /api/docker/compose` braucht nur eine Session. Alle anderen Routen brauchen Verwaltungszugriff, schreibende zusätzlich `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`. `{name}`: `^[a-z0-9][a-z0-9_-]{0,31}$` ohne `-dockpit-bak-<8 Hex>`, sonst `404 stack_not_found`. Alle Antworten `Cache-Control: no-store`.
+
+**Verfügbarkeit:** Fehlt eine Voraussetzung, antwortet die Liste weiter (`availability.ok: false`), jede andere Route mit `503 {"error":"compose_unavailable","reason":…}`. `reason`: `compose_missing`, `compose_untrusted`, `compose_outdated` (unter 2.30.2 oder nicht auswertbar), `dbus_missing`, `docker_socket_unusable`. Geprüft wird bei jeder Anfrage, nach einer Installation ist kein Neustart nötig.
+
+| Route | Request (Grenze) | Erfolg `200` |
+|---|---|---|
+| `GET /api/docker/compose` | – | `{availability:{ok,reason,version,minVersion}, dockerUnavailable, projects[]}` |
+| `GET /api/docker/compose/{name}` | – | Objekt unten |
+| `POST /api/docker/compose/{name}` | `{dir, file, yaml?}` (1600 KiB) | `{revision}` |
+| `PUT /api/docker/compose/{name}` | `{yaml, baseRevision}` (1600 KiB) | `{revision}` |
+| `PUT /api/docker/compose/{name}/vars` | `{set:{K:V}, delete:[K], baseVarsRevision}` (512 KiB) | `{varsRevision, variables[]}` |
+| `POST /api/docker/compose/{name}/vars/reveal` | `{key}` (1 KiB) | `{value}` |
+| `POST /api/docker/compose/{name}/vars/import` | `{overwrite}` (1 KiB) | `{imported[], skipped[{line,reason}], varsRevision}` |
+
+**`projects[]`:** `{name, registered, adoptable, dir, file, owner, state, containers:{total,running}, foreignContainers, fileState, lastOutcome}`.
+
+- `state`: `not_deployed`, `running`, `partial`, `stopped`, `unknown` (Docker nicht erreichbar).
+- `fileState` registrierter Stacks: `ok`, `missing` (auch: keine reguläre Datei oder nicht ohne Symlink erreichbar), `owner_changed`, `storage_invalid` (dann `dir`, `file`, `owner` leer).
+- `foreignContainers`: Container mit dem Projektnamen, aber anderem Ordner; sie zählen nicht in `containers`.
+- Fremde Compose-Projekte (`registered:false`): nur Name, Status und Zähler; `adoptable`, wenn der Name als Stack-Name taugt. Höchstens 200; Einmal-Container (`compose run`) zählen nicht.
+
+**`GET /{name}`:** `{name, dir, file, owner, yaml, revision, changedOutside, fileState, writable, readonlyReason, acl, profiles[], variables[], varsRevision, lastOutcome, deployed}`. `variables` sind nur Namen. `readonlyReason`: `""`, `not_owner`, `owner_changed`. `acl`: Die Datei hat eine POSIX-ACL, die beim Speichern verloren geht. `changedOutside`: Die Datei weicht vom zuletzt über Dockpit gespeicherten Stand ab. `profiles` ist derzeit leer, `deployed` derzeit `null`. Fehlt die Datei, bekommt nur der Eigentümer `200` mit `fileState:"missing"` und leerem `yaml`/`revision`, andere `403 compose_file_unreadable`.
+
+**Registrieren:** `file` ist `compose.yaml`, `compose.yml`, `docker-compose.yaml` oder `docker-compose.yml`. `dir` liegt unter dem eigenen Home (selbst unter `/home/`), absolut und bereinigt, ohne Steuerzeichen, `$` und Punkt-Ordner, höchstens 4096 Byte und 32 Ebenen, kein Symlink im Pfad, je Ordner ein Stack. Mit `yaml` (auch leer) legt Dockpit Ordner (`0750`) und Datei (`0640`) an; existiert dort schon eine der vier Dateien, `409 compose_file_exists`. Ohne `yaml` wird die vorhandene Datei übernommen; Ordner und Datei müssen dem Handelnden gehören.
+
+**Schreiben** (Datei, Variablen, Import) darf nur der Eigentümer (Name und UID), und nur, solange Ordner und Datei ihm gehören. `revision` ist base64url(SHA-256) der Datei; weicht sie beim Speichern ab, `409 stack_revision_conflict`. `varsRevision` ist ein Zufallswert (`""`, solange nie gespeichert), kein Hash der Werte. Scheitert das Speichern mit `500 internal`, kann die Datei trotzdem geschrieben sein: neu laden.
+
+**Variablen:** Name `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, ohne Rücksicht auf Groß/Klein nicht `COMPOSE_*`, `PATH`, `HOME`, `LANG`, `DOCKER_HOST`, `DOCKER_CONFIG`. Wert: UTF-8 ohne NUL, CR, LF, höchstens 4 KiB, nicht auf `\` endend, ohne `\'`. Höchstens 128 Einträge, Namen und Werte zusammen 64 KiB, gespeichert höchstens 128 KiB. Ein Name darf nicht in `set` und `delete` zugleich stehen (`400 bad_request`).
+
+**Import:** liest `.env` des Projektordners (höchstens 64 KiB) und übernimmt `KEY=wert`, `KEY='wert'`, `KEY="wert"`. `skipped[].reason`: `syntax`, `interpolation`, `reserved_name`, `invalid_value`, `exists` (ohne `overwrite`), `limit`; höchstens 200 Einträge, nie mit Inhalt der Zeile.
+
+**Fehler**
+
+| Status | `error` | Bedeutung, ggf. `reason` |
+|---|---|---|
+| 400 | `bad_request` | Body, `file` oder `baseRevision` ungültig (`415` bei falschem `Content-Type`) |
+| 403 | `elevation_required` | Verwaltungszugriff fehlt |
+| 403 | `compose_file_unreadable` | Datei für den Handelnden nicht lesbar; `account`: Konto oder Home nicht verwendbar |
+| 403 | `compose_file_readonly` | Nicht Eigentümer oder kein Schreibrecht; `account`, `owner` (Ordner oder Datei gehört beim Übernehmen nicht dem Handelnden) |
+| 403 | `compose_owner_changed` | Datei oder Ordner gehört nicht mehr dem Eigentümer |
+| 404 | `stack_not_found` | Stack nicht registriert oder Name ungültig |
+| 404 | `compose_file_missing` | Compose-Datei bzw. `.env` fehlt |
+| 409 | `compose_file_exists` | Im Zielordner liegt schon eine Compose-Datei |
+| 409 | `stack_exists`, `stack_revision_conflict` | Name vergeben; Datei oder Variablen inzwischen geändert |
+| 409 | `stack_storage_invalid` | Ablage des Helpers unbrauchbar (nur dieser Stack, sofern nicht das ganze Verzeichnis) |
+| 409 | `busy` | Ein anderer Dateizugriff läuft, mit `Retry-After` |
+| 422 | `stack_limit` | 64 Stacks erreicht |
+| 422 | `compose_file_invalid` | Symlink, keine reguläre Datei, über 256 KiB oder kein UTF-8 |
+| 422 | `compose_dir_invalid` | `form`, `outside_home`, `hidden`, `symlink`, `not_directory`, `in_use` |
+| 422 | `compose_variable_invalid` | `name`, `reserved`, `value`, `limit`, `unknown`; `key` nur bei formgültigem Namen, nie der Wert |
+| 429 | `rate_limited` | Je Benutzer und Minute 20 Änderungen (registrieren, speichern, Variablen, Import) bzw. 30 Anzeigen, mit `Retry-After` |
+| 500 | `internal` | Interner Fehler, auch: Audit-Eintrag beim Anzeigen nicht schreibbar (dann kein Wert) |
+| 502 | `docker_error`, `helper_unavailable` | Ungültige Helper-Antwort bzw. Helper nicht erreichbar |
+| 503 | `compose_unavailable` | Siehe Verfügbarkeit |
+
+**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert.
 
 ### Update-Check
 
