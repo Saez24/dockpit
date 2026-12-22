@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Limits of the list operation (spec §7.1).
@@ -44,6 +45,8 @@ type Config struct {
 	Owner    dockeredit.OwnerFunc // nil = stat; tests inject a fake
 	Log      *slog.Logger
 	Audit    func(AuditEvent)
+	// Credentials are the stored registry logins; nil means none.
+	Credentials *registryauth.Store
 }
 
 // Service runs the update check. It is safe for concurrent use. Runs stay
@@ -56,12 +59,17 @@ type Service struct {
 	// means none.
 	Projects func() map[string]ComposeProject
 
-	engine     Engine
-	log        *slog.Logger
-	auditSink  func(AuditEvent)
-	registries []string
-	interval   time.Duration
-	reason     string // why the check is off, "" if on
+	engine    Engine
+	log       *slog.Logger
+	auditSink func(AuditEvent)
+	// policy is the registries key of the host policy; the effective list
+	// also has the registries with a credential and is read per use.
+	policy   *[]string
+	creds    *registryauth.Store
+	interval time.Duration
+	// off is why the check can never run, "" if that depends on the
+	// registries only.
+	off string
 
 	files   *dockeredit.StateFiles // nil if the state directory is unusable
 	origins originStore
@@ -77,8 +85,11 @@ type Service struct {
 	lastManual time.Time
 	lastRun    time.Time
 	nextRun    time.Time
-	manual     chan struct{}
-	wg         sync.WaitGroup
+	// stale holds registries whose credential was just stored: the next run
+	// asks them whatever their last attempt.
+	stale  map[string]bool
+	manual chan struct{}
+	wg     sync.WaitGroup
 	// paused holds registry domains skipped after a rate limit until the
 	// next scheduled run; pauseMu guards it (runner and update preview).
 	pauseMu sync.Mutex
@@ -94,28 +105,27 @@ type Service struct {
 // configuration or state directory keeps the check off (fail closed).
 func New(c Config) *Service {
 	s := &Service{engine: c.Engine, log: c.Log, auditSink: c.Audit, manual: make(chan struct{}, 1),
-		cache: map[string]cacheEntry{}, paused: map[string]bool{}}
+		cache: map[string]cacheEntry{}, paused: map[string]bool{}, creds: c.Credentials,
+		stale: map[string]bool{}, interval: defaultInterval}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
 	if c.Policy != nil {
-		s.registries, _ = c.Policy.PullRegistries()
+		s.policy = c.Policy.Registries
 		if u := c.Policy.UpdateCheck; u != nil {
 			s.interval = time.Duration(u.IntervalHours) * time.Hour
 		}
 	}
 	switch {
 	case c.Policy == nil:
-		s.reason = ReasonUnavailable
+		s.off = ReasonUnavailable
 	case c.Policy.UpdateCheck == nil:
-		s.reason = ReasonNotConfigured
-	case len(s.registries) == 0:
-		s.reason = ReasonNoRegistries
+		s.off = ReasonNotConfigured
 	}
 	files, err := dockeredit.OpenStateFiles(c.StateDir, c.Owner)
 	if err != nil {
 		s.log.Warn("update check disabled: state directory unusable", "error", err)
-		s.reason = ReasonUnavailable
+		s.off = ReasonUnavailable
 		return s
 	}
 	s.files, s.origins.files = files, files
@@ -131,7 +141,7 @@ func (s *Service) loadCache() {
 	}
 	var cache map[string]cacheEntry
 	if err == nil {
-		cache, err = parseCache(data, s.registries, time.Now())
+		cache, err = parseCache(data, s.registries(), time.Now())
 	}
 	if err != nil {
 		s.log.Warn("update cache discarded", "error", err)
@@ -145,7 +155,79 @@ func (s *Service) loadCache() {
 	}
 }
 
-func (s *Service) enabled() bool { return s.reason == "" }
+// registries returns the effective registry list (registry spec §3.1).
+func (s *Service) registries() []string {
+	if s.off == ReasonUnavailable {
+		return nil
+	}
+	return registryauth.Effective(s.policy, s.creds.Domains())
+}
+
+// reason is why the check is off now, "" if it is on.
+func (s *Service) reason() string {
+	switch {
+	case s.off != "":
+		return s.off
+	case len(s.registries()) == 0:
+		return ReasonNoRegistries
+	}
+	return ""
+}
+
+func (s *Service) enabled() bool { return s.reason() == "" }
+
+// CredentialChanged takes over a stored or removed credential at once. A
+// stored one ends the rate limit pause of the registry and starts a run, also
+// for the very first credential (R-5).
+func (s *Service) CredentialChanged(domain string, stored bool) {
+	s.observeMu.Lock()
+	s.snapshot = nil // references are classified against the registry list
+	s.observeMu.Unlock()
+	s.unpause(domain)
+	if !stored || !s.enabled() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stale[domain] = true
+	if s.started && !s.queued {
+		s.queued = true
+		s.manual <- struct{}{} // buffered; queued guards a second send
+	}
+}
+
+// Users returns the names of the containers per registry domain of their
+// image; complete is false if not all could be read. No registry is asked.
+func (s *Service) Users(ctx context.Context) (map[string][]string, bool) {
+	snap, err := s.cachedSnapshot(ctx)
+	if err != nil {
+		s.log.Warn("registry users: containers unreadable", "error", err)
+		return nil, false
+	}
+	out := map[string][]string{}
+	for _, o := range snap.containers {
+		if o.domain != "" && reContainerName.MatchString(o.name) {
+			out[o.domain] = append(out[o.domain], o.name)
+		}
+	}
+	return out, snap.complete
+}
+
+// domainOf returns the registry domain of a container's image reference, "" for
+// an image ID or an unreadable reference.
+func domainOf(ref string) string {
+	if isImageID(ref) {
+		return ""
+	}
+	if !strings.Contains(ref, "@") && !hasTag(ref) {
+		ref += ":latest"
+	}
+	p, code := dockeredit.ParsePullRef(ref)
+	if code != "" {
+		return ""
+	}
+	return p.Domain
+}
 
 func (s *Service) audit(ev AuditEvent) {
 	if s.auditSink != nil {
@@ -189,12 +271,14 @@ func (p ComposeProject) owns(id string, labels map[string]string) bool {
 
 // stackSet are the stacks of both kinds as one look sees them.
 type stackSet struct {
-	stacks   map[string]bool
-	projects map[string]ComposeProject
+	// registries is the effective list of this look.
+	registries []string
+	stacks     map[string]bool
+	projects   map[string]ComposeProject
 }
 
 func (s *Service) known() stackSet {
-	var out stackSet
+	out := stackSet{registries: s.registries()}
 	if s.Stacks != nil {
 		out.stacks = s.Stacks()
 	}
@@ -209,6 +293,7 @@ type observed struct {
 	id, name, stack, service string
 	unmanaged                bool
 	ref                      reference
+	domain                   string   // registry of the image reference, "" if none
 	imageID                  string   // C
 	tagID                    string   // T, "" if the reference is missing locally
 	digestsC, digestsT       []string // RD(C), RD(T)
@@ -357,7 +442,7 @@ func (s *Service) observeOne(ctx context.Context, id string, known stackSet, ima
 	}
 	name := strings.TrimPrefix(in.Name, "/")
 	o := observed{id: id, name: name[:min(len(name), maxName)], imageID: in.Image,
-		ref: classifyRef(in.Config.Image, s.registries)}
+		ref: classifyRef(in.Config.Image, known.registries), domain: domainOf(in.Config.Image)}
 	// Rule 1 of spec §5.3.
 	labels := in.Config.Labels
 	project, compose := labels[composeProjectLabel]
@@ -378,7 +463,7 @@ func (s *Service) observeOne(ctx context.Context, id string, known stackSet, ima
 		// A pinned image ID (stack brought back to its earlier state) is
 		// judged by the reference it stands for.
 		if ref := known.projects[project].Images[svc]; ref != "" && isImageID(in.Config.Image) {
-			o.ref = classifyRef(ref, s.registries)
+			o.ref, o.domain = classifyRef(ref, known.registries), domainOf(ref)
 		}
 	case compose:
 		o.unmanaged = true
@@ -421,7 +506,7 @@ func (s *Service) status(o observed, origins map[string]originEntry, cached *cac
 		c.Origin = origin.Source
 	}
 	switch {
-	case !s.enabled():
+	case s.off != "": // an allowed registry implies a non-empty list
 		c.Status = StatusUnknown
 	case o.isLocal():
 		c.Status = StatusLocal
@@ -484,10 +569,14 @@ func (s *Service) List(ctx context.Context) (*List, error) {
 	if err != nil {
 		return nil, &Error{Status: http.StatusServiceUnavailable, Code: CodeDockerUnavailable, Err: err}
 	}
-	res := &List{Enabled: s.enabled(), Reason: s.reason, Containers: s.statuses(snap)}
+	reason := s.reason()
+	res := &List{Enabled: reason == "", Reason: reason, Containers: s.statuses(snap)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res.Running, res.LastRunAt, res.NextRunAt = s.active || s.queued, s.lastRun.UTC(), s.nextRun.UTC()
+	res.Running, res.LastRunAt = s.active || s.queued, s.lastRun.UTC()
+	if reason == "" {
+		res.NextRunAt = s.nextRun.UTC()
+	}
 	return res, nil
 }
 

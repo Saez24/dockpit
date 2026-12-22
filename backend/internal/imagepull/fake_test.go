@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Stream fixtures are PRELIMINARY: derived from the API v1.44 definitions,
@@ -39,6 +41,7 @@ type fakeEngine struct {
 	pulled   Image // stored under the canonical name when a stream ends
 	stream   func(ctx context.Context) (io.ReadCloser, error)
 	creates  []string // fromImage|tag
+	auths    []string // X-Registry-Auth per create
 	inspects []string
 	pullCtx  context.Context
 }
@@ -66,8 +69,9 @@ func (e *fakeEngine) ImageInspect(_ context.Context, canonical string) (Image, e
 	return img, nil
 }
 
-func (e *fakeEngine) ImageCreate(ctx context.Context, fromImage, tag string) (io.ReadCloser, error) {
+func (e *fakeEngine) ImageCreate(ctx context.Context, fromImage, tag string, auth registryauth.Secret) (io.ReadCloser, error) {
 	e.mu.Lock()
+	e.auths = append(e.auths, auth.Reveal())
 	e.creates = append(e.creates, fromImage+"|"+tag)
 	e.pullCtx = ctx
 	stream := e.stream

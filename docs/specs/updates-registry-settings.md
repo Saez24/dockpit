@@ -84,7 +84,7 @@ Die Anmeldung gilt für **alle** Admins mit Verwaltungszugriff (laden ja, Token 
 
 **Verbindungen (S-13):** Dockpit bestimmt nur die Domain. Welche Hosts dockerd dann kontaktiert (Realm, Blob-Redirects, CDN), legt die Registry fest; mit einer Anmeldung vertraut der Admin ihr vollständig, wie bei `docker login`. Der Helper öffnet selbst keine Verbindung.
 
-**Namensprüfung beim Speichern (S-13):** `dockpitd` löst den Namen auf (A und AAAA) und gibt die Adressen mit; nicht auflösbar → `registry_unreachable`, nichts gespeichert. **Der Helper prüft `addresses[]` selbst (R-1):** nicht leer, höchstens 16, jede mit `netip.ParseAddr`, sonst `invalid_input`; IPv4-in-IPv6 wird vor dem Vergleich mit `InsecureRegistryCIDRs` entpackt (`Unmap`), Treffer → `registry_insecure`. In jedem Fehlerfall wird nichts gespeichert. Im Helper selbst geht das nicht, seine Unit erlaubt nur `AF_UNIX AF_NETLINK` (CU §8.6). Das ist eine Prüfung gegen Fehlkonfiguration, keine Grenze gegen ein übernommenes `dockpitd`. **Restrisiko:** Ein späterer DNS-Wechsel oder eine andere Auflösung in dockerd wird nicht erkannt.
+**Namensprüfung beim Speichern (S-13):** `dockpitd` löst den Namen auf (A und AAAA) und gibt die Adressen mit; nicht auflösbar → `registry_unreachable`, nichts gespeichert. **Der Helper prüft `addresses[]` selbst (R-1):** nicht leer, höchstens 16, jede mit `netip.ParseAddr`, sonst `invalid_input`; IPv4-in-IPv6 wird vor dem Vergleich mit `InsecureRegistryCIDRs` entpackt (`Unmap`), Treffer → `registry_insecure`. In jedem Fehlerfall wird nichts gespeichert. Im Helper selbst geht das nicht, seine Unit erlaubt nur `AF_UNIX AF_NETLINK` (CU §8.6). Das ist eine Prüfung gegen Fehlkonfiguration, keine Grenze gegen ein übernommenes `dockpitd`. **Restrisiko:** Ein späterer DNS-Wechsel oder eine andere Auflösung in dockerd wird nicht erkannt. Liefert der Name mehr als 16 Adressen, stellt `dockpitd` Loopback-, private und link-lokale Adressen nach vorn; öffentliche Bereiche in `InsecureRegistryCIDRs` werden jenseits der 16 nicht geprüft.
 
 ### 2.4 Lebensdauer
 
@@ -106,10 +106,12 @@ Die Anmeldung gilt für **alle** Admins mit Verwaltungszugriff (laden ja, Token 
 |---|---|
 | `POST /images/create` (Image laden, Update-Pull) | ja, nach UR-4 bis 6 |
 | `GET /distribution/{ref}/json` (Prüfung, Vorschau) | ja, ebenso; unbeaufsichtigte Läufe benutzen den gespeicherten Token |
-| `POST /auth` (nur beim Speichern, **zu testen** UR-V-2) | Body mit denselben Feldern |
+| `POST /auth` (beim Speichern und nach einer Ablehnung, **zu testen** UR-V-2) | Body mit denselben Feldern |
 | alle anderen | nie |
 
-Gewählt wird je Aufruf; eine vom Client genannte Anmeldung gibt es nicht. Fehlerklassen: mit Anmeldung wird `unauthorized`/`denied` zu `registry_auth_failed`; ohne bleibt es `image_not_found` (Text ergänzt „oder Anmeldung fehlt“). Kein zweiter Versuch ohne Anmeldung. **Nach dem ersten `registry_auth_failed` pausiert die Domain** für Abfragen und Pulls mit Anmeldung, bis die Anmeldung neu gespeichert wird (S-12, Schutz vor Kontosperre).
+Gewählt wird je Aufruf; eine vom Client genannte Anmeldung gibt es nicht. Ohne Anmeldung bleibt `unauthorized`/`denied` `image_not_found`. Kein zweiter Versuch ohne Anmeldung.
+
+**Pause (S-12, Schutz vor Kontosperre):** Eine einzelne Ablehnung sagt nicht, ob das Token falsch ist oder nur dieses Image fehlt bzw. nicht lesbar ist. Deshalb fragt der Helper nach `unauthorized`/`denied` mit derselben Anmeldung `POST /auth` (eigenes Zeitlimit 8 s): abgelehnt → `registry_auth_failed` und **die Domain pausiert** für Abfragen und Pulls mit Anmeldung, bis die Anmeldung neu gespeichert wird; angenommen → keine Pause, `image_not_found` (Text „nicht gefunden oder kein Zugriff“); unklar → wie abgelehnt. Ein angenommenes Ergebnis gilt 10 min je Domain und wird beim Speichern und Entfernen verworfen. Die Pause liegt im Speicher und endet beim Helper-Neustart. UR-V-2 muss das Verhalten von `/auth` belegen.
 
 ### 3.1 Erlaubte Registries (N-1, S-9)
 
@@ -340,7 +342,7 @@ Unit-Tests mit Fake-Engine, Fake-Uhr, ohne root.
 | ID | Nachweis |
 |---|---|
 | UR-V-1 | Privates Image: Laden, Prüfen, Update einzeln, `compose up`; `docker.io` 26.1 (beide Stores) und CE 29 |
-| UR-V-2 | `POST /auth`: richtig, falsch, fehlender Scope, nicht erreichbar, IdentityToken-Antwort (nicht gespeichert) |
+| UR-V-2 | `POST /auth`: richtig, falsch, fehlender Scope, nicht erreichbar, IdentityToken-Antwort (nicht gespeichert); richtige Anmeldung mit Ablehnung für ein einzelnes oder fehlendes Image → `/auth` nimmt an, keine Pause (§3) |
 | UR-V-3 | Netzmitschnitt: an welche Hosts geht `Authorization` (Realm, **auch `http://`-Realm**, Redirect, CDN, Mirror); Ergebnis in `INSTALL.md` |
 | UR-V-4 | `up`-Unit mit `DOCKER_CONFIG` im Credential-Ordner; **mit installiertem `docker-credential-pass` und `-secretservice`**, mit und ohne Anmeldung; keine Datei bleibt; Journal von dockerd (auch Debug) und Units ohne Token |
 | UR-V-5 | `up --no-deps` und `--no-start` mit 2.30.2 und aktueller Version, inkl. `network_mode: service:`/`container:`, `depends_on`, Replikate |
@@ -376,8 +378,8 @@ Je Schritt ein Bereich, ein PR von `main`, Review Elena; nach jedem Schritt anha
 | R0b | Docs (selber PR) | `container-update.md`: CU-3, CU-7, CU-12, O-2, O-9, O-10, Sperren markieren | Lukas | – | R0a |
 | R1a | Packaging | `LimitCORE=0` in der Helper-Unit | Lars | UR-V-8 | R0 |
 | R1 | Backend | Ablage, Credential-Operationen (Helper + `dockpitd` mit Namensauflösung), `/auth`, Header, wirksame Registries, Log-Regel UR-11 | Gregor | UR-T-1–4, 6; UR-V-2, 3 | R0 |
-| R2 | Backend | Anmeldung für `compose up`, UR-8, UR-9, `LimitCORE=0` der `up`-Unit, `/run/credentials` in SC-12 | Gregor | UR-T-5; UR-V-1, 4, 10 | R1 |
-| R3 | Frontend | Einstellungsseite Anmeldungen, `API.md`, `de.json` | Kilian, Isabel, Jelena | UR-T-11 | R1, R2 |
+| R2 | Backend | Anmeldung für `compose up`, UR-8, UR-9, `LimitCORE=0` der `up`-Unit, `/run/credentials` in SC-12; aus dem R1-Review: `.tmp-<hex>` mit Token im Zustandsordner beim Öffnen entfernen (E-R1-5), ohne `RegistryConfig` in `/info` keine Anmeldung senden (E-R1-6), UR-T-3 auch für Betriebslogs, kaputten Body mit Token sowie Mirror/`insecure` im Prüflauf (E-R1-8); zusätzlich Präfixe `gho_`, `ghu_`, `ghs_`, `ghr_`, `dckr_oat_` als Benutzername ablehnen (E-R1-7), Ablauf der 10-Minuten-Frist mit `synctest` testen | Gregor | UR-T-5; UR-V-1, 4, 10 | R1 |
+| R3 | Frontend | Einstellungsseite Anmeldungen, `API.md`, `de.json`; aus dem R1-Review (E-R1-7): Benutzer- und Token-Feld klar trennen; Text zu `image_not_found` an die Spec angleichen | Kilian, Isabel, Jelena | UR-T-11 | R1, R2 |
 | R4 | Backend | Prüfung immer an, Einstellungen, `origins`-Route weg, `managed`, Belege, `origin_unverified` | Gregor | UR-T-7, 8; CU-VM-9 (klassisch), UR-V-11 | R0 |
 | R5 | Frontend | Intervall, Zustimmungsdialog weg, fremde anzeigen, `API.md` | Kilian | Vitest | R3, R4 |
 | R6 | Backend | `acknowledged`, `ack_required`, `writable_layer` über `/changes`, ohne Namenseingabe (`confirmName` übergangsweise) | Gregor | UR-T-10; CU-VM-3, 6, 7, 8, 10 | R4 |

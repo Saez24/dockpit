@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // CU-T-4: the distribution call and its bounds (CU-2, CU-4).
@@ -20,9 +22,11 @@ func TestHTTPEngine(t *testing.T) {
 	var status int
 	var body, gotPath string
 	var gotAuth bool
+	var gotHeader string
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.EscapedPath()
-		gotAuth = r.Header.Get("X-Registry-Auth") != ""
+		gotHeader = r.Header.Get("X-Registry-Auth")
+		gotAuth = gotHeader != ""
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	})}
@@ -43,7 +47,7 @@ func TestHTTPEngine(t *testing.T) {
 		"redirect":  {302, "", ""},
 	} {
 		status, body = tt.status, tt.body
-		got, err := e.DistributionInspect(t.Context(), nginx)
+		got, err := e.DistributionInspect(t.Context(), nginx, registryauth.Secret{})
 		if got != tt.digest || (err == nil) != (tt.digest != "") {
 			t.Errorf("%s: %q, %v", name, got, err)
 		}
@@ -53,15 +57,24 @@ func TestHTTPEngine(t *testing.T) {
 	}
 	status, body = 401, `{"message":"unauthorized"}`
 	var he *HTTPError
-	if _, err := e.DistributionInspect(t.Context(), nginx); !errors.As(err, &he) || he.Status != 401 || he.Message != "unauthorized" {
+	if _, err := e.DistributionInspect(t.Context(), nginx, registryauth.Secret{}); !errors.As(err, &he) || he.Status != 401 || he.Message != "unauthorized" {
 		t.Errorf("401: %v", err)
 	}
-	if _, err := e.DistributionInspect(t.Context(), "a/../b"); err == nil {
+	if _, err := e.DistributionInspect(t.Context(), "a/../b", registryauth.Secret{}); err == nil {
 		t.Error("unsafe name accepted")
+	}
+
+	// The credential goes with the distribution call only, unchanged.
+	status, body = 200, ok
+	if _, err := e.DistributionInspect(t.Context(), nginx, registryauth.NewSecret("aGVhZGVy")); err != nil || gotHeader != "aGVhZGVy" {
+		t.Errorf("header %q, %v", gotHeader, err)
 	}
 
 	status, body = 200, `{"RegistryConfig":{"Mirrors":["https://m/"],"InsecureRegistryCIDRs":["127.0.0.0/8"],"IndexConfigs":{"docker.io":{"Secure":true}}}}`
 	cfg, err := e.RegistryInfo(t.Context())
+	if gotHeader != "" {
+		t.Errorf("/info with a credential")
+	}
 	if err != nil || len(cfg.Mirrors) != 1 || len(cfg.InsecureRegistryCIDRs) != 1 || !cfg.IndexConfigs["docker.io"].Secure {
 		t.Errorf("info = %+v, %v", cfg, err)
 	}

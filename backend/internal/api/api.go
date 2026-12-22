@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"sync"
 	"time"
@@ -63,6 +64,8 @@ type Server struct {
 	pullStreams pullStreamGate
 	pullPoll    time.Duration // status poll interval of pull streams (1 s)
 	removeWait  time.Duration // deadline of a remove request (removeDeadline)
+	// resolve looks up a registry name before a credential is stored.
+	resolve     func(context.Context, string) ([]netip.Addr, error)
 	stackBodies chan struct{} // large-body slots of save and validate (ST-37)
 	stackEnds   stackEnds     // jobs whose apply_end dockpitd audited
 	closeOnce   sync.Once
@@ -73,7 +76,7 @@ type Server struct {
 func New(d Deps) *Server {
 	s := &Server{docker: d.Docker, auth: d.Auth, audit: d.Audit, helper: d.Helper, edit: d.Edit, hub: d.Hub,
 		disks: d.Disks, sysCfg: d.Sysmon, log: d.Logger, proxies: d.Proxies, web: d.Web,
-		shutdownCh: make(chan struct{}), pullPoll: time.Second, removeWait: removeDeadline,
+		shutdownCh: make(chan struct{}), pullPoll: time.Second, removeWait: removeDeadline, resolve: resolveHost,
 		stackBodies: make(chan struct{}, stackLargeBodies)}
 	s.static = sync.OnceValue(func() sysmon.Static { return sysmon.ReadStatic(s.sysCfg) })
 	return s
@@ -109,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerEditRoutes(protected)
 	s.registerPullRoutes(protected)
 	s.registerUpdateRoutes(protected)
+	s.registerRegistryRoutes(protected)
 	s.registerStackRoutes(protected)
 	s.registerFolderRoutes(protected)
 	s.registerComposeRoutes(protected)

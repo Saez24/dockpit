@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Version is the subset of GET /version.
@@ -36,6 +37,7 @@ type Info struct {
 	DriverStatus   [][]string `json:"DriverStatus"`
 	RegistryConfig struct {
 		IndexConfigs map[string]IndexConfig `json:"IndexConfigs"`
+		Mirrors      []string               `json:"Mirrors"`
 	} `json:"RegistryConfig"`
 }
 
@@ -84,10 +86,11 @@ type Engine interface {
 	Info(ctx context.Context) (Info, error)
 	// ImageInspect returns ErrNotFound for a missing image.
 	ImageInspect(ctx context.Context, canonical string) (Image, error)
-	// ImageCreate starts the pull and returns the progress stream. A
+	// ImageCreate starts the pull and returns the progress stream. auth is
+	// the X-Registry-Auth value, empty for an anonymous pull. A
 	// status other than 200 is an *HTTPError. Cancelling ctx closes the
 	// connection, which makes dockerd abort the pull.
-	ImageCreate(ctx context.Context, fromImage, tag string) (io.ReadCloser, error)
+	ImageCreate(ctx context.Context, fromImage, tag string, auth registryauth.Secret) (io.ReadCloser, error)
 }
 
 // HTTPEngine talks to the Docker Unix socket with the /v1.44 prefix.
@@ -214,9 +217,9 @@ func (e *HTTPEngine) ImageInspect(ctx context.Context, canonical string) (Image,
 	return img, e.getJSON(ctx, u, &img)
 }
 
-// ImageCreate implements Engine. The body is empty; no platform, no
-// X-Registry-Auth, no other parameter is ever sent.
-func (e *HTTPEngine) ImageCreate(ctx context.Context, fromImage, tag string) (io.ReadCloser, error) {
+// ImageCreate implements Engine. The body is empty; apart from
+// X-Registry-Auth no platform and no other parameter is ever sent.
+func (e *HTTPEngine) ImageCreate(ctx context.Context, fromImage, tag string, auth registryauth.Secret) (io.ReadCloser, error) {
 	u, err := createURL(fromImage, tag)
 	if err != nil {
 		return nil, err
@@ -224,6 +227,9 @@ func (e *HTTPEngine) ImageCreate(ctx context.Context, fromImage, tag string) (io
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
+	}
+	if v := auth.Reveal(); v != "" {
+		req.Header.Set("X-Registry-Auth", v)
 	}
 	resp, err := e.pull.Do(req)
 	if err != nil {

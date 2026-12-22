@@ -37,14 +37,15 @@ type cacheData struct {
 func validCode(c string) bool {
 	switch c {
 	case "", CodeImageNotFound, CodeRegistryRateLimited, CodeRegistryUnreachable, CodeRegistryInsecure,
-		CodeTimeout, CodeCheckFailed:
+		CodeTimeout, CodeCheckFailed, CodeRegistryAuthFailed:
 		return true
 	}
 	return false
 }
 
 // parseCache decodes the cache strictly. One bad entry rejects the whole
-// file: it is only a cache and is rebuilt.
+// file: it is only a cache and is rebuilt. A well-formed entry of a registry
+// that is no longer allowed is dropped on its own (registry spec §3.1).
 func parseCache(data []byte, registries []string, now time.Time) (map[string]cacheEntry, error) {
 	var f cacheData
 	if err := dockeredit.DecodeStrict(bytes.NewReader(data), maxCacheSize, &f); err != nil {
@@ -55,12 +56,15 @@ func parseCache(data []byte, registries []string, now time.Time) (map[string]cac
 	}
 	out := make(map[string]cacheEntry, len(f.Entries))
 	for _, e := range f.Entries {
-		p, vs := dockeredit.NormalizePullRef(e.Canonical, registries)
+		p, code := dockeredit.ParsePullRef(e.Canonical)
 		_, dup := out[e.Canonical]
-		if dup || len(vs) > 0 || p.Canonical != e.Canonical || p.PinnedByDigest ||
+		if dup || code != "" || p.Canonical != e.Canonical || p.PinnedByDigest ||
 			(e.RemoteDigest != "" && (!reDigest.MatchString(e.RemoteDigest) || e.CheckedAt.IsZero())) ||
 			e.AttemptedAt.IsZero() || e.AttemptedAt.After(now) || e.CheckedAt.After(now) || !validCode(e.Code) {
 			return nil, errors.New("update cache entry")
+		}
+		if !slices.Contains(registries, p.Domain) {
+			continue
 		}
 		out[e.Canonical] = e
 	}

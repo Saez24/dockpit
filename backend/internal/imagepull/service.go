@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Job retention and rate limit (spec §5).
@@ -61,6 +62,9 @@ type Service struct {
 	// Registries comes from the host policy (spec §4.2): nil means the key
 	// is missing or the policy was rejected, empty means pulling is off.
 	Registries *[]string
+	// Credentials are the stored registry logins; nil means none. A registry
+	// with a login is allowed too (registry spec §3.1).
+	Credentials *registryauth.Store
 	// PolicyRejected reports that the policy file was rejected; config
 	// reports "unavailable" then.
 	PolicyRejected bool
@@ -121,26 +125,29 @@ func (s *Service) Start(ctx context.Context) {
 // Wait blocks until every job goroutine ended.
 func (s *Service) Wait() { s.wg.Wait() }
 
-// registries returns the allowed registries and whether pulling is on.
+// registries returns the allowed registries, read on every call, and whether
+// pulling is on.
 func (s *Service) registries() ([]string, bool) {
-	if s.Registries == nil || len(*s.Registries) == 0 {
+	if s.PolicyRejected {
 		return nil, false
 	}
-	return slices.Clone(*s.Registries), true
+	regs := registryauth.Effective(s.Registries, s.Credentials.Domains())
+	return regs, len(regs) > 0
 }
 
 // Config returns whether pulling is enabled and the allowed registries.
 func (s *Service) Config() Config {
-	switch {
-	case s.PolicyRejected:
+	if s.PolicyRejected {
 		return Config{Registries: []string{}, Reason: ReasonUnavailable}
+	}
+	regs, on := s.registries()
+	switch {
+	case on:
+		return Config{Enabled: true, Registries: regs}
 	case s.Registries == nil:
 		return Config{Registries: []string{}, Reason: ReasonNotConfigured}
-	case len(*s.Registries) == 0:
-		return Config{Registries: []string{}, Reason: ReasonEmpty}
 	}
-	regs, _ := s.registries()
-	return Config{Enabled: true, Registries: regs}
+	return Config{Registries: []string{}, Reason: ReasonEmpty}
 }
 
 // take consumes a start token of user (3 per minute, spec §5).
@@ -244,6 +251,9 @@ func (s *Service) Pull(ctx context.Context, user, ref string) (res *Started, cre
 	}
 	// From here every failure releases the lock; the job releases it itself.
 	j, e := s.prepare(cctx, base, p, v, info, user)
+	if e == nil {
+		ev.Credential = !j.auth.IsZero()
+	}
 	if e != nil {
 		s.run.Unlock()
 		return fail(e.Code, e)
@@ -297,6 +307,17 @@ func (s *Service) prepare(ctx context.Context, base context.Context, p dockeredi
 	case !errors.Is(err, ErrNotFound):
 		return nil, pullErr(http.StatusUnprocessableEntity, CodePullUnsupported, fmt.Errorf("image inspect: %w", err))
 	}
+	// 6a: the credential of exactly this registry, if any (registry spec §3).
+	ic, known := info.RegistryConfig.IndexConfigs[p.Domain]
+	auth, err := s.Credentials.Select(p.Domain, known && !ic.Secure, len(info.RegistryConfig.Mirrors) > 0)
+	switch {
+	case errors.Is(err, registryauth.ErrInsecure):
+		return nil, pullErr(http.StatusUnprocessableEntity, CodeRegistryInsecure, nil)
+	case errors.Is(err, registryauth.ErrPaused):
+		return nil, pullErr(http.StatusUnprocessableEntity, CodeRegistryAuthFailed, nil)
+	case err != nil:
+		return nil, pullErr(http.StatusUnprocessableEntity, CodePullUnsupported, err)
+	}
 	// 7: storage location and start reserve (spec §6.3).
 	ws, err := openSpace(s.Space, info)
 	if err != nil {
@@ -309,7 +330,7 @@ func (s *Service) prepare(ctx context.Context, base context.Context, p dockeredi
 	// 8: job.
 	now := s.now().UTC()
 	j := &job{
-		id: randomID(), user: user, ref: p, platform: [2]string{v.Os, v.Arch}, space: ws, started: time.Now(),
+		id: randomID(), user: user, ref: p, auth: auth, platform: [2]string{v.Os, v.Arch}, space: ws, started: time.Now(),
 		status: &Status{
 			Kind: KindPull, Ref: p.Canonical, PinnedByDigest: p.PinnedByDigest, Phase: PhaseStarting,
 			Message: msgRunning, StartedAt: now, UpdatedAt: now,

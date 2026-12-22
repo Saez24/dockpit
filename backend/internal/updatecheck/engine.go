@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Engine is the closed set of Docker calls of the update check (spec §4.1).
@@ -26,8 +27,9 @@ type Engine interface {
 	ImageInspect(ctx context.Context, ref string) ([]byte, error)
 	RegistryInfo(ctx context.Context) (RegistryConfig, error)
 	// DistributionInspect returns the digest of canonical in its registry. A
-	// status other than 200 is an *HTTPError.
-	DistributionInspect(ctx context.Context, canonical string) (string, error)
+	// status other than 200 is an *HTTPError. auth is the X-Registry-Auth
+	// value, empty for an anonymous query.
+	DistributionInspect(ctx context.Context, canonical string, auth registryauth.Secret) (string, error)
 }
 
 // RegistryConfig is the subset of RegistryConfig in GET /info.
@@ -67,8 +69,8 @@ type HTTPEngine struct {
 }
 
 // NewHTTPEngine returns an engine for the Docker socket: no proxy, no
-// redirects, no registry credentials (CU-2). Every call is bounded by its
-// context.
+// redirects. Registry credentials only go with the distribution call. Every
+// call is bounded by its context.
 func NewHTTPEngine(socket string) *HTTPEngine {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return &HTTPEngine{
@@ -88,10 +90,13 @@ func NewHTTPEngine(socket string) *HTTPEngine {
 }
 
 // get fetches u and returns at most limit bytes of a 200 answer.
-func (e *HTTPEngine) get(ctx context.Context, u url.URL, limit int64) ([]byte, error) {
+func (e *HTTPEngine) get(ctx context.Context, u url.URL, limit int64, auth registryauth.Secret) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
+	}
+	if v := auth.Reveal(); v != "" {
+		req.Header.Set("X-Registry-Auth", v)
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
@@ -119,7 +124,7 @@ func (e *HTTPEngine) get(ctx context.Context, u url.URL, limit int64) ([]byte, e
 // RegistryInfo implements Engine. A /info without RegistryConfig is an
 // error: the insecure-registry checks need it (fail closed).
 func (e *HTTPEngine) RegistryInfo(ctx context.Context) (RegistryConfig, error) {
-	body, err := e.get(ctx, url.URL{Scheme: "http", Host: "docker", Path: dockeredit.APIPrefix + "/info"}, 1<<20)
+	body, err := e.get(ctx, url.URL{Scheme: "http", Host: "docker", Path: dockeredit.APIPrefix + "/info"}, 1<<20, registryauth.Secret{})
 	if err != nil {
 		return RegistryConfig{}, err
 	}
@@ -146,12 +151,12 @@ func distributionURL(canonical string) (url.URL, error) {
 }
 
 // DistributionInspect implements Engine.
-func (e *HTTPEngine) DistributionInspect(ctx context.Context, canonical string) (string, error) {
+func (e *HTTPEngine) DistributionInspect(ctx context.Context, canonical string, auth registryauth.Secret) (string, error) {
 	u, err := distributionURL(canonical)
 	if err != nil {
 		return "", err
 	}
-	body, err := e.get(ctx, u, maxDistribution)
+	body, err := e.get(ctx, u, maxDistribution, auth)
 	if err != nil {
 		return "", err
 	}

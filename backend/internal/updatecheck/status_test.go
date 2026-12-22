@@ -69,7 +69,7 @@ func TestStatusRules(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &Service{}
 			if tt.disabled {
-				s.reason = ReasonNotConfigured
+				s.off = ReasonNotConfigured
 			}
 			if tt.ref == "" {
 				tt.ref = "nginx"

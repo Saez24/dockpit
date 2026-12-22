@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Error codes of the pull operations (spec §5.1, §8). Clients branch on
@@ -42,6 +43,9 @@ const (
 	CodeTimeout             = "timeout"
 	CodeVerifyFailed        = "verify_failed"
 	CodePullFailed          = "pull_failed"
+	// CodeRegistryAuthFailed: the registry refused the stored credential. It
+	// is also the refusal of a pull while the registry is paused (S-12).
+	CodeRegistryAuthFailed = registryauth.CodeRegistryAuthFailed
 )
 
 // Phases and outcomes of a job (spec §7).
@@ -74,7 +78,7 @@ var Messages = map[string]string{
 	CodePulled:              "Image wurde geladen.",
 	CodeCancelled:           "Laden abgebrochen. Bereits geladene Teile können Speicher belegen.",
 	CodeShutdown:            "Laden abgebrochen, weil der Dockpit-Dienst beendet wurde.",
-	CodeImageNotFound:       "Image nicht gefunden oder nicht öffentlich. Prüfe Name und Tag.",
+	CodeImageNotFound:       "Image nicht gefunden oder kein Zugriff. Prüfe Name, Tag und Anmeldung.",
 	CodeRegistryRateLimited: "Die Registry begrenzt gerade Downloads. Versuche es später erneut.",
 	CodeRegistryUnreachable: "Registry nicht erreichbar. Prüfe die Netzwerkverbindung des Servers.",
 	CodePlatformUnavailable: "Für diese Server-Plattform gibt es das Image nicht.",
@@ -83,6 +87,7 @@ var Messages = map[string]string{
 	CodeTimeout:             "Laden dauert zu lange oder stockt. Abgebrochen.",
 	CodeVerifyFailed:        "Laden fehlgeschlagen. Details stehen im Helper-Protokoll.",
 	CodePullFailed:          "Laden fehlgeschlagen. Details stehen im Helper-Protokoll.",
+	CodeRegistryAuthFailed:  "Die Registry hat die gespeicherte Anmeldung abgelehnt. Token ersetzen.",
 }
 
 // msgPlatformKept is appended when the pulled image has the wrong platform
@@ -209,6 +214,8 @@ type AuditEvent struct {
 	BytesTotal     int64
 	Layers         int
 	DurationMS     int64
+	// Credential: the pull sent the stored credential of Registry (name only).
+	Credential bool
 }
 
 // Bound sanitises and cuts every string field so the event can be logged

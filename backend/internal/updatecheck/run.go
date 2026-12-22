@@ -12,6 +12,7 @@ import (
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/imagepull"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Schedule and limits of a run (spec §6.2, CU-5).
@@ -25,14 +26,20 @@ const (
 	maxRefsPerRun  = 256
 	// runObserveBudget bounds the local Docker reads at the start of a run.
 	runObserveBudget = time.Minute
+	// defaultInterval paces the runner while the check is not configured.
+	defaultInterval = 24 * time.Hour
 )
 
 // Start starts the runner: the first run 10 minutes later, then every
-// intervalHours ±1 h. It does nothing while the check is off. The runner ends
-// with ctx, also in the middle of a run; it takes no job lock.
+// intervalHours ±1 h. Whether the check is on is decided per run, so a first
+// credential gets it going without a restart (R-5); only an unusable state
+// directory keeps the runner away. It ends with ctx, also in the middle of a
+// run; it takes no job lock.
 func (s *Service) Start(ctx context.Context) {
-	if !s.enabled() {
-		s.log.Info("update check off", "reason", s.reason)
+	if reason := s.reason(); reason != "" {
+		s.log.Info("update check off", "reason", reason)
+	}
+	if s.files == nil {
 		return
 	}
 	s.mu.Lock()
@@ -69,10 +76,15 @@ func (s *Service) loop(ctx context.Context, timer *time.Timer) {
 		if scheduled {
 			s.resume()
 		}
-		s.runOnce(ctx, scheduled)
+		ran := s.enabled()
+		if ran {
+			s.runOnce(ctx, scheduled)
+		}
 		s.mu.Lock()
 		s.active = false
-		s.lastRun = time.Now()
+		if ran {
+			s.lastRun = time.Now()
+		}
 		if scheduled {
 			// Counted from the end of the run, so no reference of this run
 			// is still "fresh" at the next one.
@@ -157,6 +169,10 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 		fail("origins", err)
 		return
 	}
+	s.mu.Lock()
+	stale := s.stale
+	s.stale = map[string]bool{}
+	s.mu.Unlock()
 	refs := candidates(snap.containers, origins)
 	if snap.complete && !s.prune(refs) {
 		ev.Outcome = "failed"
@@ -181,7 +197,7 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 			return
 		}
 		domain := refs[ref]
-		if at := attempted[ref]; (!at.IsZero() && time.Since(at) < fresh) || s.isPaused(domain) {
+		if at := attempted[ref]; (!stale[domain] && !at.IsZero() && time.Since(at) < fresh) || s.isPaused(domain) {
 			ev.Skipped++
 			continue
 		}
@@ -206,7 +222,18 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 			ev.Skipped++
 			continue
 		}
-		digest, code := s.query(ctx, ref)
+		if s.creds.Paused(domain) { // no call, but the status says why
+			ev.Skipped++
+			if !s.store(ref, "", CodeRegistryAuthFailed) {
+				ev.Outcome = "failed"
+				return
+			}
+			continue
+		}
+		digest, code, login := s.query(ctx, ref)
+		if login != "" && !slices.Contains(ev.Registries, login) {
+			ev.Registries = append(ev.Registries, login)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -236,38 +263,59 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 }
 
 // query asks the registry for one reference after the checks of CU-1 and
-// CU-13. It returns the digest or a code of spec §6.2.
-func (s *Service) query(ctx context.Context, canonical string) (digest, code string) {
-	p, vs := dockeredit.NormalizePullRef(canonical, s.registries)
+// CU-13. It returns the digest or a code of spec §6.2, and the registry a
+// stored credential was sent to, "" for an anonymous query. With a credential
+// no remote text is logged (UR-11).
+func (s *Service) query(ctx context.Context, canonical string) (digest, code, login string) {
+	p, vs := dockeredit.NormalizePullRef(canonical, s.registries())
 	if len(vs) > 0 || p.Canonical != canonical || p.PinnedByDigest {
-		return "", CodeCheckFailed
+		return "", CodeCheckFailed, ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	cfg, err := s.engine.RegistryInfo(ctx)
 	if err != nil {
 		s.log.Warn("update check: docker info failed", "error", err)
-		return "", CodeCheckFailed
+		return "", CodeCheckFailed, ""
 	}
 	if insecureRegistry(cfg, p.Domain) {
 		s.log.Warn("update check: insecure registry or mirror", "registry", p.Domain)
-		return "", CodeRegistryInsecure
+		return "", CodeRegistryInsecure, ""
 	}
-	digest, err = s.engine.DistributionInspect(ctx, canonical)
+	// The insecure verdict on the domain was taken just above.
+	auth, err := s.creds.Select(p.Domain, false, len(cfg.Mirrors) > 0)
+	if errors.Is(err, registryauth.ErrPaused) {
+		return "", CodeRegistryAuthFailed, ""
+	}
+	if err != nil {
+		return "", CodeCheckFailed, ""
+	}
+	digest, err = s.engine.DistributionInspect(ctx, canonical, auth.Header)
 	if err == nil && !reDigest.MatchString(digest) {
 		err = errBadResponse
 	}
 	if err == nil {
-		return digest, ""
+		return digest, "", auth.Domain
 	}
 	code = errorCode(ctx, err)
 	detail := err.Error()
+	status := 0
 	var he *HTTPError
 	if errors.As(err, &he) {
-		detail = logText(he.Message)
+		detail, status = logText(he.Message), he.Status
 	}
-	s.log.Warn("update check failed", "ref", canonical, "code", code, "detail", detail)
-	return "", code
+	if auth.IsZero() {
+		s.log.Warn("update check failed", "ref", canonical, "code", code, "detail", detail)
+		return "", code, ""
+	}
+	if he != nil && code != CodeRegistryRateLimited && code != CodeTimeout && registryauth.Denied(he.Status, he.Message) {
+		code = CodeImageNotFound
+		if s.creds.Refused(ctx, auth) {
+			code = CodeRegistryAuthFailed
+		}
+	}
+	s.log.Warn("update check failed", "ref", canonical, "code", code, "status", status)
+	return "", code, auth.Domain
 }
 
 // errorCode classifies a failed distribution call (spec §6.2). 401 means

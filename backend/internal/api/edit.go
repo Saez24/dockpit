@@ -422,7 +422,7 @@ var (
 	updateStatuses = []string{updatecheck.StatusPinned, updatecheck.StatusLocal, updatecheck.StatusNotAllowed,
 		updatecheck.StatusUnsupportedRef, updatecheck.StatusUnmanagedCompose, updatecheck.StatusUnknown, updatecheck.StatusError}
 	checkCodes = []string{updatecheck.CodeImageNotFound, updatecheck.CodeRegistryRateLimited, updatecheck.CodeRegistryUnreachable,
-		updatecheck.CodeRegistryInsecure, updatecheck.CodeTimeout, updatecheck.CodeCheckFailed}
+		updatecheck.CodeRegistryInsecure, updatecheck.CodeTimeout, updatecheck.CodeCheckFailed, updatecheck.CodeRegistryAuthFailed}
 )
 
 func invalidEditBody(w http.ResponseWriter, ev *dockeredit.AuditEvent) {

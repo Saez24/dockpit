@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Job timings (spec §6.2, §6.3).
@@ -65,6 +66,9 @@ type job struct {
 	stopShutdown func() bool
 	status       *Status
 	done         time.Time
+	// auth is the registry login of the pull; with one, no remote text is
+	// ever logged (UR-11).
+	auth registryauth.Auth
 }
 
 // result is the end state of a job.
@@ -131,6 +135,7 @@ func (s *Service) runJob(j *job) {
 		Operation: OpEnd, Outcome: outcome, Code: res.code, User: j.user, JobID: j.id, Ref: j.ref.Canonical,
 		Registry: j.ref.Domain, PinnedByDigest: j.ref.PinnedByDigest, ImageID: res.imageID, RepoDigest: res.repoDigest,
 		BytesTotal: bytesTotal, Layers: layers, DurationMS: time.Since(j.started).Milliseconds(),
+		Credential: !j.auth.IsZero(),
 	})
 }
 
@@ -162,14 +167,14 @@ func (s *Service) monitor(j *job, done <-chan struct{}) {
 // pull calls Docker, follows the stream and verifies the result.
 func (s *Service) pull(j *job) result {
 	ctx := j.ctx
-	body, err := s.Engine.ImageCreate(ctx, j.ref.FromImage, j.ref.DockerTag)
+	body, err := s.Engine.ImageCreate(ctx, j.ref.FromImage, j.ref.DockerTag, j.auth.Header)
 	if err != nil {
 		if code := causeCode(ctx); code != "" {
 			return result{code: code}
 		}
 		var he *HTTPError
 		if errors.As(err, &he) {
-			code := classify(he.Message)
+			code := s.remoteCode(j, he.Status, he.Message)
 			s.logRemote(j, code, he.Status, he.Message)
 			return result{code: code}
 		}
@@ -177,7 +182,7 @@ func (s *Service) pull(j *job) result {
 			s.log().Error("image pull: unsafe docker parameter (programming error)", "job", j.id)
 			return result{code: CodePullFailed}
 		}
-		s.log().Warn("image pull: docker call failed", "job", j.id, "error", err)
+		s.warn(j, "image pull: docker call failed", err)
 		return result{code: CodePullFailed}
 	}
 	defer body.Close() // the job context is cancelled afterwards anyway
@@ -207,7 +212,7 @@ func (s *Service) follow(j *job, body io.Reader) string {
 		}
 		l, err := ParsePullLine(line)
 		if err != nil {
-			s.log().Warn("image pull: invalid stream line", "job", j.id, "error", err)
+			s.warn(j, "image pull: invalid stream line", err)
 			j.cancel(errBadStream)
 			return CodePullFailed
 		}
@@ -216,7 +221,7 @@ func (s *Service) follow(j *job, body io.Reader) string {
 			if code := causeCode(ctx); code != "" {
 				return code // own cause first (IP-10)
 			}
-			code := classify(msg)
+			code := s.remoteCode(j, 200, msg)
 			s.logRemote(j, code, 200, msg)
 			return code
 		}
@@ -246,7 +251,7 @@ func (s *Service) follow(j *job, body io.Reader) string {
 		return code
 	}
 	if err := sc.Err(); err != nil {
-		s.log().Warn("image pull: stream read failed", "job", j.id, "error", err)
+		s.warn(j, "image pull: stream read failed", err)
 		j.cancel(errBadStream)
 		return CodePullFailed
 	}
@@ -265,11 +270,15 @@ func (s *Service) verify(j *job) result {
 		return result{code: code}
 	}
 	if err != nil || !reImageID.MatchString(img.ID) {
-		s.log().Warn("image pull: verify failed", "job", j.id, "error", err)
+		s.warn(j, "image pull: verify failed", err)
 		return result{code: CodeVerifyFailed}
 	}
 	if img.Os != j.platform[0] || img.Architecture != j.platform[1] {
-		s.log().Warn("image pull: wrong platform", "job", j.id, "os", sanitize(img.Os), "arch", sanitize(img.Architecture))
+		if j.auth.IsZero() {
+			s.log().Warn("image pull: wrong platform", "job", j.id, "os", sanitize(img.Os), "arch", sanitize(img.Architecture))
+		} else {
+			s.log().Warn("image pull: wrong platform", "job", j.id)
+		}
 		return result{code: CodePlatformUnavailable, platformKept: true}
 	}
 	repoDigest := ""
@@ -289,6 +298,30 @@ func (s *Service) verify(j *job) result {
 		return result{code: CodeVerifyFailed}
 	}
 	return result{code: CodePulled, imageID: img.ID, repoDigest: repoDigest}
+}
+
+// remoteCode classifies a remote error. With a credential a refusal is checked
+// against the login itself: only a login that is not accepted pauses the
+// registry, otherwise the image is missing or out of reach (S-12).
+func (s *Service) remoteCode(j *job, status int, msg string) string {
+	code := classify(msg)
+	if j.auth.IsZero() || code == CodeRegistryRateLimited || !registryauth.Denied(status, msg) {
+		return code
+	}
+	if s.Credentials.Refused(j.ctx, j.auth) {
+		return CodeRegistryAuthFailed
+	}
+	return CodeImageNotFound
+}
+
+// warn logs a failed step of a pull. With a credential the error is left out:
+// it can quote what a registry sent back (UR-11).
+func (s *Service) warn(j *job, msg string, err error) {
+	if !j.auth.IsZero() {
+		s.log().Warn(msg, "job", j.id)
+		return
+	}
+	s.log().Warn(msg, "job", j.id, "error", err)
 }
 
 // Classify maps a registry or daemon error text to a job code (spec §6.4).
@@ -324,7 +357,13 @@ func classify(msg string) string {
 
 // logRemote writes the classified remote error to the helper log: raw
 // text cut to 512 bytes, control and non-ASCII bytes replaced (spec §6.4).
+// With a credential only code and status are logged: a registry can mirror
+// the token in its error text (UR-11).
 func (s *Service) logRemote(j *job, code string, status int, msg string) {
+	if !j.auth.IsZero() {
+		s.log().Warn("image pull failed", "job", j.id, "code", code, "ref", j.ref.Canonical, "status", status)
+		return
+	}
 	s.log().Warn("image pull failed", "job", j.id, "code", code, "ref", j.ref.Canonical, "status", status, "detail", sanitize(msg))
 }
 

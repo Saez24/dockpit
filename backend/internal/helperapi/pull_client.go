@@ -14,6 +14,10 @@ import (
 	"github.com/Saez24/dockpit/internal/imagepull"
 )
 
+// maxPullRegistries bounds the effective registry list: 16 of the policy and
+// 16 with a credential.
+const maxPullRegistries = 32
+
 // maxPullResponse bounds every pull response of the helper.
 const maxPullResponse = 64 << 10
 
@@ -39,7 +43,7 @@ func (c *Client) PullConfig(ctx context.Context, token string) (*imagepull.Confi
 	if _, err := c.pullRequest(ctx, http.MethodGet, "/v1/docker/images/pull/config", token, nil, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if len(out.Registries) > 16 || (out.Reason != "" && out.Reason != imagepull.ReasonNotConfigured &&
+	if len(out.Registries) > maxPullRegistries || (out.Reason != "" && out.Reason != imagepull.ReasonNotConfigured &&
 		out.Reason != imagepull.ReasonEmpty && out.Reason != imagepull.ReasonUnavailable) {
 		return nil, errBadPullResponse
 	}
