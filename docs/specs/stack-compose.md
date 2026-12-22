@@ -977,6 +977,33 @@ B5 gebaut: Stoppen, Starten, `remove.preview`/`remove`, `unregister`; dazu B4-5 
 
 **Nicht gemessen:** SC-V-8, `depends_on`-Label mit mehreren Einträgen (§22.5).
 
+## 30. VM-Nachweis B5 (2026-12-22)
+
+Debian 13 (systemd 257.13, Kernel 6.12.118, Docker 29.10.0, Compose 5.8.0), Stand `281fe9f`, echter Helper und `dockpitd`, Units unter `/run`, Wegwerfkonten `dpb5*`. 82 Prüfungen bestanden, kein Codefehler. Rückbau vollständig (Konten, Docker-Ressourcen, Images wie vorher; die übrigen Container liefen ohne Neustart weiter).
+
+| Nachweis | Befund |
+|---|---|
+| Label `depends_on` mit mehreren Einträgen (§22.5) | `k-cache:service_started:false,m-migrate:service_completed_successfully:false,z-db:service_healthy:false` |
+| Stoppen | durch zweiten Admin ohne Dateizugriff `applied`; abhängige Dienste zuerst, beendeter Einmal-Dienst `unchanged` |
+| Starten | Abhängigkeiten zuerst; der abhängige Dienst erst nach `healthy` und Exit 0 der Abhängigkeiten; `unhealthy` und gescheiterter Einmal-Dienst: `failed`/`start`, Abhängige nicht gestartet; Admin ohne Dateizugriff `compose_file_unreadable` |
+| Starten mit gesperrter Quelle | Bind auf `/root`, `/var/lib/dockpit-helper`, `/run/dockpit`, `/proc/1/root` und Volume-`device` auf `/root`, `/run/user`: `422 compose_invalid`, auch der freie Dienst startet nicht; wiederhergestellt: `applied` |
+| Fremde und Einmal-Container mit Projektlabel | bei `stop`, `start`, `remove` unverändert (`kept`) |
+| SC-V-8 ohne Volumes | nur eigene Container und das Netz `default`; Netz mit fremdem Container `in_use`, `external` eines anderen Stacks `external`, nur gelabeltes Netz `not_owned`; alle Volumes bleiben |
+| SC-V-8 mit Volumes | nur das Volume mit eigenem Projektlabel gelöscht; ohne Label, fremdes Label, `external`, `driver_opts` bleiben |
+| Vorschau und Nonce | falscher Name, zweite Verwendung, anderer Admin `403`; fremder Container neu an einem zu löschenden Netz `409` |
+| Entfernen durch zweiten Admin | `keepsState`, `deployed.*` byte-gleich; der Eigentümer stellt daraus wieder bereit |
+| Entfernen durch den Eigentümer | `deployed.*` weg; Datei und Ordner unverändert |
+| `unregister` | mit eigenen Containern `409 resources`; Nicht-Eigentümer `403`; Konto gelöscht bzw. andere UID: zweiter Admin darf, Audit mit `old_owner` und `reason`; Datei und Ordner bleiben |
+| ohne Verwaltungszugriff | `stop`, `start`, `remove/preview`, `DELETE` je `403` |
+
+**Beobachtungen:**
+
+- Starten prüft nur die Sperrliste (§11), nicht die Warnungen aus §6. Zeigt ein Bind nach dem Bereitstellen per Link auf `/`, startet der Container ohne neue Bestätigung. Bei `/var/run/docker.sock` lehnte im Versuch nur Docker ab (Socket auf vorhandenes Verzeichnis). Entspricht dem Restfenster aus §7; für die Sicherheitsprüfung.
+- Ein nach der Vorschau neu angelegter fremder Container ändert den Plan nicht, wenn er kein Netz und Volume des Plans berührt: Er bleibt stehen (wie bei stack-remove).
+- Entfernt der Eigentümer ohne Volumes, ist der Stand weg; eine zweite Vorschau mit Volumes meldet `no_changes`. Die Volumes sind danach nur noch außerhalb von Dockpit löschbar. Hinweis für Schritt 4.
+
+**Nicht gemessen:** SIGTERM und Abbruch während `stop`/`start`/`remove`, Teilfehler der Engine beim Entfernen, Fehler der Namensauflösung bei `unregister`, SC-V-4, Debian 12.
+
 ## Quellen
 
 systemd.exec(5); `src/core/dbus-execute.c` (v252, v257: leere Allow-Liste) und `src/shared/seccomp-util.c` (`@privileged` enthält `@chown`); `docker/compose` `pkg/compose/create.go` (`parseSecurityOpts`: v2.30.0 bis v2.32.4 ohne `builtin`-Ausnahme, ab v2.33.0 mit); `docker/compose` `docs/reference/compose.md`, `compose_up.md`, `pkg/compose/reconcile.go` (Rückfrage bei abweichendem Volume) und `docker/docs` (`--wait`), context7, 2026-12-22; RPM `Recommends` (`rpm-software-management/rpm`, `docs/manual/tags.md`) und `packaging/rpm/dockpit.spec` auf `feature/rpm-test`; sonst PL.
