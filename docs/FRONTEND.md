@@ -417,4 +417,8 @@ Verträge: `API.md` „Stacks mit Docker Compose“, `specs/stack-compose-ui.md`
 - **Job:** `job-poller` fragt `?from=<next>` ohne Passwortdialog ab; das Ende wird an `outcome` erkannt. Laufende Jobs werden über `lastJobId` wieder aufgenommen.
 - **Fremde Zeichenketten (B2-5):** `shared/safe-text` ersetzt Steuer- und Formatzeichen durch sichtbare Marken (`U+202E`). Abgeschnittene Warnwerte (`…`, kein gültiges JSON) sind als gekürzt markiert, mit Sprung zur Zeile. Kein `innerHTML`.
 - **Container-Oberfläche:** Links zeigen auf registrierte Projekte aus `GET /api/docker/compose` (ohne `?service=`). Einträge des Update-Checks mit `compose: true` bieten keine der alten Update-Aktionen an.
-- **Offen (Teil 2):** vorherigen Stand bereitstellen, Aktualisieren, Stoppen und Starten, Entfernen, Registrierung löschen.
+- **Vorheriger Stand und Aktualisieren:** `check {source: "deployed"}` (`pull: missing` bzw. `always`) und `deploy`, ohne zu speichern. Der Rückweg steht in der Hinweisbox und am Job-Ergebnis, wenn `lastOutcome` bzw. der Ausgang `failed`, `cancelled` oder `interrupted` ist und `deployed` existiert. Nach einem Job bleiben ungespeicherte Eingaben stehen.
+- **Stoppen und Starten:** ein Klick, in der Liste (eine Aktion je Zeile) und auf der Stack-Seite (bei `partial` beide). Die Liste übergibt die Job-ID im Router-State. Abgelehntes Starten (`422 findings`) zeigt die Befunde; bei `failed`/`start` wird „Erneut starten“ angeboten.
+- **Entfernen** (`remove-dialog`, lazy): Vorschau mit Docker-Aufrufen, Volumes-Häkchen (neue Vorschau), Namenseingabe. Ohne Volumes warnt der Dialog, dass der gespeicherte Stand verworfen wird.
+- **Registrierung löschen:** nur Eigentümer bzw. bei möglicherweise verwaistem Konto (der Server entscheidet), gesperrt solange Container da sind, mit Namenseingabe.
+- **`compose_file_unreadable`:** Stoppen, Starten, Entfernen (und ggf. Löschen) bleiben nutzbar.

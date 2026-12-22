@@ -28,7 +28,7 @@ import { findingText } from './compose-texts';
   host: { 'data-findings': '' },
   template: `
     <h3 id="compose-findings-title" tabindex="-1">{{ locale.t('compose.editor.findings.title') }}</h3>
-    <p>{{ locale.t('compose.editor.findings.blocking') }}</p>
+    <p data-intro>{{ locale.t(intro() || 'compose.editor.findings.blocking') }}</p>
     <ul>
       @for (f of findings(); track $index) {
         <li>
@@ -61,6 +61,8 @@ export class ComposeFindings {
   protected readonly locale = inject(LocaleService);
   readonly findings = input.required<Finding[]>();
   readonly output = input('');
+  /** i18n-Key, wenn die Befunde nicht vom Bereitstellen stammen (Starten). */
+  readonly intro = input('');
   readonly goto = output<number>();
   protected readonly copied = signal('');
   protected readonly configFailed = computed(() => this.findings().some((f) => f.code === 'config_failed'));

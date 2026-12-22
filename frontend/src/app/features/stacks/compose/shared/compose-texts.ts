@@ -35,6 +35,7 @@ export function retrySeconds(err: unknown): number {
 const DIRECT: Readonly<Record<string, string>> = {
   busy: 'compose.action.busy',
   conflict: 'compose.deploy.conflict',
+  no_changes: 'compose.error.noChanges',
   denied: 'compose.deploy.expired',
   stack_exists: 'compose.new.name.taken',
   compose_file_exists: 'compose.new.existing.exists',

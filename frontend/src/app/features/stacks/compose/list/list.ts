@@ -1,12 +1,17 @@
-import { Component, DestroyRef, computed, effect, inject, linkedSignal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, DestroyRef, computed, effect, inject, linkedSignal, signal } from '@angular/core';
 import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
-import { RouterLink } from '@angular/router';
-import { ComposeList, ComposeProject, isComposeName } from '../../../../core/api/compose';
+import { Router, RouterLink } from '@angular/router';
+import { ComposeList, ComposeProject, Finding, isComposeName, parseFindings } from '../../../../core/api/compose';
+import { ComposeService } from '../../../../core/api/compose.service';
 import { composeListResource, reloadEvery } from '../../../../core/api/resources';
+import { AuthService } from '../../../../core/auth/auth.service';
 import { LocaleService } from '../../../../core/i18n/locale.service';
 import { SafeText } from '../../../../shared/safe-text/safe-text';
-import { composeErrorText } from '../shared/compose-texts';
+import { composeErrorBody, composeErrorText } from '../shared/compose-texts';
+import { ComposeFindings } from '../shared/findings';
+import { canStart, canStop } from '../shared/lifecycle';
 
 export const COMPOSE_REFRESH_MS = 5000;
 
@@ -23,13 +28,21 @@ export function unavailableText(locale: LocaleService, a: ComposeList['availabil
 
 /** Liste der Compose-Stacks `/stacks` (stack-compose-ui.md §2). */
 @Component({
-  imports: [MatButton, RouterLink, SafeText],
+  imports: [ComposeFindings, MatButton, RouterLink, SafeText],
   styleUrl: './list.scss',
   templateUrl: './list.html',
 })
 export class ComposeStackList {
   protected readonly locale = inject(LocaleService);
   private readonly list = composeListResource();
+  private readonly api = inject(ComposeService);
+  private readonly router = inject(Router);
+  protected readonly canElevate = inject(AuthService).canElevate;
+  /** Name des Stacks, der gerade gestoppt bzw. gestartet wird. */
+  protected readonly busy = signal('');
+  protected readonly failed = signal<{ name: string; text: string; findings: Finding[] } | null>(null);
+  protected readonly unregistered: string =
+    this.router.currentNavigation()?.extras.state?.['composeUnregistered'] ?? '';
   /** Letzte erfolgreiche Antwort bleibt bei Lade- und Refresh-Fehlern stehen. */
   protected readonly data = linkedSignal<ComposeList | undefined, ComposeList | null>({
     source: () => (this.list.hasValue() ? this.list.value() : undefined),
@@ -61,6 +74,28 @@ export class ComposeStackList {
 
   protected retry() {
     this.list.reload();
+  }
+
+  protected action(p: ComposeProject): 'stop' | 'start' | '' {
+    if (!this.canElevate() || !isComposeName(p.name)) return '';
+    return canStop(p.state) ? 'stop' : canStart(p.state) ? 'start' : '';
+  }
+
+  /** Ein Klick; Fortschritt und Ergebnis zeigt die Stack-Seite. */
+  protected async control(name: string, action: 'stop' | 'start') {
+    if (this.busy() || this.unavailable()) return;
+    this.busy.set(name);
+    this.failed.set(null);
+    try {
+      const jobId = await (action === 'stop' ? this.api.stop(name) : this.api.start(name));
+      await this.router.navigate(['/stacks', name], { state: { composeJob: jobId } });
+    } catch (error) {
+      const body = composeErrorBody(error);
+      const findings = error instanceof HttpErrorResponse && body.error === 'compose_invalid' ? parseFindings(body.findings) : [];
+      this.failed.set({ name, text: composeErrorText(this.locale, error), findings });
+    } finally {
+      this.busy.set('');
+    }
   }
 
   protected link(p: ComposeProject): string[] | null {

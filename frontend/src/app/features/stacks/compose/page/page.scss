@@ -38,6 +38,19 @@ header {
     font-size: var(--ed-h3);
   }
 }
+.lifecycle {
+  margin-bottom: var(--space-4);
+}
+.danger-zone {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--bad);
+
+  h3 {
+    margin: 0 0 var(--space-2);
+    font-size: var(--ed-h3);
+  }
+}
 .stack-actions > p {
   margin-bottom: var(--space-2);
 }

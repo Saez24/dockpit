@@ -128,6 +128,20 @@ const job = obj({
 export type ComposeJob = Infer<typeof job>;
 export const parseJob: (v: unknown) => ComposeJob = job;
 
+const removeItem = obj({ name: str, remove: bool, reason: str });
+const removePreview = obj({
+  name: str, deleteVolumes: bool,
+  containers: arr(obj({ service: str, name: str, class: str, state: str, stopTimeout: num })),
+  networks: arr(removeItem), volumes: arr(removeItem), warnings: strings, uncheckedStacks: strings, calls: strings,
+  keepsState: bool, confirmNonce: str, expiresAt: str,
+});
+export type ComposeRemovePreview = Infer<typeof removePreview>;
+export const parseRemovePreview: (v: unknown) => ComposeRemovePreview = removePreview;
+
+export interface RemoveRequest {
+  confirmNonce: string;
+  confirmName: string;
+}
 export interface RegisterRequest {
   dir: string;
   file: ComposeFile;

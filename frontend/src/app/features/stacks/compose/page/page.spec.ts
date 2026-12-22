@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, TestRequest, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import de from '../../../../../i18n/de.json';
 import { JOB, composeCheck, composeDetail, composeJob, composeList, composeProject } from '../../../../core/api/compose.fixtures';
 import { AuthService } from '../../../../core/auth/auth.service';
@@ -46,11 +46,11 @@ describe('ComposeStackPage', () => {
     await settle();
   };
 
-  async function open(detail: object, status = 200) {
+  async function open(detail: object, status = 200, project = composeProject('web')) {
     fixture = TestBed.createComponent(ComposeStackPage);
     el = fixture.nativeElement;
     await settle();
-    http.match('/api/docker/compose').forEach((r) => r.flush(composeList({ projects: [composeProject('web')] })));
+    http.match('/api/docker/compose').forEach((r) => r.flush(composeList({ projects: [project] })));
     await reply(BASE, 'GET', detail, status);
   }
 
@@ -60,7 +60,7 @@ describe('ComposeStackPage', () => {
       providers: [
         provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: LOCALE_LOADER, useValue: async () => de },
-        { provide: AuthService, useValue: { user: signal('alex'), elevated, requestElevation: async () => true } },
+        { provide: AuthService, useValue: { user: signal('alex'), canElevate: signal(true), elevated, requestElevation: async () => true } },
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ name: 'web' }) } } },
       ],
     });
@@ -201,5 +201,126 @@ describe('ComposeStackPage', () => {
     expect(el.querySelector('[data-state="unreadable"]')).not.toBeNull();
     expect(el.querySelector('textarea')).toBeNull();
     expect(el.querySelector('header')!.textContent).toContain('/home/alex/compose/web');
+  });
+
+  const jobs = () => http.match((r) => r.url.includes('compose-jobs'));
+  const dialog = <T extends Element>(selector: string) => vi.waitFor(() => {
+    const found = document.querySelector<T>(selector);
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  const DEPLOYED = { at: '2026-12-22T10:00:00Z', by: 'alex', revision: 'r0', varsRevision: '', profiles: [] };
+
+  it('vorherigen Stand bereitstellen: nur nach Fehlschlag, Quelle deployed, pull missing', async () => {
+    await open(composeDetail({ lastOutcome: 'failed', deployed: DEPLOYED }));
+    await click('[data-action="previous"]');
+    const check = await reply(`${BASE}/check`, 'POST', composeCheck());
+    expect(check.request.body).toEqual({ source: 'deployed', pull: 'missing', waitSeconds: 60 });
+    await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    jobs().forEach((r) => r.flush(composeJob()));
+  });
+
+  it('ohne Stand kein Rückweg und kein Aktualisieren', async () => {
+    await open(composeDetail({ lastOutcome: 'failed' }));
+    expect(el.querySelector('[data-action="previous"]')).toBeNull();
+    expect(el.querySelector('[data-action="update"]')).toBeNull();
+  });
+
+  it('Aktualisieren: deployed mit pull always, ohne zu speichern', async () => {
+    await open(composeDetail({ deployed: DEPLOYED }));
+    await type(el.querySelector('textarea')!, 'services:\n  b: {}\n');
+    await click('[data-action="update"]');
+    const check = await reply(`${BASE}/check`, 'POST', composeCheck());
+    expect(check.request.body).toEqual({ source: 'deployed', pull: 'always', waitSeconds: 60 });
+    await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    jobs().forEach((r) => r.flush(composeJob({ outcome: 'applied', phase: 'done' })));
+    await settle();
+    expect(el.querySelector('[data-job-note]')?.textContent).toContain(de['compose.update.notEffective']);
+    await click('[data-action="close-job"]');
+    await reply(BASE, 'GET', composeDetail({ deployed: DEPLOYED, revision: 'r9' }));
+    expect(el.querySelector('textarea')!.value).toBe('services:\n  b: {}\n');
+  });
+
+  it('abgelehntes Starten zeigt die Befunde', async () => {
+    await open(composeDetail(), 200, composeProject('web', { state: 'stopped', containers: { total: 1, running: 0 } }));
+    await click('[data-action="start"]');
+    await reply(`${BASE}/start`, 'POST', { error: 'compose_invalid', findings: [{ code: 'path_protected', path: '/root' }] }, 422);
+    expect(el.querySelector('[data-findings]')?.textContent).toContain('/root');
+    expect(el.querySelector('[data-intro]')?.textContent).toContain(de['compose.start.findingsIntro']);
+  });
+
+  it('gescheiterter Start: Hinweis und erneut starten', async () => {
+    await open(composeDetail(), 200, composeProject('web', { state: 'partial' }));
+    await click('[data-action="start"]');
+    await reply(`${BASE}/start`, 'POST', { jobId: JOB });
+    jobs().forEach((r) => r.flush(composeJob({ kind: 'start', outcome: 'failed', reason: 'start', phase: 'done' })));
+    await settle();
+    expect(el.querySelector('[data-start-hint]')).not.toBeNull();
+    expect(el.querySelector('[data-action="start-again"]')).not.toBeNull();
+  });
+
+  it('compose_file_unreadable: Stoppen und Entfernen bleiben nutzbar', async () => {
+    await open({ error: 'compose_file_unreadable' }, 403);
+    expect(el.querySelector('[data-action="remove"]')).not.toBeNull();
+    await click('[data-action="stop"]');
+    await reply(`${BASE}/stop`, 'POST', { jobId: JOB });
+    expect(el.querySelector('app-compose-job')).not.toBeNull();
+    jobs().forEach((r) => r.flush(composeJob({ kind: 'stop' })));
+  });
+
+  const PREVIEW = {
+    name: 'web', deleteVolumes: false, containers: [{ service: 'a', name: 'web-a-1', class: 'own', state: 'running', stopTimeout: 10 }],
+    networks: [], volumes: [{ name: 'web_data', remove: false, reason: 'keep' }], warnings: [], uncheckedStacks: [], calls: [],
+    keepsState: false, confirmNonce: 'p'.repeat(22), expiresAt: new Date(Date.now() + 120_000).toISOString(),
+  };
+
+  it('Entfernen: warnt vor dem Verlust des Stands, Volumes mit neuer Vorschau, nur mit Namen', async () => {
+    await open(composeDetail());
+    await click('[data-action="remove"]');
+    await reply(`${BASE}/remove/preview`, 'POST', PREVIEW);
+    expect(document.querySelector('[data-state-warning]')?.textContent).toContain(de['compose.remove.stateWarning']);
+    const confirm = () => document.querySelector<HTMLButtonElement>('app-compose-remove-dialog [data-action="confirm"]')!;
+    const name = () => document.querySelector<HTMLInputElement>('#compose-remove-name')!;
+    await type(name(), 'web');
+    await click('[data-option="delete-volumes"]');
+    const second = await reply(`${BASE}/remove/preview`, 'POST', { ...PREVIEW, deleteVolumes: true });
+    expect(second.request.body).toEqual({ deleteVolumes: true });
+    expect(confirm().disabled).toBe(true);
+    await type(name(), 'web');
+    await click('app-compose-remove-dialog [data-action="confirm"]');
+    const remove = await reply(`${BASE}/remove`, 'POST', { jobId: JOB });
+    expect(remove.request.body).toEqual({ confirmNonce: 'p'.repeat(22), confirmName: 'web' });
+    await vi.waitFor(() => expect(el.querySelector('app-compose-job')).not.toBeNull());
+    jobs().forEach((r) => r.flush(composeJob({ kind: 'remove' })));
+  });
+
+  it('Entfernen ohne Objekte: eigener Text statt errors.no_changes', async () => {
+    await open(composeDetail());
+    await click('[data-action="remove"]');
+    await reply(`${BASE}/remove/preview`, 'POST', { error: 'no_changes' }, 422);
+    const nothing = await dialog('[data-nothing]');
+    expect(nothing.textContent).toContain(de['compose.remove.nothing']);
+    expect(document.body.textContent).not.toContain(de['errors.no_changes']);
+  });
+
+  it('Registrierung löschen: gesperrt mit Containern, sonst nur mit Namen', async () => {
+    await open(composeDetail({ variables: ['TOKEN'] }), 200,
+      composeProject('web', { state: 'not_deployed', containers: { total: 0, running: 0 } }));
+    await click('[data-action="unregister"]');
+    expect((await dialog('app-confirm-name-dialog')).textContent).toContain('TOKEN');
+    await type(document.querySelector<HTMLInputElement>('#confirm-name')!, 'web');
+    await click('app-confirm-name-dialog [data-action="confirm"]');
+    const del = await vi.waitFor(() => http.expectOne({ method: 'DELETE', url: BASE }));
+    expect(del.request.body).toEqual({ confirmName: 'web' });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    del.flush({ name: 'web' });
+    await settle();
+    expect(navigate).toHaveBeenCalledWith(['/stacks'], { state: { composeUnregistered: 'web' } });
+  });
+
+  it('Registrierung löschen: fremder Admin sieht den Knopf nicht', async () => {
+    await open(composeDetail({ owner: 'bob', writable: false, readonlyReason: 'not_owner' }), 200,
+      composeProject('web', { owner: 'bob' }));
+    expect(el.querySelector('[data-action="unregister"]')).toBeNull();
   });
 });

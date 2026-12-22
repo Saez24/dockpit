@@ -17,6 +17,7 @@
 @if (error()) {
   <p><button matButton="outlined" type="button" data-action="retry-list" (click)="retry()">{{ locale.t('common.retry') }}</button></p>
 }
+<div role="status">@if (unregistered) { <p>{{ locale.format('compose.unregister.done', { name: unregistered }) }}</p> }</div>
 <div role="status">@if (!data() && !error()) { <p class="muted">{{ locale.t('compose.list.loading') }}</p> }</div>
 
 @if (banner()) {
@@ -55,6 +56,23 @@
           </div>
           @if (p.fileState === 'missing') { <p class="note">{{ locale.t('compose.list.fileMissingHelp') }}</p> }
           @if (outcomeText(p); as text) { <p class="note warn" data-note="outcome">{{ text }}</p> }
+          @if (action(p); as a) {
+            <div class="row-actions">
+              <button matButton="outlined" type="button" [attr.data-action]="a" disabledInteractive
+                [disabled]="!!busy() || unavailable()" [attr.aria-busy]="busy() === p.name"
+                [attr.aria-describedby]="unavailable() ? 'compose-banner' : null"
+                [attr.aria-label]="locale.format(a === 'stop' ? 'compose.action.stopAria' : 'compose.action.startAria', { name: p.name })"
+                (click)="control(p.name, a)">{{ locale.t(a === 'stop' ? 'compose.action.stop' : 'compose.action.start') }}</button>
+            </div>
+          }
+          <div role="alert">
+            @if (failed(); as err) {
+              @if (err.name === p.name) {
+                <p class="note err" data-action-error>{{ err.text }}</p>
+                @if (err.findings.length) { <app-compose-findings [findings]="err.findings" intro="compose.start.findingsIntro" /> }
+              }
+            }
+          </div>
           @if (unavailable()) { <p class="note muted">{{ locale.t('compose.row.off') }}</p> }
         </article>
       }

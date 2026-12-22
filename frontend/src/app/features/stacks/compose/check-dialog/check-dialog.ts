@@ -15,6 +15,8 @@ export interface CheckDialogData {
   result: CheckResult;
   /** Die vorige Bestätigung galt nicht mehr: Hinweis zeigen. */
   changed: boolean;
+  /** Fehlt: aus der Datei. */
+  source?: 'file' | 'previous' | 'update';
 }
 
 export type CheckDialogResult =
@@ -52,6 +54,9 @@ export class CheckDialog {
   protected readonly data = inject<CheckDialogData>(MAT_DIALOG_DATA);
   protected readonly ref = inject<MatDialogRef<CheckDialog, CheckDialogResult>>(MatDialogRef);
   protected readonly result = this.data.result;
+  protected readonly summary = this.data.source === 'previous' ? ['compose.previous.help']
+    : this.data.source === 'update' ? ['compose.update.help', 'compose.update.notEffective']
+      : ['compose.deploy.summary'];
   protected readonly takeover = this.result.takeover;
   protected readonly draft = this.result.draft;
   protected readonly newWarnings = this.result.warnings.filter((w) => w.new);

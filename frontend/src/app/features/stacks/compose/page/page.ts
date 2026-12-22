@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component, DestroyRef, ElementRef, Injector, OnInit, afterNextRender, computed, effect, inject, linkedSignal, signal,
@@ -10,7 +10,7 @@ import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   COMPOSE_WAIT_DEFAULT, COMPOSE_WAIT_MAX, COMPOSE_WAIT_MIN, COMPOSE_YAML_MAX_BYTES, CheckResult, ComposeDetail,
-  Finding, Warning, isComposeName, parseFindings,
+  Finding, JOB_ID, Warning, isComposeName, parseFindings,
 } from '../../../../core/api/compose';
 import { ComposeService } from '../../../../core/api/compose.service';
 import { composeListResource, reloadEvery } from '../../../../core/api/resources';
@@ -24,6 +24,7 @@ import { ComposeJobView } from '../job/job';
 import { ComposeMissing } from '../missing/missing';
 import { composeErrorBody, composeErrorText, retrySeconds } from '../shared/compose-texts';
 import { ComposeFindings } from '../shared/findings';
+import { canStart, canStop } from '../shared/lifecycle';
 import { confirmDiscard } from '../shared/leave';
 import { ComposeWarnings } from '../shared/warnings';
 import { YamlEditor } from '../shared/yaml-editor';
@@ -32,7 +33,10 @@ import { VarsDraft } from '../vars/vars-draft';
 import type { PageStartState } from './start-state';
 
 type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'unreadable' | 'loadError';
-type Action = 'deploy' | 'check' | 'save';
+type Action = 'deploy' | 'check' | 'save' | 'stop' | 'start' | 'unregister';
+/** Woher der Stand kommt: Datei, gespeicherter Stand (`pull: missing`) oder Aktualisieren (`always`). */
+type Origin = 'file' | 'previous' | 'update';
+const UNFINISHED: ReadonlySet<string> = new Set(['failed', 'cancelled', 'interrupted']);
 
 /** Antworten von `deploy`, nach denen einmal neu geprüft und erneut gefragt wird. */
 const RECHECK_ERRORS: ReadonlySet<string> = new Set(['conflict', 'compose_ack_required', 'denied']);
@@ -45,7 +49,7 @@ const RECHECK_ERRORS: ReadonlySet<string> = new Set(['conflict', 'compose_ack_re
 @Component({
   imports: [
     ComposeFindings, ComposeJobView, ComposeMissing, ComposeVars, ComposeWarnings, DatePipe, FormField, MatButton,
-    RouterLink, SafeText, YamlEditor,
+    NgTemplateOutlet, RouterLink, SafeText, YamlEditor,
   ],
   host: { '(window:beforeunload)': 'onBeforeUnload($event)' },
   styleUrl: './page.scss',
@@ -66,6 +70,8 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   private readonly list = composeListResource(() => isComposeName(this.name));
   protected readonly listEntry = computed(() =>
     this.list.hasValue() ? this.list.value()!.projects.find((p) => p.registered && p.name === this.name) : undefined);
+
+  private jobFromList: unknown = this.router.currentNavigation()?.extras.state?.['composeJob'];
 
   protected readonly phase = signal<Phase>('loading');
   /** Metadaten ohne YAML (der Text liegt nur in `text`). */
@@ -108,6 +114,12 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected readonly retry = createCountdown();
   protected readonly jobId = signal('');
   protected readonly hints = signal<Warning[]>([]);
+  protected readonly jobNotes = signal<string[]>([]);
+  private origin: Origin = 'file';
+  /** i18n-Key zum Befundbereich, wenn das Starten abgelehnt wurde. */
+  protected readonly findingsIntro = signal('');
+  protected readonly unreadableText = signal('');
+  private readonly unreadableReason = signal('');
   /** Nach dem Anlegen eines Netzwerks bzw. Volumes weiter bereitstellen. */
   private pendingDeploy = false;
   private leaving = false;
@@ -133,6 +145,35 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     return this.locale.has(key) ? this.locale.format(key, { owner: d.owner }) : '';
   });
   protected readonly aclNote = computed(() => !!this.detail()?.acl && this.writable());
+
+  private readonly owner = computed(() => this.detail()?.owner ?? this.listEntry()?.owner ?? '');
+  private readonly isOwner = computed(() => !!this.owner() && this.owner() === this.auth.user());
+  protected readonly canAct = computed(() => this.auth.canElevate());
+  /** Fehlt die Datei, handelt nur der Eigentümer. */
+  private readonly actsOnDeployed = computed(() => this.canAct() && (!this.fileMissing() || this.isOwner()));
+  protected readonly canRedeploy = computed(() => !!this.detail()?.deployed && this.actsOnDeployed());
+  protected readonly unfinished = computed(() => {
+    const outcome = this.detail()?.lastOutcome ?? '';
+    return UNFINISHED.has(outcome) && this.canRedeploy() ? outcome : '';
+  });
+  protected readonly unfinishedText = computed(() =>
+    this.locale.format('compose.list.lastOutcome', { outcome: this.locale.t(`compose.outcome.${this.unfinished()}`) }));
+  protected readonly showStop = computed(() => {
+    const state = this.listEntry()?.state;
+    return this.canAct() && !!state && canStop(state);
+  });
+  protected readonly showStart = computed(() => {
+    const state = this.listEntry()?.state;
+    return this.actsOnDeployed() && !!state && canStart(state);
+  });
+  /** Eigentümer, oder das Konto ist womöglich verwaist (der Server entscheidet). */
+  protected readonly canUnregister = computed(() => {
+    const reason = this.detail()?.readonlyReason ?? this.unreadableReason();
+    return this.canAct() && (this.isOwner() || reason === 'account' || reason === 'owner_changed'
+      || this.listEntry()?.fileState === 'owner_changed');
+  });
+  protected readonly hasContainers = computed(() => (this.listEntry()?.containers.total ?? 0) > 0);
+  protected readonly idle = computed(() => !this.busy() && this.retry.seconds() === 0);
 
   constructor() {
     reloadEvery(5000, this.list);
@@ -162,6 +203,12 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       return;
     }
     await this.load();
+    const jobFromList = this.jobFromList;
+    this.jobFromList = undefined;
+    if (typeof jobFromList === 'string' && JOB_ID.test(jobFromList) && (this.phase() === 'ready' || this.phase() === 'unreadable')) {
+      this.showJob(jobFromList);
+      return;
+    }
     if (this.phase() !== 'ready') return;
     const start = this.start;
     this.start = undefined;
@@ -173,17 +220,23 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     await this.resumeJob();
   }
 
-  protected async load() {
+  /** `keepDraft`: nach einem Job bleiben ungespeicherte Eingaben samt Ausgangsrevision stehen. */
+  protected async load(keepDraft = false) {
+    const draft = keepDraft ? this.detail() : null;
     this.phase.set('loading');
     this.error.set('');
     this.conflict.set(false);
     try {
       const { yaml, ...meta } = await this.api.get(this.name);
       if (this.destroyRef.destroyed) return;
-      this.text.set(yaml);
-      this.savedText.set(yaml);
-      this.detail.set(meta);
-      this.vars.load(meta.variables, meta.varsRevision);
+      if (draft) {
+        this.detail.set({ ...meta, revision: draft.revision });
+      } else {
+        this.text.set(yaml);
+        this.savedText.set(yaml);
+        this.detail.set(meta);
+        this.vars.load(meta.variables, meta.varsRevision);
+      }
       this.resetCheck();
       this.phase.set('ready');
     } catch (error) {
@@ -191,9 +244,13 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       const code = composeErrorBody(error).error;
       if (code === 'stack_not_found') this.phase.set('notFound');
       else if (code === 'elevation_required') this.phase.set('elevation');
-      else {
+      else if (code === 'compose_file_unreadable') {
+        this.unreadableText.set(composeErrorText(this.locale, error));
+        this.unreadableReason.set(composeErrorBody(error).reason);
+        this.phase.set('unreadable');
+      } else {
         this.error.set(composeErrorText(this.locale, error));
-        this.phase.set(code === 'compose_file_unreadable' ? 'unreadable' : 'loadError');
+        this.phase.set('loadError');
       }
     }
   }
@@ -220,7 +277,9 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.error.set('');
     this.conflict.set(false);
     this.status.set('');
+    this.findingsIntro.set('');
     this.pendingDeploy = false;
+    this.origin = 'file';
     try {
       if (!(await this.persist())) return;
       if (action === 'save') {
@@ -243,6 +302,126 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     } finally {
       this.busy.set('');
     }
+  }
+
+  /** Vorherigen Stand bereitstellen bzw. Aktualisieren: aus dem gespeicherten Stand, ohne zu speichern. */
+  protected async redeploy(origin: 'previous' | 'update') {
+    if (!this.idle() || !this.f.wait().valid()) return;
+    this.busy.set('deploy');
+    this.error.set('');
+    this.status.set('');
+    this.resetCheck();
+    this.pendingDeploy = false;
+    this.origin = origin;
+    try {
+      const result = await this.runCheck();
+      if (!result) return;
+      if (result.findings.length) {
+        this.pendingDeploy = true;
+        this.focus('#compose-missing-title');
+      } else {
+        await this.confirmAndDeploy(result, false);
+      }
+    } catch (error) {
+      this.fail(error);
+    } finally {
+      this.busy.set('');
+    }
+  }
+
+  protected async redeployAfterJob() {
+    await this.closeJob();
+    await this.redeploy('previous');
+  }
+
+  protected async startAfterJob() {
+    await this.closeJob();
+    await this.control('start');
+  }
+
+  /** Stoppen bzw. Starten: ein Klick, dann die Job-Ansicht. */
+  protected async control(action: 'stop' | 'start') {
+    if (!this.idle()) return;
+    this.busy.set(action);
+    this.error.set('');
+    this.status.set('');
+    this.resetCheck();
+    try {
+      const jobId = await (action === 'stop' ? this.api.stop(this.name) : this.api.start(this.name));
+      this.jobNotes.set([]);
+      this.hints.set([]);
+      this.showJob(jobId);
+    } catch (error) {
+      const body = composeErrorBody(error);
+      if (body.error !== 'compose_invalid') {
+        this.fail(error);
+        return;
+      }
+      this.checkedText.set(this.text());
+      this.findingsIntro.set('compose.start.findingsIntro');
+      this.findings.set(parseFindings(body.findings));
+      this.focus('#compose-findings-title');
+    } finally {
+      this.busy.set('');
+    }
+  }
+
+  protected async remove() {
+    if (!this.idle()) return;
+    this.error.set('');
+    const { openRemoveDialog } = await import('../remove-dialog/remove-dialog');
+    const answer = await openRemoveDialog(this.injector, { name: this.name });
+    if (this.destroyRef.destroyed || !answer) return;
+    if (answer.kind === 'started') {
+      this.jobNotes.set([]);
+      this.hints.set([]);
+      this.showJob(answer.jobId);
+    } else {
+      this.error.set(this.locale.t('compose.remove.uncertain'));
+      this.list.reload();
+      this.focus('#compose-error');
+    }
+  }
+
+  protected async unregister() {
+    if (!this.idle() || this.hasContainers()) return;
+    this.error.set('');
+    const names = this.detail()?.variables;
+    const intro = [
+      this.locale.t('compose.unregister.body'),
+      this.locale.t('compose.unregister.deletes'),
+      names?.length ? this.locale.t('compose.unregister.variables') : names ? this.locale.t('compose.unregister.noVariables') : '',
+      this.isOwner() ? '' : this.locale.t('compose.unregister.foreign'),
+    ].filter(Boolean).join(' ');
+    const { openConfirmName } = await import('../shared/confirm-name-dialog');
+    const confirmed = await openConfirmName(this.injector, {
+      title: this.locale.format('compose.unregister.title', { name: this.name }),
+      intro,
+      items: names ?? [],
+      name: this.name,
+      submitLabel: this.locale.t('compose.unregister.submit'),
+    });
+    if (!confirmed || this.destroyRef.destroyed) return;
+    this.busy.set('unregister');
+    try {
+      await this.api.unregister(this.name);
+      this.leaving = true;
+      this.clear();
+      await this.router.navigate(['/stacks'], { state: { composeUnregistered: this.name } });
+    } catch (error) {
+      const { error: code, reason } = composeErrorBody(error);
+      if (code === 'conflict') this.showError(this.locale.t('compose.unregister.blocked'));
+      else if (code === 'compose_file_readonly') {
+        this.showError(this.locale.t(reason === 'account' ? 'compose.unregister.account' : 'compose.unregister.owner'));
+      } else this.fail(error);
+    } finally {
+      this.busy.set('');
+    }
+  }
+
+  private showError(text: string) {
+    this.error.set(text);
+    this.focus('#compose-error');
   }
 
   /** Speichert Datei und Variablen; `false`, wenn das Löschen nicht bestätigt wurde. */
@@ -277,15 +456,18 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   private async runCheck(): Promise<CheckResult | null> {
     // Das alte Ergebnis bleibt bis zur Antwort stehen: Eingaben im Netzwerk-Formular gehen nicht verloren.
     this.composeOutput.set('');
+    this.findingsIntro.set('');
+    const fromFile = this.origin === 'file';
+    const waitSeconds = this.options().wait ?? COMPOSE_WAIT_DEFAULT;
     try {
-      const result = await this.api.check(this.name, {
-        source: 'file', revision: this.detail()!.revision, profiles: this.selected(),
-        pull: this.options().pull, waitSeconds: this.options().wait ?? COMPOSE_WAIT_DEFAULT,
-      });
+      const result = await this.api.check(this.name, fromFile
+        ? { source: 'file', revision: this.detail()!.revision, profiles: this.selected(), pull: this.options().pull, waitSeconds }
+        : { source: 'deployed', pull: this.origin === 'update' ? 'always' : 'missing', waitSeconds });
       this.checkedText.set(this.text());
       this.check.set(result);
-      this.available.set(result.availableProfiles);
       this.findings.set(result.findings);
+      if (!fromFile) return result;
+      this.available.set(result.availableProfiles);
       this.vars.fromCheck(result.variables, result.findings.flatMap((f) => (f.code === 'variable_missing' && f.name ? [f.name] : [])));
       return result;
     } catch (error) {
@@ -296,7 +478,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       this.check.set(null);
       this.findings.set(findings);
       this.composeOutput.set(body.composeOutput);
-      this.vars.fromCheck([], findings.flatMap((f) => (f.code === 'variable_missing' && f.name ? [f.name] : [])));
+      if (fromFile) this.vars.fromCheck([], findings.flatMap((f) => (f.code === 'variable_missing' && f.name ? [f.name] : [])));
       this.focus('#compose-findings-title');
       return null;
     }
@@ -307,7 +489,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     let confirmName: string | undefined;
     if (result.needsAck.length || changed) {
       const { openCheckDialog } = await import('../check-dialog/check-dialog');
-      const answer: CheckDialogResult = await openCheckDialog(this.injector, { name: this.name, result, changed });
+      const answer: CheckDialogResult = await openCheckDialog(this.injector, { name: this.name, result, changed, source: this.origin });
       if (this.destroyRef.destroyed || !answer) return;
       if (answer.action === 'goto') {
         this.goTo(answer.line);
@@ -322,12 +504,24 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
         ...(confirmName === undefined ? {} : { confirmName }),
       });
       this.hints.set(result.warnings.filter((w) => !w.new));
+      this.jobNotes.set(this.notesFor(result));
       this.resetCheck();
       this.showJob(jobId);
     } catch (error) {
       if (changed || !RECHECK_ERRORS.has(composeErrorBody(error).error)) throw error;
       await this.recheckAndDeploy();
     }
+  }
+
+  /** Was ohne Dialog sonst niemand erfährt. */
+  private notesFor(result: CheckResult): string[] {
+    if (this.origin === 'update') return ['compose.update.notEffective'];
+    if (this.origin !== 'previous') return [];
+    return [
+      'compose.previous.help',
+      ...(result.plan.orphans.length ? ['compose.previous.newServices'] : []),
+      ...(result.plan.services.some((s) => s.previousImage) ? ['compose.previous.imageNote'] : []),
+    ];
   }
 
   private async recheckAndDeploy(): Promise<void> {
@@ -343,7 +537,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   /** Netzwerk oder Volume angelegt (bzw. Nonce abgelaufen): neu prüfen, ggf. weiter bereitstellen. */
   protected async recheck() {
     if (this.busy()) return;
-    const deploy = this.pendingDeploy;
+    const deploy = this.pendingDeploy || this.origin !== 'file';
     this.busy.set(deploy ? 'deploy' : 'check');
     this.error.set('');
     try {
@@ -381,7 +575,9 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
 
   protected async closeJob() {
     this.jobId.set('');
-    await this.load();
+    this.jobNotes.set([]);
+    this.list.reload();
+    await this.load(this.dirty());
     this.focus('#compose-heading');
   }
 
@@ -403,11 +599,13 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   }
 
   private focus(selector: string) {
+    if (this.destroyRef.destroyed) return;
     afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(), { injector: this.injector });
   }
 
   private resetCheck() {
     this.check.set(null);
+    this.findingsIntro.set('');
     this.findings.set([]);
     this.composeOutput.set('');
   }

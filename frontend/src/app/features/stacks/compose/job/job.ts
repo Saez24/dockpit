@@ -34,6 +34,12 @@ export class ComposeJobView implements OnInit {
   readonly name = input.required<string>();
   /** Warnungen des geprüften Stands, die nicht neu waren (eingeklappt). */
   readonly hints = input<Warning[]>([]);
+  /** i18n-Keys, die während und nach dem Lauf stehen bleiben (Aktualisieren, vorheriger Stand). */
+  readonly notes = input<string[]>([]);
+  /** Es gibt einen bereitgestellten Stand, der angeboten werden darf. */
+  readonly canPrevious = input(false);
+  readonly previous = output<void>();
+  readonly startAgain = output<void>();
   readonly closed = output<void>();
   /** Einmal, sobald `outcome` bekannt ist. */
   readonly finished = output<void>();
@@ -48,6 +54,15 @@ export class ComposeJobView implements OnInit {
   private readonly log = viewChild<ElementRef<HTMLPreElement>>('log');
   private readonly result = viewChild<ElementRef<HTMLElement>>('result');
 
+  protected readonly offerPrevious = computed(() => {
+    const job = this.job();
+    return this.canPrevious() && job?.kind === 'deploy'
+      && (job.outcome === 'failed' || job.outcome === 'cancelled' || job.outcome === 'interrupted');
+  });
+  protected readonly startFailed = computed(() => {
+    const job = this.job();
+    return job?.kind === 'start' && job.outcome === 'failed' && job.reason === 'start';
+  });
   protected readonly title = computed(() =>
     this.locale.format(`compose.job.title.${this.job()?.kind ?? 'deploy'}`, { name: this.name() }));
   protected readonly steps = computed(() => {
@@ -67,6 +82,7 @@ export class ComposeJobView implements OnInit {
     if (job.outcome === 'applied') {
       return this.locale.format(job.kind === 'stop' ? 'compose.action.done' : 'compose.action.startedDone', { name: this.name() });
     }
+    if (job.outcome === 'failed') return this.locale.t(job.kind === 'stop' ? 'compose.job.stopFailed' : 'compose.job.startFailed');
     return this.locale.t(`compose.outcome.${job.outcome}`);
   });
   protected readonly reasonText = computed(() => {

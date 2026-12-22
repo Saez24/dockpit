@@ -1,7 +1,7 @@
 <h2 mat-dialog-title tabindex="-1">{{ locale.format('compose.deploy.title', { name: data.name }) }}</h2>
 <mat-dialog-content>
   @if (data.changed) { <p class="warn" role="status" data-changed>{{ locale.t('compose.deploy.changed') }}</p> }
-  <p>{{ locale.t('compose.deploy.summary') }}</p>
+  @for (key of summary; track key) { <p>{{ locale.t(key) }}</p> }
   <p class="hint">{{ locale.t('compose.list.warning') }}</p>
 
   @if (takeover; as t) {

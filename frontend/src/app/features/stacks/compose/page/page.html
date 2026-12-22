@@ -37,8 +37,12 @@
   }
   @case ('unreadable') {
     <div class="card stack-card" data-state="unreadable">
+      <ng-container [ngTemplateOutlet]="messages" />
       <p>{{ locale.t('compose.page.unreadable') }}</p>
-      <p class="muted">{{ error() }}</p>
+      <p class="muted">{{ unreadableText() }}</p>
+      @if (findings().length) { <app-compose-findings [findings]="findings()" [intro]="findingsIntro()" /> }
+      <ng-container [ngTemplateOutlet]="lifecycle" />
+      <ng-container [ngTemplateOutlet]="danger" />
     </div>
   }
   @case ('loadError') {
@@ -49,29 +53,23 @@
   }
   @case ('job') {
     <div class="card stack-card">
-      <app-compose-job [jobId]="jobId()" [name]="name" [hints]="hints()" (finished)="onJobFinished()" (closed)="closeJob()" />
+      <app-compose-job [jobId]="jobId()" [name]="name" [hints]="hints()" [notes]="jobNotes()" [canPrevious]="canRedeploy()"
+        (finished)="onJobFinished()" (closed)="closeJob()" (previous)="redeployAfterJob()" (startAgain)="startAfterJob()" />
     </div>
   }
   @case ('ready') {
     <div class="card stack-card" [attr.aria-busy]="!!busy()">
-      <div role="alert">
-        @if (error()) {
-          <div class="alert-box" id="compose-error" tabindex="-1" data-error>
-            <p class="err">{{ error() }}</p>
-            @if (retry.seconds() > 0) { <p class="muted">{{ locale.format('common.retryIn', { seconds: retry.seconds() }) }}</p> }
-            @if (conflict()) {
-              <div class="inline-actions">
-                <button matButton="outlined" type="button" data-action="reload" (click)="load()">{{ locale.t('stacks.conflict.reload') }}</button>
-                <button matButton="outlined" type="button" data-action="copy" (click)="copyText()">{{ locale.t('stacks.conflict.copy') }}</button>
-              </div>
-            }
-          </div>
-        }
-      </div>
-      <div role="status">
-        @if (busy() === 'check' || busy() === 'deploy') { <p>{{ locale.t('compose.page.checking') }}</p> }
-        @else if (status()) { <p data-status>{{ status() }}</p> }
-      </div>
+      <ng-container [ngTemplateOutlet]="messages" />
+
+      @if (unfinished(); as outcome) {
+        <div class="info-box" data-note="previous">
+          <p>{{ unfinishedText() }}</p>
+          <p class="hint">{{ locale.t('compose.previous.help') }} {{ locale.t('compose.previous.noReset') }}</p>
+          <button matButton="outlined" type="button" data-action="previous" disabledInteractive [disabled]="!idle()"
+            (click)="redeploy('previous')">{{ locale.t('compose.previous.button') }}</button>
+        </div>
+      }
+      <ng-container [ngTemplateOutlet]="lifecycle" />
 
       @if (detail()?.changedOutside) { <p class="hint" data-note="outside">{{ locale.t('compose.editor.changedOutside') }}</p> }
       @if (fileMissing()) { <div class="info-box" data-note="missing"><p>{{ locale.t('compose.editor.fileMissing') }}</p></div> }
@@ -82,7 +80,7 @@
           <app-compose-missing [name]="name" [check]="result" (created)="recheck()" (expired)="recheck()" />
         }
       } @else if (findings().length) {
-        <app-compose-findings [findings]="findings()" [output]="composeOutput()" (goto)="goTo($event)" />
+        <app-compose-findings [findings]="findings()" [output]="composeOutput()" [intro]="findingsIntro()" (goto)="goTo($event)" />
       }
       @if (stale()) { <p class="hint warn">{{ locale.t('compose.editor.findings.stale') }}</p> }
       @if (check(); as result) {
@@ -125,6 +123,7 @@
           <p class="hint" id="compose-wait-help" [class.err]="f.wait().invalid()">{{ locale.t('compose.deploy.wait.help') }}</p>
         </div>
       </div>
+      <ng-container [ngTemplateOutlet]="danger" />
     </div>
 
     <div class="stack-actions">
@@ -148,3 +147,64 @@
     </div>
   }
 }
+
+<ng-template #messages>
+  <div role="alert">
+    @if (error()) {
+      <div class="alert-box" id="compose-error" tabindex="-1" data-error>
+        <p class="err">{{ error() }}</p>
+        @if (retry.seconds() > 0) { <p class="muted">{{ locale.format('common.retryIn', { seconds: retry.seconds() }) }}</p> }
+        @if (conflict()) {
+          <div class="inline-actions">
+            <button matButton="outlined" type="button" data-action="reload" (click)="load()">{{ locale.t('stacks.conflict.reload') }}</button>
+            <button matButton="outlined" type="button" data-action="copy" (click)="copyText()">{{ locale.t('stacks.conflict.copy') }}</button>
+          </div>
+        }
+      </div>
+    }
+  </div>
+  <div role="status">
+    @if (busy() === 'check' || busy() === 'deploy') { <p>{{ locale.t('compose.page.checking') }}</p> }
+    @else if (status()) { <p data-status>{{ status() }}</p> }
+  </div>
+</ng-template>
+
+<ng-template #lifecycle>
+  @if (showStop() || showStart() || canRedeploy()) {
+    <div class="lifecycle">
+      <div class="inline-actions">
+        @if (canRedeploy()) {
+          <button matButton="outlined" type="button" data-action="update" disabledInteractive [disabled]="!idle()"
+            aria-describedby="compose-update-note" (click)="redeploy('update')">{{ locale.t('compose.update.button') }}</button>
+        }
+        @if (showStop()) {
+          <button matButton="outlined" type="button" data-action="stop" disabledInteractive [disabled]="!idle()"
+            (click)="control('stop')">{{ locale.t('compose.action.stop') }}</button>
+        }
+        @if (showStart()) {
+          <button matButton="outlined" type="button" data-action="start" disabledInteractive [disabled]="!idle()"
+            (click)="control('start')">{{ locale.t('compose.action.start') }}</button>
+        }
+      </div>
+      @if (canRedeploy()) { <p class="hint" id="compose-update-note">{{ locale.t('compose.update.note') }}</p> }
+    </div>
+  }
+</ng-template>
+
+<ng-template #danger>
+  @if (canAct()) {
+    <section class="danger-zone" aria-labelledby="compose-danger-title">
+      <h3 id="compose-danger-title">{{ locale.t('compose.danger.title') }}</h3>
+      <div class="inline-actions">
+        <button matButton="outlined" type="button" data-action="remove" disabledInteractive [disabled]="!idle()"
+          (click)="remove()">{{ locale.t('compose.remove.button') }}</button>
+        @if (canUnregister()) {
+          <button matButton="outlined" type="button" data-action="unregister" disabledInteractive
+            [disabled]="!idle() || hasContainers()" [attr.aria-describedby]="hasContainers() ? 'compose-unregister-note' : null"
+            (click)="unregister()">{{ locale.t('compose.unregister.button') }}</button>
+        }
+      </div>
+      @if (canUnregister() && hasContainers()) { <p class="hint" id="compose-unregister-note">{{ locale.t('compose.unregister.blocked') }}</p> }
+    </section>
+  }
+</ng-template>

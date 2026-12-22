@@ -50,6 +50,10 @@ article {
   color: var(--text);
   overflow-wrap: anywhere;
 }
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+}
 a.name {
   display: inline-flex;
   align-items: center;

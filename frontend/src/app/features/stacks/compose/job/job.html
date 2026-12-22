@@ -7,6 +7,7 @@
   }
 </div>
 @if (running() && job()?.kind === 'deploy') { <p class="hint">{{ locale.t('compose.job.cancelNote') }}</p> }
+@for (key of notes(); track key) { <p class="hint" data-job-note>{{ locale.t(key) }}</p> }
 <div role="alert">@if (error()) { <p class="err">{{ error() }}</p> }</div>
 
 @if (steps().length) {
@@ -89,7 +90,17 @@
 @if (running()) {
   <p class="hint">{{ locale.t('compose.job.leave') }}</p>
 } @else {
+  @if (startFailed()) { <p data-start-hint>{{ locale.t('compose.start.failedHint') }}</p> }
+  @if (offerPrevious()) { <p class="hint">{{ locale.t('compose.previous.noReset') }}</p> }
   <div class="end">
-    <button matButton="filled" type="button" data-action="close-job" (click)="closed.emit()">{{ locale.t('compose.job.backToFile') }}</button>
+    @if (offerPrevious()) {
+      <button matButton="outlined" type="button" data-action="close-job" (click)="closed.emit()">{{ locale.t('compose.job.backToFile') }}</button>
+      <button matButton="filled" type="button" data-action="previous" (click)="previous.emit()">{{ locale.t('compose.previous.button') }}</button>
+    } @else if (startFailed()) {
+      <button matButton="outlined" type="button" data-action="close-job" (click)="closed.emit()">{{ locale.t('compose.job.backToFile') }}</button>
+      <button matButton="filled" type="button" data-action="start-again" (click)="startAgain.emit()">{{ locale.t('compose.start.again') }}</button>
+    } @else {
+      <button matButton="filled" type="button" data-action="close-job" (click)="closed.emit()">{{ locale.t('compose.job.backToFile') }}</button>
+    }
   </div>
 }

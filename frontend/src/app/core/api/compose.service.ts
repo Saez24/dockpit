@@ -3,7 +3,7 @@ import { Service, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import {
-  CheckRequest, CheckResult, ComposeDetail, ComposeJob, ComposeList, DeployRequest, ImportResult, JOB_ID, NetworkRequest,
+  CheckRequest, CheckResult, ComposeDetail, ComposeJob, ComposeList, ComposeRemovePreview, RemoveRequest, parseRemovePreview, DeployRequest, ImportResult, JOB_ID, NetworkRequest,
   RegisterRequest, VarsRequest, isComposeName, parseCheck, parseComposeDetail, parseComposeList, parseImport, parseJob, parseJobStarted,
   parseReveal, parseRevision, parseVarsResult,
 } from './compose';
@@ -66,6 +66,26 @@ export class ComposeService {
 
   async createVolume(name: string, volume: string, confirmNonce: string): Promise<void> {
     await this.post(`${this.path(name)}/volumes`, { volume, confirmNonce });
+  }
+
+  async stop(name: string): Promise<string> {
+    return parseJobStarted(await this.post(`${this.path(name)}/stop`, {})).jobId;
+  }
+
+  async start(name: string): Promise<string> {
+    return parseJobStarted(await this.post(`${this.path(name)}/start`, {})).jobId;
+  }
+
+  async removePreview(name: string, deleteVolumes: boolean): Promise<ComposeRemovePreview> {
+    return parseRemovePreview(await this.post(`${this.path(name)}/remove/preview`, { deleteVolumes }));
+  }
+
+  async remove(name: string, request: RemoveRequest): Promise<string> {
+    return parseJobStarted(await this.post(`${this.path(name)}/remove`, request)).jobId;
+  }
+
+  async unregister(name: string): Promise<void> {
+    await firstValueFrom(this.http.delete<unknown>(this.path(name), { body: { confirmName: name } }));
   }
 
   /** Stand eines Jobs; öffnet nie den Passwort-Dialog (sonst jede Sekunde einer). */
