@@ -925,6 +925,13 @@ B4 gebaut: Quelle `deployed` (vorherigen Stand bereitstellen, Images aktualisier
 - §9: Ohne `parent` aus Bridges von Docker (`docker0`, `docker_gwbridge`, `br-<12 Hex>`). Adressen nur IPv4. Fehler als `invalid_input` + `reason`, `conflict` + `exists`; keine neuen Codes. Anlegen hält die Job-Sperre.
 - §15: Der Update-Check erkennt registrierte Projekte (nur eigene Container) zusätzlich zu `io.dockpit.stack` und kennzeichnet sie mit `compose`.
 
+**Befunde der Sicherheitsprüfung (B4-1 bis B4-4), behoben:**
+
+- B4-1: `deployed.inputs` wächst beim Bereitstellen aus `deployed` nicht mehr. Die gelesenen Secret- und Config-Dateien ersetzen nur Einträge mit gleichem Pfad; neue Pfade werden nicht angehängt, weil sie keine Eingaben des Datei-Checks sind und dieser sonst eine Änderung und einen Entwurf meldete. Secret-Änderungen verfolgt `deployed.secrets`.
+- B4-2: Das Audit nennt den geprüften Ressourcennamen schon vor dem Helper-Aufruf; beide Audits nennen `gateway` und `ip_range`.
+- B4-3: Das Audit der Bereitstellung nennt die wirksame Pull-Richtlinie (`never`).
+- B4-4: Ein Stand ohne Image-ID ergibt `compose_previous_unavailable`, sobald die Referenz wieder ein Image benennt.
+
 **VM (SC-V-6/7):** gemessen, siehe §28.
 
 ## 28. VM-Nachweis B4 (2026-12-22)
