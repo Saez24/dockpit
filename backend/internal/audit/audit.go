@@ -384,5 +384,15 @@ func composeAttrs(ev compose.AuditEvent) []any {
 	add("skipped", ev.Skipped, ev.Skipped > 0)
 	add("created_dirs", ev.CreatedDirs, len(ev.CreatedDirs) > 0)
 	add("reason", ev.Reason, ev.Reason != "")
+	add("source", ev.Source, ev.Source != "")
+	add("pull", ev.Pull, ev.Pull != "")
+	add("model_hash", ev.ModelHash, ev.ModelHash != "")
+	add("profiles", ev.Profiles, len(ev.Profiles) > 0)
+	add("warnings", ev.Warnings, len(ev.Warnings) > 0)
+	add("needs_ack", ev.NeedsAck, len(ev.NeedsAck) > 0)
+	add("findings", ev.Findings, len(ev.Findings) > 0)
+	add("containers", ev.Containers, len(ev.Containers) > 0)
+	add("force_recreate", ev.ForceRecreate, ev.ForceRecreate)
+	add("duration_ms", ev.DurationMS, ev.DurationMS > 0)
 	return attrs
 }

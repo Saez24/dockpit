@@ -64,24 +64,43 @@ func (u *fileUnit) args(user, home, op string) ([]string, error) {
 		return nil, err
 	}
 	writes := filePlan{Op: op}.writes()
-	args := []string{"--no-ask-password", "--unit=" + u.config.Name, "--quiet", "--wait", "--collect", "--pipe"}
+	extra := []string(nil)
+	// Keeping the group of a saved file needs fchown, which @privileged holds.
+	if op == opWrite {
+		extra = append(extra, "SystemCallFilter=fchown")
+	}
+	mount := "BindReadOnlyPaths=/home"
+	if writes {
+		mount = "BindPaths=" + home
+	}
+	return adminUnitArgs(u.config.Name, user, mount, hidden, extra,
+		unitLimits{memory: "128M", runtime: runtimeMax}, WorkerCommand), nil
+}
+
+// unitLimits are the limits that differ between the workers.
+type unitLimits struct {
+	memory  string
+	runtime time.Duration
+}
+
+// adminUnitArgs returns the arguments of systemd-run for a worker that runs as
+// the admin: no capability, no socket family, no network, read-only but for
+// the mount given (spec §5). extra follows the system call filter.
+func adminUnitArgs(unit, user, mount string, hidden, extra []string, limits unitLimits, command string) []string {
+	args := []string{"--no-ask-password", "--unit=" + unit, "--quiet", "--wait", "--collect", "--pipe"}
 	property := func(p string) { args = append(args, "-p", p) }
 	property("User=" + user)
 	property("NoNewPrivileges=yes")
 	property("CapabilityBoundingSet=")
 	property("ProtectSystem=strict")
 	property("ProtectHome=tmpfs")
-	if writes {
-		property("BindPaths=" + home)
-	} else {
-		property("BindReadOnlyPaths=/home")
-	}
+	property(mount)
 	property("PrivateTmp=yes")
 	property("PrivateDevices=yes")
 	property("PrivateNetwork=yes")
 	// Empty: no socket family at all.
 	property("RestrictAddressFamilies=")
-	for _, p := range append(hidden, composeRunDir, webStateDir, helperStateDir) {
+	for _, p := range append(hidden, composeRunDir, webStateDir, helperStateDir, "/run/lock", "/dev/mqueue") {
 		property("InaccessiblePaths=-" + p)
 	}
 	property("ProtectProc=invisible")
@@ -98,17 +117,16 @@ func (u *fileUnit) args(user, home, op string) ([]string, error) {
 	property("SystemCallArchitectures=native")
 	property("SystemCallFilter=@system-service")
 	property("SystemCallFilter=~@privileged @resources @aio")
-	// Keeping the group of a saved file needs fchown, which @privileged holds.
-	if op == opWrite {
-		property("SystemCallFilter=fchown")
+	for _, p := range extra {
+		property(p)
 	}
 	property("SystemCallErrorNumber=EPERM")
 	property("UMask=0077")
 	property("TasksMax=64")
-	property("MemoryMax=128M")
-	property(fmt.Sprintf("RuntimeMaxSec=%d", int(runtimeMax.Seconds())))
+	property("MemoryMax=" + limits.memory)
+	property(fmt.Sprintf("RuntimeMaxSec=%d", int(limits.runtime.Seconds())))
 	property(fmt.Sprintf("TimeoutStopSec=%d", int(stopTimeout.Seconds())))
-	return append(args, "--", unitrun.WorkerPath, WorkerCommand), nil
+	return append(args, "--", unitrun.WorkerPath, command)
 }
 
 // start stops a unit an earlier helper may have left, in the background; runs

@@ -24,6 +24,10 @@ type ComposeFailure struct {
 	Code, Reason, Key string
 	RetryAfter        int
 	RouteMissing      bool
+	Findings          []compose.Finding
+	Output            string
+	// Unknown: the helper cannot tell whether the change happened.
+	Unknown bool
 }
 
 // Error implements the error interface.
@@ -41,6 +45,8 @@ const (
 	composeFileTimeout   = 15 * time.Second
 	composeVarsTimeout   = 10 * time.Second
 	composeRevealTimeout = 5 * time.Second
+	// ComposeCheckTimeout bounds a check (spec §4).
+	ComposeCheckTimeout = 90 * time.Second
 )
 
 // ComposeList reads compose.list; it needs no grant.
@@ -84,6 +90,11 @@ func (c *Client) ComposeReveal(ctx context.Context, name, token string, in *comp
 // ComposeImport runs compose.vars.import.
 func (c *Client) ComposeImport(ctx context.Context, name, token string, in *compose.ImportRequest, out *compose.ImportResult) error {
 	return c.composeNamed(ctx, composeFileTimeout, http.MethodPost, name, "/vars/import", token, in, out)
+}
+
+// ComposeCheck runs compose.check.
+func (c *Client) ComposeCheck(ctx context.Context, name, token string, in *compose.CheckRequest, out *compose.CheckResult) error {
+	return c.composeNamed(ctx, ComposeCheckTimeout, http.MethodPost, name, "/check", token, in, out)
 }
 
 // composeRequest sends one request and decodes a bounded answer strictly.
@@ -136,5 +147,5 @@ func (c *Client) composeRequest(ctx context.Context, timeout time.Duration, meth
 	}
 	retry, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
 	return &ComposeFailure{Status: resp.StatusCode, Code: failure.Error, Reason: failure.Reason, Key: failure.Key,
-		RetryAfter: retry}
+		RetryAfter: retry, Findings: failure.Findings, Output: failure.ComposeOutput, Unknown: failure.Unknown}
 }

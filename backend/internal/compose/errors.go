@@ -27,6 +27,13 @@ const (
 	CodeFileInvalid      = "compose_file_invalid"
 	CodeDirInvalid       = "compose_dir_invalid"
 	CodeVariable         = "compose_variable_invalid"
+	// CodeInvalid: Compose refused the files or the model is not accepted; see
+	// Findings.
+	CodeInvalid              = "compose_invalid"
+	CodePreviousUnavailable  = "compose_previous_unavailable"
+	CodeConflict             = "conflict"
+	CodeDockerUnavailable    = "docker_unavailable"
+	CodeTooManyConfirmations = "too_many_confirmations"
 )
 
 // Reasons of the codes above.
@@ -60,7 +67,11 @@ type Error struct {
 	RetryAfter int
 	// Unknown reports that a write may or may not have happened.
 	Unknown bool
-	Err     error
+	// Findings and Output belong to compose_invalid. Output can hold values
+	// and goes to the client only, never to a log.
+	Findings []Finding
+	Output   string
+	Err      error
 }
 
 // Error implements the error interface.

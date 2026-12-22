@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -154,3 +155,29 @@ func closingQuote(s string, quote byte) int {
 	}
 	return -1
 }
+
+// DotenvDiff names the variables in which a .env file differs from the stored
+// ones: other value, or only on one side. Lines it cannot read are ignored.
+func DotenvDiff(data []byte, vars map[string]string) []string {
+	entries, _ := parseDotenv(data)
+	file := map[string]string{}
+	for _, e := range entries {
+		file[e.key] = e.value
+	}
+	out := []string{}
+	for k, v := range file {
+		if stored, ok := vars[k]; !ok || stored != v {
+			out = append(out, k)
+		}
+	}
+	for k := range vars {
+		if _, ok := file[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// EncodeEnv writes validated variables as the env file Compose reads.
+func EncodeEnv(vars map[string]string) []byte { return encodeEnv(vars) }

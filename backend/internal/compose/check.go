@@ -1,0 +1,616 @@
+package compose
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/unitrun"
+)
+
+// kindCheck marks the nonces of a stack check.
+const kindCheck = "compose_deploy"
+
+const (
+	dotEnvFile      = ".env"
+	maskedValue     = "•••"
+	minMaskedLength = 6
+	maxMountinfo    = 4 << 20
+)
+
+var overrideNames = []string{"compose.override.yaml", "compose.override.yml",
+	"docker-compose.override.yaml", "docker-compose.override.yml"}
+
+var reRemoteError = regexp.MustCompile(`(?i)remote resource|git remote|oci remote|remote (git|oci)`)
+
+// checked is what a nonce binds (spec §6). Deploying repeats the check and
+// compares.
+type checked struct {
+	Name, Source, Revision, VarsRevision, Pull string
+	Profiles                                   []string
+	WaitSeconds                                int
+	ModelHash, WarningsHash, InputsHash        string
+	StateDigest                                string
+	NeedsAck                                   []string
+	// MissingNetworks and MissingVolumes may be created with this nonce.
+	MissingNetworks, MissingVolumes []string
+	TakeoverIDs                     []string
+}
+
+// readMounts returns the mounts of the helper; an error refuses the check.
+func readMounts() ([]dockeredit.MountEntry, error) {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() // read-only
+	return dockeredit.ParseMountinfo(io.LimitReader(f, maxMountinfo))
+}
+
+// DropGrant invalidates the confirmations of an elevation grant.
+func (s *Service) DropGrant(grantHash [sha256.Size]byte) { s.nonces.DropGrant(grantHash) }
+
+// Check builds and judges the model of a stack and issues the confirmation a
+// deployment needs (spec §6). actor is the elevated admin, grantHash the hash
+// of the elevation token.
+func (s *Service) Check(ctx context.Context, actor string, grantHash [sha256.Size]byte, name string,
+	in CheckRequest, ev *AuditEvent) (CheckResult, error) {
+	var none CheckResult
+	if !ValidName(name) {
+		return none, fail(CodeNotFound, "", nil)
+	}
+	ev.Stack = name
+	if err := in.normalize(); err != nil {
+		return none, err
+	}
+	ev.Source, ev.Pull, ev.Profiles = in.Source, in.Pull, in.Profiles
+	a, err := s.account(actor, CodeFileUnreadable)
+	if err != nil {
+		return none, err
+	}
+	start := s.now()
+	defer func() { ev.DurationMS = s.now().Sub(start).Milliseconds() }()
+	release, err := s.gate.Acquire(actor, start)
+	if err != nil {
+		return none, &Error{Code: CodeRateLimited, RetryAfter: 2}
+	}
+	defer release()
+	p, v, err := s.load(name)
+	if err != nil {
+		return none, err
+	}
+	newEvent(ev, name, p)
+	if in.Source == SourceDeployed {
+		// Nothing is deployed by this way yet.
+		return none, fail(CodePreviousUnavailable, "", nil)
+	}
+	meta, err := s.metadata(p.Dir, p.File)
+	if err != nil {
+		return none, err
+	}
+	ownerChanged := !meta.ownedBy(p.OwnerUID)
+
+	plan := filePlan{Op: opRead, Dir: p.Dir, File: p.File}
+	got, err := s.run(ctx, a, plan)
+	if err != nil {
+		return none, err
+	}
+	if got.Code == answerMissing && !isOwner(a, p) {
+		return none, fail(CodeFileUnreadable, "", nil)
+	}
+	if err := answerError(plan, got.Code); err != nil {
+		return none, err
+	}
+	ev.Revision = got.Revision
+	if got.Revision != in.Revision {
+		return none, fail(CodeRevision, "", nil)
+	}
+
+	// Compose gets the home of the owner, so that ~ means what it means on
+	// their console (§5.2).
+	uid, home, err := s.lookup(p.OwnerName)
+	if err != nil || uid != p.OwnerUID || !validHome(home) {
+		return none, fail(CodeOwnerChanged, "", errors.New("owner account not usable"))
+	}
+	version := s.Availability(ctx).Version
+	vars := v.asMap()
+	configPlan := ConfigPlan{UID: a.uid, Home: home, Dir: p.Dir, File: p.File, Name: name, Version: version,
+		YAML: got.Content, Vars: vars, Profiles: in.Profiles}
+	if err := configPlan.Validate(); err != nil {
+		return none, fail(CodeInternal, "", err)
+	}
+	answer, err := s.config.Run(ctx, a.name, configPlan)
+	if err != nil {
+		return none, err
+	}
+	if err := answer.check(); err != nil {
+		return none, fail(CodeInternal, "", err)
+	}
+	if err := configError(answer, vars); err != nil {
+		return none, err
+	}
+	return s.evaluate(ctx, evaluation{
+		actor: a, grant: grantHash, name: name, project: p, vars: v, in: in, content: got.Content,
+		ownerChanged: ownerChanged, version: version, answer: answer,
+	}, ev)
+}
+
+// maskValues removes stored values from output of Compose; an aid, no
+// guarantee (§8).
+func maskValues(out []byte, vars map[string]string) string {
+	s := strings.ToValidUTF8(string(out), "")
+	values := slices.Collect(maps.Values(vars))
+	// The longest first, so a value inside another does not split it.
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range values {
+		if len(v) >= minMaskedLength {
+			s = strings.ReplaceAll(s, v, maskedValue)
+		}
+	}
+	return cleanOutput(s)
+}
+
+var reANSI = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
+
+// cleanOutput removes escape sequences and control characters.
+func cleanOutput(s string) string {
+	s = reANSI.ReplaceAllString(s, "")
+	s = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (r < 0x20 || r >= 0x7f && r <= 0x9f || r >= 0x202a && r <= 0x202e ||
+			r >= 0x2066 && r <= 0x2069) {
+			return -1
+		}
+		return r
+	}, s)
+	if len(s) > MaxComposeOutput {
+		s = strings.ToValidUTF8(s[:MaxComposeOutput], "")
+	}
+	return s
+}
+
+// configError maps a refusing answer of the config worker.
+func configError(a ConfigAnswer, vars map[string]string) error {
+	switch a.Code {
+	case ConfigOK:
+		return nil
+	case ConfigConflict:
+		return fail(CodeConflict, "", errors.New("input files changed during the check"))
+	case ConfigRejected:
+		return &Error{Code: CodeInvalid, Findings: a.Findings, Output: maskValues(a.Output, vars)}
+	case ConfigFailed:
+		var f findings
+		code := FindConfigFailed
+		if reRemoteError.Match(a.Output) {
+			code = FindRemoteSource
+		}
+		f.add(Finding{Code: code})
+		for _, v := range a.Variables {
+			if _, set := vars[v.Name]; v.Required && !set {
+				f.add(Finding{Code: FindVariableMissing, Name: v.Name})
+			}
+		}
+		return &Error{Code: CodeInvalid, Findings: f.list, Output: maskValues(a.Output, vars)}
+	}
+	return fail(CodeInternal, "", errors.New("config worker: "+a.Code))
+}
+
+// evaluation is the input of the judgement of a model.
+type evaluation struct {
+	actor        account
+	grant        [sha256.Size]byte
+	name         string
+	project      *project
+	vars         *variables
+	in           CheckRequest
+	content      []byte
+	ownerChanged bool
+	version      string
+	answer       ConfigAnswer
+}
+
+func (s *Service) resolver(actor uint32) (*resolver, error) {
+	mounts, err := s.mounts()
+	if err != nil {
+		return nil, fail(CodeInternal, "", err)
+	}
+	protected := slices.Clone(protectedRoots)
+	for _, p := range []string{s.stateDir, path.Dir(s.helperSocket)} {
+		if path.IsAbs(p) && p != "/" && p != "/run" && !slices.Contains(protected, p) {
+			protected = append(protected, path.Clean(p))
+		}
+	}
+	return &resolver{fs: s.fs, actor: actor, protected: protected, proc: mounts}, nil
+}
+
+// inputState is one input file as root sees it.
+type inputState struct {
+	InputFile
+	info resolved
+}
+
+// inputs resolves every file of the model and applies the deny rules to it.
+func (s *Service) inputs(r *resolver, e evaluation, f *findings) []inputState {
+	files := append([]InputFile{{Path: path.Join(e.project.Dir, e.project.File), SHA256: hashHex(e.content)}},
+		e.answer.Inputs...)
+	var out []inputState
+	seen := map[string]bool{}
+	for _, file := range files {
+		if seen[file.Path] {
+			continue
+		}
+		seen[file.Path] = true
+		info, code := r.resolve(file.Path)
+		if code != "" {
+			f.add(Finding{Code: code, Key: "inputs", Path: file.Path})
+			continue
+		}
+		out = append(out, inputState{InputFile: file, info: info})
+	}
+	slices.SortFunc(out, func(a, b inputState) int { return strings.Compare(a.Path, b.Path) })
+	return out
+}
+
+func (in inputState) record() deployedInput {
+	return deployedInput{Path: hashHex([]byte(in.Path)), Resolved: hashHex([]byte(in.info.path)), Content: in.SHA256}
+}
+
+// inputsHash binds the set, the resolved paths and the contents.
+func inputsHash(inputs []inputState) string {
+	records := make([]deployedInput, 0, len(inputs))
+	for _, in := range inputs {
+		records = append(records, in.record())
+	}
+	return hashHex([]byte(canonical(records)))
+}
+
+// writers returns the containers that can write to p or a folder above it;
+// strict leaves p itself out. Sources are compared as given and resolved.
+func writers(r *resolver, mounts []writeMount, p string, strict bool) []string {
+	var out []string
+	for _, m := range mounts {
+		if !path.IsAbs(m.source) {
+			continue
+		}
+		sources := []string{path.Clean(m.source)}
+		if info, code := r.resolve(m.source); code == "" {
+			sources = append(sources, info.path)
+		}
+		if slices.ContainsFunc(sources, func(s string) bool { return within(p, s) && (!strict || p != s) }) {
+			out = append(out, m.container)
+		}
+	}
+	return out
+}
+
+func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (CheckResult, error) {
+	var none CheckResult
+	a, p := e.actor, e.project
+	m, err := decodeModel(e.answer.Model)
+	if err != nil {
+		return none, fail(CodeInternal, "", err)
+	}
+	var f, blocking findings
+	w := &warningList{}
+
+	// Refusals of the model and of the keys in the files (K-4, K-5).
+	m.rejections(&f, e.version)
+	for _, k := range e.answer.Keys {
+		checkKeys(&f, k.Service, k.Key)
+	}
+	m.strip(e.name)
+
+	docker, err := s.readDocker(ctx, e.name, m, &f)
+	if err != nil {
+		return none, err
+	}
+	r, err := s.resolver(a.uid)
+	if err != nil {
+		return none, err
+	}
+	sockets := []string{unitrun.DefaultDockerSocket}
+	if info, code := r.resolve(s.dockerSocket); code == "" {
+		sockets = append(sockets, info.path, s.dockerSocket)
+	}
+	paths := &pathCheck{m: m, r: r, f: &f, w: w, actor: a, policy: s.policy, folders: s.folders, sockets: sockets,
+		existing: docker.volumes, unreadable: map[string]bool{}, files: map[string]ModelFile{},
+		secretFiles: map[string]string{}}
+	for _, u := range e.answer.Unreadable {
+		paths.unreadable[u] = true
+	}
+	for _, file := range e.answer.Files {
+		paths.files[file.Path] = file
+	}
+	paths.secretsFiles()
+	paths.services()
+	for _, key := range slices.Sorted(maps.Keys(m.volumes)) {
+		paths.volume(key, m.volumes[key])
+	}
+	paths.recheck()
+	inputs := s.inputs(r, e, &f)
+	docker.containerNames(e.name, m, &f)
+
+	for i, finding := range f.list {
+		if finding.Service != "" && finding.Line == 0 {
+			key := finding.Key
+			f.list[i].Line = e.answer.Lines["services/"+finding.Service+"/"+key]
+		}
+	}
+	if len(f.list) > 0 {
+		return none, &Error{Code: CodeInvalid, Findings: f.list}
+	}
+	if key := m.forbidden(); key != "" {
+		return none, fail(CodeInternal, "", errors.New("model still has "+key))
+	}
+	encoded, err := m.encode()
+	if err != nil {
+		return none, fail(CodeInternal, "", err)
+	}
+	modelHash := hashHex(encoded)
+	ev.ModelHash = modelHash
+
+	// Warnings of the model, of Docker and of the folder.
+	m.serviceWarnings(w, s.policy, s.reserved)
+	own, foreign := docker.split(p.Dir, p.takeoverIDs())
+	docker.resourceWarnings(e.name, m, w, own)
+	gone := orphans(m, own)
+	if len(gone) > 0 {
+		w.add(WarnOrphaned, LevelNormal, "", "", gone, nil)
+	}
+	if n := e.answer.DeclaredName; n != "" && n != e.name {
+		w.add(WarnNameIgnored, LevelNormal, "", "name", clipText(n), nil)
+	}
+	var overrides []string
+	for _, n := range overrideNames {
+		if _, err := os.Lstat(r.real(path.Join(p.Dir, n))); err == nil {
+			overrides = append(overrides, n)
+		}
+	}
+	if len(overrides) > 0 {
+		w.add(WarnOverrideIgnored, LevelNormal, "", "", overrides, nil)
+	}
+	if len(e.answer.DotenvDiff) > 0 {
+		w.add(WarnDotenvDiffers, LevelNormal, "", dotEnvFile, e.answer.DotenvDiff, nil)
+	}
+	for _, in := range inputs {
+		if in.Dotenv && !in.Missing {
+			w.add(WarnDotenvIncluded, LevelNormal, "", "include",
+				object{"path": hashHex([]byte(in.Path)), "content": in.SHA256}, object{"path": in.info.path})
+		}
+	}
+
+	// Who else can change what is deployed (N-1).
+	mounts, err := s.writeMounts(ctx, docker)
+	if err != nil {
+		return none, err
+	}
+	reasons, writerNames := map[string]bool{}, []string{}
+	for _, in := range inputs {
+		others := in.info.others
+		if in.Missing {
+			others = in.info.parentOthers
+		}
+		if others {
+			reasons[DraftOthersWritable] = true
+		}
+		if names := writers(r, mounts, in.info.path, false); len(names) > 0 {
+			reasons[DraftContainerWrites] = true
+			writerNames = append(writerNames, names...)
+		}
+	}
+	for _, b := range paths.binds {
+		source := b.info.path
+		if names := writers(r, mounts, source, true); len(names) > 0 && !b.info.parentOthers {
+			w.add(WarnParentWritable, LevelNormal, b.service, "volumes", object{"source": source}, nil)
+		}
+		if b.readOnly {
+			continue
+		}
+		if slices.ContainsFunc(inputs, func(in inputState) bool { return within(in.info.path, source) }) {
+			w.add(WarnBindProject, LevelHigh, b.service, "volumes",
+				object{"source": source, "target": b.target, "mode": mode(b.readOnly)}, nil)
+			reasons[DraftBindProject] = true
+		}
+	}
+	if !isOwner(a, p) {
+		reasons[DraftNotOwner] = true
+	}
+	if e.ownerChanged {
+		reasons[DraftOwnerChanged] = true
+	}
+
+	docker.missing(m, &blocking, e.answer.Lines)
+
+	// What changed since the last successful deployment (F-2, N-1).
+	last := p.Deployed
+	known := map[deployedWarning]bool{}
+	if last != nil {
+		for _, kw := range last.Warnings {
+			known[kw] = true
+		}
+	}
+	w.sort()
+	needsAck := []string{}
+	warnings := []Warning{}
+	anyNew := false
+	for _, item := range w.list {
+		isNew := !known[deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()}]
+		anyNew = anyNew || isNew
+		line := 0
+		if item.service != "" {
+			key, _, _ := strings.Cut(item.key, ".")
+			line = e.answer.Lines["services/"+item.service+"/"+key]
+		}
+		warnings = append(warnings, Warning{Code: item.code, Level: item.level, Service: item.service, Key: item.key,
+			Line: line, Value: item.shown, New: isNew})
+		ev.addWarning(item.code, item.service)
+	}
+	if anyNew || w.truncated {
+		needsAck = append(needsAck, AckWarnings)
+	}
+
+	var takeoverReport *Takeover
+	takeoverIDs := []string{}
+	if len(foreign) > 0 {
+		if takeoverReport, err = s.takeover(ctx, e.name, m, docker, foreign); err != nil {
+			return none, err
+		}
+		for _, c := range foreign {
+			takeoverIDs = append(takeoverIDs, c.ID)
+		}
+		needsAck = append(needsAck, AckTakeover)
+	}
+
+	changed := last == nil || last.ModelHash != modelHash || last.VarsRevision != e.vars.VarsRevision ||
+		len(last.Inputs) != len(inputs) || slices.ContainsFunc(inputs, func(in inputState) bool {
+		return !slices.Contains(last.Inputs, in.record())
+	})
+	var draft *Draft
+	if len(reasons) > 0 && changed || e.ownerChanged {
+		slices.Sort(writerNames)
+		writerNames = slices.Compact(writerNames)
+		draft = &Draft{Owner: p.OwnerName, Reasons: slices.Sorted(maps.Keys(reasons)),
+			Containers: writerNames[:min(len(writerNames), maxWriterNames)]}
+		needsAck = append(needsAck, AckForeignDraft)
+	}
+
+	result := CheckResult{Source: e.in.Source, Revision: e.in.Revision, VarsRevision: e.vars.VarsRevision,
+		ModelHash: modelHash, Profiles: e.in.Profiles, AvailableProfiles: append([]string{}, e.answer.Profiles...),
+		Pull: e.in.Pull, WaitSeconds: e.in.WaitSeconds, Variables: []CheckVariable{},
+		Findings: append([]Finding{}, blocking.list...), Warnings: warnings, NeedsAck: needsAck,
+		Plan: checkPlan(m, docker, paths, gone, last, e.vars.asMap()), Inputs: []CheckInput{}, Binds: []CheckBind{},
+		Takeover: takeoverReport, Draft: draft}
+	set := e.vars.asMap()
+	for _, v := range e.answer.Variables {
+		_, isSet := set[v.Name]
+		result.Variables = append(result.Variables, CheckVariable{v.Name, v.Required, v.HasDefault, isSet})
+	}
+	slices.SortFunc(result.Variables, func(x, y CheckVariable) int { return strings.Compare(x.Name, y.Name) })
+	for _, in := range inputs {
+		others := in.info.others
+		if in.Missing {
+			others = in.info.parentOthers
+		}
+		result.Inputs = append(result.Inputs, CheckInput{Path: in.info.path, Missing: in.Missing, WritableByOthers: others})
+	}
+	for _, b := range paths.binds {
+		if !b.volume && len(result.Binds) < MaxBinds {
+			result.Binds = append(result.Binds, CheckBind{Service: b.service, Source: b.info.path, Target: b.target,
+				ReadOnly: b.readOnly, Exists: b.info.exists})
+		}
+	}
+
+	bound := &checked{Name: e.name, Source: e.in.Source, Revision: e.in.Revision, VarsRevision: e.vars.VarsRevision,
+		Pull: e.in.Pull, Profiles: e.in.Profiles, WaitSeconds: e.in.WaitSeconds, ModelHash: modelHash,
+		WarningsHash: w.hash(), InputsHash: inputsHash(inputs), NeedsAck: needsAck, TakeoverIDs: takeoverIDs,
+		StateDigest: stateDigest(docker, paths, mounts, inputs, r)}
+	for _, finding := range blocking.list {
+		if finding.Code == FindNetworkMissing {
+			bound.MissingNetworks = append(bound.MissingNetworks, finding.Name)
+		} else {
+			bound.MissingVolumes = append(bound.MissingVolumes, finding.Name)
+		}
+		ev.Findings = append(ev.Findings, finding.Code)
+	}
+	ev.NeedsAck, ev.Containers, ev.ForceRecreate = needsAck, takeoverIDs, result.Plan.ForceRecreate
+
+	// A newer check of the same stack replaces the older confirmation.
+	s.nonces.Drop(func(n *dockeredit.Plan) bool { return n.User == a.name && n.Name == e.name })
+	nonce, expires, err := s.nonces.Issue(&dockeredit.Plan{Kind: kindCheck, User: a.name, GrantHash: e.grant,
+		ContainerID: e.name, Name: e.name, Compose: bound}, s.now())
+	if err != nil {
+		return none, fail(CodeTooManyConfirmations, "", err)
+	}
+	result.ConfirmNonce, result.ExpiresAt = nonce, expires.UTC()
+	return result, nil
+}
+
+// secretHashes are the hashes of everything a container gets as a secret or
+// config, by content.
+func secretHashes(m *model, files map[string]string, vars map[string]string) []deployedSecret {
+	all := maps.Clone(files)
+	for _, section := range []struct {
+		key     string
+		entries map[string]object
+	}{{"secrets", m.secrets}, {"configs", m.confs}} {
+		for name, e := range section.entries {
+			if v, ok := e["environment"]; ok {
+				all[section.key+"/"+name] = hashHex([]byte(vars[unescape(text(v))]))
+			}
+			if v, ok := e["content"]; ok {
+				all[section.key+"/"+name] = hashHex([]byte(text(v)))
+			}
+		}
+	}
+	out := []deployedSecret{}
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		out = append(out, deployedSecret{name, all[name]})
+	}
+	return out
+}
+
+func checkPlan(m *model, d *dockerState, paths *pathCheck, gone []string, last *deployed, vars map[string]string) CheckPlan {
+	out := CheckPlan{Services: []PlanService{}, Networks: []PlanResource{}, Volumes: []PlanResource{},
+		Folders: append([]string{}, paths.newFolders...), Orphans: gone}
+	for _, name := range slices.Sorted(maps.Keys(m.services)) {
+		out.Services = append(out.Services, PlanService{name, unescape(text(m.services[name]["image"]))})
+	}
+	resource := func(key string, e object, exists bool) PlanResource {
+		return PlanResource{Key: key, Name: unescape(text(e["name"])), External: isTrue(e["external"]), Exists: exists,
+			Driver: unescape(text(e["driver"]))}
+	}
+	for _, key := range slices.Sorted(maps.Keys(m.networks)) {
+		n, ok := d.networks[unescape(text(m.networks[key]["name"]))]
+		r := resource(key, m.networks[key], ok)
+		if ok {
+			r.Driver = n.Driver
+		}
+		out.Networks = append(out.Networks, r)
+	}
+	for _, key := range slices.Sorted(maps.Keys(m.volumes)) {
+		v, ok := d.volumes[unescape(text(m.volumes[key]["name"]))]
+		r := resource(key, m.volumes[key], ok)
+		if ok {
+			r.Driver = v.Driver
+		}
+		out.Volumes = append(out.Volumes, r)
+	}
+	if last != nil {
+		for _, s := range secretHashes(m, paths.secretFiles, vars) {
+			out.ForceRecreate = out.ForceRecreate || !slices.Contains(last.Secrets, s)
+		}
+	}
+	return out
+}
+
+// stateDigest binds what was seen of Docker and the paths.
+func stateDigest(d *dockerState, paths *pathCheck, mounts []writeMount, inputs []inputState, r *resolver) string {
+	var containers, state []string
+	for _, c := range d.project {
+		containers = append(containers, c.ID)
+	}
+	for name, n := range d.networks {
+		state = append(state, canonical([]any{"network", name, n.ID}))
+	}
+	for name, v := range d.volumes {
+		state = append(state, canonical([]any{"volume", name, v.Driver, v.Options, v.CreatedAt}))
+	}
+	for _, b := range paths.binds {
+		state = append(state, canonical([]any{"path", b.written, b.info.path, b.info.exists}))
+	}
+	for _, in := range inputs {
+		for _, name := range writers(r, mounts, in.info.path, false) {
+			state = append(state, canonical([]any{"writer", in.info.path, name}))
+		}
+	}
+	slices.Sort(containers)
+	slices.Sort(state)
+	return hashHex([]byte(canonical([]any{containers, state})))
+}

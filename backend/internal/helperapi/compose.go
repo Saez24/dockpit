@@ -2,7 +2,10 @@
 package helperapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -21,6 +24,9 @@ const composePath = "/v1/docker/compose"
 const (
 	composeTimeout = 14 * time.Second
 	revealTimeout  = 4 * time.Second
+	// A check runs Compose and outlasts the server's WriteTimeout.
+	composeCheckTimeout = 85 * time.Second
+	composeCheckWrite   = composeCheckTimeout + 5*time.Second
 )
 
 // composeCall is one request behind the gates.
@@ -46,6 +52,7 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("PUT "+composePath+"/{name}/vars", compose.OpVarsSave, composeTimeout, s.composeVarsSave)
 	route("POST "+composePath+"/{name}/vars/reveal", compose.OpVarsReveal, revealTimeout, s.composeReveal)
 	route("POST "+composePath+"/{name}/vars/import", compose.OpVarsImport, composeTimeout, s.composeImport)
+	route("POST "+composePath+"/{name}/check", compose.OpCheck, composeCheckTimeout, s.composeCheck)
 }
 
 func (s *Server) composeAudit(ev compose.AuditEvent) {
@@ -139,7 +146,7 @@ func (s *Server) composeVarsSave(c *composeCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Compose.VarsSave(c.user, c.name, req, c.ev)
+	return s.Compose.VarsSave(c.ctx, c.user, c.name, req, c.ev)
 }
 
 func (s *Server) composeReveal(c *composeCall) (any, error) {
@@ -167,11 +174,27 @@ func (s *Server) composeImport(c *composeCall) (any, error) {
 	return s.Compose.VarsImport(c.ctx, c.user, c.name, req, c.ev)
 }
 
+func (s *Server) composeCheck(c *composeCall) (any, error) {
+	req, err := composeBody(c, compose.MaxCheckBody, compose.DecodeCheck)
+	if err != nil {
+		return nil, err
+	}
+	// An unsupported writer keeps the server deadline.
+	_ = http.NewResponseController(c.w).SetWriteDeadline(time.Now().Add(composeCheckWrite))
+	return s.Compose.Check(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev)
+}
+
 // composeErrorBody is the error answer of the compose routes.
 type composeErrorBody struct {
 	Error  string `json:"error"`
 	Reason string `json:"reason,omitempty"`
 	Key    string `json:"key,omitempty"`
+	// Findings and ComposeOutput belong to compose_invalid.
+	Findings      []compose.Finding `json:"findings,omitempty"`
+	ComposeOutput string            `json:"composeOutput,omitempty"`
+	// Unknown tells dockpitd that a write may have happened; it is not passed
+	// on to the browser.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 var composeFailures = map[string]struct {
@@ -195,6 +218,29 @@ var composeFailures = map[string]struct {
 	compose.CodeFileInvalid:    {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 	compose.CodeDirInvalid:     {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 	compose.CodeVariable:       {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
+
+	compose.CodeInvalid:              {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
+	compose.CodePreviousUnavailable:  {http.StatusConflict, compose.OutcomeConflict},
+	compose.CodeConflict:             {http.StatusConflict, compose.OutcomeConflict},
+	compose.CodeDockerUnavailable:    {http.StatusServiceUnavailable, compose.OutcomeUnavailable},
+	compose.CodeTooManyConfirmations: {http.StatusTooManyRequests, compose.OutcomeRateLimited},
+}
+
+// writeStackJSONStatus writes an error body that may be larger than those of
+// the edit routes; "<" and "&" stay readable.
+func writeStackJSONStatus(w http.ResponseWriter, status int, body composeErrorBody) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(body); err != nil || buf.Len() > compose.MaxResponse {
+		writeEdit(w, status, composeErrorBody{Error: body.Error})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes()) // the client is gone if this fails
 }
 
 // composeError maps a classified error to status and fixed code; causes go to
@@ -219,5 +265,14 @@ func composeError(w http.ResponseWriter, ev *compose.AuditEvent, err error) {
 	if e.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))
 	}
-	writeEdit(w, f.status, composeErrorBody{Error: e.Code, Reason: e.Reason, Key: e.Key})
+	for _, finding := range e.Findings {
+		ev.Findings = append(ev.Findings, finding.Code)
+	}
+	body := composeErrorBody{Error: e.Code, Reason: e.Reason, Key: e.Key, Findings: e.Findings,
+		ComposeOutput: e.Output, Unknown: e.Unknown}
+	if len(e.Findings) > 0 || e.Output != "" {
+		writeStackJSONStatus(w, f.status, body)
+		return
+	}
+	writeEdit(w, f.status, body)
 }

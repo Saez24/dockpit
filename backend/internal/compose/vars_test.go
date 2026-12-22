@@ -147,16 +147,16 @@ func TestSecrecy(t *testing.T) {
 	note := func(v any, err error) { seen = append(seen, v, err) }
 	var events []AuditEvent
 	ev := func() *AuditEvent { events = append(events, AuditEvent{}); return &events[len(events)-1] }
-	vars, err := e.s.VarsSave("alice", "web", VarsSaveRequest{Set: map[string]string{"A": marker}}, ev())
+	vars, err := e.s.VarsSave(e.t.Context(), "alice", "web", VarsSaveRequest{Set: map[string]string{"A": marker}}, ev())
 	note(vars, err)
 	e.file(webDir+"/.env", "B="+marker+"\nC=$"+marker+"\nD=\""+marker+"\n"+marker+"\n", 0o600)
 	note(e.s.VarsImport(t.Context(), "alice", "web", ImportRequest{}, ev()))
 	note(e.s.Get(t.Context(), "alice", "web", ev()))
 	note(e.s.List(t.Context()))
 	note(e.s.Save(t.Context(), "alice", "web", SaveRequest{YAML: ptr("x"), BaseRevision: rev}, ev()))
-	note(e.s.VarsSave("alice", "web", VarsSaveRequest{Set: map[string]string{"A": marker + "2"}}, ev())) // conflict
-	note(e.s.VarsSave("alice", "web", VarsSaveRequest{Set: map[string]string{"A": marker + "\n"}}, ev()))
-	note(e.s.VarsSave("bob", "web", VarsSaveRequest{Set: map[string]string{"A": marker}}, ev()))
+	note(e.s.VarsSave(e.t.Context(), "alice", "web", VarsSaveRequest{Set: map[string]string{"A": marker + "2"}}, ev())) // conflict
+	note(e.s.VarsSave(e.t.Context(), "alice", "web", VarsSaveRequest{Set: map[string]string{"A": marker + "\n"}}, ev()))
+	note(e.s.VarsSave(e.t.Context(), "bob", "web", VarsSaveRequest{Set: map[string]string{"A": marker}}, ev()))
 
 	out, err := e.s.VarsReveal(t.Context(), "alice", "web", "A", ev(), func(AuditEvent) error { return errors.New("disk full") })
 	wantCode(t, err, CodeInternal)

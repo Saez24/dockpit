@@ -19,6 +19,7 @@ var composeRoutes = []struct{ method, path, body, op string }{
 	{"PUT", "/web/vars", `{"set":{"A":"1"},"delete":[],"baseVarsRevision":""}`, "vars_save"},
 	{"POST", "/web/vars/reveal", `{"key":"A"}`, "vars_reveal"},
 	{"POST", "/web/vars/import", `{"overwrite":false}`, "vars_import"},
+	{"POST", "/web/check", `{"source":"file","revision":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`, "check"},
 }
 
 func newComposeServer(t *testing.T, available *bool) (*Server, *[]compose.AuditEvent) {
@@ -87,5 +88,6 @@ func TestComposeRoutes(t *testing.T) {
 	check("POST", "/web", token, `{"dir":"/home/alex/web","file":"compose.yaml","x":1}`, 400, "bad_request", "register", "invalid")
 	check("PUT", "/web", token, `{"baseRevision":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`, 400, "bad_request", "save", "invalid")
 	check("POST", "/web/vars/reveal", token, `{"key":"`+strings.Repeat("A", 2000)+`"}`, 400, "bad_request", "vars_reveal", "invalid")
+	check("POST", "/web/check", token, `{"source":"deployed","revision":"x"}`, 400, "bad_request", "check", "invalid")
 	check("POST", "/web", token, `{"dir":"/etc","file":"compose.yaml"}`, 422, "compose_dir_invalid", "register", "invalid")
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/Saez24/dockpit/internal/audit"
 	"github.com/Saez24/dockpit/internal/auth"
 	"github.com/Saez24/dockpit/internal/compose"
+	"github.com/Saez24/dockpit/internal/composescan"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/dockerproxy"
 	"github.com/Saez24/dockpit/internal/drivesmart"
@@ -61,6 +62,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == compose.WorkerCommand {
 		os.Exit(runWorker(compose.WorkerCommand, os.Args[2:], os.Stdin, os.Stdout, os.Stderr, compose.RunFileWorker))
+	}
+	if len(os.Args) > 1 && os.Args[1] == compose.ConfigWorkerCommand {
+		os.Exit(runWorker(compose.ConfigWorkerCommand, os.Args[2:], os.Stdin, os.Stdout, os.Stderr, composescan.RunConfigWorker))
 	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli(os.Args[1], os.Args[2:]))
@@ -152,9 +156,14 @@ func main() {
 	srv.Folders.Start()
 	// Stacks with Docker Compose: independent of the policy, a rejected one
 	// must not switch them off.
+	stackPorts, portsErr := dockeredit.ParseReservedPorts(*reservedPorts)
+	if portsErr != nil {
+		editLog.Warn("compose: -reserved-ports missing or invalid, no port warnings", "error", portsErr)
+	}
 	srv.Compose = compose.New(compose.Config{
 		StateDir: *stateDir, HelperSocket: *sock, DockerSocket: *dockerSocket,
 		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Engine: dockeredit.NewHTTPEngine(*dockerSocket), Log: editLog,
+		Policy: pol, Reserved: stackPorts, Folders: srv.Folders.DirMaker(),
 	})
 	srv.ComposeAudit, srv.ComposeAuditSync = journalAudit.HelperCompose, journalAudit.HelperComposeSync
 	srv.Compose.Start()

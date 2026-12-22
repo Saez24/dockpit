@@ -51,10 +51,56 @@ type env struct {
 	afterRun   func()
 	containers []dockeredit.StackContainer
 	engineErr  error
+	// The rest of Docker: every container, networks and volumes by name,
+	// inspects by ID.
+	all      []dockeredit.ContainerSummary
+	networks map[string]string
+	volumes  map[string]string
+	inspects map[string]string
+	// answer is what the config worker returns; configPlans are its runs.
+	answer      func(ConfigPlan) ConfigAnswer
+	configErr   error
+	configPlans []ConfigPlan
+	mounted     []dockeredit.MountEntry
 }
 
 func (e *env) ContainersByLabel(context.Context, ...string) ([]dockeredit.StackContainer, error) {
 	return e.containers, e.engineErr
+}
+
+func (e *env) ContainerList(context.Context) ([]dockeredit.ContainerSummary, error) {
+	return e.all, e.engineErr
+}
+
+func inspect(objects map[string]string, name string) ([]byte, error) {
+	raw, ok := objects[name]
+	if !ok {
+		return nil, dockeredit.ErrNotFound
+	}
+	return []byte(raw), nil
+}
+
+func (e *env) ContainerInspect(_ context.Context, id string, _ bool) ([]byte, error) {
+	return inspect(e.inspects, id)
+}
+
+func (e *env) NetworkInspect(_ context.Context, name string) ([]byte, error) {
+	return inspect(e.networks, name)
+}
+
+func (e *env) VolumeInspect(_ context.Context, name string) ([]byte, error) {
+	return inspect(e.volumes, name)
+}
+
+// configFake stands for the config worker.
+type configFake struct{ e *env }
+
+func (f configFake) Run(_ context.Context, _ string, p ConfigPlan) (ConfigAnswer, error) {
+	f.e.configPlans = append(f.e.configPlans, p)
+	if f.e.configErr != nil {
+		return ConfigAnswer{}, f.e.configErr
+	}
+	return f.e.answer(p), nil
 }
 
 func (e *env) uidOf(logical string, _ *syscall.Stat_t) uint32 {
@@ -122,6 +168,8 @@ func newEnv(t *testing.T) *env {
 	})
 	e.s.fs = fsys{base: e.base, uidOf: e.uidOf}
 	e.s.runner = e
+	e.s.config = configFake{e}
+	e.s.mounts = func() ([]dockeredit.MountEntry, error) { return e.mounted, nil }
 	return e
 }
 
@@ -177,7 +225,7 @@ func (e *env) get(actor, name string) (GetResult, error) {
 }
 
 func (e *env) setVars(actor, name string, set map[string]string, base string, del ...string) (VarsResult, error) {
-	return e.s.VarsSave(actor, name, VarsSaveRequest{Set: set, Delete: del, BaseVarsRevision: base}, &AuditEvent{})
+	return e.s.VarsSave(e.t.Context(), actor, name, VarsSaveRequest{Set: set, Delete: del, BaseVarsRevision: base}, &AuditEvent{})
 }
 
 func (e *env) reveal(actor, name, key string) (RevealResult, error) {

@@ -119,6 +119,9 @@ func (s *Server) handleDropElevation(w http.ResponseWriter, r *http.Request) {
 	if s.Folders != nil {
 		s.Folders.DropGrant(key)
 	}
+	if s.Compose != nil {
+		s.Compose.DropGrant(key)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -58,6 +58,8 @@ const (
 const (
 	ReadonlyNotOwner     = "not_owner"
 	ReadonlyOwnerChanged = "owner_changed"
+	// ReadonlyAccount: the folder is not below the home of the owner.
+	ReadonlyAccount = "account"
 )
 
 // Containers counts the containers of a project.

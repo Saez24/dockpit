@@ -28,7 +28,7 @@ const (
 	varsFile       = "vars.json"
 	tempPrefix     = ".tmp-"
 	maxProjects    = 64
-	maxProjectFile = 32 << 10
+	maxProjectFile = 256 << 10
 )
 
 var (
@@ -51,6 +51,8 @@ type project struct {
 	SavedAt       time.Time `json:"savedAt"`
 	Profiles      []string  `json:"profiles"`
 	LastOutcome   string    `json:"lastOutcome"`
+	Takeover      *takeover `json:"takeover,omitempty"`
+	Deployed      *deployed `json:"deployed,omitempty"`
 }
 
 func (p *project) validate(name string) error {
@@ -58,7 +60,8 @@ func (p *project) validate(name string) error {
 		strings.Count(p.Dir, "/") >= 3 && ValidFile(p.File) && p.OwnerUID >= minUID && p.OwnerUID <= maxUID &&
 		dockeredit.ValidSecretOwnerName(p.OwnerName) && dockeredit.ValidSecretOwnerName(p.CreatedBy) &&
 		dockeredit.ValidSecretOwnerName(p.SavedBy) && !p.CreatedAt.IsZero() && !p.SavedAt.IsZero() &&
-		ValidRevision(p.SavedRevision) && len(p.Profiles) == 0 && p.LastOutcome == ""
+		ValidRevision(p.SavedRevision) && len(p.Profiles) == 0 && p.LastOutcome == "" &&
+		p.Deployed.valid() && p.Takeover.valid()
 	if !ok {
 		return errors.New("invalid project metadata")
 	}
