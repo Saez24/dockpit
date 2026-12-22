@@ -927,7 +927,7 @@ B4 gebaut: Quelle `deployed` (vorherigen Stand bereitstellen, Images aktualisier
 
 **Befunde der Sicherheitsprüfung (B4-1 bis B4-4), behoben:**
 
-- B4-1: `deployed.inputs` wächst beim Bereitstellen aus `deployed` nicht mehr. Die gelesenen Secret- und Config-Dateien ersetzen nur Einträge mit gleichem Pfad; neue Pfade werden nicht angehängt, weil sie keine Eingaben des Datei-Checks sind und dieser sonst eine Änderung und einen Entwurf meldete. Secret-Änderungen verfolgt `deployed.secrets`.
+- B4-1: `deployed.inputs` wächst beim Bereitstellen aus `deployed` nicht mehr. Die gelesenen Secret- und Config-Dateien ersetzen Einträge mit gleichem Pfad und geben Einträgen mit gleichem aufgelösten Pfad den Inhalt (B4-5); neue Pfade werden nicht angehängt. Secret- und Config-Dateien sind schon Eingaben des Datei-Checks. Secret-Änderungen verfolgt `deployed.secrets`.
 - B4-2: Das Audit nennt den geprüften Ressourcennamen schon vor dem Helper-Aufruf; beide Audits nennen `gateway` und `ip_range`.
 - B4-3: Das Audit der Bereitstellung nennt die wirksame Pull-Richtlinie (`never`).
 - B4-4: Ein Stand ohne Image-ID ergibt `compose_previous_unavailable`, sobald die Referenz wieder ein Image benennt.
@@ -959,6 +959,23 @@ Debian 13 (systemd 257.13, Docker 29.10.0 mit containerd-Image-Store, Compose 5.
 - Der Job meldet kurz `phase: done` bei leerem `outcome` (Stand wird gespeichert). Die Oberfläche richtet sich nach `outcome`.
 
 **Nicht gemessen:** SC-V-4, Debian 12.
+
+## 29. Nachtrag B5 (2026-12-22)
+
+B5 gebaut: Stoppen, Starten, `remove.preview`/`remove`, `unregister`; dazu B4-5 (`mergeInputs` gleicht auch über den aufgelösten Pfad ab).
+
+**Abweichungen und Festlegungen der Umsetzung:**
+
+- Das Entfernen liegt in `internal/compose`. Aus `stack-remove` wiederverwendet: Engine-Aufrufe samt Vorschauzeilen, Stopp-Timeout, Volume-Fingerabdruck, Netzwerk-Verweise, Gründe und Warnungen, Prüfung je Objekt vor dem Löschen. Kein eigenes Journal je Schritt: `job.json` hält die Art des Jobs, `remove_start` alle Objekte. Nach Absturz wird nichts gelöscht **und nichts wieder gestartet**, Ausgang `remove_partial` (stack-remove §6 startet in der Stopp-Phase wieder). SIGTERM während des Stoppens: `interrupted`, während des Löschens: `remove_partial`.
+- Volumes werden nur gelöscht, wenn ihr Projektlabel **gleich** dem Stack-Namen ist (strenger als §11 „nie fremdes Label“: auch ohne Label bleibt es), Treiber `local` ohne Optionen. Anonyme nie.
+- Netzwerke: das Projektlabel allein genügt nicht; das Netz muss im bereitgestellten Modell stehen oder an einem zu entfernenden Container hängen. Als `external` in diesem oder einem anderen registrierten Stand genannte Netze und Volumes bleiben.
+- Bleibt beim Entfernen durch den Eigentümer ein zu entfernendes Netz oder Volume übrig, bleibt auch der Stand, sonst wäre es nicht mehr entfernbar.
+- `unregister` verlangt: keine eigenen Container und kein Netzwerk, das ein Entfernen jetzt löschen würde. Netze, an denen fremde Container hängen, sperren nicht.
+- Starten wartet auf `service_healthy` und `service_completed_successfully` (höchstens 60 s); ein Erfolgsnachweis nach SC-13 findet nicht statt.
+- Stoppen und Starten ändern `lastOutcome` nicht.
+- Neue Werte: `no_changes` (422, bestehender Code), `conflict` mit `reason: resources`, Job-Felder `kind`, `objects`, `notes`.
+
+**Nicht gemessen:** SC-V-8, `depends_on`-Label mit mehreren Einträgen (§22.5).
 
 ## Quellen
 
