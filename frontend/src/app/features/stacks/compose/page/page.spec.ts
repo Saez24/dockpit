@@ -351,6 +351,13 @@ describe('ComposeStackPage', () => {
     http.expectNone(`${BASE}/deploy`);
   });
 
+  it('nach dem Neuladen (erste Navigation) wird nicht erneut bereitgestellt', async () => {
+    vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue(
+      { trigger: 'imperative', previousNavigation: null, extras: { state: { compose: { deploy: true, pull: 'missing', wait: 60 } } } } as never);
+    await open(composeDetail());
+    expect(http.match({ method: 'POST', url: `${BASE}/check` }).length).toBe(0);
+  });
+
   it('popstate mit composeJob öffnet keine Job-Ansicht', async () => {
     vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue(
       { trigger: 'popstate', extras: { state: { composeJob: JOB } } } as never);
