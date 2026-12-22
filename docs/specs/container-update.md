@@ -6,6 +6,8 @@ Die Spezifikation löst F-7 aus [image-pull.md](image-pull.md) §16 ein: Der Upd
 
 Bezug: `docs/ROADMAP.md` („Container-Update-Check“), `linux-standards` §1, §4, §7, §9, `security-standards` §14.
 
+**Teilweise ersetzt (2026-12-22):** durch [updates-registry-settings.md](updates-registry-settings.md) („UR“). Betroffene Stellen sind mit „Ersetzt durch UR §…“ markiert, der alte Text bleibt stehen. Er beschreibt den gebauten Stand, bis der jeweilige UR-Schritt umgesetzt ist.
+
 ---
 
 ## 1. Zweck und Umfang
@@ -19,7 +21,7 @@ Bezug: `docs/ROADMAP.md` („Container-Update-Check“), `linux-standards` §1, 
 
 **Nicht im Umfang:**
 
-- Neuere Tags (Semver), Plattform-Vergleich, Registry-Anmeldung, automatisches Update, externe Benachrichtigung (Mail, Push), Image-Aufräumen (`prune`, Löschen).
+- Neuere Tags (Semver), Plattform-Vergleich, Registry-Anmeldung, automatisches Update, externe Benachrichtigung (Mail, Push), Image-Aufräumen (`prune`, Löschen). *Nur Registry-Anmeldung: Ersetzt durch UR §2–§4. Neu ist außerdem das Sammel-Update auf Knopfdruck (UR §7); automatisches Update bleibt ausgeschlossen.*
 - Update fremder Compose-Projekte und von Swarm-Containern (nur Hinweis).
 - Update digest-gepinnter oder lokal gebauter Images.
 - Prüfung von Referenzen ohne Herkunftsnachweis (§5.5).
@@ -39,17 +41,17 @@ Bezug: `docs/ROADMAP.md` („Container-Update-Check“), `linux-standards` §1, 
 | ID | Anforderung |
 |---|---|
 | CU-1 | Der Helper fragt nur Referenzen an, deren Domain in `policy.registries` steht. Vor jeder Abfrage `NormalizePullRef` inklusive Invariante (Pull-Spec §4.1), die `IndexConfigs`-Prüfung (IP-12) und die Mirror-Prüfung (CU-13). Die Liste begrenzt die **Referenz**, nicht jede Verbindung: dockerd kontaktiert zusätzlich die `registry-mirrors` (nur Docker Hub), den Token-Server der Registry und gegebenenfalls CDN-Hosts. |
-| CU-2 | Docker-URLs nur über `url.URL`, `url.Values` und `url.PathEscape`; `SafeDockerParam` unmittelbar davor (IP-4). Transport mit `Proxy: nil`, keine Redirects, kein `X-Registry-Auth`. |
-| CU-3 | Namen lokal gebauter Images verlassen den Host nicht. Abgefragt wird nur mit **positivem Herkunftsnachweis** (§5.5); `RepoDigests` allein ist keiner. Ohne Nachweis: kein Registry-Aufruf (fail closed). |
+| CU-2 | Docker-URLs nur über `url.URL`, `url.Values` und `url.PathEscape`; `SafeDockerParam` unmittelbar davor (IP-4). Transport mit `Proxy: nil`, keine Redirects, kein `X-Registry-Auth`. *Nur `X-Registry-Auth`: Ersetzt durch UR §3.* |
+| CU-3 | Namen lokal gebauter Images verlassen den Host nicht. Abgefragt wird nur mit **positivem Herkunftsnachweis** (§5.5); `RepoDigests` allein ist keiner. Ohne Nachweis: kein Registry-Aufruf (fail closed). *Ersetzt durch UR §1 und §6.4: „Kein Aufruf“ gilt nur noch für §5.3 Regel 4 (`local`); sonst Herkunftshinweis statt Nachweis.* |
 | CU-4 | Registry-Antworten sind nicht vertrauenswürdig: Größe ≤ 64 KiB, `Descriptor.Digest` muss `^sha256:[a-f0-9]{64}$` erfüllen, leere oder unlesbare Antwort ist ein Fehler. Kein Rohtext an Clients, Status oder Audit. Auch ein `registry-mirror` bestimmt die Zuordnung Tag → Digest und gehört damit zum Vertrauen (CU-13). |
 | CU-5 | Grenzen: ein Lauf zur Zeit, seriell, 30 s je Referenz, 1 s Pause, ≤ 256 Referenzen je Lauf, „Jetzt prüfen“ höchstens einmal in 10 Minuten **helperweit**. |
 | CU-6 | `preview` nimmt `remoteDigest` nur als Erwartung an. Weicht er vom Prüfergebnis des Helpers ab, folgt `409 conflict`. |
-| CU-7 | `apply` verlangt Nonce, Namenseingabe und Verwaltungszugriff (Edit-Spec §6.1). Die Nonce bindet `Kind` (`update` bzw. `stack_update`), Ziel-Image-ID, Ziel-Digest, Tag und alte Tag-Image-ID. |
+| CU-7 | `apply` verlangt Nonce, Namenseingabe und Verwaltungszugriff (Edit-Spec §6.1). Die Nonce bindet `Kind` (`update` bzw. `stack_update`), Ziel-Image-ID, Ziel-Digest, Tag und alte Tag-Image-ID. *Nur Namenseingabe: Ersetzt durch UR §6.2 (Bestätigung jeder Warnung); Nonce und Verwaltungszugriff bleiben.* |
 | CU-8 | Jedes Verschieben eines Tags steht **vorher** mit alter und neuer Image-ID im Journal. |
 | CU-9 | Beim Zurücksetzen wird ein Tag nur verändert, wenn er auf die vom Job gesetzte Image-ID zeigt oder fehlt (§8.3). Eine fremde Änderung wird nie überschrieben. |
 | CU-10 | Die Tag-Operation ist keine eigene öffentliche Route. Sie läuft nur innerhalb eines Update-Jobs bzw. seiner Recovery. Ziel ist immer eine normalisierte Referenz mit Tag, Quelle immer eine volle Image-ID. |
 | CU-11 | Status lesen und Polling verlängern die Erhöhung nicht (IP-1). |
-| CU-12 | Destruktiv im Sinne `linux-standards` §9: Vorschau mit Aufrufliste, Namenseingabe, Rollback, Audit. |
+| CU-12 | Destruktiv im Sinne `linux-standards` §9: Vorschau mit Aufrufliste, Namenseingabe, Rollback, Audit. *Ersetzt durch UR §6.2: Aktualisieren gilt als nicht destruktiv, keine Namenseingabe; Vorschau, Rollback und Audit bleiben.* |
 | CU-13 | Steht für Docker Hub in `/info` `RegistryConfig.Mirrors` ein Mirror mit `http://`, mit einem Host, der in `IndexConfigs` `Secure == false` ist, oder mit `localhost` bzw. einer IP-Adresse aus `InsecureRegistryCIDRs`, gibt es für `docker.io` weder Check noch Update (`registry_insecure`). Hostnamen löst der Helper **nicht** auf (Restrisiko §8.6). |
 | CU-14 | Ein neues Image darf keine reservierten oder privilegierten Labels unbemerkt einbringen; sicherheitsrelevante Änderungen der Image-Config stehen in der Vorschau (§7.4). |
 
@@ -123,11 +125,11 @@ Die Referenz kommt aus `Config.Image` des **Inspect**, nicht aus der Containerli
 
 | # | Bedingung | Status |
 |---|---|---|
-| 1 | Label `com.docker.compose.project` ohne passenden Dockpit-Stack, oder Swarm-Label | `unmanaged_compose` |
+| 1 | Label `com.docker.compose.project` ohne passenden Dockpit-Stack, oder Swarm-Label. *Nur fremdes Compose: Ersetzt durch UR §5.2 (wird geprüft, `managed: false`)* | `unmanaged_compose` |
 | 2 | §5.2 Regel 1, 2, 4 | `local` · `pinned` · `not_allowed` · `unsupported_ref` |
 | 3 | Check ausgeschaltet | `unknown` |
 | 4 | `RD(C)` leer **und** (`T = C` **oder** `RD(T)` leer; `T = ∅` zählt als leer) | `local`, **kein** Registry-Aufruf (CU-3) |
-| 5 | Kein Herkunftsnachweis für `canonical` (§5.5) | `unknown` mit `code` `origin_unconfirmed`, **kein** Registry-Aufruf (CU-3) |
+| 5 | Kein Herkunftsnachweis für `canonical` (§5.5) | `unknown` mit `code` `origin_unconfirmed`, **kein** Registry-Aufruf (CU-3). *Ersetzt durch UR §1 und §6.4: Regel entfällt* |
 | 6 | Letzter Versuch gescheitert und kein früheres `D` | `error` mit `code` |
 | 7 | Referenz noch nicht geprüft | `unknown` |
 | 8 | `D ∈ RD(C)` | `current`; bei `T ≠ C` Hinweis `tag_moved` |
@@ -151,6 +153,8 @@ Fällt [A-6] in einem der beiden Stores, meldet der Check dauerhaft „Update“
 - containerd-Store: Die Image-ID ist der Ziel-Digest und damit neu. Das Update ersetzt den Container mit inhaltsgleichem Image. Akzeptiert, Hinweis in `INSTALL.md` **[A-7]**.
 
 ### 5.5 Herkunftsnachweis (O-10: Option C)
+
+*Ersetzt durch UR §1 und §6.4: Dieser Abschnitt, §5.3 Regel 5, die Operation `origins.set` mit Route und der Zustimmungsdialog entfallen.*
 
 `RepoDigests` ist im containerd-Store **kein** Herkunftsnachweis (§4.2, am Quelltext belegt, VM-Nachweis **[A-9]**): Ein nie gepushtes Image trägt dort für jeden Tag einen Eintrag. Ohne weiteren Nachweis ginge der Name eines lokalen Images an die Registry, und ein fremdes gleichnamiges Image würde als Update angeboten (Dependency Confusion). Die Regel gilt für beide Stores; der Helper unterscheidet sie nicht.
 
@@ -176,9 +180,9 @@ Neuer Schlüssel in `/etc/dockpit/container-policy.json`:
 ```
 
 - `intervalHours`: Ganzzahl 6 bis 168. Andere Werte oder unbekannte Felder → ganze Policy ungültig (bestehendes Verhalten).
-- Schlüssel fehlt → Check **aus**, auch „Jetzt prüfen“. Kein einkompilierter Standard (wie F-1).
-- `registries` fehlt oder leer → Check aus.
-- Die ausgelieferte Policy enthält den Schlüssel erst, wenn CU-VM-9 bestanden ist (O-2).
+- Schlüssel fehlt → Check **aus**, auch „Jetzt prüfen“. Kein einkompilierter Standard (wie F-1). *Ersetzt durch UR §5.1: Check an, 24 h.*
+- `registries` fehlt oder leer → Check aus. *Nur „fehlt“: Ersetzt durch UR §3.1 (Anmeldungen schalten frei); `[]` bleibt aus.*
+- Die ausgelieferte Policy enthält den Schlüssel erst, wenn CU-VM-9 bestanden ist (O-2). *Ersetzt durch UR §1 und §10 (O-2 entfällt).*
 
 ### 6.2 Zeitplan und Ablauf
 
@@ -340,7 +344,7 @@ Nach einer Ablehnung wegen eines reservierten oder privilegierten Labels gibt es
 
 1. „Aktualisieren“ (nur mit Status `update_available`, also mit Herkunftsnachweis) → Pull `repo@D` über den bestehenden Pull-Job (Fortschritt, Abbruch, Limits wie Pull-Spec; zählt zum Kontingent). `409 image_present` gilt als Erfolg.
 2. Vorschau (§7.1). `no_update` wird als „Bereits aktuell“ angezeigt.
-3. Namenseingabe, `apply`.
+3. Namenseingabe, `apply`. *Ersetzt durch UR §6.2: ohne Warnung sofort, mit Warnungen „Trotzdem aktualisieren“.*
 
 Bricht der Nutzer nach Schritt 1 ab, bleibt nur ein ungetaggtes Image liegen; kein Tag und kein Container wurde verändert. `docker image prune` entfernt es; `apply` meldet dann `image_missing` bzw. `conflict`.
 
@@ -547,15 +551,15 @@ O-1, O-2 und O-10 sind **entschieden (2026-12-19)**. Alle anderen Punkte sind **
 | # | Frage | Entscheidung bzw. Empfehlung |
 |---|---|---|
 | O-1 | Prüfweg über dockerd oder eigener Registry-Client in `dockpitd` | **Entschieden (2026-12-19): dockerd** (gleiche Vertrauens- und Proxy-Konfiguration wie Pull), mit Auflage CU-13 und CU-1: Mirrors, Token- und CDN-Hosts werden mitkontaktiert, `INSTALL.md` sagt das. Preis: Manifest-`GET` statt `HEAD` (§4.1) |
-| O-2 | Check in der ausgelieferten Policy eingeschaltet | **Entschieden (2026-12-19): vorerst „aus“**, „an“ erst nach bestandenem CU-VM-9; ohne Schlüssel aus. Mit „an“ sagen `INSTALL.md` und Release-Notes, dass ohne Zutun Image-Namen nach außen gehen |
+| O-2 | Check in der ausgelieferten Policy eingeschaltet | **Entschieden (2026-12-19): vorerst „aus“**, „an“ erst nach bestandenem CU-VM-9; ohne Schlüssel aus. Mit „an“ sagen `INSTALL.md` und Release-Notes, dass ohne Zutun Image-Namen nach außen gehen. *Ersetzt durch UR §1 und §5.1: immer an; der Hinweis in `INSTALL.md` und Release-Notes bleibt (UR §10).* |
 | O-3 | Intervall einstellbar, Untergrenze 6 h | ja, Standard 24 h |
 | O-4 | „Jetzt prüfen“ nur mit Verwaltungszugriff | ja |
 | O-5 | Tag im Job verschieben (`Config.Image` bleibt `repo:tag`) | ja. Verworfen: Pull von `repo:tag` (Tag verschöbe sich außerhalb von Bestätigung und Journal) |
 | O-6 | Externe Benachrichtigung in V1 | nein |
 | O-7 | Fremde Compose-Projekte | nur Hinweis |
 | O-8 | Altes Image nach Erfolg | liegen lassen |
-| O-9 | `keepBackup` beim Update standardmäßig an? | **aus** wie bei Edit und Stack; bei `rollback_data_compat` in der Oberfläche sichtbar anbieten. Die Oberfläche sagt klar: Die Sicherung ist der alte Container samt Image, **kein Datenbackup**; Volumes und Binds werden nicht gesichert |
-| O-10 | Womit wird die Herkunft einer Referenz nachgewiesen (§5.5)? Optionen unten | **Entschieden (2026-12-19): C** |
+| O-9 | `keepBackup` beim Update standardmäßig an? | **aus** wie bei Edit und Stack; bei `rollback_data_compat` in der Oberfläche sichtbar anbieten. Die Oberfläche sagt klar: Die Sicherung ist der alte Container samt Image, **kein Datenbackup**; Volumes und Binds werden nicht gesichert. *Bestätigt durch UR §6.2 (N-7): Standard bleibt aus.* |
+| O-10 | Womit wird die Herkunft einer Referenz nachgewiesen (§5.5)? Optionen unten | **Entschieden (2026-12-19): C**. *Ersetzt durch UR §1 und §6.4.* |
 
 **O-10, Optionen:**
 
@@ -586,9 +590,9 @@ Je Schritt ein eigener PR von `main`, ein Bereich, Review durch Elena.
 | S8 | Frontend | Stack-Update-Dialog, `de.json`, `API.md` |
 | S9 | Abnahme | VM Debian 13 nach §13, alle CU-VM; Elenas Freigabe |
 
-Release-Sperren:
+Release-Sperren (*neu gefasst und ergänzt in UR §12*):
 
-- Kein Release mit S1 ohne CU-VM-9 (Nachweis, dass Check und „Jetzt prüfen“ für lokal gebaute Images keine Registry ansprechen).
+- Kein Release mit S1 ohne CU-VM-9 (Nachweis, dass Check und „Jetzt prüfen“ für lokal gebaute Images keine Registry ansprechen). *Ersetzt durch UR §12: CU-VM-9 gilt nur noch für den klassischen Store.*
 - Kein Release mit S5 oder S7 ohne CU-VM-3, 6, 7, 8, 10 und Elenas Freigabe.
 - Kein Release mit S5 oder S7 ohne die zugehörige Oberfläche.
 
