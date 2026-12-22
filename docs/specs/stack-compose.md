@@ -870,9 +870,36 @@ B3 gebaut: `deploy`, Job, Ausgabe, Erfolg, fehlende Bind-Ordner. Die Punkte „O
 - Ist die `up`-Unit nicht nachweislich inaktiv: `failed` mit `reason: unit`; der nächste Lauf wird am Unit-Zustand abgewiesen.
 - Ohne Bearbeiten-Modul hat der Weg eine eigene Job-Sperre, sonst die des Helpers.
 
-**Offen für K1:** Die Helper-Unit braucht `RuntimeDirectory=dockpit-compose` (`ProtectSystem=strict`); vorher scheitert `deploy` auf dem Paket mit `reason: state`.
+**Offen für K1:** Die Helper-Unit bekommt `RuntimeDirectory=dockpit-compose`. Die frühere Begründung (ohne sie scheitere `deploy` mit `reason: state`) ist auf Debian 13 widerlegt, siehe §26.
 
-**Offen (VM):** SC-V-4, SC-V-5, SC-17 unter `strace` mit dem echten Worker, `label_file`-Ergänzung gegen den Container.
+**Offen (VM):** siehe §26.
+
+## 26. VM-Nachweis B3 (2026-12-22)
+
+Debian 13 (systemd 257.13, Kernel 6.12.118, Docker 29.10.0, Compose 5.8.0 und das Release-Binary 2.30.2), Stand `93174e5`, echter Helper und `dockpitd`, Units unter `/run`, Wegwerfkonten, Rückbau vollständig. Langsame oder hängende Pulls kamen aus einer Test-Registry auf `127.0.0.1`.
+
+| Nachweis | Befund |
+|---|---|
+| SC-V-5 Ordner | fehlende Bind-Ordner samt Zwischenordner gehören dem Admin (`0700`), nichts Neues im Home gehört root |
+| SC-V-5 Abbruch beim Pull | `cancelled` nach 1,2 s, Unit inaktiv, kein Container, Pull läuft nicht weiter, Ordner bleiben, `.env`- und `job.json`-Datei weg |
+| Helper-SIGTERM beim Pull und während `up` (`service_healthy`) | `interrupted`, weit unter 70 s; nach Neustart `lastOutcome: interrupted`, Job `404`. Bei SIGTERM während `up` bleiben erzeugte Container stehen |
+| Helper-SIGKILL beim Pull | Start stoppt die `up`-Unit, `lastOutcome: interrupted`, Audit, Laufzeitdateien weg |
+| SC-13 | laufend und Einmal-Dienst `applied`; unhealthy, Neustartschleife (Exit 0 und 1) und Exit 3 `failed`/`verify`, kein `deployed` |
+| `label_file` nach `check` geändert | `deploy` `409`, kein Container; geändert während `up` läuft: nur die geprüften Labels im Container |
+| `secrets`/`configs: environment:` | Wert im Container, nicht in dessen Umgebung; unverändert keine Neuerstellung; geändert: `forceRecreate`, alle Dienste neu |
+| Werte | in Journal, Audit, Antworten, Job-Ausgabe und `project.json` nicht gefunden |
+| `up`-Unit im Lauf | per D-Bus aus dem Helper gestartet, `DynamicUser`, Gruppe des Sockets, `CapEff`/`CapBnd` 0, `NoNewPrivs`, Seccomp, feste Umgebung, argv von Compose wie §5.3 |
+| `systemd-analyze security` | `dockpit-compose-up` 0.6 (während des Laufs), `dockpit-helper` 4.5, `dockpitd` 1.3 |
+| SC-20 | Drop-ins `PrivateNetwork=no`, `ProtectHome=no`, `BindPaths=/run/dockpit`, `BindPaths=/run/dbus`: je `reason: sandbox`; `DynamicUser=no`: `reason: unit`; nie ein Container |
+| `socket()` je Unit (Sonde mit den übergebenen Eigenschaften) | nur `up` darf `AF_UNIX` (Docker-Socket erreichbar, Helper-Socket, D-Bus und systemd `ENOENT`); `stackfile`, `stackconfig`, `stackdir` `EAFNOSUPPORT`; überall kein `AF_INET`/`INET6`/`NETLINK`/`PACKET`, `io_uring` `EPERM`, nur `lo` |
+| SC-17 unter `strace`, echter Worker, 5.8.0 und 2.30.2 | kein `open` auf eine vom Modell benannte Datei; einziger Zugriff `stat` auf die Quelle von `secrets: file:` (`EACCES`). Modell: `env_file`, `include`, `extends`, `label_file` und `use_api_socket` (nur 5.8.0), `secrets`/`configs`, `devices`, `volumes_from`, `post_start`/`pre_stop`, `logging`, `blkio_config`, `sysctls`, Volume `image` (nur 5.8.0) |
+| SC-17, `gpus`, `deploy.resources` mit `devices`/`generic_resources` | ohne GPU scheitert der Start in dockerd (`reason: up`); bis dahin ebenfalls kein Öffnen |
+
+**Abweichung von der Annahme in §25:** Im Mount-Namespace des Helpers ist `/run` trotz `ProtectSystem=strict` beschreibbar (`mountinfo`: `rw`). Ohne `RuntimeDirectory=dockpit-compose` legt der Helper den Ordner selbst an und `deploy` gelingt. systemd.exec(5) nennt als Ausnahmen von `strict` nur `/dev`, `/proc` und `/sys`. Für Elena: Die Sandbox der Helper-Unit begrenzt Schreibzugriffe unter `/run` nicht. K1 setzt die `RuntimeDirectory` trotzdem (Modus, Aufräumen beim Stoppen, Debian 12 nicht gemessen).
+
+**Kleiner Punkt:** Der Audit-Eintrag `compose_job_cancel` von `dockpitd` hat einen leeren Stack; der Eintrag des Helpers nennt ihn.
+
+**Offen:** SC-V-4 (Konsolen-`up` nach dem Bereitstellen) ist nicht gemessen: Die Auto-Mode-Prüfung der Arbeitssitzung hat den Lauf abgelehnt, er braucht die Freigabe des Nutzers. Außerdem Debian 12.
 
 ## Quellen
 
