@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Saez24/dockpit/internal/compose"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Projection of the answers of compose.check: every code, level, reason and
@@ -42,6 +43,8 @@ var (
 		compose.WarnUnreviewed, compose.WarnPolicyBindRoot, compose.WarnPolicyRegistry,
 		compose.WarnPolicyHostNetwork, compose.WarnPolicyCapAdd, compose.WarnPolicyDevice,
 		compose.WarnPolicyUnreadable)
+	composeSkipReasons = setOf(registryauth.SkipMirror, registryauth.SkipInsecure, registryauth.SkipPaused,
+		registryauth.SkipUnavailable)
 	composeLevels       = setOf(compose.LevelNormal, compose.LevelHigh)
 	composeAcks         = setOf(compose.AckWarnings, compose.AckTakeover, compose.AckForeignDraft)
 	composeReasonsDraft = setOf(compose.DraftOthersWritable, compose.DraftNotOwner, compose.DraftOwnerChanged,
@@ -102,6 +105,28 @@ func validTakeover(t *compose.Takeover) bool {
 	return true
 }
 
+// validRegistryLogins holds the lists to registry names in strict order, each
+// name once, and to the fixed reasons. none: the run of this request gets no
+// login at all.
+func validRegistryLogins(l compose.RegistryLogins, none bool) bool {
+	if l.Used == nil || l.Skipped == nil || len(l.Used)+len(l.Skipped) > registryauth.MaxEntries ||
+		(none || l.StoreUnreadable) && len(l.Used)+len(l.Skipped) > 0 || none && l.StoreUnreadable {
+		return false
+	}
+	for i, r := range l.Used {
+		if !registryauth.ValidRegistry(r) || i > 0 && l.Used[i-1] >= r {
+			return false
+		}
+	}
+	for i, s := range l.Skipped {
+		if !registryauth.ValidRegistry(s.Registry) || !composeSkipReasons[s.Reason] ||
+			i > 0 && l.Skipped[i-1].Registry >= s.Registry || slices.Contains(l.Used, s.Registry) {
+			return false
+		}
+	}
+	return true
+}
+
 // checkComposeCheck validates the answer to req.
 func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error {
 	// The source "deployed" brings revision and profiles with it.
@@ -119,7 +144,9 @@ func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error
 		len(out.Inputs) <= compose.MaxInputs+1 && out.Binds != nil && len(out.Binds) <= compose.MaxBinds &&
 		texts(out.Plan.Folders) && texts(out.Plan.Orphans) && out.Plan.Services != nil && len(out.Plan.Services) <= 64 &&
 		out.Plan.Networks != nil && len(out.Plan.Networks) <= 32 && out.Plan.Volumes != nil &&
-		len(out.Plan.Volumes) <= 64 && validTakeover(out.Takeover)
+		len(out.Plan.Volumes) <= 64 && validTakeover(out.Takeover) &&
+		// Bringing the deployed state back pulls nothing (--pull never).
+		validRegistryLogins(out.RegistryLogins, req.Source == compose.SourceDeployed && req.Pull == compose.PullMissing)
 	ok = ok && !slices.ContainsFunc(out.NeedsAck, func(a string) bool { return !composeAcks[a] })
 	ok = ok && !slices.ContainsFunc(out.Variables, func(v compose.CheckVariable) bool {
 		return !compose.ValidKeyForm(v.Name)

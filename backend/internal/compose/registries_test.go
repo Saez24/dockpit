@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -350,6 +352,117 @@ func TestAuthFilesRemovedAtStart(t *testing.T) {
 		d.s.Start()
 		if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("stat = %v", err)
+		}
+	})
+}
+
+// N-3: check names the registries whose stored login is used or held back, and
+// nothing of the login.
+func TestCheckRegistryLogins(t *testing.T) {
+	const engineError = "docker info: SECRET_ENGINE_TEXT /run/docker.sock"
+	insecure := func(t *testing.T, _ *env, i *registryInfo, _ string) {
+		i.cfg.IndexConfigs = map[string]struct {
+			Secure bool `json:"Secure"`
+		}{"ghcr.io": {}}
+	}
+	mirror := func(_ *testing.T, _ *env, i *registryInfo, _ string) { i.cfg.Mirrors = []string{"https://m.example/"} }
+	paused := func(t *testing.T, e *env, _ *registryInfo, _ string) {
+		auth, err := e.s.credentials.Select("ghcr.io", false, false)
+		if err != nil || !e.s.credentials.Refused(t.Context(), auth) {
+			t.Fatalf("not paused: %v", err)
+		}
+	}
+	noInfo := func(_ *testing.T, _ *env, i *registryInfo, _ string) { i.err = errors.New(engineError) }
+	unreadable := func(t *testing.T, _ *env, _ *registryInfo, file string) {
+		if err := os.WriteFile(file, []byte(`{"token":"`+"SECRET_FILE_TEXT"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skipped := func(pairs ...string) []registryauth.SkippedLogin {
+		out := []registryauth.SkippedLogin{}
+		for i := 0; i < len(pairs); i += 2 {
+			out = append(out, registryauth.SkippedLogin{Registry: pairs[i], Reason: pairs[i+1]})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name   string
+		images []string
+		stored []string
+		change func(*testing.T, *env, *registryInfo, string)
+		want   RegistryLogins
+	}{
+		{name: "no login stored", images: []string{"ghcr.io/a/b:1"}},
+		{name: "no login for these images", images: []string{"nginx"}, stored: []string{"ghcr.io"}, change: noInfo},
+		{name: "used, sorted", images: []string{"quay.io/a/b:1", "ghcr.io/a/b:1", "ghcr.io/a/c:1"},
+			stored: []string{"quay.io", "ghcr.io", "gitea.example.org"},
+			want:   RegistryLogins{Used: []string{"ghcr.io", "quay.io"}}},
+		{name: "mirror", images: []string{"nginx", "ghcr.io/a/b:1"}, stored: []string{"docker.io", "ghcr.io"},
+			change: mirror, want: RegistryLogins{Used: []string{"ghcr.io"}, Skipped: skipped("docker.io", "mirror")}},
+		{name: "insecure", images: []string{"ghcr.io/a/b:1"}, stored: []string{"ghcr.io"}, change: insecure,
+			want: RegistryLogins{Skipped: skipped("ghcr.io", "insecure")}},
+		{name: "paused", images: []string{"ghcr.io/a/b:1"}, stored: []string{"ghcr.io"}, change: paused,
+			want: RegistryLogins{Skipped: skipped("ghcr.io", "paused")}},
+		{name: "no RegistryConfig, sorted", images: []string{"quay.io/a/b:1", "nginx", "ghcr.io/a/b:1"},
+			stored: []string{"quay.io", "ghcr.io"}, change: noInfo,
+			want: RegistryLogins{Skipped: skipped("ghcr.io", "unavailable", "quay.io", "unavailable")}},
+		{name: "store unreadable", images: []string{"ghcr.io/a/b:1"}, stored: []string{"ghcr.io"}, change: unreadable,
+			want: RegistryLogins{StoreUnreadable: true}},
+		{name: "store unreadable, no registry in the model", images: []string{"sha256:" + strings.Repeat("a", 64)},
+			stored: []string{"ghcr.io"}, change: unreadable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var services []string
+			for i, image := range c.images {
+				services = append(services, fmt.Sprintf(`"s%d":{"image":%q}`, i, image))
+			}
+			e, rev := checkEnv(t, `{"name":"web","services":{`+strings.Join(services, ",")+`}}`)
+			info := withLogins(t, e)
+			dir := filepath.Join(t.TempDir(), "helper")
+			e.s.credentials = registryauth.Open(dir, nil, slog.New(slog.NewTextHandler(e.log, nil)))
+			for _, r := range c.stored {
+				storeLogin(t, e.s.credentials, r, loginToken)
+			}
+			if c.change != nil {
+				c.change(t, e, info, filepath.Join(dir, "registry-auth.json"))
+			}
+			res, err := e.check("alice", rev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.want.Used == nil {
+				c.want.Used = []string{}
+			}
+			if c.want.Skipped == nil {
+				c.want.Skipped = []registryauth.SkippedLogin{}
+			}
+			if !reflect.DeepEqual(res.RegistryLogins, c.want) {
+				t.Errorf("registryLogins = %+v, want %+v", res.RegistryLogins, c.want)
+			}
+			data, err := json.Marshal(res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			basic := base64.StdEncoding.EncodeToString([]byte("anna:" + loginToken))
+			for _, secret := range []string{"S3cret", "anna", basic[:12], "SECRET_", "docker.sock", "registry-auth"} {
+				if strings.Contains(string(data), secret) {
+					t.Errorf("%q in %s", secret, data)
+				}
+			}
+		})
+	}
+}
+
+// --pull never gets no login and names none.
+func TestDeployedStateRegistryLogins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := applied(t, service(""))
+		withLogins(t, d.env, "docker.io")
+		for pull, want := range map[string][]string{"": {}, PullAlways: {"docker.io"}} {
+			res, err := d.checkDeployed("alice", pull)
+			if err != nil || !slices.Equal(res.RegistryLogins.Used, want) || len(res.RegistryLogins.Skipped) != 0 {
+				t.Errorf("pull %q = %+v, %v", pull, res.RegistryLogins, err)
+			}
 		}
 	})
 }

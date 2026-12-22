@@ -1,10 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -81,7 +83,8 @@ func validComposeCheck() map[string]any {
 		"plan": map[string]any{"services": none, "networks": none, "volumes": none, "folders": none,
 			"orphans": none, "forceRecreate": false},
 		"inputs": none, "binds": none, "takeover": nil, "draft": nil, "parentInterfaces": []any{"eth0"},
-		"confirmNonce": strings.Repeat("n", 22), "expiresAt": "2026-12-22T12:00:00Z"}
+		"confirmNonce": strings.Repeat("n", 22), "expiresAt": "2026-12-22T12:00:00Z",
+		"registryLogins": map[string]any{"used": none, "skipped": none, "storeUnreadable": false}}
 }
 
 const composeJobID = "jjjjjjjjjjjjjjjjjjjjjj"
@@ -476,5 +479,76 @@ func TestValidFindingsNoServiceProfile(t *testing.T) {
 		if got := validFindings([]compose.Finding{{Code: compose.FindNoService, Name: name}}); got != want {
 			t.Errorf("validFindings(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// The registry logins of a check are names and fixed reasons only; whatever
+// else the helper answers stays out of the browser.
+func TestComposeRegistryLoginsProjection(t *testing.T) {
+	list := func(v ...any) []any { return append([]any{}, v...) }
+	skip := func(registry, reason string) map[string]any {
+		return map[string]any{"registry": registry, "reason": reason}
+	}
+	logins := func(used, skipped []any, unreadable bool) map[string]any {
+		return map[string]any{"used": used, "skipped": skipped, "storeUnreadable": unreadable}
+	}
+	file := `{"source":"file","revision":"` + composeRev + `"}`
+	never := `{"source":"deployed","pull":"missing"}`
+	for _, c := range []struct {
+		name, body string
+		value      any
+		want       int
+	}{
+		{name: "both", body: file, want: 200, value: logins(list("ghcr.io", "quay.io"), list(
+			skip("docker.io", "mirror"), skip("gitea.example.org", "insecure"), skip("lscr.io", "paused"),
+			skip("registry.example.org", "unavailable")), false)},
+		{name: "unreadable", body: file, want: 200, value: logins(list(), list(), true)},
+		{name: "null", body: file, value: nil},
+		{name: "null list", body: file, value: logins(nil, list(), false)},
+		{name: "no skipped list", body: file, value: map[string]any{"used": list()}},
+		{name: "not a name", body: file, value: logins(list("RAW token"), list(), false)},
+		{name: "path", body: file, value: logins(list(), list(skip("/var/lib/RAW", "mirror")), false)},
+		{name: "reason", body: file, value: logins(list(), list(skip("ghcr.io", "RAW error text")), false)},
+		{name: "extra field", body: file, value: logins(list(), list(map[string]any{"registry": "ghcr.io",
+			"reason": "paused", "username": "RAW"}), false)},
+		{name: "unsorted", body: file, value: logins(list("quay.io", "ghcr.io"), list(), false)},
+		{name: "twice", body: file, value: logins(list(), list(skip("ghcr.io", "paused"),
+			skip("ghcr.io", "mirror")), false)},
+		{name: "used and skipped", body: file, value: logins(list("ghcr.io"), list(skip("ghcr.io", "paused")), false)},
+		{name: "unreadable with names", body: file, value: logins(list("ghcr.io"), list(), true)},
+		{name: "pull never", body: never, value: logins(list("ghcr.io"), list(), false)},
+		{name: "pull never, unreadable", body: never, value: logins(list(), list(), true)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newStackEnv(t)
+			answer := validComposeCheck()
+			answer["registryLogins"] = c.value
+			if c.body == never {
+				answer["source"] = "deployed"
+			}
+			e.fake.set("POST "+composeHlp+"/web/check", stackJSON(200, answer))
+			w := e.do("POST", composeBase+"/web/check", c.body, nil, e.s)
+			want := cmp.Or(c.want, 502)
+			if w.Code != want || strings.Contains(w.Body.String(), "RAW") {
+				t.Fatalf("check = %d %s, want %d", w.Code, w.Body, want)
+			}
+			if want != 200 {
+				return
+			}
+			var got struct {
+				RegistryLogins any `json:"registryLogins"`
+			}
+			sent, err := json.Marshal(c.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wantValue any
+			if err := errors.Join(json.Unmarshal(sent, &wantValue), json.Unmarshal(w.Body.Bytes(), &got)); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.RegistryLogins, wantValue) {
+				t.Errorf("registryLogins = %v, want %v", got.RegistryLogins, wantValue)
+			}
+		})
 	}
 }

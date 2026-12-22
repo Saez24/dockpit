@@ -50,7 +50,7 @@ func openStore(t *testing.T) (*Store, string, *bytes.Buffer) {
 // UR-T-1: mode, replace, limit and content of the file.
 func TestStoreFile(t *testing.T) {
 	s, dir, _ := openStore(t)
-	for i := range maxEntries {
+	for i := range MaxEntries {
 		if _, err := s.Put(testCredential(fmt.Sprintf("r%d.example.org", i))); err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func TestStoreFile(t *testing.T) {
 	}
 	again := Open(dir, nil, slog.New(slog.DiscardHandler))
 	list, err := again.Entries()
-	if err != nil || len(list) != maxEntries || list[0].Token.Reveal() != testToken {
+	if err != nil || len(list) != MaxEntries || list[0].Token.Reveal() != testToken {
 		t.Fatalf("reload: %d entries, %v", len(list), err)
 	}
 	if err := again.Delete("r0.example.org"); err != nil {
@@ -528,7 +528,7 @@ func FuzzParseStore(f *testing.F) {
 		if !ok {
 			return
 		}
-		if len(list) > maxEntries || slices.ContainsFunc(list, func(c Credential) bool { return !c.valid() }) {
+		if len(list) > MaxEntries || slices.ContainsFunc(list, func(c Credential) bool { return !c.valid() }) {
 			t.Errorf("accepted %q", data)
 		}
 	})

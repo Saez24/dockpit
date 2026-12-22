@@ -17,18 +17,26 @@ type RegistryInfo interface {
 	RegistryConfig(ctx context.Context) (registryauth.RegistryConfig, error)
 }
 
-// composeAuth returns the logins for the images of the services of m. Without
-// a stored login for one of them the daemon is not asked, and nothing differs
-// from a run without this feature. If the daemon cannot say which registries
-// are insecure or mirrored, no login is sent.
+// composeAuth returns the logins for the images of the services of m, and
+// which stored ones are held back. Without a stored login for one of them the
+// daemon is not asked, and nothing differs from a run without this feature. If
+// the daemon cannot say which registries are insecure or mirrored, no login is
+// sent.
 func (s *Service) composeAuth(ctx context.Context, m *model) registryauth.ComposeAuth {
 	var none registryauth.ComposeAuth
 	if s.credentials == nil || s.registries == nil {
 		return none
 	}
-	stored := s.credentials.Domains()
 	domains := imageRegistries(m)
-	if !slices.ContainsFunc(domains, func(d string) bool { return slices.Contains(stored, d) }) {
+	if len(domains) == 0 {
+		return none
+	}
+	stored, err := s.credentials.Stored()
+	if err != nil {
+		return registryauth.ComposeAuth{Unreadable: true}
+	}
+	matched := slices.DeleteFunc(slices.Clone(domains), func(d string) bool { return !slices.Contains(stored, d) })
+	if len(matched) == 0 {
 		return none
 	}
 	ctx, cancel := context.WithTimeout(ctx, engineTimeout)
@@ -36,9 +44,15 @@ func (s *Service) composeAuth(ctx context.Context, m *model) registryauth.Compos
 	cfg, err := s.registries.RegistryConfig(ctx)
 	if err != nil {
 		s.log.Warn("compose: docker info failed, no registry login is used", "error", err)
-		return none
+		return registryauth.Unavailable(matched)
 	}
 	return s.credentials.ForCompose(domains, cfg)
+}
+
+// registryLogins is what the answer of a check says about a.
+func registryLogins(a registryauth.ComposeAuth) RegistryLogins {
+	return RegistryLogins{Used: append([]string{}, a.Registries...),
+		Skipped: append([]registryauth.SkippedLogin{}, a.Skipped...), StoreUnreadable: a.Unreadable}
 }
 
 // imageRegistries are the registry domains of the images Compose may pull for

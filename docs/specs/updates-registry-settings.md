@@ -143,11 +143,26 @@ Compose liest `DOCKER_CONFIG/config.json` und reicht die Anmeldung beim Pull als
 
 **Festlegungen der Umsetzung (R2):**
 
-- Gesperrte Anmeldungen (Mirror bei `docker.io`, `Secure == false`, Pause nach Ablehnung, Datei unlesbar, `/info` ohne `RegistryConfig` oder nicht abfragbar) werden **weggelassen**: `up` läuft für diese Registry anonym, `check` lehnt nicht ab. Grund im Helper-Log (nur Registry-Name). `/info` wird nur gefragt, wenn zu einem Image eine Anmeldung gespeichert ist.
+- Gesperrte Anmeldungen (Mirror bei `docker.io`, `Secure == false`, Pause nach Ablehnung, Datei unlesbar, `/info` ohne `RegistryConfig` oder nicht abfragbar) werden **weggelassen**: `up` läuft für diese Registry anonym, `check` lehnt nicht ab. Grund im Helper-Log (nur Registry-Name) und seit R2b in der Antwort von `check` (unten). `/info` wird nur gefragt, wenn zu einem Image eine Anmeldung gespeichert ist.
 - Ein von `up` gemeldeter Anmeldefehler löst weder `/auth` noch eine Pause aus (die Ausgabe wird nicht ausgewertet).
 - Die Menge der Registry-Namen ist Teil dessen, was die Nonce bindet; eine Änderung zwischen `check` und `deploy` ergibt `conflict` (mit `use_api_socket`: `compose_api_socket_credentials`).
 - UR-8 gilt für jeden Wert außer dem booleschen `false` und leer (also auch `"false"`, `{}`, `0`). Dienste inaktiver Profile fehlen im Modell; für sie meldet der Config-Worker den Schlüssel samt „nicht literal `false`“ aus den Dateien.
 - Maskiert werden zusätzlich jedes base64-kodierte JSON-Objekt (`eyJ…`, also der Header in beliebiger Feldreihenfolge) und die JSON-Schreibweise des Tokens, nur in Läufen mit Anmeldung.
+
+**Antwort von `check` (R2b):** `dockpitd` reicht das Feld typisiert durch; es ist in jeder erfolgreichen Antwort vorhanden (bei einer Ablehnung wie `compose_invalid` oder `compose_api_socket_credentials` gibt es keine).
+
+```json
+"registryLogins": {
+  "used": ["ghcr.io"],
+  "skipped": [{"registry": "docker.io", "reason": "mirror"}],
+  "storeUnreadable": false
+}
+```
+
+- `used`, `skipped`: nie `null`, nach Name sortiert, jeder Name höchstens einmal. Nur Registries, zu deren Image (gewählte Dienste) eine Anmeldung gespeichert ist; sonst beide leer. Bei `--pull never` (`source: deployed` mit `pull: missing`) immer leer und `storeUnreadable: false`.
+- `reason`: `mirror` (nur `docker.io`), `insecure`, `paused` (Registry hat die Anmeldung abgelehnt; neu speichern), `unavailable` (`/info` nicht abfragbar oder ohne `RegistryConfig`).
+- `storeUnreadable: true`: Die Anmeldedatei ist unlesbar. Ob zu diesen Images Anmeldungen gespeichert sind, ist unbekannt, deshalb bleiben beide Listen leer. Nur, wenn das Modell Images mit Registry-Namen hat.
+- Nonce und Plan-Hash binden weiter nur `used`. `skipped` und `storeUnreadable` sind Anzeige: Der Lauf ist für diese Registries in jedem Fall anonym, ein Wechsel des Grundes ändert nichts an dem, was ausgeführt wird; wird eine Anmeldung wieder benutzbar, ändert sich `used` → `conflict`.
 
 Die `config`-Unit braucht keine Anmeldung (kein Netz). Sandbox und `RestrictAddressFamilies=` ändern sich nicht; neu sind das zweite Credential (nur bei Treffern) und `LimitCORE=0` (Schritt R2).
 
@@ -388,7 +403,7 @@ Je Schritt ein Bereich, ein PR von `main`, Review Elena; nach jedem Schritt anha
 | R1 | Backend | Ablage, Credential-Operationen (Helper + `dockpitd` mit Namensauflösung), `/auth`, Header, wirksame Registries, Log-Regel UR-11 | Gregor | UR-T-1–4, 6; UR-V-2, 3 | R0 |
 | R2 | Backend | Anmeldung für `compose up`, UR-8, UR-9, `LimitCORE=0` der `up`-Unit, `/run/credentials` in SC-12; aus dem R1-Review: `.tmp-<hex>` mit Token im Zustandsordner beim Öffnen entfernen (E-R1-5), ohne `RegistryConfig` in `/info` keine Anmeldung senden (E-R1-6), UR-T-3 auch für Betriebslogs, kaputten Body mit Token sowie Mirror/`insecure` im Prüflauf (E-R1-8); zusätzlich Präfixe `gho_`, `ghu_`, `ghs_`, `ghr_`, `dckr_oat_` als Benutzername ablehnen (E-R1-7), Ablauf der 10-Minuten-Frist mit `synctest` testen | Gregor | UR-T-5; UR-V-1, 4, 10 | R1 |
 | R2b | Backend | aus dem R2-Review (N-3): `check` nennt benutzte und weggelassene Registries mit Grund (`mirror`, `insecure`, `paused`, `unavailable`) | Gregor | Unit-Tests | R2 |
-| R3 | Frontend | Einstellungsseite Anmeldungen, `API.md`, `de.json`; aus dem R1-Review (E-R1-7): Benutzer- und Token-Feld klar trennen; Text zu `image_not_found` an die Spec angleichen; aus dem R2-Review (N-3, N-4): `compose_api_socket_credentials` in `API.md` und `de.json`, weggelassene Anmeldungen anzeigen | Kilian, Isabel, Jelena | UR-T-11 | R1, R2, R2b |
+| R3 | Frontend | Einstellungsseite Anmeldungen, `API.md`, `de.json`; aus dem R1-Review (E-R1-7): Benutzer- und Token-Feld klar trennen; Text zu `image_not_found` an die Spec angleichen; aus dem R2-Review (N-3, N-4): `compose_api_socket_credentials` in `API.md` und `de.json`, weggelassene Anmeldungen anzeigen; dazu aus R2b das `check`-Feld `registryLogins` samt `storeUnreadable` (leere Listen heißen dann nicht „keine Anmeldung nötig“) in `API.md` aufnehmen und anzeigen (§4) | Kilian, Isabel, Jelena | UR-T-11 | R1, R2, R2b |
 | R4 | Backend | Prüfung immer an, Einstellungen, `origins`-Route weg, `managed`, Belege, `origin_unverified` | Gregor | UR-T-7, 8; CU-VM-9 (klassisch), UR-V-11 | R0 |
 | R5 | Frontend | Intervall, Zustimmungsdialog weg, fremde anzeigen, `API.md` | Kilian | Vitest | R3, R4 |
 | R6 | Backend | `acknowledged`, `ack_required`, `writable_layer` über `/changes`, ohne Namenseingabe (`confirmName` übergangsweise) | Gregor | UR-T-10; CU-VM-3, 6, 7, 8, 10 | R4 |
