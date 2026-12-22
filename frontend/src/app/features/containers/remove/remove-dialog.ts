@@ -10,9 +10,9 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { REMOVE_WARNINGS, RemovePreview, RemoveWarning } from '../../../core/api/container-remove';
 import { ContainerRemoveService } from '../../../core/api/container-remove.service';
-import { stacksResource } from '../../../core/api/resources';
-import { isStackName } from '../../../core/api/stack';
-import { StackService } from '../../../core/api/stack.service';
+import { composeListResource } from '../../../core/api/resources';
+import { isComposeName } from '../../../core/api/compose';
+import { ComposeService } from '../../../core/api/compose.service';
 import { createCountdown } from '../../../core/api/retry-after';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes } from '../../../shared/format/units';
@@ -71,9 +71,9 @@ export async function runRemoveDialog(injector: Injector, target: RemoveTarget, 
     const info = removeErrorInfo(first.error, 'preview', injector.get(LocaleService));
     if (info.action === 'gone') return { kind: 'gone', text: info.text };
     const project = info.project;
-    if (isStackName(project) && project !== 'new') {
-      const list = await injector.get(StackService).list().catch(() => null);
-      if (list?.stacks.some(stack => stack.name === project)) {
+    if (isComposeName(project)) {
+      const list = await injector.get(ComposeService).list().catch(() => null);
+      if (list?.projects.some(p => p.registered && p.name === project)) {
         return { kind: 'failed', text: info.text, stack: project };
       }
     }
@@ -266,11 +266,11 @@ export class RemoveDialog {
   protected readonly stale = signal(false);
   protected readonly message = signal('');
   private readonly refusedProject = signal<string | null>(null);
-  private readonly stacks = stacksResource(() => this.refusedProject() !== null);
+  private readonly stacks = composeListResource(() => this.refusedProject() !== null);
   protected readonly managedStack = computed(() => {
     const project = this.refusedProject();
     if (!project || !this.stacks.hasValue()) return null;
-    return this.stacks.value()?.stacks.some(stack => stack.name === project) ? project : null;
+    return this.stacks.value()?.projects.some(p => p.registered && p.name === project) ? project : null;
   });
   protected readonly action = signal<RemoveErrorAction>('none');
   protected readonly expiry = createCountdown();
@@ -362,7 +362,7 @@ export class RemoveDialog {
   }
 
   private setRefusedProject(project: string | undefined) {
-    this.refusedProject.set(isStackName(project) && project !== 'new' ? project : null);
+    this.refusedProject.set(isComposeName(project) ? project : null);
   }
 
   /**

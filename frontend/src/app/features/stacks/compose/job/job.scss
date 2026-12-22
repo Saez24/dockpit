@@ -1,0 +1,87 @@
+@use '../shared/compose';
+
+:host {
+  @include compose.buttons;
+  display: block;
+}
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+h3 {
+  margin: 0;
+  font-size: var(--ed-h3);
+}
+h4 {
+  margin: var(--space-4) 0 var(--space-1);
+  font-size: var(--ed-text);
+}
+.steps,
+.services {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  color: var(--muted);
+
+  .current {
+    color: var(--text);
+    font-weight: 600;
+  }
+}
+.outcome p {
+  margin: var(--space-3) 0 0;
+  font-weight: 600;
+}
+.outcome p + p {
+  font-weight: 400;
+}
+.bad {
+  color: var(--bad);
+}
+.warn {
+  color: var(--warn);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.hint {
+  color: var(--muted);
+  font-size: var(--ed-hint);
+}
+.box {
+  margin-block: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
+}
+.log {
+  block-size: min(360px, 45dvh);
+  overflow: auto;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font: var(--ed-mono) / var(--ed-mono-lh) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+summary {
+  display: list-item;
+  align-content: center;
+  min-block-size: var(--ed-ctl);
+  cursor: pointer;
+}
+.end {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}

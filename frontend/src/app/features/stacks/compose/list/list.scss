@@ -1,0 +1,123 @@
+@use '../shared/compose';
+
+:host {
+  @include compose.page(960px);
+}
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+
+  h2 {
+    margin: 0;
+  }
+}
+.banner {
+  margin-block: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
+}
+.stacks,
+.empty {
+  margin-top: var(--space-4);
+  border-radius: var(--r-lg);
+}
+article {
+  padding-block: var(--space-3);
+
+  & + article {
+    border-top: 1px solid var(--border);
+  }
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+
+  h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+}
+.name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+a.name {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ed-ctl);
+}
+.path {
+  font-family: var(--font-mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.state .dot {
+  display: inline-block;
+  inline-size: 0.6rem;
+  block-size: 0.6rem;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+
+  [data-state='running'] > & {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  [data-state='partial'] > & {
+    border-color: var(--warn);
+    background: linear-gradient(90deg, var(--warn) 50%, transparent 50%);
+  }
+  [data-state='stopped'] > & {
+    border-radius: 0;
+  }
+}
+.warn {
+  color: var(--warn);
+}
+.bad {
+  color: var(--bad);
+}
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.mark {
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-sm);
+}
+.note {
+  margin-top: var(--space-1);
+}
+.foreign {
+  margin-top: var(--space-5);
+
+  h3 {
+    font-size: 1rem;
+  }
+  ul {
+    list-style: none;
+    padding-block: var(--space-1);
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+
+    & + li {
+      border-top: 1px solid var(--border);
+    }
+  }
+}

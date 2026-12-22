@@ -1,0 +1,73 @@
+<section aria-labelledby="compose-missing-title">
+  <h3 id="compose-missing-title" tabindex="-1">{{ locale.t('compose.page.beforeDeploy') }}</h3>
+  @for (item of items(); track item.code + item.name) {
+    <div class="item" [attr.data-missing]="item.name">
+      <p>{{ text(item) }}</p>
+      @if (item.code === 'network_missing') {
+        @let v = value(item.name);
+        <fieldset class="field-row">
+          <legend class="visually-hidden">{{ locale.t('compose.create.network.driver.label') }} {{ item.name }}</legend>
+          <span class="row-label" aria-hidden="true">{{ locale.t('compose.create.network.driver.label') }}</span>
+          <div class="choices">
+            <label><input type="radio" [name]="'driver-' + item.name" [checked]="v.driver === 'bridge'"
+              (change)="set(item.name, { driver: 'bridge' })" /> {{ locale.t('compose.create.network.driver.bridge') }}</label>
+            <label><input type="radio" [name]="'driver-' + item.name" [checked]="v.driver === 'macvlan'"
+              (change)="set(item.name, { driver: 'macvlan' })" /> {{ locale.t('compose.create.network.driver.macvlan') }}</label>
+          </div>
+        </fieldset>
+        @if (v.driver === 'macvlan') {
+          <div class="field-row">
+            <label [for]="'parent-' + item.name">{{ locale.t('compose.create.network.parent.label') }}</label>
+            <div>
+              @if (check().parentInterfaces.length) {
+                <select [id]="'parent-' + item.name" class="text-input short" [value]="v.parent"
+                  (change)="set(item.name, { parent: $any($event.target).value })">
+                  <option value="" [selected]="!v.parent">{{ locale.t('common.noValue') }}</option>
+                  @for (iface of check().parentInterfaces; track iface) {
+                    <option [value]="iface" [selected]="v.parent === iface">{{ iface }}</option>
+                  }
+                </select>
+              } @else {
+                <p class="warn" [id]="'parent-' + item.name">{{ locale.t('compose.create.network.parent.none') }}</p>
+              }
+              <p class="hint">{{ locale.t('compose.create.network.parent.help') }}</p>
+            </div>
+          </div>
+          <div class="field-row">
+            <label [for]="'subnet-' + item.name">{{ locale.t('compose.create.network.subnet.label') }}</label>
+            <div>
+              <input [id]="'subnet-' + item.name" type="text" class="text-input mono" autocomplete="off" spellcheck="false"
+                [value]="v.subnet" (input)="set(item.name, { subnet: $any($event.target).value })" />
+              <p class="hint">{{ locale.t('compose.create.network.subnet.help') }}</p>
+            </div>
+          </div>
+          <div class="field-row">
+            <label [for]="'gateway-' + item.name">{{ locale.t('compose.create.network.gateway.label') }}</label>
+            <div>
+              <input [id]="'gateway-' + item.name" type="text" class="text-input mono" autocomplete="off" spellcheck="false"
+                [value]="v.gateway" (input)="set(item.name, { gateway: $any($event.target).value })" />
+              <p class="hint">{{ locale.t('compose.create.network.gateway.help') }}</p>
+            </div>
+          </div>
+          <div class="field-row">
+            <label [for]="'range-' + item.name">{{ locale.t('compose.create.network.ipRange.label') }}</label>
+            <div>
+              <input [id]="'range-' + item.name" type="text" class="text-input mono" autocomplete="off" spellcheck="false"
+                [value]="v.ipRange" [placeholder]="locale.t('compose.create.network.ipRange.placeholder')"
+                (input)="set(item.name, { ipRange: $any($event.target).value })" />
+              <p class="hint">{{ locale.t('compose.create.network.ipRange.help') }}</p>
+            </div>
+          </div>
+          <p class="hint">{{ locale.t('compose.create.network.macvlanNote') }}</p>
+        }
+        <p class="hint">{{ locale.t('compose.create.network.keep') }}</p>
+      } @else {
+        <p class="hint">{{ locale.t('compose.create.volume.body') }} {{ locale.t('compose.create.volume.keep') }}</p>
+      }
+      <div role="alert">@if (error()?.name === item.name) { <p class="err">{{ error()?.text }}</p> }</div>
+      <button matButton="outlined" type="button" data-action="create-resource" [disabled]="!!busy()" (click)="create(item)">
+        {{ locale.format(item.code === 'network_missing' ? 'compose.create.network.title' : 'compose.create.volume.title', { name: item.name }) }}
+      </button>
+    </div>
+  }
+</section>

@@ -6,7 +6,7 @@ import { MATERIAL_ANIMATIONS } from '@angular/material/core';
 import { provideRouter } from '@angular/router';
 import de from '../../../../i18n/de.json';
 import { REMOVE_WARNINGS, RemovePreview } from '../../../core/api/container-remove';
-import { LIST } from '../../../core/api/stack.fixtures';
+import { composeList } from '../../../core/api/compose.fixtures';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
@@ -348,7 +348,7 @@ describe('RemoveDialog', () => {
     await vi.waitFor(() => fail(PREVIEW_URL, 422, {
       error: 'remove_refused', violations: [{ code: 'compose_managed', project }],
     }));
-    await vi.waitFor(() => ctrl.expectOne('/api/docker/stacks').flush(LIST));
+    await vi.waitFor(() => ctrl.expectOne('/api/docker/compose').flush(composeList()));
     const text = de['remove.error.refused_project'].replace('{project}', project);
     await expect(result).resolves.toEqual(project === 'media'
       ? { kind: 'failed', text, stack: 'media' } : { kind: 'failed', text });
@@ -360,7 +360,7 @@ describe('RemoveDialog', () => {
     await type('jellyfin');
     await submit();
     fail(REMOVE_URL, 422, { error: 'remove_refused', violations: [{ code: 'compose_managed', project: 'media' }] });
-    await vi.waitFor(() => ctrl.expectOne('/api/docker/stacks').flush(LIST));
+    await vi.waitFor(() => ctrl.expectOne('/api/docker/compose').flush(composeList()));
     await stable();
     expect(dialog()!.querySelector('a')?.getAttribute('href')).toBe('/stacks/media');
     dialog()!.querySelector<HTMLButtonElement>('button[type=button]')!.click();

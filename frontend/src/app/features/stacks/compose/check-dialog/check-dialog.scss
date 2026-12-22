@@ -1,0 +1,65 @@
+h3,
+h4 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 1rem;
+}
+h4 {
+  font-size: 0.9rem;
+}
+p {
+  margin: 0 0 var(--space-1);
+}
+ul {
+  margin: 0 0 var(--space-2);
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+summary {
+  display: list-item;
+  align-content: center;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+.warn {
+  color: var(--warn);
+}
+.hint,
+.time {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.time {
+  margin-inline-end: auto;
+  font-variant-numeric: tabular-nums;
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.compare {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  font-size: 0.85rem;
+}
+.service {
+  border-top: 1px solid var(--border);
+  padding-bottom: var(--space-2);
+}
+.confirm {
+  display: block;
+  margin-block: var(--space-3) var(--space-1);
+}
+input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-sm);
+}
+button {
+  min-block-size: 44px;
+}

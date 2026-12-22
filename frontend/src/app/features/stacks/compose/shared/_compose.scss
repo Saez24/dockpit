@@ -1,0 +1,212 @@
+// Gemeinsame Bausteine der Compose-Seiten (stack-compose-ui.md §11). Als Mixins, damit jede
+// Komponente nur nimmt, was sie braucht (Budget je Stylesheet).
+@use '@angular/material' as mat;
+@use '../../../../shared/styles/density';
+
+@mixin buttons {
+  @include mat.button-overrides(
+    (
+      text-container-height: var(--ed-ctl),
+      text-container-shape: var(--r-md),
+      text-label-text-size: var(--ed-text),
+      filled-container-height: var(--ed-ctl),
+      filled-container-shape: var(--r-md),
+      filled-label-text-size: var(--ed-text),
+      outlined-container-height: var(--ed-ctl),
+      outlined-container-shape: var(--r-md),
+      outlined-label-text-size: var(--ed-text),
+      outlined-outline-color: var(--ed-outline),
+      outlined-label-text-color: var(--text),
+    )
+  );
+
+  @media (pointer: fine) and (not (any-pointer: coarse)) {
+    @include mat.button-overrides(
+      (
+        text-touch-target-display: none,
+        filled-touch-target-display: none,
+        outlined-touch-target-display: none,
+      )
+    );
+  }
+}
+
+@mixin page($width: 880px) {
+  @include density.vars;
+  @include buttons;
+  display: block;
+  max-inline-size: $width;
+  margin-inline: auto;
+  container: compose / inline-size;
+  font-size: var(--ed-text);
+}
+
+// Textfelder, Label-Spalte (Unraid-Muster) und Radiogruppen.
+@mixin fields {
+  .field-row {
+    display: grid;
+    gap: var(--space-1) var(--space-4);
+    margin: 0 0 var(--space-4);
+    padding: 0;
+    border: 0;
+    min-inline-size: 0;
+
+    > label,
+    > .row-label {
+      font-weight: 500;
+    }
+  }
+  @container (min-width: 600px) {
+    .field-row {
+      grid-template-columns: 9rem minmax(0, 1fr);
+      align-items: start;
+
+      > label,
+      > .row-label {
+        justify-self: end;
+        text-align: end;
+        padding-block-start: calc((var(--ed-ctl) - var(--ed-lh)) / 2);
+      }
+    }
+  }
+  .text-input {
+    box-sizing: border-box;
+    inline-size: min(100%, 20rem);
+    block-size: var(--ed-ctl);
+    padding: 0 var(--ed-field-px);
+    font-size: var(--ed-fs);
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--ed-outline);
+    border-radius: var(--r-sm);
+
+    &.wide {
+      inline-size: min(100%, 32rem);
+    }
+    &.short {
+      inline-size: min(100%, 8rem);
+    }
+    &[aria-invalid='true'] {
+      border-color: var(--bad);
+    }
+  }
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-4);
+
+    label {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-block-size: var(--ed-ctl);
+    }
+  }
+  .hint {
+    margin: var(--space-1) 0 0;
+    font-size: var(--ed-hint);
+    line-height: var(--ed-hint-lh);
+    color: var(--muted);
+  }
+  .field-err {
+    margin: var(--space-1) 0 0;
+    font-size: var(--ed-hint);
+  }
+  .mono {
+    font-family: var(--font-mono);
+  }
+  .warn {
+    color: var(--warn);
+  }
+}
+
+@mixin card {
+  .stack-card {
+    padding: var(--space-4);
+    border-radius: var(--r-lg);
+
+    > :first-child {
+      margin-top: 0;
+    }
+  }
+  @container compose (min-width: 600px) {
+    .stack-card {
+      padding: var(--space-5) var(--space-6);
+    }
+  }
+  .alert-box {
+    margin-bottom: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--bad);
+    border-radius: var(--r-md);
+
+    p {
+      margin: 0 0 var(--space-2);
+    }
+  }
+  .info-box {
+    margin-bottom: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--warn);
+    border-radius: var(--r-md);
+
+    p {
+      margin: 0 0 var(--space-1);
+    }
+  }
+  .inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  @media (forced-colors: active) {
+    .alert-box,
+    .info-box {
+      border-color: CanvasText;
+    }
+  }
+}
+
+@mixin actions {
+  .stack-actions {
+    position: sticky;
+    inset-block-end: var(--space-4);
+    z-index: 1;
+    margin-top: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    background: color-mix(in srgb, var(--panel) 85%, transparent);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: var(--space-2);
+    }
+    .reasons {
+      margin: 0 0 var(--space-2);
+      text-align: end;
+      font-size: var(--ed-hint);
+    }
+  }
+  // Fokus nie unter der Aktionsleiste (WCAG 2.4.11).
+  ::ng-deep html:has(.stack-actions) {
+    scroll-padding-block-end: 112px;
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .stack-actions {
+      background: var(--panel);
+      backdrop-filter: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .stack-actions {
+      background: Canvas;
+      backdrop-filter: none;
+      border-color: CanvasText;
+    }
+  }
+}

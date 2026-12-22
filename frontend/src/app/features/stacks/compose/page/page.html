@@ -1,0 +1,150 @@
+<header>
+  <p><a matButton routerLink="/stacks">← {{ locale.t('compose.page.back') }}</a></p>
+  <div class="title">
+    <h2 id="compose-heading" tabindex="-1">{{ name }}</h2>
+    @if (listEntry(); as entry) {
+      <span class="state" [class.warn]="entry.state === 'partial'">
+        {{ locale.t(`compose.list.state.${entry.state}`) }}
+        @if (entry.containers.total) { {{ entry.containers.running }}/{{ entry.containers.total }} }
+      </span>
+    }
+    @if (dirty()) { <span class="mark" data-mark="unsaved">{{ locale.t('stacks.editor.unsaved') }}</span> }
+  </div>
+  @if (detail(); as d) {
+    <p class="meta">
+      <app-safe-text [text]="d.dir + '/' + d.file" /> · <app-safe-text [text]="locale.format('compose.page.owner', { owner: d.owner })" [note]="false" />
+    </p>
+    @if (d.deployed; as dep) {
+      <p class="meta">{{ locale.format('compose.page.deployedMeta', { time: (dep.at | date: 'dd.MM.yyyy, HH:mm') ?? '', name: dep.by }) }}</p>
+    }
+  } @else if (phase() === 'unreadable') {
+    @if (listEntry(); as entry) {
+      <p class="meta"><app-safe-text [text]="entry.dir + '/' + entry.file" /> · <app-safe-text [text]="locale.format('compose.page.owner', { owner: entry.owner })" [note]="false" /></p>
+    }
+  }
+</header>
+
+@switch (phase()) {
+  @case ('loading') { <div class="card stack-card" role="status"><p class="muted">{{ locale.t('compose.page.loading') }}</p></div> }
+  @case ('notFound') {
+    <div class="card stack-card"><p role="alert" class="err">{{ locale.t('compose.page.notFound') }}</p></div>
+  }
+  @case ('elevation') {
+    <div class="card stack-card" data-state="elevation">
+      <p role="alert">{{ locale.t('errors.elevation_required') }}</p>
+      <button matButton="filled" type="button" data-action="elevate" (click)="requestElevation()">{{ locale.t('compose.page.requestElevation') }}</button>
+    </div>
+  }
+  @case ('unreadable') {
+    <div class="card stack-card" data-state="unreadable">
+      <p>{{ locale.t('compose.page.unreadable') }}</p>
+      <p class="muted">{{ error() }}</p>
+    </div>
+  }
+  @case ('loadError') {
+    <div class="card stack-card" data-state="load-error">
+      <p role="alert" class="err">{{ error() }}</p>
+      <button matButton="outlined" type="button" data-action="reload" (click)="load()">{{ locale.t('common.retry') }}</button>
+    </div>
+  }
+  @case ('job') {
+    <div class="card stack-card">
+      <app-compose-job [jobId]="jobId()" [name]="name" [hints]="hints()" (finished)="onJobFinished()" (closed)="closeJob()" />
+    </div>
+  }
+  @case ('ready') {
+    <div class="card stack-card" [attr.aria-busy]="!!busy()">
+      <div role="alert">
+        @if (error()) {
+          <div class="alert-box" id="compose-error" tabindex="-1" data-error>
+            <p class="err">{{ error() }}</p>
+            @if (retry.seconds() > 0) { <p class="muted">{{ locale.format('common.retryIn', { seconds: retry.seconds() }) }}</p> }
+            @if (conflict()) {
+              <div class="inline-actions">
+                <button matButton="outlined" type="button" data-action="reload" (click)="load()">{{ locale.t('stacks.conflict.reload') }}</button>
+                <button matButton="outlined" type="button" data-action="copy" (click)="copyText()">{{ locale.t('stacks.conflict.copy') }}</button>
+              </div>
+            }
+          </div>
+        }
+      </div>
+      <div role="status">
+        @if (busy() === 'check' || busy() === 'deploy') { <p>{{ locale.t('compose.page.checking') }}</p> }
+        @else if (status()) { <p data-status>{{ status() }}</p> }
+      </div>
+
+      @if (detail()?.changedOutside) { <p class="hint" data-note="outside">{{ locale.t('compose.editor.changedOutside') }}</p> }
+      @if (fileMissing()) { <div class="info-box" data-note="missing"><p>{{ locale.t('compose.editor.fileMissing') }}</p></div> }
+      @if (readonlyText()) { <p class="hint" data-note="readonly">{{ readonlyText() }}</p> }
+
+      @if (check()?.findings?.length) {
+        @if (check(); as result) {
+          <app-compose-missing [name]="name" [check]="result" (created)="recheck()" (expired)="recheck()" />
+        }
+      } @else if (findings().length) {
+        <app-compose-findings [findings]="findings()" [output]="composeOutput()" (goto)="goTo($event)" />
+      }
+      @if (stale()) { <p class="hint warn">{{ locale.t('compose.editor.findings.stale') }}</p> }
+      @if (check(); as result) {
+        @if (result.warnings.length) {
+          <section class="warnings" aria-labelledby="compose-result-title">
+            <h3 id="compose-result-title" tabindex="-1">{{ locale.t('compose.page.checkResult') }}</h3>
+            <app-compose-warnings [warnings]="result.warnings" (goto)="goTo($event)" />
+          </section>
+        }
+      }
+
+      <app-yaml-editor [(text)]="text" [readOnly]="!writable() || fileMissing() || !!busy()" (save)="run('save')" />
+      <app-compose-vars [draft]="vars" [name]="name" [writable]="writable()" [busy]="!!busy()" />
+
+      @if (profiles().length) {
+        <fieldset class="field-row">
+          <legend class="visually-hidden">{{ locale.t('compose.page.profiles') }}</legend>
+          <span class="row-label" aria-hidden="true">{{ locale.t('compose.page.profiles') }}</span>
+          <div class="choices">
+            @for (p of profiles(); track p) {
+              <label><input type="checkbox" [checked]="selected().includes(p)" (change)="toggleProfile(p, $any($event.target).checked)" />
+                <app-safe-text [text]="p" [note]="false" /></label>
+            }
+          </div>
+        </fieldset>
+      }
+      <fieldset class="field-row">
+        <legend class="visually-hidden">{{ locale.t('compose.new.pullLabel') }}</legend>
+        <span class="row-label" aria-hidden="true">{{ locale.t('compose.new.pullLabel') }}</span>
+        <div class="choices">
+          <label><input type="radio" value="missing" [formField]="f.pull" /> {{ locale.t('compose.deploy.pull.missing') }}</label>
+          <label><input type="radio" value="always" [formField]="f.pull" /> {{ locale.t('compose.deploy.pull.always') }}</label>
+        </div>
+      </fieldset>
+      <div class="field-row">
+        <label for="compose-wait">{{ locale.t('compose.deploy.wait.label') }}</label>
+        <div>
+          <input id="compose-wait" type="number" class="text-input short" [formField]="f.wait"
+            [attr.aria-invalid]="f.wait().invalid() || null" aria-describedby="compose-wait-help" />
+          <p class="hint" id="compose-wait-help" [class.err]="f.wait().invalid()">{{ locale.t('compose.deploy.wait.help') }}</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack-actions">
+      @if (aclNote()) { <p class="warn" id="acl-note"><span aria-hidden="true">▲ </span>{{ locale.t('compose.editor.acl') }}</p> }
+      @if (blockReason()) { <p class="reasons muted" id="compose-reason">{{ blockReason() }}</p> }
+      @let describedBy = blockReason() ? (aclNote() ? 'compose-reason acl-note' : 'compose-reason') : (aclNote() ? 'acl-note' : null);
+      <div class="buttons">
+        <button matButton="outlined" type="button" data-action="check" disabledInteractive [disabled]="blocked()"
+          [attr.aria-describedby]="describedBy" (click)="run('check')">
+          {{ locale.t(dirty() ? 'compose.page.saveAndCheck' : 'compose.editor.check') }}
+        </button>
+        @if (writable()) {
+          <button matButton="outlined" type="button" data-action="save" disabledInteractive [disabled]="blocked() || !dirty()"
+            [attr.aria-describedby]="describedBy" (click)="run('save')">{{ locale.t('compose.editor.save') }}</button>
+        }
+        <button matButton="filled" type="button" data-action="deploy" disabledInteractive [disabled]="blocked()"
+          [attr.aria-describedby]="describedBy" [attr.aria-busy]="busy() === 'deploy'" (click)="run('deploy')">
+          {{ locale.t(dirty() ? 'compose.page.saveAndDeploy' : 'compose.editor.deploy') }}
+        </button>
+      </div>
+    </div>
+  }
+}

@@ -1,0 +1,89 @@
+@use '../shared/compose';
+
+:host {
+  @include compose.buttons;
+  display: block;
+  margin-bottom: var(--space-4);
+  container: vars / inline-size;
+}
+.head,
+.import,
+.value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.head {
+  justify-content: space-between;
+
+  h3 {
+    margin: 0;
+    font-size: var(--ed-h3);
+  }
+}
+.import label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--ed-ctl);
+}
+.hint {
+  margin: var(--space-1) 0;
+  font-size: var(--ed-hint);
+  color: var(--muted);
+}
+.warn {
+  color: var(--warn);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.name {
+  overflow-wrap: anywhere;
+}
+.deleted .name {
+  text-decoration: line-through;
+}
+table {
+  margin-block: var(--space-2);
+}
+input[type='text'],
+input[type='password'] {
+  box-sizing: border-box;
+  inline-size: min(100%, 16rem);
+  block-size: var(--ed-ctl);
+  padding: 0 var(--ed-field-px);
+  font-size: var(--ed-fs);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--ed-outline);
+  border-radius: var(--r-sm);
+
+  &[aria-invalid='true'] {
+    border-color: var(--warn);
+  }
+}
+@container vars (max-width: 599.98px) {
+  table,
+  tbody,
+  tr,
+  td {
+    display: block;
+  }
+  thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  tr {
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--border);
+  }
+  td {
+    border: 0;
+    padding: var(--space-1) 0;
+  }
+}

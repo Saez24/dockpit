@@ -1,0 +1,43 @@
+@use '../shared/compose';
+
+:host {
+  @include compose.page;
+  @include compose.fields;
+  @include compose.card;
+  @include compose.actions;
+}
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+
+  h2 {
+    margin: 0;
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+}
+.meta {
+  margin-block-end: var(--space-1);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+header {
+  margin-bottom: var(--space-4);
+}
+.mark {
+  padding: 2px 8px;
+  border: 1px solid var(--field-outline);
+  border-radius: var(--r-sm);
+}
+.warnings {
+  margin-bottom: var(--space-4);
+
+  h3 {
+    font-size: var(--ed-h3);
+  }
+}
+.stack-actions > p {
+  margin-bottom: var(--space-2);
+}

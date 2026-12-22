@@ -1,0 +1,8 @@
+@use '../shared/compose';
+
+:host {
+  @include compose.page;
+  @include compose.fields;
+  @include compose.card;
+  @include compose.actions;
+}

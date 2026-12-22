@@ -3,6 +3,8 @@ import { DestroyRef, inject } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import { ContainerInfo } from './api.service';
+import { ComposeList, parseComposeList } from './compose';
+import { COMPOSE_URL } from './compose.service';
 import { DiskInfo, DockerNetwork, DockerSummary, DriveInfo } from './types';
 import { parseSecretFolderList, SecretFolderList } from './secret-folder';
 import { SECRET_FOLDERS_URL } from './secret-folder.service';
@@ -43,6 +45,10 @@ export const containersResource = (enabled: () => boolean = () => true): HttpRes
  */
 export const stacksResource = (enabled: () => boolean = () => true): HttpResourceRef<StackList | undefined> =>
   httpResource<StackList>(() => (enabled() ? '/api/docker/stacks' : undefined), { parse: parseStackList });
+
+/** `GET /api/docker/compose` (Sitzung): Stacks mit Compose, fremde Projekte und Verfügbarkeit. */
+export const composeListResource = (enabled: () => boolean = () => true): HttpResourceRef<ComposeList | undefined> =>
+  httpResource<ComposeList>(() => (enabled() ? COMPOSE_URL : undefined), { parse: parseComposeList });
 
 /** `GET /api/docker/updates` (Sitzung, verlängert den Verwaltungszugriff nicht). */
 export const updatesResource = (): HttpResourceRef<UpdateList | undefined> =>

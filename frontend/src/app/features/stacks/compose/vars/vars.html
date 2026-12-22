@@ -1,0 +1,116 @@
+<section aria-labelledby="compose-vars-title">
+  <div class="head">
+    <h3 id="compose-vars-title">{{ locale.t('compose.vars.title') }}</h3>
+    @if (writable()) {
+      <button matButton="outlined" type="button" data-action="add-var" [disabled]="busy()" (click)="add()">+ {{ locale.t('compose.vars.add') }}</button>
+    }
+  </div>
+  <p class="hint">{{ locale.t('compose.vars.intro') }} {{ locale.t('compose.vars.browserNote') }}</p>
+  @if (!writable()) { <p class="hint">{{ locale.t('compose.vars.ownerOnly') }}</p> }
+  <div role="alert">@if (error()) { <p class="err">{{ error() }}</p> }</div>
+
+  @if (draft().rows().length || draft().added().length) {
+    <table role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">{{ locale.t('compose.vars.col.name') }}</th>
+          <th role="columnheader">{{ locale.t('compose.vars.col.value') }}</th>
+          <th role="columnheader">{{ locale.t('compose.vars.col.status') }}</th>
+          <th role="columnheader"><span class="visually-hidden">{{ locale.t('compose.vars.col.actions') }}</span></th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        @for (row of draft().rows(); track row.name) {
+          <tr role="row" [attr.data-var]="row.name" [class.deleted]="row.deleted">
+            <td role="cell" class="mono name">{{ row.name }}</td>
+            <td role="cell">
+              <div class="value">
+                @if (value(row.name) !== undefined) {
+                  <input type="text" class="mono" readonly [value]="value(row.name)" [attr.aria-label]="row.name" data-revealed />
+                  <button matButton type="button" data-action="hide" [attr.aria-label]="locale.format('compose.vars.hideAria', { name: row.name })"
+                    (click)="hide(row.name)">{{ locale.t('compose.vars.hide') }}</button>
+                } @else {
+                  <input [type]="isShown(row.name) ? 'text' : 'password'" autocomplete="new-password" spellcheck="false"
+                    [value]="row.value" [placeholder]="row.stored ? '••••••••' : ''" [readOnly]="!writable() || row.deleted || busy()"
+                    [attr.aria-label]="locale.t('compose.vars.col.value') + ' ' + row.name"
+                    [attr.aria-invalid]="row.invalid || row.missing || null" (input)="draft().setValue(row.name, $any($event.target).value)" />
+                  @if (row.value !== '') {
+                    <button matButton type="button" [attr.aria-pressed]="isShown(row.name)" (click)="toggleShown(row.name)">
+                      {{ locale.t(isShown(row.name) ? 'compose.vars.hide' : 'compose.vars.reveal') }}
+                    </button>
+                  } @else if (row.stored && name()) {
+                    <button matButton type="button" data-action="reveal" [attr.aria-label]="locale.format('compose.vars.revealAria', { name: row.name })"
+                      (click)="reveal(row.name)">{{ locale.t('compose.vars.reveal') }}</button>
+                  }
+                }
+              </div>
+              @if (row.invalid) { <p class="err">{{ locale.t('compose.vars.error.value') }}</p> }
+            </td>
+            <td role="cell" [class.warn]="row.missing || row.deleted">{{ locale.t(status(row)) }}</td>
+            <td role="cell">
+              @if (writable() && row.stored) {
+                <button matButton type="button" data-action="delete-var" [disabled]="busy()"
+                  [attr.aria-label]="row.deleted ? locale.t('compose.vars.undelete') + ' ' + row.name : locale.format('compose.vars.removeAria', { name: row.name })"
+                  (click)="draft().toggleDelete(row.name)">{{ locale.t(row.deleted ? 'compose.vars.undelete' : 'compose.vars.remove') }}</button>
+              }
+            </td>
+          </tr>
+        }
+        @for (row of draft().added(); track row.id) {
+          @let issue = draft().nameIssue(row);
+          <tr role="row" data-added>
+            <td role="cell">
+              <input [id]="'var-name-' + row.id" type="text" class="mono" autocomplete="off" autocapitalize="off" spellcheck="false"
+                [value]="row.name" [readOnly]="busy()" [attr.aria-label]="locale.t('compose.vars.name.label')"
+                [attr.aria-invalid]="(row.name !== '' && !!issue) || null"
+                [attr.aria-describedby]="row.name !== '' && issue ? 'var-err-' + row.id : null"
+                (input)="draft().updateAdded(row.id, { name: $any($event.target).value })" />
+              @if (row.name !== '' && issue) { <p class="err" [id]="'var-err-' + row.id">{{ issueText(issue) }}</p> }
+            </td>
+            <td role="cell">
+              <div class="value">
+                <input [type]="isShown('+' + row.id) ? 'text' : 'password'" autocomplete="new-password" spellcheck="false"
+                  [value]="row.value" [readOnly]="busy()" [attr.aria-label]="locale.t('compose.vars.col.value') + ' ' + row.name"
+                  (input)="draft().updateAdded(row.id, { value: $any($event.target).value })" />
+                <button matButton type="button" [attr.aria-pressed]="isShown('+' + row.id)" (click)="toggleShown('+' + row.id)">
+                  {{ locale.t(isShown('+' + row.id) ? 'compose.vars.hide' : 'compose.vars.reveal') }}
+                </button>
+              </div>
+            </td>
+            <td role="cell">{{ locale.t('compose.vars.new') }}</td>
+            <td role="cell">
+              <button matButton type="button" data-action="remove-added" (click)="draft().removeAdded(row.id)">{{ locale.t('compose.vars.remove') }}</button>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  } @else {
+    <p class="hint">{{ locale.t('compose.vars.empty') }}</p>
+  }
+
+  @if (draft().toDelete().length) {
+    <p class="warn" role="status" data-pending-delete>
+      {{ locale.format('compose.vars.pendingDelete.body', { names: draft().toDelete().join(', ') }) }}
+    </p>
+  }
+
+  @if (name() && writable()) {
+    <div class="import">
+      <button matButton="outlined" type="button" data-action="import" disabledInteractive [disabled]="draft().dirty() || importing() || busy()"
+        [attr.aria-describedby]="draft().dirty() ? 'import-reason' : null" (click)="importEnv()">{{ locale.t('compose.vars.import') }}</button>
+      <label>
+        <input type="checkbox" [checked]="overwrite()" (change)="overwrite.set($any($event.target).checked)" />
+        {{ locale.t('compose.vars.importOverwrite') }}
+      </label>
+    </div>
+    <p class="hint">{{ locale.t('compose.vars.importHelp') }}</p>
+    @if (draft().dirty()) { <p class="hint" id="import-reason">{{ locale.t('compose.vars.importDirty') }}</p> }
+    <div role="status">
+      @if (result(); as r) {
+        <p>{{ r.imported.length ? locale.format('compose.vars.importedNames', { names: r.imported.join(', ') }) : locale.t('compose.vars.importedNone') }}</p>
+        @for (skip of r.skipped; track $index) { <p class="hint">{{ skippedText(skip.line, skip.reason) }}</p> }
+      }
+    </div>
+  }
+</section>

@@ -20,7 +20,7 @@ import { LocaleService } from '../../../core/i18n/locale.service';
       @if (status() === 'update_available') { <span aria-hidden="true">↑ </span> }{{ locale.t(labelKey()) }}
     </p>
     @for (key of hintKeys(); track key) { <p class="muted">{{ locale.t(key) }}</p> }
-    @if (canUpdate() && status() === 'update_available' && !update().stack) {
+    @if (canUpdate() && status() === 'update_available' && !update().stack && !update().compose) {
       <button type="button" data-action="update" [disabled]="busy()" (click)="updateRequested.emit()"
         [attr.aria-label]="locale.format('updates.updateFor', { name: update().name })">{{ locale.t('updates.update') }}</button>
     }

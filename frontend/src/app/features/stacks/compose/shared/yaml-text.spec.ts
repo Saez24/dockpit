@@ -1,6 +1,6 @@
-import de from '../../../../i18n/de.json';
-import { STACK_YAML_MAX_BYTES, utf8Length } from '../../../core/api/stack';
-import { stackNameIssue } from './stack-name';
+import de from '../../../../../i18n/de.json';
+import { STACK_YAML_MAX_BYTES, utf8Length } from '../../../../core/api/stack';
+import { stackNameIssue } from '../../stack-editor/stack-name';
 import { findServiceLine, indentEdit, lineRange, positionAt, scaffoldYaml, TextEdit } from './yaml-text';
 
 /** Wendet eine Ersetzung an und markiert die Auswahl mit [ ]. */

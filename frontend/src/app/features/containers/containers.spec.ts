@@ -5,7 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import de from '../../../i18n/de.json';
 import { ContainerInfo } from '../../core/api/api.service';
-import { LIST } from '../../core/api/stack.fixtures';
+import { composeList } from '../../core/api/compose.fixtures';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
@@ -55,7 +55,7 @@ describe('Containers', () => {
     el = fixture.nativeElement;
     await settle();
     ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
-    ctrl.expectOne('/api/docker/stacks').flush(LIST);
+    ctrl.expectOne('/api/docker/compose').flush(composeList());
     // Offene Anfragen zählen für `whenStable()`; ohne Stand keine Update-Zeilen.
     ctrl.expectOne('/api/docker/updates').flush({ enabled: false, reason: 'not_configured', running: false, containers: [] });
     await settle();
@@ -260,7 +260,7 @@ describe('Containers', () => {
     fixture = TestBed.createComponent(Containers);
     el = fixture.nativeElement;
     await settle();
-    ctrl.expectOne('/api/docker/stacks').flush(null, { status: 503, statusText: 'Unavailable' });
+    ctrl.expectOne('/api/docker/compose').flush(null, { status: 503, statusText: 'Unavailable' });
     ctrl.expectOne('/api/docker/containers').flush([{
       ...running, names: null, ports: null, composeProject: 'proxy', status: 'Up 2 hours (healthy)',
       networks: [{ name: 'proxy-net', ip: '172.20.0.2', mac: '02:42:ac:14:00:02' }],
@@ -295,7 +295,7 @@ describe('Containers', () => {
     fixture.destroy();
     fixture = TestBed.createComponent(Containers);
     await settle();
-    ctrl.expectOne('/api/docker/stacks').flush(LIST);
+    ctrl.expectOne('/api/docker/compose').flush(composeList());
     const page: HTMLElement = fixture.nativeElement;
     const status = page.querySelector('[role="status"]');
     expect(status?.textContent).toContain(de['common.loading']);
@@ -330,7 +330,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await settle();
-      ctrl.expectOne('/api/docker/stacks').flush(LIST);
+      ctrl.expectOne('/api/docker/compose').flush(composeList());
       ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
       await settle();
       ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1, memLimitBytes: 0 });
@@ -492,7 +492,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await settle();
-      ctrl.expectOne('/api/docker/stacks').flush(LIST);
+      ctrl.expectOne('/api/docker/compose').flush(composeList());
       ctrl.expectOne('/api/docker/containers').flush([stopped]);
       await settle();
       expect(el.querySelector('[role="status"] [data-created]')!.textContent!.trim())
@@ -505,7 +505,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await settle();
-      ctrl.expectOne('/api/docker/stacks').flush(LIST);
+      ctrl.expectOne('/api/docker/compose').flush(composeList());
       ctrl.expectOne('/api/docker/containers').flush([stopped]);
       await settle();
       expect(el.querySelector('[data-created]')).toBeNull();
@@ -609,7 +609,7 @@ describe('Containers', () => {
       fixture = TestBed.createComponent(Containers);
       el = fixture.nativeElement;
       await reloadList([running]);
-      ctrl.expectOne('/api/docker/stacks').flush(LIST);
+      ctrl.expectOne('/api/docker/compose').flush(composeList());
       expect(el.querySelector('[data-removed]')!.textContent).toContain(de['containers.removedNotice'].replace('{name}', 'db'));
       expect(document.activeElement).toBe(el.querySelector('h2#containers-title'));
     });
