@@ -45,6 +45,15 @@ type pathCheck struct {
 	binds       []bindUse
 	newFolders  []string
 	secretFiles map[string]string // "secrets/<name>" → hash of the content
+	// secretStates are the same files as inputs.
+	secretStates []inputState
+}
+
+// secretInputs are the files of the secrets and configs, each once.
+func (c *pathCheck) secretInputs() []inputState {
+	out := slices.Clone(c.secretStates)
+	slices.SortFunc(out, func(a, b inputState) int { return strings.Compare(a.Path, b.Path) })
+	return slices.CompactFunc(out, func(a, b inputState) bool { return a.Path == b.Path })
 }
 
 // bind checks one source and records it. It reports false for a refused one.
@@ -393,6 +402,8 @@ func (c *pathCheck) secretsFiles() {
 				continue
 			}
 			c.secretFiles[section.key+"/"+name] = c.files[written].SHA256
+			c.secretStates = append(c.secretStates, inputState{
+				InputFile: InputFile{Path: written, SHA256: c.files[written].SHA256}, info: info})
 			if info.path != path.Clean(written) {
 				entry["file"] = escape(info.path)
 			}

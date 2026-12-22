@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"time"
@@ -42,7 +43,7 @@ func (c *checked) same(o *checked) bool {
 		c.WarningsHash == o.WarningsHash && c.InputsHash == o.InputsHash && c.StateDigest == o.StateDigest &&
 		slices.Equal(c.Profiles, o.Profiles) && slices.Equal(c.NeedsAck, o.NeedsAck) &&
 		slices.Equal(c.TakeoverIDs, o.TakeoverIDs) && slices.Equal(c.MissingNetworks, o.MissingNetworks) &&
-		slices.Equal(c.MissingVolumes, o.MissingVolumes)
+		slices.Equal(c.MissingVolumes, o.MissingVolumes) && c.State == o.State && maps.Equal(c.Pins, o.Pins)
 }
 
 // confirmed reports why the request does not confirm what the check asked for.
@@ -93,9 +94,6 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 	}
 
 	busy := &Error{Code: CodeBusy, RetryAfter: 5}
-	if s.recovering.Load() && !s.recover() {
-		return none, busy
-	}
 	release, ok := s.lock()
 	if !ok {
 		return none, busy
@@ -107,9 +105,14 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 			release()
 		}
 	}()
+	// Only with the lock: recovering stops the units of a job.
+	if s.recovering.Load() && !s.recover() {
+		return none, busy
+	}
 	// From here on the stack cannot be changed by another request.
 	s.setActive(name)
 
+	// For the source "deployed", revision and profiles come from the state.
 	req := CheckRequest{Source: bound.Source, Revision: bound.Revision, Profiles: slices.Clone(bound.Profiles),
 		Pull: bound.Pull, WaitSeconds: bound.WaitSeconds}
 	ev.Source, ev.Pull, ev.Profiles = req.Source, req.Pull, req.Profiles
@@ -157,7 +160,11 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		return none, fail(CodeInternal, "", fmt.Errorf("audit: %w", err))
 	}
 
-	forceRecreate := as.result.Plan.ForceRecreate
+	forceRecreate, pull := as.result.Plan.ForceRecreate, req.Pull
+	if req.Source == SourceDeployed && pull == PullMissing {
+		// Bringing the deployed state back fetches nothing (E-6).
+		pull = PullNever
+	}
 	j.phase, j.force = PhaseFolders, forceRecreate
 	j.started = s.now().UTC()
 	j.services = []ServiceStatus{}
@@ -168,7 +175,7 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		actor: a, job: j, as: as, ev: *ev, takeover: bound.TakeoverIDs,
 		confirmed: slices.Concat(as.project.takeoverIDs(), bound.TakeoverIDs),
 		wait:      time.Duration(req.WaitSeconds) * time.Second, gid: gid,
-		plan: upPlan{Name: name, Dir: as.project.Dir, Profiles: req.Profiles, Pull: req.Pull,
+		plan: upPlan{Name: name, Dir: as.project.Dir, Profiles: req.Profiles, Pull: pull,
 			ForceRecreate: forceRecreate, Socket: socket, HelperSocket: s.helperSocket, Model: as.model},
 	}
 

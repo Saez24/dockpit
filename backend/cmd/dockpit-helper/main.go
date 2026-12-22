@@ -212,6 +212,13 @@ func main() {
 	}
 	stacks := compose.New(composeConfig)
 	srv.Compose = stacks
+	updates.Projects = func() map[string]updatecheck.ComposeProject {
+		out := map[string]updatecheck.ComposeProject{}
+		for name, r := range stacks.Registrations() {
+			out[name] = updatecheck.ComposeProject(r)
+		}
+		return out
+	}
 	srv.ComposeAudit, srv.ComposeAuditSync = journalAudit.HelperCompose, journalAudit.HelperComposeSync
 	stacks.Start()
 	// SIGTERM: a running up is stopped at once and counts as interrupted

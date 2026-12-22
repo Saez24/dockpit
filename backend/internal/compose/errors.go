@@ -8,6 +8,7 @@ import (
 // Codes of the compose operations (docs/API.md).
 const (
 	CodeBadRequest       = "bad_request"
+	CodeInvalidInput     = "invalid_input"
 	CodeElevation        = "elevation_required"
 	CodeNotFound         = "stack_not_found"
 	CodeExists           = "stack_exists"

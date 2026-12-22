@@ -211,3 +211,25 @@ func TestStackEditErr(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalNetworkBody(t *testing.T) {
+	pool := NetworkCreatePool{Subnet: "192.168.1.0/24", Gateway: "192.168.1.1"}
+	for _, c := range []struct {
+		body *ExternalNetworkBody
+		want string
+	}{
+		{&ExternalNetworkBody{Name: "a", Driver: "bridge"}, `{"Name":"a","Driver":"bridge"}`},
+		{&ExternalNetworkBody{Name: "a", Driver: "macvlan", Parent: "eth0", Pool: pool},
+			`{"Name":"a","Driver":"macvlan","Options":{"parent":"eth0"},"IPAM":{"Driver":"default",` +
+				`"Config":[{"Subnet":"192.168.1.0/24","Gateway":"192.168.1.1"}]}}`},
+		{&ExternalNetworkBody{Name: "a", Driver: "bridge", Parent: "eth0"}, ""},
+		{&ExternalNetworkBody{Name: "a", Driver: "macvlan", Parent: "eth0"}, ""},
+		{&ExternalNetworkBody{Name: "a", Driver: "host"}, ""},
+		{nil, ""},
+	} {
+		got, err := c.body.request()
+		if string(got) != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("request(%+v) = %s, %v; want %s", c.body, got, err, c.want)
+		}
+	}
+}

@@ -17,6 +17,9 @@ const (
 	// OpRecovery ends what an earlier helper process left.
 	OpRecovery = "recovery"
 	OpDenied   = "denied"
+	// OpNetworkCreate and OpVolumeCreate make missing external resources.
+	OpNetworkCreate = "network_create"
+	OpVolumeCreate  = "volume_create"
 )
 
 // Outcomes of an event.
@@ -64,6 +67,10 @@ type AuditEvent struct {
 	// draft that was acknowledged.
 	JobID, DraftAuthor string
 	Images             []AuditImage
+	// Networks and Volumes are the external resources asked to be created,
+	// with driver, parent and subnet of a network.
+	Networks, Volumes      []string
+	Driver, Parent, Subnet string
 	// OriginDirs are the folders the taken over containers were made in.
 	OriginDirs []string
 }

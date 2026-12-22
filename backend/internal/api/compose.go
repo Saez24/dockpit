@@ -7,6 +7,9 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
+	"os/user"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -38,6 +41,8 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("POST /api/docker/compose/{name}/vars/import", compose.OpVarsImport, s.composeImport)
 	route("POST /api/docker/compose/{name}/check", compose.OpCheck, s.composeCheck)
 	route("POST /api/docker/compose/{name}/deploy", compose.OpDeploy, s.composeDeploy)
+	route("POST /api/docker/compose/{name}/networks", compose.OpNetworkCreate, s.composeNetworkCreate)
+	route("POST /api/docker/compose/{name}/volumes", compose.OpVolumeCreate, s.composeVolumeCreate)
 	mux.HandleFunc("GET /api/docker/compose-jobs/{jobId}", s.composeJob)
 	mux.Handle("POST /api/docker/compose-jobs/{jobId}/cancel", s.composeCancel())
 }
@@ -111,7 +116,61 @@ func (s *Server) composeList(w http.ResponseWriter, r *http.Request) {
 		s.composeFailure(w, r, &ev, err)
 		return
 	}
+	out.Home = composeHome(ev.User)
 	writeComposeJSON(w, out)
+}
+
+// composeHome is the home of user if stacks can live there, else "". It only
+// feeds the folder suggestion of the UI; the helper judges every folder.
+func composeHome(name string) string {
+	u, err := user.Lookup(name)
+	if err != nil || u.Uid == "0" || !printableDir(u.HomeDir) || path.Clean(u.HomeDir) != u.HomeDir {
+		return ""
+	}
+	return u.HomeDir
+}
+
+func (s *Server) composeNetworkCreate(c *composeRequest) error {
+	req, err := composeBody(s, c, compose.MaxNetworkBody, compose.DecodeNetworkCreate)
+	if err != nil {
+		return err
+	}
+	if req.Driver == compose.DriverBridge || req.Driver == compose.DriverMacvlan {
+		c.ev.Driver = req.Driver
+	}
+	if compose.ValidInterface(req.Parent) {
+		c.ev.Parent = req.Parent
+	}
+	if p, err := netip.ParsePrefix(req.Subnet); err == nil {
+		c.ev.Subnet = p.String()
+	}
+	var out compose.NetworkResult
+	if err := s.edit.ComposeNetworkCreate(c.r.Context(), c.name, c.token, &req, &out); err != nil {
+		return err
+	}
+	if out.Network != req.Network || !shortText(out.Network) {
+		return errComposeProjection
+	}
+	c.ev.Networks = []string{out.Network}
+	writeComposeJSON(c.w, out)
+	return nil
+}
+
+func (s *Server) composeVolumeCreate(c *composeRequest) error {
+	req, err := composeBody(s, c, compose.MaxVolumeBody, compose.DecodeVolumeCreate)
+	if err != nil {
+		return err
+	}
+	var out compose.VolumeResult
+	if err := s.edit.ComposeVolumeCreate(c.r.Context(), c.name, c.token, &req, &out); err != nil {
+		return err
+	}
+	if out.Volume != req.Volume || !shortText(out.Volume) {
+		return errComposeProjection
+	}
+	c.ev.Volumes = []string{out.Volume}
+	writeComposeJSON(c.w, out)
+	return nil
 }
 
 // composeBody checks the media type and decodes the body. It is read only
@@ -301,6 +360,7 @@ var composeAllowed = map[string]struct {
 	outcome string
 }{
 	compose.CodeBadRequest:       {http.StatusBadRequest, compose.OutcomeInvalid},
+	compose.CodeInvalidInput:     {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 	compose.CodeElevation:        {http.StatusForbidden, compose.OutcomeDenied},
 	compose.CodeNotFound:         {http.StatusNotFound, compose.OutcomeInvalid},
 	compose.CodeExists:           {http.StatusConflict, compose.OutcomeConflict},
@@ -334,6 +394,9 @@ var composeAllowed = map[string]struct {
 // composeReasons lists the reasons a code may carry; "" is allowed for the
 // codes without an entry here and for those listing it.
 var composeReasons = map[string]map[string]bool{
+	compose.CodeInvalidInput: setOf(compose.ReasonName, compose.ReasonDriver, compose.ReasonParent,
+		compose.ReasonSubnet, compose.ReasonGateway, compose.ReasonIPRange, compose.ReasonOverlap),
+	compose.CodeConflict: setOf("", compose.ReasonExists),
 	compose.CodeUnavailable: setOf(compose.ReasonMissing, compose.ReasonUntrusted, compose.ReasonOutdated,
 		compose.ReasonDBus, compose.ReasonDockerSocket),
 	compose.CodeFileUnreadable: setOf("", compose.ReasonAccount),
@@ -417,7 +480,8 @@ func (s *Server) composeFailure(w http.ResponseWriter, r *http.Request, ev *comp
 // writes reports whether the operation changes files, variables or Docker.
 func writes(op string) bool {
 	return op == compose.OpRegister || op == compose.OpSave || op == compose.OpVarsSave || op == compose.OpVarsImport ||
-		op == compose.OpDeploy || op == compose.OpJobCancel
+		op == compose.OpDeploy || op == compose.OpJobCancel || op == compose.OpNetworkCreate ||
+		op == compose.OpVolumeCreate
 }
 
 func (s *Server) composeRejected(w http.ResponseWriter, r *http.Request, ev *compose.AuditEvent) {
@@ -476,7 +540,7 @@ func validAvailability(a compose.Availability) bool {
 }
 
 func checkComposeList(out *compose.ListResult) error {
-	if !validAvailability(out.Availability) || out.Projects == nil || len(out.Projects) > maxComposeProjects {
+	if !validAvailability(out.Availability) || out.Home != "" || out.Projects == nil || len(out.Projects) > maxComposeProjects {
 		return errComposeProjection
 	}
 	for _, p := range out.Projects {

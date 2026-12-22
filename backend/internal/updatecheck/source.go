@@ -20,11 +20,7 @@ func (s *Service) UpdateCandidate(ctx context.Context, containerID string) (dock
 	if !s.enabled() {
 		return dockeredit.UpdateCandidate{}, nil
 	}
-	var stacks map[string]bool
-	if s.Stacks != nil {
-		stacks = s.Stacks()
-	}
-	o, err := s.observeOne(ctx, containerID, stacks, map[string]*image{})
+	o, err := s.observeOne(ctx, containerID, s.known(), map[string]*image{})
 	if err != nil {
 		return dockeredit.UpdateCandidate{}, err
 	}

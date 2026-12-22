@@ -45,6 +45,8 @@ const (
 	MaxModel        = 2 << 20
 	maxKeys         = 4000
 	maxLines        = 4000
+	// MaxAccessFiles bounds the secrets and configs files of a model.
+	MaxAccessFiles = 128
 )
 
 // ConfigPlan is what the config worker gets on stdin.
@@ -60,6 +62,15 @@ type ConfigPlan struct {
 	YAML     []byte            `json:"yaml"`
 	Vars     map[string]string `json:"vars"`
 	Profiles []string          `json:"profiles"`
+	// Access, if set, asks for no model: the worker only reads the files and
+	// tries the bind sources of the deployed one.
+	Access *AccessPlan `json:"access,omitempty"`
+}
+
+// AccessPlan names the paths a model hands to containers.
+type AccessPlan struct {
+	Files []string `json:"files"`
+	Binds []string `json:"binds"`
 }
 
 // Validate checks the plan.
@@ -77,6 +88,9 @@ func (p ConfigPlan) Validate() error {
 		return errors.New("plan: too large")
 	case slices.ContainsFunc(p.Profiles, func(s string) bool { return !ValidProfile(s) }):
 		return errors.New("plan: invalid profile")
+	case p.Access != nil && (len(p.YAML) != 0 || len(p.Access.Files) > MaxAccessFiles || len(p.Access.Binds) > MaxBinds ||
+		slices.ContainsFunc(slices.Concat(p.Access.Files, p.Access.Binds), func(s string) bool { return !path.IsAbs(s) })):
+		return errors.New("plan: invalid access")
 	case checkVars(p.Vars) != nil:
 		return errors.New("plan: invalid variable")
 	}

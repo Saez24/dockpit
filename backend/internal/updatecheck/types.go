@@ -64,10 +64,13 @@ const (
 
 // Container is one entry of the list response.
 type Container struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Stack        string    `json:"stack"`
-	Service      string    `json:"service"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Stack   string `json:"stack"`
+	Service string `json:"service"`
+	// Compose marks a container of a registered Compose stack; it is not
+	// updated by the routes of the other stacks.
+	Compose      bool      `json:"compose,omitempty"`
 	Ref          string    `json:"ref"`
 	Status       string    `json:"status"`
 	Code         string    `json:"code"`

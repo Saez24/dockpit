@@ -141,6 +141,22 @@ func (s *NonceStore) Take(nonce, user string, grantHash [sha256.Size]byte, kind,
 	return p, nil
 }
 
+// Peek is [NonceStore.Take] without using the nonce up, for a step that
+// prepares what the confirmation was issued for.
+func (s *NonceStore) Peek(nonce, user string, grantHash [sha256.Size]byte, kind, containerID string, now time.Time) (*Plan, error) {
+	s.mu.Lock()
+	e, ok := s.entries[sha256.Sum256([]byte(nonce))]
+	s.mu.Unlock()
+	if !ok || !now.Before(e.expires) {
+		return nil, ErrNonceInvalid
+	}
+	p := e.plan
+	if subtle.ConstantTimeCompare(p.GrantHash[:], grantHash[:]) != 1 || p.User != user || p.Kind != kind || p.ContainerID != containerID {
+		return nil, ErrNonceInvalid
+	}
+	return p, nil
+}
+
 // Drop invalidates all nonces whose plan matches, for a newer preview of the
 // same object by the same user.
 func (s *NonceStore) Drop(match func(*Plan) bool) {

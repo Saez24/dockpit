@@ -160,7 +160,11 @@ func (w worker) serve(in io.Reader, out io.Writer) error {
 // bounded is work within the time of ctx. A run that was stopped by it has no
 // output that would say so.
 func (w worker) bounded(ctx context.Context, p compose.ConfigPlan) compose.ConfigAnswer {
-	answer := w.work(ctx, p)
+	work := w.work
+	if p.Access != nil {
+		work = access
+	}
+	answer := work(ctx, p)
 	if answer.Code != compose.ConfigOK && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return compose.ConfigAnswer{Code: compose.ConfigRejected,
 			Findings: []compose.Finding{{Code: compose.FindConfigTimeout}}}
@@ -329,6 +333,20 @@ func variableTable(text string, into map[string]compose.ConfigVariable) error {
 		into[fields[0]] = compose.ConfigVariable{Name: fields[0], Required: fields[1] == "true", HasDefault: hasDefault}
 	}
 	return nil
+}
+
+// access answers a plan for the deployed model: Compose does not run, only the
+// files are read and the bind sources tried, as the admin (§6, §7).
+func access(_ context.Context, p compose.ConfigPlan) compose.ConfigAnswer {
+	out := compose.ConfigAnswer{Code: compose.ConfigOK}
+	if err := checkAccess(&out, p.Access.Files, p.Access.Binds, nil); err != nil {
+		r, ok := errors.AsType[*rejection](err)
+		if !ok {
+			return compose.ConfigAnswer{Code: compose.ConfigError}
+		}
+		return compose.ConfigAnswer{Code: compose.ConfigRejected, Findings: []compose.Finding{r.finding}}
+	}
+	return out
 }
 
 // work runs the steps of §5.2: the real config first, then the list of input
@@ -553,6 +571,12 @@ func modelAccess(out *compose.ConfigAnswer, p compose.ConfigPlan) error {
 	for _, in := range out.Inputs {
 		listed[in.Path] = true
 	}
+	return checkAccess(out, files, binds, listed)
+}
+
+// checkAccess reads and hashes the files and tries the bind sources. With
+// listed, files that are not inputs yet become inputs.
+func checkAccess(out *compose.ConfigAnswer, files, binds []string, listed map[string]bool) error {
 	slices.Sort(files)
 	for _, name := range slices.Compact(files) {
 		if !path.IsAbs(name) {
@@ -567,7 +591,7 @@ func modelAccess(out *compose.ConfigAnswer, p compose.ConfigPlan) error {
 			f.SHA256 = sum(data)
 		}
 		out.Files = append(out.Files, f)
-		if !listed[name] && (state == compose.FileReadOK || state == compose.FileReadMissing) {
+		if listed != nil && !listed[name] && (state == compose.FileReadOK || state == compose.FileReadMissing) {
 			if len(out.Inputs) >= maxInputFiles {
 				return reject(compose.FindInputLimit, name)
 			}
