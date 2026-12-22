@@ -995,7 +995,7 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
 - `confirmNonce` gilt 2 Minuten, für diesen Benutzer und Verwaltungszugriff; eine neue Prüfung desselben Stacks ersetzt die ältere.
 - `variables` ist leer, wenn Compose sie nicht auflisten kann (etwa bei einer Variable in einem Include-Pfad).
 
-**Ablehnung:** Status 422 mit `{"error":"compose_invalid","findings":[…],"composeOutput":"…"}`. `composeOutput` (höchstens 8 KiB, gespeicherte Werte ab 6 Zeichen maskiert) fehlt, wenn die Ablehnung nicht von Compose stammt.
+**Ablehnung:** Status 422 mit `{"error":"compose_invalid","findings":[…],"composeOutput":"…"}`. `composeOutput` (der Anfang der Compose-Meldung, höchstens 8 KiB; gespeicherte Werte ab 6 Zeichen werden vor dem Kürzen maskiert) fehlt, wenn die Ablehnung nicht von Compose stammt.
 
 **Weitere Fehler:**
 
@@ -1015,11 +1015,12 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `compose_key_unsupported` | `service`, `key` | Unbekannter oder nicht unterstützter Schlüssel (auch `jobs`, `pre_start`) |
 | `provider_unsupported`, `models_unsupported`, `build_unsupported` | `service`, `key` | `provider`, `models`, `build` |
 | `credential_spec_unsupported`, `seccomp_profile_unsupported`, `image_missing` | `service`, `key` | `credential_spec`; eigenes seccomp-Profil; Dienst ohne `image` |
-| `label_reserved` | `service`, `key`, `name` | Label mit `com.docker.compose.` oder `io.dockpit.` |
+| `label_reserved` | `service`, `key`, `name` | Label mit `com.docker.compose.` oder `io.dockpit.`, auch unter `volumes[].volume.labels` eines Dienstes (`key: "volumes"`) |
 | `env_name_invalid` | `key` | `environment:` eines Secrets oder Configs ist kein zulässiger Name |
 | `container_name_in_use` | `service`, `key`, `name` | `container_name` gehört einem anderen Container |
 | `resource_name_invalid` | `key`, `name` | Ungültiger Netzwerk- oder Volume-Name |
-| `model_limit` | (`service`, `key`) | Zu viele Dienste, Netzwerke, Volumes, neue Ordner oder Modell zu groß |
+| `model_limit` | (`service`, `key`) | Zu viele Dienste, Netzwerke, Volumes, neue Ordner oder Warnungen (mehr als 500) oder Modell zu groß |
+| `config_timeout` | – | Die Prüfung mit Compose lief länger als 28 s |
 | `config_failed` | – | `docker-compose config` ist gescheitert, Ausgabe in `composeOutput` |
 | `variable_missing` | `name` | Pflichtvariable ohne Wert (zusammen mit `config_failed`) |
 | `profile_unknown` | `name` | Gewähltes Profil kommt nicht vor |

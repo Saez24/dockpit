@@ -205,7 +205,7 @@ Ablauf im Config-Worker: zuerst das echte `config`. Scheitert es (auch an `${X:?
 - Eingesetzte Zeichenketten sind mit `$` → `$$` maskiert. Vor jedem Dateizugriff wird entmaskiert.
 - **Basisverzeichnisse:** `include.path`, `include.env_file` und `project_directory` relativ zum Verzeichnis, gegen das die deklarierende Datei auflöst. Pfade in einer eingebundenen Datei relativ zu deren Projektordner. Pfade in einer `extends`-Datei relativ zu deren Ordner. Ohne `project_directory` ist es der Ordner der ersten Datei aus `path`.
 - **Menge:** Hauptdatei, alle `include`- und `extends`-Dateien, Include-env-Dateien und -`.env`, `env_file`, `label_file`, dazu `secrets`/`configs file:` aus dem Modell. Mögliche, aber fehlende Dateien (Include-`.env`, `env_file` mit `required: false`, Dienste inaktiver Profile) stehen als „fehlt“ in der Menge, ihre Ordner zählen für `foreign_draft`.
-- **Grenzen:** 32 Dateien, 16 Include-Kontexte, Zyklen abgelehnt.
+- **Grenzen:** 32 Dateien, 16 Include-Kontexte, Zyklen abgelehnt. Der Worker arbeitet höchstens 28 s; danach Befund `config_timeout`.
 - **Fail closed:** unbekannte Form, scheiternde Sonde, leerer Pfad (außer leerem `project_directory` = nicht gesetzt) oder nach der Auflösung eine entfernte Quelle → Ablehnung.
 - **Regeln auf den Ergebnissen:** Der root-Helper löst jeden Pfad selbst auf (nur Metadaten, §7), wendet die Sperrliste an und ermittelt Besitzer, Modus und ACL (SC-16). Ein Treffer der Sperrliste → `path_protected`.
 - **Vorher und nachher:** Liste und Hashes werden vor und nach dem maßgeblichen `config` vollständig neu gebildet, gehasht werden die tatsächlich geparsten Bytes. Jede Abweichung → `409 conflict`.
@@ -249,7 +249,7 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Eingabeliste (SC-22) →
 | `provider`, `models` (oben oder am Dienst) | startet Programme auf dem Host |
 | `build` (auch neben `image`) | vorerst nicht unterstützt |
 | entfernte `include`/`extends` | Fehler von `config` → `remote_source_disabled` |
-| Label mit `io.dockpit.` oder `com.docker.compose.` an Dienst, Netzwerk, Volume | reserviert (`label_reserved`); Compose-Labels würden Eigentum und Übernahme fälschen |
+| Label mit `io.dockpit.` oder `com.docker.compose.` an Dienst, Netzwerk, Volume, auch `services.*.volumes[].volume.labels` | reserviert (`label_reserved`); Compose-Labels würden Eigentum und Übernahme fälschen |
 | `security_opt` `seccomp` mit anderem Wert als `unconfined` oder `builtin` (Trenner wie Compose: erstes `=`, ohne `=` das erste `:`); `builtin` nur ab Compose 2.33.0, ältere lesen es als Dateinamen | `seccomp_profile_unsupported` (SC-17). Inline-JSON ist über Compose nicht möglich. Die Meldung sagt, dass eigene Profile nicht unterstützt werden; sie **rät nie zu `seccomp=unconfined`** |
 | `credential_spec` | liest bzw. verweist auf Host-Dateien, nur Windows |
 | Name in `secrets`/`configs: environment:` verletzt die Schlüssel-Regel aus §4 | `env_name_invalid` |
@@ -294,7 +294,9 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Eingabeliste (SC-22) →
 
 **Nicht bewertet:** Der Helper führt eine Liste harmloser und bewerteter Schlüssel je Ebene (`x-…` zählt als harmlos). Jeder andere bekannte Schlüssel und jeder unbekannte Schlüssel unterhalb der Dienstebene oder in `networks`, `volumes`, `secrets`, `configs` erscheint sichtbar als `unreviewed_key` mit Pfad. Unbekannte Schlüssel auf oberster Ebene und Dienstebene werden abgelehnt (K-5).
 
-**Meldungen:** Zeilennummern bestimmt Dockpit selbst aus dem YAML (yaml.v3-Knoten zum Schlüsselpfad der obersten Datei; aus `include` ohne Zeile). Compose-Text steht zusätzlich in `composeOutput` (≤ 8 KiB, bereinigt, nur in der Antwort).
+**Meldungen:** Zeilennummern bestimmt Dockpit selbst aus dem YAML (yaml.v3-Knoten zum Schlüsselpfad der obersten Datei; aus `include` ohne Zeile). Compose-Text steht zusätzlich in `composeOutput` (≤ 8 KiB, bereinigt, nur in der Antwort). Der Worker erfasst bis 64 KiB von stderr; der Helper maskiert und kürzt danach. Ist die Erfassung voll, entfallen vorher die letzten 4 KiB, damit kein angeschnittener Wert bleibt.
+
+**Zu viele Warnungen:** Mehr als 500 lassen sich nicht vollständig bestätigen → Ablehnung `model_limit`, nie eine gekürzte Liste.
 
 **Bestätigungen (`acknowledged`, C-3):** `check` liefert `needsAck`; ist es leer, ruft die Oberfläche `deploy` sofort auf.
 
@@ -310,6 +312,8 @@ Reihenfolge: Erhöhung → Datei lesen → `config` → Eingabeliste (SC-22) →
 
 1. **Andere können schreiben:** eine Eingabedatei oder ein Ordner darüber (bis zum Home, außerhalb davon bis `/`; bei Symlinks Link- und Zielkette) gehört weder dem Handelnden noch root, oder ist für g oder o oder per ACL für andere schreibbar; oder ein vorhandener Container **irgendeines** Projekts (auch gestoppt) bindet eine Eingabedatei oder einen Ordner darüber beschreibbar ein (Engine-API, auch Volumes mit `device`); oder im eigenen Modell liegt `bind_contains_project` vor (Bind oder Volume mit `device`); oder der Handelnde ist nicht der Eigentümer (dieser ändert die Variablen).
 2. **Die Eingaben haben sich geändert:** Menge, aufgelöster Pfad oder SHA-256 der Eingabedateien oder `varsRevision` **oder der Modell-Hash** weichen vom letzten erfolgreichen Bereitstellen ab, oder es gibt keines. Der Modell-Hash sichert gegen Parser-Abweichung und Hin-und-Zurück-Tausch.
+
+Für Bedingung 1 und `bind_contains_project` zählt neben dem aufgelösten Pfad jeder Symlink auf dem Weg dorthin: Wer den Link oder seinen Ordner beschreiben kann, bestimmt, was gelesen wird. Dasselbe gilt für den Zustands-Digest der Nonce.
 
 Bei `compose_owner_changed` (§3.3) erscheint der Dialog immer. Private Dateien: ein Klick. Bei `source: deployed` werden nur die Secret- und Config-Dateien gelesen: Der Dialog erscheint auch dann, wenn ein anderer Schreibberechtigter (Bedingung 1, auf diese Dateien angewandt) sie seit dem letzten erfolgreichen Bereitstellen geändert haben kann (Hash oder aufgelöster Pfad weicht ab).
 
@@ -851,7 +855,7 @@ B2 gebaut: Config-Worker, Modell- und Pfadprüfung, `POST /{name}/check`.
 
 **Nicht nachgewiesen:** Stack `network` mit und ohne `migration` (nicht angefasst); `label_file`-Ergänzung nach `check` gegen den Container (braucht `deploy`, B3); Inhalt der Variablenliste unter 2.30.2 auf der VM; Debian 12.
 
-**Offen:** Eine abgelaufene Zeit erscheint als `config_failed` ohne Text; ein eigener Befund wäre verständlicher.
+**Nach der Sicherheitsprüfung (B2-1 bis B2-4):** gekürzte Warnliste → `model_limit`; Symlinks der Eingabepfade zählen für Schreiber und `bind_contains_project`; Volume-Labels am Dienst sind reserviert; Maskieren vor dem Kürzen; abgelaufene Zeit → `config_timeout` (auf der VM noch nicht erneut gemessen).
 
 ## Quellen
 
