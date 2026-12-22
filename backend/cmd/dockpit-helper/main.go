@@ -39,6 +39,7 @@ import (
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/pam"
 	"github.com/Saez24/dockpit/internal/rapl"
+	"github.com/Saez24/dockpit/internal/registryauth"
 	"github.com/Saez24/dockpit/internal/secretfolder"
 	"github.com/Saez24/dockpit/internal/setup"
 	"github.com/Saez24/dockpit/internal/stackspec"
@@ -163,16 +164,25 @@ func main() {
 	if portsErr != nil {
 		editLog.Warn("compose: -reserved-ports missing or invalid, no port warnings", "error", portsErr)
 	}
+	credentials := registryauth.Open(*stateDir, nil, editLog)
+	dockerLogin := registryauth.NewHTTPDaemon(*dockerSocket)
+	credentials.Login = dockerLogin.CheckLogin
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
+	pull.Credentials = credentials
 	// Built before the pull service starts: its jobs record the origin proof.
 	updates := updatecheck.New(updatecheck.Config{
 		Engine: updatecheck.NewHTTPEngine(*dockerSocket), Policy: pol, StateDir: *stateDir, Log: editLog,
-		Audit: journalAudit.HelperUpdate,
+		Audit: journalAudit.HelperUpdate, Credentials: credentials,
 	})
 	srv.Updates, srv.UpdateAudit = updates, journalAudit.HelperUpdate
 	pull.Pulled = updates.RecordPull
 	pull.Start(ctx)
 	srv.Pull, srv.PullAudit = pull, journalAudit.HelperPull
+	srv.Registry = &registryauth.Service{
+		Store: credentials, Daemon: dockerLogin, Policy: pull.Registries,
+		PolicyRejected: polErr != nil, Users: updates.Users, Changed: updates.CredentialChanged, Log: editLog,
+		Audit: journalAudit.HelperRegistry, AuditSync: journalAudit.HelperRegistrySync,
+	}
 	if edit := editService(*dockerSocket, pol, polErr, *reservedPorts, editLog); edit != nil {
 		edit.StateDir, edit.Audit = *stateDir, srv.EditAudit
 		edit.Updates = updates
@@ -295,9 +305,9 @@ func main() {
 	log.Print("dockpit-helper beendet")
 }
 
-// pullService builds the image pull module. Without a valid policy or
-// without registries in it, pulling stays off (fail closed, spec §4.3);
-// the config route reports why.
+// pullService builds the image pull module. Without a valid policy pulling
+// stays off (fail closed, spec §4.3); without registries in it only a stored
+// credential turns it on (registry spec §3.1). The config route reports why.
 func pullService(dockerSocket string, pol *dockeredit.Policy, polErr error, logger *slog.Logger, a *audit.Logger) *imagepull.Service {
 	s := &imagepull.Service{
 		Engine: imagepull.NewHTTPEngine(dockerSocket), Space: imagepull.LinuxSpace{}, Log: logger, Audit: a.HelperPull,
@@ -308,7 +318,7 @@ func pullService(dockerSocket string, pol *dockeredit.Policy, polErr error, logg
 	}
 	s.Registries = pol.Registries
 	if regs, set := pol.PullRegistries(); !set || len(regs) == 0 {
-		logger.Info("image pull disabled: registries not set in the container policy")
+		logger.Info("image pull: registries not set in the container policy")
 	}
 	return s
 }

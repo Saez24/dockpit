@@ -329,11 +329,11 @@ func FuzzPolicyRegistry(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, r string) {
-		if !validRegistry(r) {
+		if !ValidRegistry(r) {
 			return
 		}
 		if strings.ContainsAny(r, ":/@[]ABCDEFGHIJKLMNOPQRSTUVWXYZ") || !strings.Contains(r, ".") || r == "index.docker.io" {
-			t.Fatalf("validRegistry(%q) = true", r)
+			t.Fatalf("ValidRegistry(%q) = true", r)
 		}
 		// Every valid entry is a domain the pull normalisation can produce.
 		if p, vs := NormalizePullRef(r+"/app:1", []string{r}); len(vs) != 0 || p.Domain != r {

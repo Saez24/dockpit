@@ -354,14 +354,14 @@ func TestCacheDiscarded(t *testing.T) {
 	}
 	valid := entry(nginx, digestOld, past, "")
 	tests := map[string]string{
-		"garbage":        "{",
-		"foreign domain": entry("quay.io/a/b:1", digestOld, past, ""),
-		"not canonical":  entry("nginx:latest", digestOld, past, ""),
-		"bad digest":     entry(nginx, "sha256:abc", past, ""),
-		"future time":    entry(nginx, digestOld, future, ""),
-		"unknown field":  entry(nginx, digestOld, past, `,"x":1`),
-		"bad code":       strings.Replace(valid, `"code":""`, `"code":"boom"`, 1),
-		"version":        strings.Replace(valid, `"version":1`, `"version":2`, 1),
+		"garbage":       "{",
+		"port":          entry("quay.io:443/a/b:1", digestOld, past, ""),
+		"not canonical": entry("nginx:latest", digestOld, past, ""),
+		"bad digest":    entry(nginx, "sha256:abc", past, ""),
+		"future time":   entry(nginx, digestOld, future, ""),
+		"unknown field": entry(nginx, digestOld, past, `,"x":1`),
+		"bad code":      strings.Replace(valid, `"code":""`, `"code":"boom"`, 1),
+		"version":       strings.Replace(valid, `"version":1`, `"version":2`, 1),
 		"duplicate": `{"version":1,"entries":[` + strings.TrimSuffix(strings.TrimPrefix(valid, `{"version":1,"entries":[`), `]}`) +
 			"," + strings.TrimPrefix(valid, `{"version":1,"entries":[`),
 		"too large": valid + strings.Repeat(" ", maxCacheSize),

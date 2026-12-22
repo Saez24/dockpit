@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // fakeDockerd serves the pull endpoints on a Unix socket and records every
@@ -103,7 +104,7 @@ func TestHTTPEngineRequests(t *testing.T) {
 		if len(vs) > 0 {
 			t.Fatalf("%s: %v", ref, vs)
 		}
-		body, err := e.ImageCreate(ctx, p.FromImage, p.DockerTag)
+		body, err := e.ImageCreate(ctx, p.FromImage, p.DockerTag, registryauth.Secret{})
 		if err != nil {
 			t.Fatalf("ImageCreate(%s): %v", ref, err)
 		}
@@ -116,7 +117,7 @@ func TestHTTPEngineRequests(t *testing.T) {
 	if _, err := e.ImageInspect(ctx, "docker.io/library/absent:1"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing image: %v", err)
 	}
-	_, err = e.ImageCreate(ctx, "docker.io/library/missing", "1")
+	_, err = e.ImageCreate(ctx, "docker.io/library/missing", "1", registryauth.Secret{})
 	var he *HTTPError
 	if !errors.As(err, &he) || he.Status != 404 || classify(he.Message) != CodeImageNotFound {
 		t.Errorf("create 404: %v", err)
@@ -156,17 +157,17 @@ func TestHTTPEngineUnsafeParams(t *testing.T) {
 	ctx := t.Context()
 	bad := []string{"", "a?b", "a&b", "a#b", "a%2fb", "a/../b", "a/%2e%2e/b", "a/b..c", "A/b", "a b", "a\nb"}
 	for _, v := range bad {
-		if _, err := e.ImageCreate(ctx, "docker.io/library/nginx", v); !errors.Is(err, ErrUnsafeParam) {
+		if _, err := e.ImageCreate(ctx, "docker.io/library/nginx", v, registryauth.Secret{}); !errors.Is(err, ErrUnsafeParam) {
 			t.Errorf("ImageCreate tag %q: %v", v, err)
 		}
-		if _, err := e.ImageCreate(ctx, v, "1"); !errors.Is(err, ErrUnsafeParam) {
+		if _, err := e.ImageCreate(ctx, v, "1", registryauth.Secret{}); !errors.Is(err, ErrUnsafeParam) {
 			t.Errorf("ImageCreate fromImage %q: %v", v, err)
 		}
 		if _, err := e.ImageInspect(ctx, v); !errors.Is(err, ErrUnsafeParam) {
 			t.Errorf("ImageInspect %q: %v", v, err)
 		}
 	}
-	if _, err := e.ImageCreate(ctx, "docker.io/library/nginx:1", "1"); !errors.Is(err, ErrUnsafeParam) {
+	if _, err := e.ImageCreate(ctx, "docker.io/library/nginx:1", "1", registryauth.Secret{}); !errors.Is(err, ErrUnsafeParam) {
 		t.Errorf("fromImage with tag: %v", err)
 	}
 	// P-N3a end to end: the service never sends such input either.
@@ -203,7 +204,7 @@ func TestHTTPEngineCancelClosesStream(t *testing.T) {
 	t.Cleanup(func() { close(block); hs.Close() })
 	e := NewHTTPEngine(sock)
 	ctx, cancel := context.WithCancel(t.Context())
-	body, err := e.ImageCreate(ctx, "docker.io/library/nginx", "1")
+	body, err := e.ImageCreate(ctx, "docker.io/library/nginx", "1", registryauth.Secret{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,5 +237,38 @@ func TestClassify(t *testing.T) {
 	}
 	if got := sanitize("a\x1b[31mbä" + strings.Repeat("x", 600)); len(got) != 512 || strings.ContainsAny(got, "\x1bä") {
 		t.Errorf("sanitize = %q", got)
+	}
+}
+
+// The X-Registry-Auth value goes unchanged with POST /images/create.
+func TestHTTPEngineRegistryAuth(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	got := map[string]string{}
+	hs := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		got[r.URL.Path] = r.Header.Get("X-Registry-Auth")
+		_, _ = io.WriteString(w, "{}")
+	})}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close() })
+	e := NewHTTPEngine(sock)
+	body, err := e.ImageCreate(t.Context(), "ghcr.io/a/b", "1", registryauth.NewSecret("aGVhZGVy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Close()
+	if _, err := e.Info(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got["/v1.44/images/create"] != "aGVhZGVy" || got["/v1.44/info"] != "" {
+		t.Errorf("headers = %v", got)
 	}
 }

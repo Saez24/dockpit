@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 func hex64(c string) string { return strings.Repeat(c, 64) }
@@ -51,6 +52,7 @@ type fakeEngine struct {
 	images     map[string]fakeImage // by ID and by reference
 	config     RegistryConfig
 	queries    []query
+	logins     []string // ref|X-Registry-Auth of authenticated queries
 	// answer decides a registry query; nil answers digestNew.
 	answer  func(ctx context.Context, ref string) (string, error)
 	listErr error
@@ -122,9 +124,12 @@ func (e *fakeEngine) RegistryInfo(context.Context) (RegistryConfig, error) {
 	return e.config, nil
 }
 
-func (e *fakeEngine) DistributionInspect(ctx context.Context, ref string) (string, error) {
+func (e *fakeEngine) DistributionInspect(ctx context.Context, ref string, auth registryauth.Secret) (string, error) {
 	e.mu.Lock()
 	e.queries = append(e.queries, query{ref, time.Now()})
+	if v := auth.Reveal(); v != "" {
+		e.logins = append(e.logins, ref+"|"+v)
+	}
 	answer := e.answer
 	e.mu.Unlock()
 	if answer == nil {

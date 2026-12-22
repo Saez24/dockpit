@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // Container statuses (spec §5.3). Clients branch on them.
@@ -28,6 +29,7 @@ const (
 	CodeRegistryInsecure    = "registry_insecure"
 	CodeTimeout             = "timeout"
 	CodeCheckFailed         = "check_failed"
+	CodeRegistryAuthFailed  = registryauth.CodeRegistryAuthFailed
 )
 
 // Error codes of the operations (spec §7.3).

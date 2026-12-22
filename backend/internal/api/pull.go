@@ -27,15 +27,16 @@ const (
 // pullCodes are the codes the pull routes forward from the helper, with
 // the statuses they may come with (spec §8). Anything else is internal.
 var pullCodes = map[string][]int{
-	imagepull.CodeInvalidInput:      {http.StatusBadRequest, http.StatusUnprocessableEntity},
-	imagepull.CodePullUnsupported:   {http.StatusUnprocessableEntity, http.StatusNotFound},
-	imagepull.CodeRegistryInsecure:  {http.StatusUnprocessableEntity},
-	imagepull.CodeInsufficientSpace: {http.StatusUnprocessableEntity},
-	imagepull.CodePullBusy:          {http.StatusConflict},
-	imagepull.CodeImagePresent:      {http.StatusConflict},
-	imagepull.CodeRateLimited:       {http.StatusTooManyRequests},
-	imagepull.CodeNotFound:          {http.StatusNotFound},
-	"elevation_required":            {http.StatusForbidden},
+	imagepull.CodeInvalidInput:       {http.StatusBadRequest, http.StatusUnprocessableEntity},
+	imagepull.CodePullUnsupported:    {http.StatusUnprocessableEntity, http.StatusNotFound},
+	imagepull.CodeRegistryInsecure:   {http.StatusUnprocessableEntity},
+	imagepull.CodeRegistryAuthFailed: {http.StatusUnprocessableEntity},
+	imagepull.CodeInsufficientSpace:  {http.StatusUnprocessableEntity},
+	imagepull.CodePullBusy:           {http.StatusConflict},
+	imagepull.CodeImagePresent:       {http.StatusConflict},
+	imagepull.CodeRateLimited:        {http.StatusTooManyRequests},
+	imagepull.CodeNotFound:           {http.StatusNotFound},
+	"elevation_required":             {http.StatusForbidden},
 }
 
 // pullRefCodes are the only violation codes of a pull reference.

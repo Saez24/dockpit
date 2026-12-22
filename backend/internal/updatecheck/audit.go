@@ -5,6 +5,9 @@ const (
 	OpCheckStart = "update_check_start"
 	OpCheckRun   = "update_check_run"
 	OpOriginSet  = "update_origin_set"
+	// OpPreviewQuery records the query of an update preview that sent a stored
+	// credential; the user is on the preview's own record.
+	OpPreviewQuery = "update_preview_query"
 )
 
 // SystemUser is the actor of a scheduled or finished run.
@@ -22,4 +25,6 @@ type AuditEvent struct {
 	// Run numbers of update_check_run.
 	Checked, Available, Errors, Skipped int
 	DurationMS                          int64
+	// Registries are those a run or a preview query sent a stored credential to (names only).
+	Registries []string
 }

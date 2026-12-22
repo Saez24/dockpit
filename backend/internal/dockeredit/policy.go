@@ -92,10 +92,9 @@ func (p *Policy) PullRegistries() (registries []string, set bool) {
 	return slices.Clone(*p.Registries), true
 }
 
-// validRegistry reports whether r may appear in registries: a DNS name with
-// a dot, no port, no IP literal (last label numeric), not index.docker.io
-// (only docker.io, see the normalisation in [NormalizePullRef]).
-func validRegistry(r string) bool {
+// ValidRegistry reports whether r may name a registry: a lowercase DNS name
+// with a dot, no port, no IP literal and not index.docker.io.
+func ValidRegistry(r string) bool {
 	if len(r) > 253 || !reRegistry.MatchString(r) || r == "index.docker.io" {
 		return false
 	}
@@ -304,7 +303,7 @@ func (p *Policy) validate() error {
 			return errors.New("too many registries")
 		}
 		for i, r := range regs {
-			if !validRegistry(r) || slices.Contains(regs[:i], r) {
+			if !ValidRegistry(r) || slices.Contains(regs[:i], r) {
 				return fmt.Errorf("registries[%d] invalid", i)
 			}
 		}

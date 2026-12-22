@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Saez24/dockpit/internal/imagepull"
+	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
 // pullEngine is a Docker fake whose pull stream blocks until cancelled.
@@ -33,7 +34,7 @@ func (pullEngine) ImageInspect(_ context.Context, ref string) (imagepull.Image, 
 	}
 	return imagepull.Image{}, imagepull.ErrNotFound
 }
-func (pullEngine) ImageCreate(ctx context.Context, _, _ string) (io.ReadCloser, error) {
+func (pullEngine) ImageCreate(ctx context.Context, _, _ string, _ registryauth.Secret) (io.ReadCloser, error) {
 	return blockingBody{ctx}, nil
 }
 

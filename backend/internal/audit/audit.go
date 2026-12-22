@@ -15,6 +15,7 @@ import (
 	"github.com/Saez24/dockpit/internal/compose"
 	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/imagepull"
+	"github.com/Saez24/dockpit/internal/registryauth"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/secretfolder"
 	"github.com/Saez24/dockpit/internal/updatecheck"
@@ -283,9 +284,13 @@ func (a *Logger) Pull(r *http.Request, ev imagepull.AuditEvent) {
 // pullAttrs are the whitelisted attributes of a pull event; registry raw
 // text, tokens and raw input never reach them (IP-11).
 func pullAttrs(ev imagepull.AuditEvent) []any {
-	return []any{"outcome", ev.Outcome, "code", ev.Code, "job", ev.JobID, "ref", ev.Ref, "registry", ev.Registry,
+	attrs := []any{"outcome", ev.Outcome, "code", ev.Code, "job", ev.JobID, "ref", ev.Ref, "registry", ev.Registry,
 		"pinned_by_digest", ev.PinnedByDigest, "tag", ev.Tag, "digest", ev.Digest, "image_id", ev.ImageID,
 		"repo_digest", ev.RepoDigest, "bytes_total", ev.BytesTotal, "layers", ev.Layers, "duration_ms", ev.DurationMS}
+	if ev.Credential {
+		attrs = append(attrs, "credential", true)
+	}
+	return attrs
 }
 
 // HelperUpdate records an update check event of the root helper as
@@ -315,6 +320,43 @@ func updateAttrs(ev updatecheck.AuditEvent) []any {
 	case updatecheck.OpCheckRun:
 		attrs = append(attrs, "checked", ev.Checked, "available", ev.Available, "errors", ev.Errors,
 			"skipped", ev.Skipped, "duration_ms", ev.DurationMS)
+	}
+	if len(ev.Registries) > 0 {
+		attrs = append(attrs, "credential_registries", ev.Registries)
+	}
+	return attrs
+}
+
+// HelperRegistry records a credential event of the root helper as
+// helper_<operation>. The event has no field for a token.
+func (a *Logger) HelperRegistry(ev registryauth.AuditEvent) {
+	a.Attrs(ev.User, "helper_"+ev.Operation, registryAttrs(ev)...)
+}
+
+// HelperRegistrySync is [Logger.HelperRegistry] for the record that must exist
+// before a credential changes: it reports a failed write.
+func (a *Logger) HelperRegistrySync(ev registryauth.AuditEvent) error {
+	return a.sync(ev.User, "helper_"+ev.Operation, registryAttrs(ev))
+}
+
+// Registry records a credential event of dockpitd as <operation> with request
+// correlation.
+func (a *Logger) Registry(r *http.Request, ev registryauth.AuditEvent) {
+	ip := ""
+	if addr := reqinfo.ClientIP(r); addr.IsValid() {
+		ip = addr.String()
+	}
+	a.Attrs(ev.User, ev.Operation, append([]any{"request_id", reqinfo.ID(r.Context()), "ip", ip}, registryAttrs(ev)...)...)
+}
+
+// registryAttrs are the whitelisted attributes of a credential event.
+func registryAttrs(ev registryauth.AuditEvent) []any {
+	attrs := []any{"outcome", ev.Outcome, "registry", dockeredit.SanitizeRef(ev.Registry)}
+	if ev.Operation == registryauth.OpSet || ev.Operation == registryauth.OpDelete {
+		attrs = append(attrs, "username", ev.Username)
+	}
+	if ev.Operation == registryauth.OpSet {
+		attrs = append(attrs, "result", ev.Result, "registry_allowed", ev.RegistryAllowed, "unverified", ev.Unverified)
 	}
 	return attrs
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/Saez24/dockpit/internal/httpjson"
 	"github.com/Saez24/dockpit/internal/imagepull"
 	"github.com/Saez24/dockpit/internal/rapl"
+	"github.com/Saez24/dockpit/internal/registryauth"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/secretfolder"
 	"github.com/Saez24/dockpit/internal/updatecheck"
@@ -300,6 +301,9 @@ type Server struct {
 	// UpdateAudit receives the audit events of the update routes that the
 	// service does not record itself (denied, invalid body).
 	UpdateAudit func(updatecheck.AuditEvent)
+	// Registry implements the registry credential operations (optional; nil
+	// keeps the routes off).
+	Registry *registryauth.Service
 	// ClientUID: nur dieser Unix-Benutzer darf den Helper ansprechen.
 	ClientUID uint32
 	// FailDelay bremst fehlgeschlagene Versuche (Brute-Force).
@@ -368,6 +372,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Updates != nil {
 		s.registerUpdateRoutes(mux)
+	}
+	if s.Registry != nil {
+		s.registerRegistryRoutes(mux)
 	}
 	if s.Folders != nil {
 		s.registerFolderRoutes(mux)

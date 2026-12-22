@@ -36,7 +36,7 @@ func (s *Service) QueryDigest(ctx context.Context, canonical string) (digest, co
 	if !s.enabled() {
 		return "", CodeCheckFailed
 	}
-	p, vs := dockeredit.NormalizePullRef(canonical, s.registries)
+	p, vs := dockeredit.NormalizePullRef(canonical, s.registries())
 	if len(vs) > 0 {
 		return "", CodeCheckFailed
 	}
@@ -58,7 +58,14 @@ func (s *Service) QueryDigest(ctx context.Context, canonical string) (digest, co
 	} else if err != nil {
 		return "", CodeCheckFailed
 	}
-	digest, code = s.query(ctx, canonical)
+	digest, code, login := s.query(ctx, canonical)
+	if login != "" { // S-12: every use of a credential is on record
+		outcome := code
+		if code == "" {
+			outcome = "done"
+		}
+		s.audit(AuditEvent{Operation: OpPreviewQuery, Outcome: outcome, Registries: []string{login}})
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "", CodeCheckFailed // the caller gave up: nothing to remember
 	}
@@ -106,6 +113,13 @@ func (s *Service) pause(domain string) {
 	s.pauseMu.Lock()
 	defer s.pauseMu.Unlock()
 	s.paused[domain] = true
+}
+
+// unpause ends the rate limit pause of one registry.
+func (s *Service) unpause(domain string) {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	delete(s.paused, domain)
 }
 
 // resume ends every pause; the next scheduled run starts.
