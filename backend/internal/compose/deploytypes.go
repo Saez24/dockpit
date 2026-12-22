@@ -19,6 +19,10 @@ const (
 	PhaseUp      = "up"
 	PhaseVerify  = "verify"
 	PhaseDone    = "done"
+	// The phases of stop, start and remove.
+	PhaseStopping = "stopping"
+	PhaseStarting = "starting"
+	PhaseRemoving = "removing"
 )
 
 // Outcomes of a job; "" while it runs. They are also the lastOutcome of a
@@ -28,6 +32,9 @@ const (
 	JobFailed      = "failed"
 	JobCancelled   = "cancelled"
 	JobInterrupted = "interrupted"
+	// The ends of a removal besides failed and interrupted.
+	JobRemoved       = "removed"
+	JobRemovePartial = "remove_partial"
 )
 
 // Why a job ended without success.
@@ -46,6 +53,11 @@ const (
 	JobReasonTimeout = "timeout"
 	// JobReasonVerify: a service did not reach its state, see services.
 	JobReasonVerify = "verify"
+	// JobReasonStop, JobReasonStart and JobReasonRemove: an engine call
+	// failed, see objects.
+	JobReasonStop   = "stop"
+	JobReasonStart  = "start"
+	JobReasonRemove = "remove"
 )
 
 // States of a service; only running, completed and disabled are a success.
@@ -71,7 +83,8 @@ func ValidJobID(id string) bool { return reJobID.MatchString(id) }
 
 // ValidOutcome reports whether o is the outcome of a job or "".
 func ValidOutcome(o string) bool {
-	return o == "" || o == JobApplied || o == JobFailed || o == JobCancelled || o == JobInterrupted
+	return o == "" || o == JobApplied || o == JobFailed || o == JobCancelled || o == JobInterrupted ||
+		o == JobRemoved || o == JobRemovePartial
 }
 
 // validProfiles reports whether list is a selection of profiles.
@@ -114,8 +127,8 @@ type CancelResult struct {
 	Stack string `json:"stack"`
 }
 
-// DecodeCancel reads the empty object of job.cancel.
-func DecodeCancel(r io.Reader) error {
+// DecodeEmpty reads the empty object of job.cancel, stop and start.
+func DecodeEmpty(r io.Reader) error {
 	_, err := decode[struct{}](r, MaxSmallBody)
 	return err
 }
@@ -134,8 +147,10 @@ type ServiceStatus struct {
 
 // JobStatus answers job.
 type JobStatus struct {
-	JobID   string `json:"jobId"`
-	Stack   string `json:"stack"`
+	JobID string `json:"jobId"`
+	Stack string `json:"stack"`
+	// Kind is deploy, stop, start or remove.
+	Kind    string `json:"kind"`
 	Phase   string `json:"phase"`
 	Outcome string `json:"outcome"`
 	Reason  string `json:"reason"`
@@ -152,4 +167,8 @@ type JobStatus struct {
 	Next       int64      `json:"next"`
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt"`
+	// Objects are what stop, start and remove work on; Services stays empty
+	// for them.
+	Objects []JobObject `json:"objects"`
+	Notes   []string    `json:"notes"`
 }

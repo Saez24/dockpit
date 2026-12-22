@@ -128,7 +128,7 @@ func (s *Server) composeCancel() http.Handler {
 
 func (s *Server) cancelJob(c *composeRequest, id string) error {
 	_, err := composeBody(s, c, compose.MaxSmallBody, func(r io.Reader) (struct{}, error) {
-		return struct{}{}, compose.DecodeCancel(r)
+		return struct{}{}, compose.DecodeEmpty(r)
 	})
 	switch {
 	case err != nil:
@@ -151,9 +151,11 @@ func (s *Server) cancelJob(c *composeRequest, id string) error {
 }
 
 var (
-	composePhases     = setOf(compose.PhaseFolders, compose.PhaseUp, compose.PhaseVerify, compose.PhaseDone)
+	composePhases = setOf(compose.PhaseFolders, compose.PhaseUp, compose.PhaseVerify, compose.PhaseDone,
+		compose.PhaseStopping, compose.PhaseStarting, compose.PhaseRemoving)
 	composeJobReasons = setOf("", compose.JobReasonState, compose.JobReasonFolders, compose.JobReasonSandbox,
-		compose.JobReasonUnit, compose.JobReasonUp, compose.JobReasonTimeout, compose.JobReasonVerify)
+		compose.JobReasonUnit, compose.JobReasonUp, compose.JobReasonTimeout, compose.JobReasonVerify,
+		compose.JobReasonStop, compose.JobReasonStart, compose.JobReasonRemove)
 	composeServiceStates = setOf(compose.ServiceRunning, compose.ServiceCompleted, compose.ServiceDisabled,
 		compose.ServiceStarting, compose.ServiceUnhealthy, compose.ServiceRestarting, compose.ServiceExited,
 		compose.ServiceCreated, compose.ServicePaused, compose.ServiceDead, compose.ServiceMissing,
@@ -168,7 +170,7 @@ func checkComposeJob(out *compose.JobStatus, id string) error {
 		len(out.Services) <= maxJobServices && out.CreatedFolders != nil && len(out.CreatedFolders) <= maxJobServices &&
 		!slices.ContainsFunc(out.CreatedFolders, func(p string) bool { return !printableDir(p) }) &&
 		out.Lines != nil && len(out.Lines) <= maxJobLines && out.From >= 0 &&
-		out.Next == out.From+int64(len(out.Lines)) && !out.StartedAt.IsZero()
+		out.Next == out.From+int64(len(out.Lines)) && !out.StartedAt.IsZero() && validJobObjects(out)
 	ok = ok && !slices.ContainsFunc(out.Lines, func(l string) bool { return len(l) > maxJobLine || !utf8.ValidString(l) })
 	ok = ok && !slices.ContainsFunc(out.Services, func(s compose.ServiceStatus) bool {
 		return !shortText(s.Name) || !composeServiceStates[s.State] || !count(s.Expected) || !count(s.Containers) ||

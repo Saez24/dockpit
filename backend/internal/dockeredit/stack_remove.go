@@ -889,3 +889,25 @@ func callLine(method, path string, query url.Values, err error) (string, error) 
 	}
 	return line, nil
 }
+
+// The helpers below let the removal of a Compose stack (stack-compose spec
+// §11) reuse the calls and judgements of this removal.
+
+// StopCallLine returns the request line of a container stop.
+func StopCallLine(id string, timeout int) (string, error) { return callLine(stopCall(id, timeout)) }
+
+// NetworkRemoveCallLine returns the request line of a network removal.
+func NetworkRemoveCallLine(id string) (string, error) { return callLine(networkRemoveCall(id)) }
+
+// VolumeRemoveCallLine returns the request line of a volume removal.
+func VolumeRemoveCallLine(name string) (string, error) { return callLine(volumeRemoveCall(name)) }
+
+// StopTimeout is the stop timeout of a container from its inspect, bounded.
+func StopTimeout(inspect []byte) int { return stackStopTimeout(inspect) }
+
+// VolumeFingerprint identifies a local volume; ok is false for one that
+// cannot be identified.
+func VolumeFingerprint(v *VolumeInfo) (string, bool) { return stackVolumeFingerprint(v) }
+
+// RefersToNetwork reports whether c uses the network of name or id.
+func RefersToNetwork(c ContainerSummary, name, id string) bool { return refersToNetwork(c, name, id) }

@@ -20,6 +20,14 @@ const (
 	// OpNetworkCreate and OpVolumeCreate make missing external resources.
 	OpNetworkCreate = "network_create"
 	OpVolumeCreate  = "volume_create"
+	// OpStop, OpStart and OpRemove are the request and the end of a job;
+	// startSuffix marks the record written before anything changes.
+	OpStop          = "stop"
+	OpStart         = "start"
+	OpRemovePreview = "remove_preview"
+	OpRemove        = "remove"
+	OpUnregister    = "unregister"
+	startSuffix     = "_start"
 )
 
 // Outcomes of an event.
@@ -74,6 +82,12 @@ type AuditEvent struct {
 	Gateway, IPRange       string
 	// OriginDirs are the folders the taken over containers were made in.
 	OriginDirs []string
+	// The fields of a removal; Objects are "kind:name:result" of a job.
+	DeleteVolumes bool
+	Objects       []string
+	// OldOwner is named when someone else than the owner unregisters; Reason
+	// says why that was allowed.
+	OldOwner string
 }
 
 // AuditImage names the image a service runs, without its reference.

@@ -678,13 +678,18 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 }
 
 // mergeInputs keeps the inputs of the deployed state: a file read again
-// replaces its entry. No path is added: a secrets file that is no input of the
-// files would make the next check of the folder see a change.
+// replaces its entry, and another entry that resolves to the same file takes
+// over its content. No path is added: the secrets and configs files are inputs
+// of the check of the folder already.
 func mergeInputs(last, read []deployedInput) []deployedInput {
 	out := slices.Clone(last)
 	for _, in := range read {
-		if i := slices.IndexFunc(out, func(o deployedInput) bool { return o.Path == in.Path }); i >= 0 {
-			out[i] = in
+		for i := range out {
+			if out[i].Path == in.Path {
+				out[i] = in
+			} else if out[i].Resolved == in.Resolved {
+				out[i].Content = in.Content
+			}
 		}
 	}
 	return out

@@ -43,6 +43,11 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("POST /api/docker/compose/{name}/deploy", compose.OpDeploy, s.composeDeploy)
 	route("POST /api/docker/compose/{name}/networks", compose.OpNetworkCreate, s.composeNetworkCreate)
 	route("POST /api/docker/compose/{name}/volumes", compose.OpVolumeCreate, s.composeVolumeCreate)
+	route("POST /api/docker/compose/{name}/stop", compose.OpStop, s.composeStop)
+	route("POST /api/docker/compose/{name}/start", compose.OpStart, s.composeStart)
+	route("POST /api/docker/compose/{name}/remove/preview", compose.OpRemovePreview, s.composeRemovePreview)
+	route("POST /api/docker/compose/{name}/remove", compose.OpRemove, s.composeRemove)
+	route("DELETE /api/docker/compose/{name}", compose.OpUnregister, s.composeUnregister)
 	mux.HandleFunc("GET /api/docker/compose-jobs/{jobId}", s.composeJob)
 	mux.Handle("POST /api/docker/compose-jobs/{jobId}/cancel", s.composeCancel())
 }
@@ -400,6 +405,7 @@ var composeAllowed = map[string]struct {
 	compose.CodeAckRequired:          {http.StatusConflict, compose.OutcomeConflict},
 	compose.CodeDenied:               {http.StatusForbidden, compose.OutcomeDenied},
 	compose.CodeJobNotFound:          {http.StatusNotFound, compose.OutcomeInvalid},
+	compose.CodeNoChanges:            {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 }
 
 // composeReasons lists the reasons a code may carry; "" is allowed for the
@@ -407,7 +413,7 @@ var composeAllowed = map[string]struct {
 var composeReasons = map[string]map[string]bool{
 	compose.CodeInvalidInput: setOf(compose.ReasonName, compose.ReasonDriver, compose.ReasonParent,
 		compose.ReasonSubnet, compose.ReasonGateway, compose.ReasonIPRange, compose.ReasonOverlap),
-	compose.CodeConflict: setOf("", compose.ReasonExists),
+	compose.CodeConflict: setOf("", compose.ReasonExists, compose.ReasonResources),
 	compose.CodeUnavailable: setOf(compose.ReasonMissing, compose.ReasonUntrusted, compose.ReasonOutdated,
 		compose.ReasonDBus, compose.ReasonDockerSocket),
 	compose.CodeFileUnreadable: setOf("", compose.ReasonAccount),
@@ -492,7 +498,8 @@ func (s *Server) composeFailure(w http.ResponseWriter, r *http.Request, ev *comp
 func writes(op string) bool {
 	return op == compose.OpRegister || op == compose.OpSave || op == compose.OpVarsSave || op == compose.OpVarsImport ||
 		op == compose.OpDeploy || op == compose.OpJobCancel || op == compose.OpNetworkCreate ||
-		op == compose.OpVolumeCreate
+		op == compose.OpVolumeCreate || op == compose.OpStop || op == compose.OpStart || op == compose.OpRemove ||
+		op == compose.OpUnregister
 }
 
 func (s *Server) composeRejected(w http.ResponseWriter, r *http.Request, ev *compose.AuditEvent) {

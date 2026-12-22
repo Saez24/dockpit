@@ -70,6 +70,11 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("POST "+composePath+"/{name}/deploy", compose.OpDeploy, composeDeployTimeout, s.composeDeploy)
 	route("POST "+composePath+"/{name}/networks", compose.OpNetworkCreate, composeCreateTimeout, s.composeNetworkCreate)
 	route("POST "+composePath+"/{name}/volumes", compose.OpVolumeCreate, composeCreateTimeout, s.composeVolumeCreate)
+	route("POST "+composePath+"/{name}/stop", compose.OpStop, composeDeployTimeout, s.composeStop)
+	route("POST "+composePath+"/{name}/start", compose.OpStart, composeDeployTimeout, s.composeStart)
+	route("POST "+composePath+"/{name}/remove/preview", compose.OpRemovePreview, composeDeployTimeout, s.composeRemovePreview)
+	route("POST "+composePath+"/{name}/remove", compose.OpRemove, composeDeployTimeout, s.composeRemove)
+	route("DELETE "+composePath+"/{name}", compose.OpUnregister, composeTimeout, s.composeUnregister)
 	mux.HandleFunc("GET "+composeJobsPath+"/{jobId}", s.handleComposeJob)
 	mux.HandleFunc("POST "+composeJobsPath+"/{jobId}/cancel", s.handleComposeCancel)
 }
@@ -120,7 +125,7 @@ func (s *Server) handleComposeCancel(w http.ResponseWriter, r *http.Request) {
 	ev := &compose.AuditEvent{Operation: compose.OpJobCancel, User: user, RequestID: reqinfo.ID(r.Context())}
 	defer func() { s.composeAudit(*ev) }()
 	_, err := composeBody(&composeCall{w: w, r: r}, compose.MaxSmallBody, func(body io.Reader) (struct{}, error) {
-		return struct{}{}, compose.DecodeCancel(body)
+		return struct{}{}, compose.DecodeEmpty(body)
 	})
 	id := r.PathValue("jobId")
 	if err == nil && !compose.ValidJobID(id) {
@@ -290,25 +295,89 @@ func (s *Server) composeDeploy(c *composeCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.composeJobStart(c, func(record func(compose.AuditEvent) error) (compose.DeployResult, error) {
+		return s.Compose.Deploy(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev, record)
+	})
+}
+
+// composeRecord writes an event that must exist before anything changes.
+func (s *Server) composeRecord(c *composeCall) func(compose.AuditEvent) error {
+	return func(ev compose.AuditEvent) error {
+		if s.ComposeAuditSync == nil {
+			return errors.New("no audit")
+		}
+		if err := s.ComposeAuditSync(ev); err != nil {
+			return err
+		}
+		c.recorded = true
+		return nil
+	}
+}
+
+// composeJobStart answers a request that starts a job with 202.
+func (s *Server) composeJobStart(c *composeCall,
+	start func(record func(compose.AuditEvent) error) (compose.DeployResult, error)) (any, error) {
 	// An unsupported writer keeps the server deadline.
 	_ = http.NewResponseController(c.w).SetWriteDeadline(time.Now().Add(composeDeployWrite))
-	out, err := s.Compose.Deploy(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev,
-		func(ev compose.AuditEvent) error {
-			if s.ComposeAuditSync == nil {
-				return errors.New("no audit")
-			}
-			if err := s.ComposeAuditSync(ev); err != nil {
-				return err
-			}
-			c.recorded = true
-			return nil
-		})
+	out, err := start(s.composeRecord(c))
 	if err != nil {
 		// A refusal after the start record gets its own.
 		c.recorded = false
 		return nil, err
 	}
 	c.status = http.StatusAccepted
+	return out, nil
+}
+
+func (s *Server) composeStop(c *composeCall) (any, error) {
+	if _, err := composeBody(c, compose.MaxSmallBody, composeEmpty); err != nil {
+		return nil, err
+	}
+	return s.composeJobStart(c, func(record func(compose.AuditEvent) error) (compose.DeployResult, error) {
+		return s.Compose.StopStack(c.ctx, c.user, c.name, c.ev, record)
+	})
+}
+
+func (s *Server) composeStart(c *composeCall) (any, error) {
+	if _, err := composeBody(c, compose.MaxSmallBody, composeEmpty); err != nil {
+		return nil, err
+	}
+	return s.composeJobStart(c, func(record func(compose.AuditEvent) error) (compose.DeployResult, error) {
+		return s.Compose.StartStack(c.ctx, c.user, c.name, c.ev, record)
+	})
+}
+
+func composeEmpty(r io.Reader) (struct{}, error) { return struct{}{}, compose.DecodeEmpty(r) }
+
+func (s *Server) composeRemovePreview(c *composeCall) (any, error) {
+	req, err := composeBody(c, compose.MaxSmallBody, compose.DecodeRemovePreview)
+	if err != nil {
+		return nil, err
+	}
+	_ = http.NewResponseController(c.w).SetWriteDeadline(time.Now().Add(composeDeployWrite))
+	return s.Compose.RemovePreview(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev)
+}
+
+func (s *Server) composeRemove(c *composeCall) (any, error) {
+	req, err := composeBody(c, compose.MaxSmallBody, compose.DecodeRemove)
+	if err != nil {
+		return nil, err
+	}
+	return s.composeJobStart(c, func(record func(compose.AuditEvent) error) (compose.DeployResult, error) {
+		return s.Compose.Remove(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev, record)
+	})
+}
+
+func (s *Server) composeUnregister(c *composeCall) (any, error) {
+	req, err := composeBody(c, compose.MaxSmallBody, compose.DecodeUnregister)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.Compose.Unregister(c.ctx, c.user, c.name, req, c.ev, s.composeRecord(c))
+	if err != nil {
+		c.recorded = false
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -356,6 +425,7 @@ var composeFailures = map[string]struct {
 	compose.CodeAckRequired:          {http.StatusConflict, compose.OutcomeConflict},
 	compose.CodeDenied:               {http.StatusForbidden, compose.OutcomeDenied},
 	compose.CodeJobNotFound:          {http.StatusNotFound, compose.OutcomeInvalid},
+	compose.CodeNoChanges:            {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 }
 
 // writeStackJSONStatus writes an error body that may be larger than those of
