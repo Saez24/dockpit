@@ -913,7 +913,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | `POST /api/docker/compose/{name}/check` | `{source, revision, profiles[], pull, waitSeconds}` (4 KiB) | [Objekt unten](#prüfen-check) |
 | `POST /api/docker/compose/{name}/deploy` | `{confirmNonce, acknowledged[], confirmName?}` (2 KiB) | **`202`** `{jobId}` ([unten](#bereitstellen-und-job)) |
 | `GET /api/docker/compose-jobs/{jobId}?from=` | – | [Job-Objekt](#bereitstellen-und-job) |
-| `POST /api/docker/compose-jobs/{jobId}/cancel` | `{}` (1 KiB) | `{jobId}` |
+| `POST /api/docker/compose-jobs/{jobId}/cancel` | `{}` (1 KiB) | `{jobId, stack}` |
 
 **`projects[]`:** `{name, registered, adoptable, dir, file, owner, state, containers:{total,running}, foreignContainers, fileState, lastOutcome}`.
 
@@ -960,7 +960,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | 502 | `docker_error`, `helper_unavailable` | Ungültige Helper-Antwort bzw. Helper nicht erreichbar |
 | 503 | `compose_unavailable` | Siehe Verfügbarkeit |
 
-**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,deploy,job_cancel,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe. Der Helper schreibt `deploy_start` vor dem ersten Schreibzugriff (scheitert das, läuft nichts) und am Ende `deploy` mit `outcome` `success`, `failed`, `cancelled` oder `interrupted`, Job-ID, Modell-Hash, Autor eines fremden Entwurfs, angelegten Ordnern und Image-IDs mit Tags und Digests. Das Abrufen eines Jobs wird nicht protokolliert, nur eine Verweigerung.
+**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,deploy,job_cancel,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe. Scheitert beim Start des Helpers die Bereinigung eines unterbrochenen Jobs, steht `helper_compose_recovery` im Audit und `deploy` antwortet `busy`. Der Helper schreibt `deploy_start` vor dem ersten Schreibzugriff (scheitert das, läuft nichts) und am Ende `deploy` mit `outcome` `success`, `failed`, `cancelled` oder `interrupted`, Job-ID, Modell-Hash, Autor eines fremden Entwurfs, angelegten Ordnern und Image-IDs mit Tags und Digests. Das Abrufen eines Jobs wird nicht protokolliert, nur eine Verweigerung.
 
 #### Bereitstellen und Job
 

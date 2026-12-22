@@ -64,8 +64,8 @@ Neues Verzeichnis neben dem alten `stacks/` (S-4):
                             savedRevision, savedBy, savedAt, profiles[],
                             lastOutcome, lastJobId, takeover{…}, deployed{…}
     vars.json         0600  Variablen samt Werten, varsRevision, changedBy/At
-    deployed.json     0600  Modell des letzten erfolgreichen Bereitstellens (enthält Geheimnisse)
-    deployed.env      0600  nur die Werte für secrets: environment: dieses Modells
+    deployed-<jobId>.json 0600  Modell des letzten erfolgreichen Bereitstellens (enthält Geheimnisse)
+    deployed-<jobId>.env  0600  nur die Werte für secrets: environment: dieses Modells
     job.json          0600  nur während eines Jobs (ohne Werte)
 /run/dockpit-compose/                        0750 root:root, Laufzeitdateien 0600
 ```
@@ -866,9 +866,18 @@ B3 gebaut: `deploy`, Job, Ausgabe, Erfolg, fehlende Bind-Ordner. Die Punkte „O
 - Angelegte Ordner werden nur zurückgebaut, solange `up` nicht gestartet wurde; danach können Container auf sie verweisen.
 - `GET /{name}` liefert zusätzlich `lastJobId`, damit die Oberfläche einen Job nach dem Neuladen wiederfindet.
 - Ungültige Nonce und falscher `confirmName`: `403 denied`; unbekannter oder fremder Job: `404 not_found`.
-- Die bestätigten Container-IDs einer Übernahme werden beim Start des Jobs gespeichert, nicht erst beim Erfolg.
+- Die bestätigten Container-IDs einer Übernahme werden vor `up` gespeichert, nicht erst beim Erfolg.
 - Ist die `up`-Unit nicht nachweislich inaktiv: `failed` mit `reason: unit`; der nächste Lauf wird am Unit-Zustand abgewiesen.
 - Ohne Bearbeiten-Modul hat der Weg eine eigene Job-Sperre, sonst die des Helpers.
+
+**Nach der Sicherheitsprüfung (M-1, M-2, N-1 bis N-5):**
+
+- Übernahme-IDs werden erst unmittelbar vor `up` gespeichert (nicht beim Jobstart, siehe oben) und zurückgenommen, wenn `up` nachweislich nicht lief (`sandbox_incomplete` oder Plan nie übergeben). Scheitert das Speichern, läuft kein `up`.
+- Ist die Unit nicht nachweislich inaktiv, bleibt der Ausgang `failed`/`unit`, auch bei Abbruch oder SIGTERM.
+- Der bereitgestellte Stand liegt je Job in `deployed-<jobId>.json` und `.env`; `project.json` nennt ihn (`deployed.state`). Sein atomares Schreiben schaltet den ganzen Stand um, nicht benannte Dateien werden danach und beim Start gelöscht. Wo §3 bis §11 `deployed.json` nennen, ist diese Datei gemeint.
+- Scheitert beim Start der Inaktiv-Nachweis: Audit `recovery`/`failed`; `deploy` antwortet `busy`, bis ein neuer Versuch gelingt.
+- Audit: `origin_dirs` bei Übernahme, `images` auch bei `failed`, `cancelled`, `interrupted`, teilweise angelegte Ordner unter `created_dirs`.
+- `job.cancel` antwortet `{jobId, stack}`.
 
 **Offen für K1:** Die Helper-Unit bekommt `RuntimeDirectory=dockpit-compose`. Die frühere Begründung (ohne sie scheitere `deploy` mit `reason: state`) ist auf Debian 13 widerlegt, siehe §26.
 
