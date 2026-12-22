@@ -99,10 +99,10 @@ describe('ComposeStackPage', () => {
     await reply(`${BASE}/check`, 'POST', WARNED);
     const dialog = await vi.waitFor(() => {
       const d = document.querySelector('app-compose-check-dialog');
-      expect(d).not.toBeNull();
+      // Das Element steht vor seinem Inhalt im DOM.
+      expect(d?.querySelector('[data-truncated]')).toBeTruthy();
       return d!;
     });
-    expect(dialog.querySelector('[data-truncated]')).not.toBeNull();
     expect(dialog.querySelector('.ctl-chip')?.textContent).toBe('U+202E');
     expect(dialog.textContent).not.toContain('‮');
     http.expectNone(`${BASE}/deploy`);

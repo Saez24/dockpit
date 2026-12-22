@@ -1494,7 +1494,7 @@
   "updates.code.check_failed": "Prüfung fehlgeschlagen",
   "updates.hint.tag_moved": "Der Tag zeigt lokal auf ein anderes Image.",
   "updates.hint.tag_ignored": "Der Tag wird nicht verfolgt. Maßgeblich ist der Digest.",
-  "updates.off.not_configured": "Die Prüfung auf Image-Updates ist ausgeschaltet. Zum Einschalten trage auf dem Server in /etc/dockpit/container-policy.json den Eintrag \"updateCheck\": { \"intervalHours\": 24 } ein und starte den Dienst dockpit-helper neu.",
+  "updates.off.not_configured": "Die Prüfung auf Image-Updates ist ausgeschaltet. Zum Einschalten trage auf dem Server in /etc/dockpit/container-policy.json den Eintrag \"updateCheck\": { \"intervalHours\": 24 } ein und starte den Dienst dockpit-helper neu. Prüfe vorher, dass die Datei gültiges JSON ist, sonst sind Bearbeiten und Stacks aus (siehe Installationsanleitung).",
   "updates.off.registries_not_set": "Die Prüfung auf Image-Updates ist ausgeschaltet. Die Container-Richtlinie gibt keine Registry frei.",
   "updates.off.unavailable": "Die Prüfung auf Image-Updates ist auf diesem Server nicht verfügbar.",
   "updates.loadFailed": "Der Update-Status lässt sich gerade nicht laden.",
