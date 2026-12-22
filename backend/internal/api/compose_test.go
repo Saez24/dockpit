@@ -42,6 +42,7 @@ var composeCalls = []struct{ method, path, body string }{
 	{"POST", "/web/vars/reveal", `{"key":"A"}`},
 	{"POST", "/web/vars/import", `{"overwrite":true}`},
 	{"POST", "/web/check", `{"source":"file","revision":"` + composeRev + `","profiles":[],"pull":"missing","waitSeconds":60}`},
+	{"POST", "/web/deploy", `{"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn","acknowledged":["warnings"]}`},
 }
 
 func validComposeCheck() map[string]any {
@@ -58,7 +59,20 @@ func validComposeCheck() map[string]any {
 		"confirmNonce": strings.Repeat("n", 22), "expiresAt": "2026-12-22T12:00:00Z"}
 }
 
+const composeJobID = "jjjjjjjjjjjjjjjjjjjjjj"
+
+func validComposeJob() map[string]any {
+	return map[string]any{"jobId": composeJobID, "stack": "web", "phase": "verify", "outcome": "", "reason": "",
+		"forceRecreate": false, "services": []any{map[string]any{"name": "app", "state": "starting", "ok": false,
+			"expected": 1, "containers": 1, "exitCode": 0, "restarts": 0}},
+		"createdFolders": []any{"/home/alex/web/data"}, "lines": []any{"SECRET_OUTPUT"}, "from": 4, "next": 5,
+		"startedAt": "2026-12-22T12:00:00Z", "finishedAt": nil}
+}
+
 func composeFake(e *stackEnv) {
+	e.fake.set("POST "+composeHlp+"/web/deploy", stackJSON(202, map[string]any{"jobId": composeJobID}))
+	e.fake.set("GET "+composeHlp+"-jobs/"+composeJobID, stackJSON(200, validComposeJob()))
+	e.fake.set("POST "+composeHlp+"-jobs/"+composeJobID+"/cancel", stackJSON(200, map[string]any{"jobId": composeJobID, "stack": "web"}))
 	e.fake.set("GET "+composeHlp, stackJSON(200, validComposeList()))
 	e.fake.set("GET "+composeHlp+"/web", stackJSON(200, validComposeGet()))
 	e.fake.set("POST "+composeHlp+"/web", stackJSON(200, map[string]any{"revision": composeRev}))
@@ -78,7 +92,11 @@ func TestComposeRoutes(t *testing.T) {
 	for _, c := range composeCalls {
 		e.logs.Reset()
 		w := e.do(c.method, composeBase+c.path, c.body, nil, e.s)
-		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		status := 200
+		if strings.HasSuffix(c.path, "/deploy") {
+			status = 202
+		}
+		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%s %s = %d %s", c.method, c.path, w.Code, w.Body)
 			continue
 		}
@@ -268,6 +286,77 @@ func TestComposeUnknownOutcome(t *testing.T) {
 		w := e.do(c.method, composeBase+"/web", c.body, nil, e.s)
 		if w.Code != 502 || !strings.Contains(e.logs.String(), `"outcome":"`+c.outcome+`"`) {
 			t.Errorf("%s = %d, log %s", c.method, w.Code, e.logs.String())
+		}
+	}
+}
+
+// The job routes: elevation and CSRF, a projected answer, no audit for polling
+// and none of the output anywhere in the log.
+func TestComposeJobRoutes(t *testing.T) {
+	e := newStackEnv(t)
+	composeFake(e)
+	job := "/api/docker/compose-jobs/" + composeJobID
+	plain := e.login(t)
+	before := e.fake.callCount()
+	for _, c := range [][3]string{{"GET", job, ""}, {"POST", job + "/cancel", "{}"}} {
+		e.logs.Reset()
+		w := e.do(c[0], c[1], c[2], nil, plain)
+		if w.Code != 403 || errCode(t, w) != "elevation_required" || !strings.Contains(e.logs.String(), `"audit":"compose_denied"`) {
+			t.Errorf("%s = %d %s", c[1], w.Code, w.Body)
+		}
+	}
+	if e.fake.callCount() != before {
+		t.Error("helper was called")
+	}
+
+	e.logs.Reset()
+	w := e.do("GET", job+"?from=4", "", nil, e.s)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "SECRET_OUTPUT") || w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("job = %d %s", w.Code, w.Body)
+	}
+	if logs := e.logs.String(); strings.Contains(logs, "compose_") || strings.Contains(logs, "SECRET_") {
+		t.Errorf("polling is logged: %s", logs)
+	}
+
+	e.logs.Reset()
+	w = e.do("POST", job+"/cancel", "{}", nil, e.s)
+	if w.Code != 200 || !strings.Contains(e.logs.String(), `"audit":"compose_job_cancel"`) ||
+		!strings.Contains(e.logs.String(), composeJobID) || !strings.Contains(e.logs.String(), `"stack":"web"`) {
+		t.Errorf("cancel = %d %s, log %s", w.Code, w.Body, e.logs.String())
+	}
+	before = e.fake.callCount()
+	if w := e.do("POST", job+"/cancel", "{}", map[string]string{"X-CSRF-Token": "wrong"}, e.s); w.Code != 403 {
+		t.Errorf("cancel with a wrong token = %d", w.Code)
+	}
+	for path, status := range map[string]int{job + "?from=x": 400, "/api/docker/compose-jobs/short": 404} {
+		if w := e.do("GET", path, "", nil, e.s); w.Code != status {
+			t.Errorf("%s = %d", path, w.Code)
+		}
+	}
+	if e.fake.callCount() != before {
+		t.Error("helper was called")
+	}
+
+	with := func(key string, value any) map[string]any {
+		m := validComposeJob()
+		m[key] = value
+		return m
+	}
+	for name, answer := range map[string]map[string]any{
+		"other job":  with("jobId", strings.Repeat("k", 22)),
+		"phase":      with("phase", "RAW"),
+		"outcome":    with("outcome", "RAW"),
+		"reason":     with("reason", "RAW"),
+		"state":      with("services", []any{map[string]any{"name": "app", "state": "RAW"}}),
+		"long line":  with("lines", []any{strings.Repeat("RAW", 400)}),
+		"next":       with("next", 99),
+		"folder":     with("createdFolders", []any{"/etc/RAW"}),
+		"new field":  with("RAW", 1),
+		"stack name": with("stack", "RAW"),
+	} {
+		e.fake.set("GET "+composeHlp+"-jobs/"+composeJobID, stackJSON(200, answer))
+		if w := e.do("GET", job, "", nil, e.s); w.Code != 502 || strings.Contains(w.Body.String(), "RAW") {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body)
 		}
 	}
 }

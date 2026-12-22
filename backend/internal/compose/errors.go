@@ -29,8 +29,14 @@ const (
 	CodeVariable         = "compose_variable_invalid"
 	// CodeInvalid: Compose refused the files or the model is not accepted; see
 	// Findings.
-	CodeInvalid              = "compose_invalid"
-	CodePreviousUnavailable  = "compose_previous_unavailable"
+	CodeInvalid             = "compose_invalid"
+	CodePreviousUnavailable = "compose_previous_unavailable"
+	CodeAckRequired         = "compose_ack_required"
+	// CodeDenied: the confirmation is unknown, used or expired, or the typed
+	// name is wrong.
+	CodeDenied = "denied"
+	// CodeJobNotFound: no such job of this user.
+	CodeJobNotFound          = "not_found"
 	CodeConflict             = "conflict"
 	CodeDockerUnavailable    = "docker_unavailable"
 	CodeTooManyConfirmations = "too_many_confirmations"

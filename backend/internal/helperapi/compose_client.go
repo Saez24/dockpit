@@ -47,6 +47,10 @@ const (
 	composeRevealTimeout = 5 * time.Second
 	// ComposeCheckTimeout bounds a check (spec §4).
 	ComposeCheckTimeout = 90 * time.Second
+	// ComposeDeployTimeout bounds the synchronous part of a deployment.
+	ComposeDeployTimeout = 60 * time.Second
+	composeJobTimeout    = 5 * time.Second
+	composeCancelTimeout = 15 * time.Second
 )
 
 // ComposeList reads compose.list; it needs no grant.
@@ -97,6 +101,29 @@ func (c *Client) ComposeCheck(ctx context.Context, name, token string, in *compo
 	return c.composeNamed(ctx, ComposeCheckTimeout, http.MethodPost, name, "/check", token, in, out)
 }
 
+// ComposeDeploy runs compose.deploy.
+func (c *Client) ComposeDeploy(ctx context.Context, name, token string, in *compose.DeployRequest, out *compose.DeployResult) error {
+	return c.composeNamed(ctx, ComposeDeployTimeout, http.MethodPost, name, "/deploy", token, in, out)
+}
+
+// ComposeJob reads compose.job from line from on.
+func (c *Client) ComposeJob(ctx context.Context, jobID, token string, from int64, out *compose.JobStatus) error {
+	if !compose.ValidJobID(jobID) || from < 0 {
+		return errors.New("invalid job request")
+	}
+	path := "-jobs/" + jobID + "?from=" + strconv.FormatInt(from, 10)
+	return c.composeRequest(ctx, composeJobTimeout, http.MethodGet, path, token, nil, out)
+}
+
+// ComposeCancel runs compose.job.cancel.
+func (c *Client) ComposeCancel(ctx context.Context, jobID, token string, out *compose.CancelResult) error {
+	if !compose.ValidJobID(jobID) {
+		return errors.New("invalid job request")
+	}
+	return c.composeRequest(ctx, composeCancelTimeout, http.MethodPost, "-jobs/"+jobID+"/cancel", token,
+		struct{}{}, out)
+}
+
 // composeRequest sends one request and decodes a bounded answer strictly.
 func (c *Client) composeRequest(ctx context.Context, timeout time.Duration, method, path, token string, in, out any) error {
 	var body bytes.Buffer
@@ -135,7 +162,7 @@ func (c *Client) composeRequest(ctx context.Context, timeout time.Duration, meth
 	if err != nil || len(data) > compose.MaxResponse {
 		return fmt.Errorf("%w: read", ErrComposeAnswer)
 	}
-	if resp.StatusCode == http.StatusOK {
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted {
 		if len(data) == 0 || data[0] != '{' || dockeredit.DecodeStrict(bytes.NewReader(data), compose.MaxResponse, out) != nil {
 			return fmt.Errorf("%w: decode", ErrComposeAnswer)
 		}

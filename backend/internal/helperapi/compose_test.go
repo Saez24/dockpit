@@ -20,6 +20,7 @@ var composeRoutes = []struct{ method, path, body, op string }{
 	{"POST", "/web/vars/reveal", `{"key":"A"}`, "vars_reveal"},
 	{"POST", "/web/vars/import", `{"overwrite":false}`, "vars_import"},
 	{"POST", "/web/check", `{"source":"file","revision":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`, "check"},
+	{"POST", "/web/deploy", `{"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn","acknowledged":[]}`, "deploy"},
 }
 
 func newComposeServer(t *testing.T, available *bool) (*Server, *[]compose.AuditEvent) {
@@ -80,7 +81,12 @@ func TestComposeRoutes(t *testing.T) {
 	}
 	available = true
 	for _, r := range composeRoutes {
-		if r.op != "register" {
+		switch r.op {
+		case "register":
+		case "deploy":
+			// The nonce is checked before anything is read.
+			check(r.method, r.path, token, r.body, 403, "denied", r.op, "denied")
+		default:
 			check(r.method, r.path, token, r.body, 404, "stack_not_found", r.op, "invalid")
 		}
 	}
@@ -90,4 +96,54 @@ func TestComposeRoutes(t *testing.T) {
 	check("POST", "/web/vars/reveal", token, `{"key":"`+strings.Repeat("A", 2000)+`"}`, 400, "bad_request", "vars_reveal", "invalid")
 	check("POST", "/web/check", token, `{"source":"deployed","revision":"x"}`, 400, "bad_request", "check", "invalid")
 	check("POST", "/web", token, `{"dir":"/etc","file":"compose.yaml"}`, 422, "compose_dir_invalid", "register", "invalid")
+}
+
+// The job routes: elevation, form, the own job only; no availability gate and
+// polling is not audited.
+func TestComposeJobRoutes(t *testing.T) {
+	available := false
+	s, events := newComposeServer(t, &available)
+	h := s.Handler()
+	token, ok := s.elevations.issue("alex", time.Now())
+	if !ok {
+		t.Fatal("no grant")
+	}
+	job := composeRoute + "-jobs/" + strings.Repeat("j", 22)
+	for _, c := range []struct {
+		method, path, token, body string
+		status                    int
+		code, audit               string
+	}{
+		{"GET", job, "", "", 403, "elevation_required", "denied denied"},
+		{"POST", job + "/cancel", "", "{}", 403, "elevation_required", "denied denied"},
+		{"GET", job, token, "", 404, "not_found", ""},
+		{"GET", job + "?from=-1", token, "", 400, "bad_request", ""},
+		{"GET", job + "?from=1234567890123", token, "", 400, "bad_request", ""},
+		{"GET", composeRoute + "-jobs/short", token, "", 404, "not_found", ""},
+		{"POST", job + "/cancel", token, "{}", 404, "not_found", "job_cancel invalid"},
+		{"POST", job + "/cancel", token, `{"x":1}`, 400, "bad_request", "job_cancel invalid"},
+		{"POST", composeRoute + "-jobs/short/cancel", token, "{}", 404, "not_found", "job_cancel invalid"},
+	} {
+		*events = nil
+		w := stackRouteRequest(t, h, 1000, c.method, c.path, c.token, c.body)
+		if w.Code != c.status || !strings.Contains(w.Body.String(), `"error":"`+c.code+`"`) {
+			t.Errorf("%s %s = %d %s, want %d %s", c.method, c.path, w.Code, w.Body, c.status, c.code)
+		}
+		got := ""
+		for _, e := range *events {
+			got += e.Operation + " " + e.Outcome
+		}
+		if got != c.audit {
+			t.Errorf("%s %s: audit = %q, want %q", c.method, c.path, got, c.audit)
+		}
+	}
+	for _, method := range []string{"GET", "POST"} {
+		path := job
+		if method == "POST" {
+			path += "/cancel"
+		}
+		if w := stackRouteRequest(t, h, 1001, method, path, token, "{}"); w.Code != http.StatusForbidden {
+			t.Errorf("%s from another UID = %d", method, w.Code)
+		}
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -30,9 +31,13 @@ type Config struct {
 	Policy *dockeredit.Policy
 	// Reserved are the host ports of Dockpit and SSH.
 	Reserved dockeredit.PortSet
-	// Folders decides which missing bind folders may be created; nil creates
-	// none.
-	Folders FolderRules
+	// Folders creates the missing bind folders (E-5); nil creates none.
+	Folders dockeredit.StackFolderMaker
+	// JobLock takes the lock the helper shares between all changing jobs; nil
+	// uses one of this service.
+	JobLock func() (release func(), ok bool)
+	// Audit receives the records of jobs, which end after their request.
+	Audit func(AuditEvent)
 	// Probe replaces the availability check (tests); nil checks the host.
 	Probe func(context.Context) Availability
 }
@@ -55,16 +60,31 @@ type Service struct {
 	mounts                               func() ([]dockeredit.MountEntry, error)
 	policy                               *dockeredit.Policy
 	reserved                             dockeredit.PortSet
-	folders                              FolderRules
+	folders                              dockeredit.StackFolderMaker
 	stateDir, helperSocket, dockerSocket string
 	gate                                 dockeredit.PreviewGate
 	nonces                               dockeredit.NonceStore
 
-	mu      sync.Mutex
-	changes limiter
-	reveals limiter
-	gets    limiter
-	wg      sync.WaitGroup
+	// The parts of a deployment.
+	up     upRunner
+	socket func() (string, uint32, bool)
+	lock   func() (func(), bool)
+	runDir string
+	audit  func(AuditEvent)
+	// recovering is set while a killed job is being ended.
+	recovering atomic.Bool
+	recoverMu  sync.Mutex
+
+	// mu serialises changes and guards the fields below.
+	mu sync.Mutex
+	// jobs are the running and recent jobs, active the stack one works on.
+	jobs     map[string]*job
+	active   string
+	stopping bool
+	changes  limiter
+	reveals  limiter
+	gets     limiter
+	wg       sync.WaitGroup
 }
 
 // New returns a Service. Call [Service.Start] before using it.
@@ -73,11 +93,27 @@ func New(c Config) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
+	checks := newChecker(c.DockerSocket)
 	probe := c.Probe
 	if probe == nil {
-		probe = newChecker(c.DockerSocket).check
+		probe = checks.check
+	}
+	audit := c.Audit
+	if audit == nil {
+		audit = func(AuditEvent) {}
+	}
+	lock := c.JobLock
+	if lock == nil {
+		var own sync.Mutex
+		lock = func() (func(), bool) {
+			if !own.TryLock() {
+				return nil, false
+			}
+			return own.Unlock, true
+		}
 	}
 	return &Service{
+		up: newUpUnit(), socket: checks.socket, lock: lock, runDir: composeRunDir, audit: audit, jobs: map[string]*job{},
 		store: store{stateDir: c.StateDir}, lookup: c.Lookup, isAdmin: c.IsAdmin, engine: c.Engine, log: log,
 		probe: probe, runner: newFileUnit(c.HelperSocket, c.DockerSocket), now: time.Now,
 		config: newConfigUnit(c.HelperSocket, c.DockerSocket), mounts: readMounts, policy: c.Policy,
@@ -87,8 +123,9 @@ func New(c Config) *Service {
 	}
 }
 
-// Start removes temporary files of interrupted writes and stops a worker unit
-// an earlier process may have left. The latter runs in the background.
+// Start removes temporary files of interrupted writes, stops the units an
+// earlier process may have left and ends its jobs. The latter runs in the
+// background.
 func (s *Service) Start() {
 	if err := s.store.clean(); err != nil {
 		s.log.Warn("compose storage", "error", err)
@@ -101,9 +138,11 @@ func (s *Service) Start() {
 		s.wg.Add(1)
 		u.start(s.wg.Done)
 	}
+	s.recovering.Store(true)
+	s.wg.Go(func() { s.recover() })
 }
 
-// Wait waits for the background work of [Service.Start].
+// Wait waits for the background work of [Service.Start] and the running jobs.
 func (s *Service) Wait() { s.wg.Wait() }
 
 // Availability reports whether Compose can be used; it is checked anew at every
@@ -261,7 +300,12 @@ func (s *Service) Get(ctx context.Context, actor, name string, ev *AuditEvent) (
 		return none, err
 	}
 	out := GetResult{Name: name, Dir: p.Dir, File: p.File, Owner: p.OwnerName, FileState: FileOK,
-		Profiles: []string{}, Variables: v.names(), VarsRevision: v.VarsRevision, LastOutcome: p.LastOutcome}
+		Profiles: append([]string{}, p.Profiles...), Variables: v.names(), VarsRevision: v.VarsRevision,
+		LastOutcome: p.LastOutcome, LastJobID: p.LastJobID}
+	if d := p.Deployed; d != nil {
+		out.Deployed = &DeployedInfo{At: d.At, By: d.By, Revision: d.Revision, VarsRevision: d.VarsRevision,
+			Profiles: append([]string{}, d.Profiles...)}
+	}
 	switch {
 	case !m.ownedBy(p.OwnerUID):
 		out.FileState, out.ReadonlyReason = FileOwnerChanged, ReadonlyOwnerChanged
@@ -332,6 +376,9 @@ func (s *Service) Register(ctx context.Context, actor, name string, in RegisterR
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.idle(name); err != nil {
+		return none, err
+	}
 	if err := s.free(name, in.Dir); err != nil {
 		return none, err
 	}
@@ -449,6 +496,9 @@ func (s *Service) Save(ctx context.Context, actor, name string, in SaveRequest, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.idle(name); err != nil {
+		return none, err
+	}
 	p, _, err := s.load(name)
 	if err != nil {
 		return none, err
@@ -535,6 +585,9 @@ func (s *Service) VarsSave(ctx context.Context, actor, name string, in VarsSaveR
 	defer s.mu.Unlock()
 	if ctx.Err() != nil {
 		return none, &Error{Code: CodeBusy, RetryAfter: 2}
+	}
+	if err := s.idle(name); err != nil {
+		return none, err
 	}
 	p, v, err := s.load(name)
 	if err != nil {
@@ -629,6 +682,9 @@ func (s *Service) VarsImport(ctx context.Context, actor, name string, in ImportR
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.idle(name); err != nil {
+		return none, err
+	}
 	p, v, err := s.load(name)
 	if err != nil {
 		return none, err

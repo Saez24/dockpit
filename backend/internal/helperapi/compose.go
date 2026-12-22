@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -27,7 +28,15 @@ const (
 	// A check runs Compose and outlasts the server's WriteTimeout.
 	composeCheckTimeout = 85 * time.Second
 	composeCheckWrite   = composeCheckTimeout + 5*time.Second
+	// A deployment repeats the check before it answers.
+	composeDeployTimeout = 55 * time.Second
+	composeDeployWrite   = composeDeployTimeout + 5*time.Second
 )
+
+// composeJobsPath holds the jobs, beside the stacks and not below them.
+const composeJobsPath = composePath + "-jobs"
+
+var reJobLine = regexp.MustCompile(`^\d{1,12}$`)
 
 // composeCall is one request behind the gates.
 type composeCall struct {
@@ -37,8 +46,11 @@ type composeCall struct {
 	user string
 	name string
 	ev   *compose.AuditEvent
-	// recorded is set once the event is written already (vars.reveal).
+	// recorded is set once the event is written already (vars.reveal,
+	// deploy).
 	recorded bool
+	// status is the success status, 200 if not set.
+	status int
 }
 
 func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
@@ -53,6 +65,73 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("POST "+composePath+"/{name}/vars/reveal", compose.OpVarsReveal, revealTimeout, s.composeReveal)
 	route("POST "+composePath+"/{name}/vars/import", compose.OpVarsImport, composeTimeout, s.composeImport)
 	route("POST "+composePath+"/{name}/check", compose.OpCheck, composeCheckTimeout, s.composeCheck)
+	route("POST "+composePath+"/{name}/deploy", compose.OpDeploy, composeDeployTimeout, s.composeDeploy)
+	mux.HandleFunc("GET "+composeJobsPath+"/{jobId}", s.handleComposeJob)
+	mux.HandleFunc("POST "+composeJobsPath+"/{jobId}/cancel", s.handleComposeCancel)
+}
+
+// composeDenied refuses a request without Verwaltungszugriff.
+func (s *Server) composeDenied(w http.ResponseWriter, r *http.Request, user string) {
+	s.composeAudit(compose.AuditEvent{Operation: compose.OpDenied, Outcome: compose.OutcomeDenied, User: user,
+		RequestID: reqinfo.ID(r.Context())})
+	writeEdit(w, http.StatusForbidden, composeErrorBody{Error: compose.CodeElevation})
+}
+
+// handleComposeJob serves compose.job. It does not extend the grant, needs no
+// Compose and is not audited.
+func (s *Server) handleComposeJob(w http.ResponseWriter, r *http.Request) {
+	user := s.elevations.peek(bearer(r), time.Now())
+	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
+		s.composeDenied(w, r, user)
+		return
+	}
+	var from int64
+	if v := r.URL.Query().Get("from"); v != "" {
+		if !reJobLine.MatchString(v) {
+			composeError(w, &compose.AuditEvent{}, &compose.Error{Code: compose.CodeBadRequest})
+			return
+		}
+		from, _ = strconv.ParseInt(v, 10, 64) // digits only, fits
+	}
+	id := r.PathValue("jobId")
+	if !compose.ValidJobID(id) {
+		composeError(w, &compose.AuditEvent{}, &compose.Error{Code: compose.CodeJobNotFound})
+		return
+	}
+	out, err := s.Compose.Job(user, id, from)
+	if err != nil {
+		composeError(w, &compose.AuditEvent{}, err)
+		return
+	}
+	writeStackJSON(w, out, compose.MaxResponse)
+}
+
+// handleComposeCancel serves compose.job.cancel; it needs no Compose.
+func (s *Server) handleComposeCancel(w http.ResponseWriter, r *http.Request) {
+	user := s.elevations.use(bearer(r), time.Now())
+	if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
+		s.composeDenied(w, r, user)
+		return
+	}
+	ev := &compose.AuditEvent{Operation: compose.OpJobCancel, User: user, RequestID: reqinfo.ID(r.Context())}
+	defer func() { s.composeAudit(*ev) }()
+	_, err := composeBody(&composeCall{w: w, r: r}, compose.MaxSmallBody, func(body io.Reader) (struct{}, error) {
+		return struct{}{}, compose.DecodeCancel(body)
+	})
+	id := r.PathValue("jobId")
+	if err == nil && !compose.ValidJobID(id) {
+		err = &compose.Error{Code: compose.CodeJobNotFound}
+	}
+	var out compose.CancelResult
+	if err == nil {
+		out, err = s.Compose.Cancel(user, id, ev)
+	}
+	if err != nil {
+		composeError(w, ev, err)
+		return
+	}
+	ev.Outcome = compose.OutcomeSuccess
+	writeStackJSON(w, out, compose.MaxResponse)
 }
 
 func (s *Server) composeAudit(ev compose.AuditEvent) {
@@ -79,9 +158,7 @@ func (s *Server) composeElevated(op string, timeout time.Duration, handle func(*
 	return func(w http.ResponseWriter, r *http.Request) {
 		user := s.elevations.use(bearer(r), time.Now())
 		if user == "" || s.ElevateAuthorize == nil || !s.ElevateAuthorize(user) {
-			s.composeAudit(compose.AuditEvent{Operation: compose.OpDenied, Outcome: compose.OutcomeDenied, User: user,
-				RequestID: reqinfo.ID(r.Context())})
-			writeEdit(w, http.StatusForbidden, composeErrorBody{Error: compose.CodeElevation})
+			s.composeDenied(w, r, user)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
@@ -107,7 +184,11 @@ func (s *Server) composeElevated(op string, timeout time.Duration, handle func(*
 			return
 		}
 		ev.Outcome = compose.OutcomeSuccess
-		writeStackJSON(w, out, compose.MaxResponse)
+		if call.status == 0 {
+			writeStackJSON(w, out, compose.MaxResponse)
+			return
+		}
+		writeEdit(w, call.status, out)
 	}
 }
 
@@ -184,6 +265,33 @@ func (s *Server) composeCheck(c *composeCall) (any, error) {
 	return s.Compose.Check(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev)
 }
 
+func (s *Server) composeDeploy(c *composeCall) (any, error) {
+	req, err := composeBody(c, compose.MaxDeployBody, compose.DecodeDeploy)
+	if err != nil {
+		return nil, err
+	}
+	// An unsupported writer keeps the server deadline.
+	_ = http.NewResponseController(c.w).SetWriteDeadline(time.Now().Add(composeDeployWrite))
+	out, err := s.Compose.Deploy(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev,
+		func(ev compose.AuditEvent) error {
+			if s.ComposeAuditSync == nil {
+				return errors.New("no audit")
+			}
+			if err := s.ComposeAuditSync(ev); err != nil {
+				return err
+			}
+			c.recorded = true
+			return nil
+		})
+	if err != nil {
+		// A refusal after the start record gets its own.
+		c.recorded = false
+		return nil, err
+	}
+	c.status = http.StatusAccepted
+	return out, nil
+}
+
 // composeErrorBody is the error answer of the compose routes.
 type composeErrorBody struct {
 	Error  string `json:"error"`
@@ -224,6 +332,9 @@ var composeFailures = map[string]struct {
 	compose.CodeConflict:             {http.StatusConflict, compose.OutcomeConflict},
 	compose.CodeDockerUnavailable:    {http.StatusServiceUnavailable, compose.OutcomeUnavailable},
 	compose.CodeTooManyConfirmations: {http.StatusTooManyRequests, compose.OutcomeRateLimited},
+	compose.CodeAckRequired:          {http.StatusConflict, compose.OutcomeConflict},
+	compose.CodeDenied:               {http.StatusForbidden, compose.OutcomeDenied},
+	compose.CodeJobNotFound:          {http.StatusNotFound, compose.OutcomeInvalid},
 }
 
 // writeStackJSONStatus writes an error body that may be larger than those of

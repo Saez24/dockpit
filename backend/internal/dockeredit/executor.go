@@ -123,6 +123,16 @@ type JobStatus struct {
 	done time.Time
 }
 
+// TryJobLock takes the helper-wide job lock for a changing job outside this
+// package (stacks with Docker Compose). It reports false while another job or
+// a recovery holds it.
+func (s *Service) TryJobLock() (release func(), ok bool) {
+	if !s.jobs.run.TryLock() {
+		return nil, false
+	}
+	return s.jobs.run.Unlock, true
+}
+
 // jobManager holds the helper-wide job lock, the lock set of full
 // container IDs and the in-memory job table.
 type jobManager struct {

@@ -243,10 +243,21 @@ func parseVersion(out string) (version string, ok, evaluated bool) {
 // a socket of root with a group other than 0, writable for that group and not
 // for others, below directories only root can change.
 func (c *checker) socketUsable() bool {
+	_, _, ok := c.socket()
+	return ok
+}
+
+// socket returns the resolved Docker socket and its group for the up unit, if
+// it is usable.
+func (c *checker) socket() (string, uint32, bool) {
 	if !path.IsAbs(c.dockerSocket) {
-		return false
+		return "", 0, false
 	}
 	resolved, st, err := c.trusted(c.dockerSocket)
-	return err == nil && reSocket.MatchString(resolved) && st.mode&fs.ModeSocket != 0 &&
+	ok := err == nil && reSocket.MatchString(resolved) && st.mode&fs.ModeSocket != 0 &&
 		st.uid == 0 && st.gid != 0 && st.mode.Perm()&0o020 != 0 && st.mode.Perm()&0o002 == 0
+	if !ok {
+		return "", 0, false
+	}
+	return resolved, st.gid, true
 }

@@ -51,6 +51,7 @@ type project struct {
 	SavedAt       time.Time `json:"savedAt"`
 	Profiles      []string  `json:"profiles"`
 	LastOutcome   string    `json:"lastOutcome"`
+	LastJobID     string    `json:"lastJobId,omitempty"`
 	Takeover      *takeover `json:"takeover,omitempty"`
 	Deployed      *deployed `json:"deployed,omitempty"`
 }
@@ -60,7 +61,8 @@ func (p *project) validate(name string) error {
 		strings.Count(p.Dir, "/") >= 3 && ValidFile(p.File) && p.OwnerUID >= minUID && p.OwnerUID <= maxUID &&
 		dockeredit.ValidSecretOwnerName(p.OwnerName) && dockeredit.ValidSecretOwnerName(p.CreatedBy) &&
 		dockeredit.ValidSecretOwnerName(p.SavedBy) && !p.CreatedAt.IsZero() && !p.SavedAt.IsZero() &&
-		ValidRevision(p.SavedRevision) && len(p.Profiles) == 0 && p.LastOutcome == "" &&
+		ValidRevision(p.SavedRevision) && validProfiles(p.Profiles) && ValidOutcome(p.LastOutcome) &&
+		(p.LastJobID == "" || ValidJobID(p.LastJobID)) &&
 		p.Deployed.valid() && p.Takeover.valid()
 	if !ok {
 		return errors.New("invalid project metadata")
@@ -358,6 +360,65 @@ func (s store) load(name string) (*project, *variables, error) {
 		return broken(err)
 	}
 	return &p, &v, nil
+}
+
+// files returns the file names of the project name.
+func (s store) files(name string) ([]string, error) {
+	root, err := s.root()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := openDirIn(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	list, err := entries(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, e := range list {
+		out = append(out, e.Name())
+	}
+	return out, nil
+}
+
+// read reads file of the project name strictly.
+func (s store) read(name, file string, limit int64, v any) error {
+	root, err := s.root()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := openDirIn(root, name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return readFile(dir, file, limit, v)
+}
+
+// remove deletes file of the project name; a missing one is no error.
+func (s store) remove(name, file string) error {
+	root, err := s.root()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := openDirIn(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return syncRoot(dir)
 }
 
 // write replaces file of the project name atomically with mode 0600.

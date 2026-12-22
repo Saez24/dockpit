@@ -66,6 +66,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == compose.ConfigWorkerCommand {
 		os.Exit(runWorker(compose.ConfigWorkerCommand, os.Args[2:], os.Stdin, os.Stdout, os.Stderr, composescan.RunConfigWorker))
 	}
+	if len(os.Args) > 1 && os.Args[1] == compose.UpWorkerCommand {
+		os.Exit(runWorker(compose.UpWorkerCommand, os.Args[2:], os.Stdin, os.Stdout, os.Stderr, compose.RunUpWorker))
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli(os.Args[1], os.Args[2:]))
 	}
@@ -160,13 +163,6 @@ func main() {
 	if portsErr != nil {
 		editLog.Warn("compose: -reserved-ports missing or invalid, no port warnings", "error", portsErr)
 	}
-	srv.Compose = compose.New(compose.Config{
-		StateDir: *stateDir, HelperSocket: *sock, DockerSocket: *dockerSocket,
-		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Engine: dockeredit.NewHTTPEngine(*dockerSocket), Log: editLog,
-		Policy: pol, Reserved: stackPorts, Folders: srv.Folders.DirMaker(),
-	})
-	srv.ComposeAudit, srv.ComposeAuditSync = journalAudit.HelperCompose, journalAudit.HelperComposeSync
-	srv.Compose.Start()
 	pull := pullService(*dockerSocket, pol, polErr, editLog, journalAudit)
 	// Built before the pull service starts: its jobs record the origin proof.
 	updates := updatecheck.New(updatecheck.Config{
@@ -203,6 +199,27 @@ func main() {
 			edit.Interrupt()
 		}()
 	}
+
+	composeConfig := compose.Config{
+		StateDir: *stateDir, HelperSocket: *sock, DockerSocket: *dockerSocket,
+		Lookup: dockeredit.LookupUser, IsAdmin: elevateAuthorize, Engine: dockeredit.NewHTTPEngine(*dockerSocket), Log: editLog,
+		Policy: pol, Reserved: stackPorts, Folders: srv.Folders.DirMaker(), Audit: journalAudit.HelperCompose,
+	}
+	// One lock for every changing job of the helper; without the edit module
+	// the stacks have their own.
+	if srv.Edit != nil {
+		composeConfig.JobLock = srv.Edit.TryJobLock
+	}
+	stacks := compose.New(composeConfig)
+	srv.Compose = stacks
+	srv.ComposeAudit, srv.ComposeAuditSync = journalAudit.HelperCompose, journalAudit.HelperComposeSync
+	stacks.Start()
+	// SIGTERM: a running up is stopped at once and counts as interrupted
+	// (stack-compose spec §8).
+	go func() {
+		<-ctx.Done()
+		stacks.Interrupt()
+	}()
 
 	// After Stacks is set; ends with SIGTERM, also in the middle of a run.
 	updates.Start(ctx)
@@ -263,6 +280,8 @@ func main() {
 		cancel()
 	}
 	pull.Wait()
+	// As for Edit: independent of the signal goroutine's scheduling.
+	stacks.Interrupt()
 	srv.Compose.Wait()
 	updates.Wait()
 	log.Print("dockpit-helper beendet")

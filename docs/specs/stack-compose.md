@@ -64,8 +64,8 @@ Neues Verzeichnis neben dem alten `stacks/` (S-4):
                             savedRevision, savedBy, savedAt, profiles[],
                             lastOutcome, lastJobId, takeover{…}, deployed{…}
     vars.json         0600  Variablen samt Werten, varsRevision, changedBy/At
-    deployed.json     0600  Modell des letzten erfolgreichen Bereitstellens (enthält Geheimnisse)
-    deployed.env      0600  nur die Werte für secrets: environment: dieses Modells
+    deployed-<jobId>.json 0600  Modell des letzten erfolgreichen Bereitstellens (enthält Geheimnisse)
+    deployed-<jobId>.env  0600  nur die Werte für secrets: environment: dieses Modells
     job.json          0600  nur während eines Jobs (ohne Werte)
 /run/dockpit-compose/                        0750 root:root, Laufzeitdateien 0600
 ```
@@ -856,6 +856,59 @@ B2 gebaut: Config-Worker, Modell- und Pfadprüfung, `POST /{name}/check`.
 **Nicht nachgewiesen:** Stack `network` mit und ohne `migration` (nicht angefasst); `label_file`-Ergänzung nach `check` gegen den Container (braucht `deploy`, B3); Inhalt der Variablenliste unter 2.30.2 auf der VM; Debian 12.
 
 **Nach der Sicherheitsprüfung (B2-1 bis B2-4):** gekürzte Warnliste → `model_limit`; Symlinks der Eingabepfade zählen für Schreiber und `bind_contains_project`; Volume-Labels am Dienst sind reserviert; Maskieren vor dem Kürzen; abgelaufene Zeit → `config_timeout` (auf der VM noch nicht erneut gemessen).
+
+## 25. Nachtrag B3 (2026-12-22)
+
+B3 gebaut: `deploy`, Job, Ausgabe, Erfolg, fehlende Bind-Ordner. Die Punkte „Offen für B2“ aus §23 sind am Code erledigt.
+
+**Abweichungen und Festlegungen der Umsetzung:**
+
+- Angelegte Ordner werden nur zurückgebaut, solange `up` nicht gestartet wurde; danach können Container auf sie verweisen.
+- `GET /{name}` liefert zusätzlich `lastJobId`, damit die Oberfläche einen Job nach dem Neuladen wiederfindet.
+- Ungültige Nonce und falscher `confirmName`: `403 denied`; unbekannter oder fremder Job: `404 not_found`.
+- Die bestätigten Container-IDs einer Übernahme werden vor `up` gespeichert, nicht erst beim Erfolg.
+- Ist die `up`-Unit nicht nachweislich inaktiv: `failed` mit `reason: unit`; der nächste Lauf wird am Unit-Zustand abgewiesen.
+- Ohne Bearbeiten-Modul hat der Weg eine eigene Job-Sperre, sonst die des Helpers.
+
+**Nach der Sicherheitsprüfung (M-1, M-2, N-1 bis N-5):**
+
+- Übernahme-IDs werden erst unmittelbar vor `up` gespeichert (nicht beim Jobstart, siehe oben) und zurückgenommen, wenn `up` nachweislich nicht lief (`sandbox_incomplete` oder Plan nie übergeben). Scheitert das Speichern, läuft kein `up`.
+- Ist die Unit nicht nachweislich inaktiv, bleibt der Ausgang `failed`/`unit`, auch bei Abbruch oder SIGTERM.
+- Der bereitgestellte Stand liegt je Job in `deployed-<jobId>.json` und `.env`; `project.json` nennt ihn (`deployed.state`). Sein atomares Schreiben schaltet den ganzen Stand um, nicht benannte Dateien werden danach und beim Start gelöscht. Wo §3 bis §11 `deployed.json` nennen, ist diese Datei gemeint.
+- Scheitert beim Start der Inaktiv-Nachweis: Audit `recovery`/`failed`; `deploy` antwortet `busy`, bis ein neuer Versuch gelingt.
+- Audit: `origin_dirs` bei Übernahme, `images` auch bei `failed`, `cancelled`, `interrupted`, teilweise angelegte Ordner unter `created_dirs`.
+- `job.cancel` antwortet `{jobId, stack}`.
+
+**Offen für K1:** Die Helper-Unit bekommt `RuntimeDirectory=dockpit-compose`. Die frühere Begründung (ohne sie scheitere `deploy` mit `reason: state`) ist auf Debian 13 widerlegt, siehe §26.
+
+**Offen (VM):** siehe §26.
+
+## 26. VM-Nachweis B3 (2026-12-22)
+
+Debian 13 (systemd 257.13, Kernel 6.12.118, Docker 29.10.0, Compose 5.8.0 und das Release-Binary 2.30.2), Stand `93174e5`, echter Helper und `dockpitd`, Units unter `/run`, Wegwerfkonten, Rückbau vollständig. Langsame oder hängende Pulls kamen aus einer Test-Registry auf `127.0.0.1`.
+
+| Nachweis | Befund |
+|---|---|
+| SC-V-5 Ordner | fehlende Bind-Ordner samt Zwischenordner gehören dem Admin (`0700`), nichts Neues im Home gehört root |
+| SC-V-5 Abbruch beim Pull | `cancelled` nach 1,2 s, Unit inaktiv, kein Container, Pull läuft nicht weiter, Ordner bleiben, `.env`- und `job.json`-Datei weg |
+| Helper-SIGTERM beim Pull und während `up` (`service_healthy`) | `interrupted`, weit unter 70 s; nach Neustart `lastOutcome: interrupted`, Job `404`. Bei SIGTERM während `up` bleiben erzeugte Container stehen |
+| Helper-SIGKILL beim Pull | Start stoppt die `up`-Unit, `lastOutcome: interrupted`, Audit, Laufzeitdateien weg |
+| SC-13 | laufend und Einmal-Dienst `applied`; unhealthy, Neustartschleife (Exit 0 und 1) und Exit 3 `failed`/`verify`, kein `deployed` |
+| `label_file` nach `check` geändert | `deploy` `409`, kein Container; geändert während `up` läuft: nur die geprüften Labels im Container |
+| `secrets`/`configs: environment:` | Wert im Container, nicht in dessen Umgebung; unverändert keine Neuerstellung; geändert: `forceRecreate`, alle Dienste neu |
+| Werte | in Journal, Audit, Antworten, Job-Ausgabe und `project.json` nicht gefunden |
+| `up`-Unit im Lauf | per D-Bus aus dem Helper gestartet, `DynamicUser`, Gruppe des Sockets, `CapEff`/`CapBnd` 0, `NoNewPrivs`, Seccomp, feste Umgebung, argv von Compose wie §5.3 |
+| `systemd-analyze security` | `dockpit-compose-up` 0.6 (während des Laufs), `dockpit-helper` 4.5, `dockpitd` 1.3 |
+| SC-20 | Drop-ins `PrivateNetwork=no`, `ProtectHome=no`, `BindPaths=/run/dockpit`, `BindPaths=/run/dbus`: je `reason: sandbox`; `DynamicUser=no`: `reason: unit`; nie ein Container |
+| `socket()` je Unit (Sonde mit den übergebenen Eigenschaften) | nur `up` darf `AF_UNIX` (Docker-Socket erreichbar, Helper-Socket, D-Bus und systemd `ENOENT`); `stackfile`, `stackconfig`, `stackdir` `EAFNOSUPPORT`; überall kein `AF_INET`/`INET6`/`NETLINK`/`PACKET`, `io_uring` `EPERM`, nur `lo` |
+| SC-17 unter `strace`, echter Worker, 5.8.0 und 2.30.2 | kein `open` auf eine vom Modell benannte Datei; einziger Zugriff `stat` auf die Quelle von `secrets: file:` (`EACCES`). Modell: `env_file`, `include`, `extends`, `label_file` und `use_api_socket` (nur 5.8.0), `secrets`/`configs`, `devices`, `volumes_from`, `post_start`/`pre_stop`, `logging`, `blkio_config`, `sysctls`, Volume `image` (nur 5.8.0) |
+| SC-17, `gpus`, `deploy.resources` mit `devices`/`generic_resources` | ohne GPU scheitert der Start in dockerd (`reason: up`); bis dahin ebenfalls kein Öffnen |
+
+**Abweichung von der Annahme in §25:** Im Mount-Namespace des Helpers ist `/run` trotz `ProtectSystem=strict` beschreibbar (`mountinfo`: `rw`). Ohne `RuntimeDirectory=dockpit-compose` legt der Helper den Ordner selbst an und `deploy` gelingt. systemd.exec(5) nennt als Ausnahmen von `strict` nur `/dev`, `/proc` und `/sys`. Für Elena: Die Sandbox der Helper-Unit begrenzt Schreibzugriffe unter `/run` nicht. K1 setzt die `RuntimeDirectory` trotzdem (Modus, Aufräumen beim Stoppen, Debian 12 nicht gemessen).
+
+**Kleiner Punkt:** Der Audit-Eintrag `compose_job_cancel` von `dockpitd` hat einen leeren Stack; der Eintrag des Helpers nennt ihn.
+
+**Offen:** SC-V-4 (Konsolen-`up` nach dem Bereitstellen) ist nicht gemessen: Die Auto-Mode-Prüfung der Arbeitssitzung hat den Lauf abgelehnt, er braucht die Freigabe des Nutzers. Außerdem Debian 12.
 
 ## Quellen
 

@@ -62,6 +62,12 @@ type env struct {
 	configErr   error
 	configPlans []ConfigPlan
 	mounted     []dockeredit.MountEntry
+	// images are image inspects by reference.
+	images map[string]string
+}
+
+func (e *env) ImageInspect(_ context.Context, ref string) ([]byte, error) {
+	return inspect(e.images, ref)
 }
 
 func (e *env) ContainersByLabel(context.Context, ...string) ([]dockeredit.StackContainer, error) {
