@@ -187,7 +187,7 @@ Du kannst die Seite verlassen, der Vorgang läuft weiter.
 - Aktualisieren: nur mit `deployed`; `check {source:"deployed", pull:"always", waitSeconds}` → §6. Erläuterung steht dauerhaft daneben (§4) und in der Job-Ansicht.
 - Stoppen/Starten: ein Klick → Job-Ansicht. Fremde Container werden genannt.
 - Entfernen: `stack-remove-dialog` als Vorlage (Vorschau „Wird entfernt“/„Bleibt erhalten“, „Volumes löschen“ aus, neue Vorschau beim Umschalten, Countdown, byte-genauer Name). Zusatz: „Datei und Ordner bleiben.“
-- Registrierung löschen: nur Eigentümer anzeigen; zusätzlich bei `readonlyReason` `account`/`owner_changed` (der Server entscheidet, N-2). Bei Containern `disabledInteractive` mit „Erst Stack entfernen.“ Dialog: was verloren geht (Registrierung, **Namen aller gespeicherten Variablen**, bereitgestellter Stand), was bleibt (Datei), Name eintippen.
+- Registrierung löschen: allen Admins mit Verwaltungszugriff anzeigen; ob es erlaubt ist, entscheidet der Server (N-2, `403 compose_file_readonly`). Bei Containern `disabledInteractive` mit „Erst Stack entfernen.“ Dialog: was verloren geht (Registrierung, **Namen aller gespeicherten Variablen**, bereitgestellter Stand), was bleibt (Datei), Name eintippen.
 
 ## 10. A11y-Abnahme (WCAG 2.2 AA)
 - Ziele 44 px (coarse), 32 px nur `(pointer:fine) and (not (any-pointer:coarse))`; über `--ed-ctl`. Auch für „Anzeigen“, „Entfernen“, Profile, Radios.
