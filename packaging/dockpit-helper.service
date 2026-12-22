@@ -24,6 +24,11 @@ Restart=on-failure
 TimeoutStopSec=70s
 NoNewPrivileges=yes
 UMask=0077
+# Keine Core-Dumps: Der Speicher des Helpers enthält Passwörter und künftig
+# Registry-Token (docs/specs/updates-registry-settings.md, §2). Bei core_pattern
+# mit Pipe setzt der Kernel die Grenze nicht selbst durch; systemd-coredump
+# beachtet sie (VM-Nachweis UR-V-8).
+LimitCORE=0
 PrivateTmp=yes
 # Bewusst kein PrivatePIDs= (systemd >= 257) und kein ProtectProc=/ProcSubset=:
 # Die Container-Bearbeitung liest /proc/1/mountinfo (C2, gleicher Mount-Namespace
