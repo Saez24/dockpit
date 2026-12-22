@@ -3,12 +3,15 @@ package api
 import (
 	"errors"
 	"io"
+	"maps"
 	"mime"
+	"net"
 	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -33,6 +36,7 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("PUT /api/docker/compose/{name}/vars", compose.OpVarsSave, s.composeVarsSave)
 	route("POST /api/docker/compose/{name}/vars/reveal", compose.OpVarsReveal, s.composeReveal)
 	route("POST /api/docker/compose/{name}/vars/import", compose.OpVarsImport, s.composeImport)
+	route("POST /api/docker/compose/{name}/check", compose.OpCheck, s.composeCheck)
 }
 
 // composeRequest is one request behind the elevation gate. A handler writes
@@ -186,6 +190,10 @@ func (s *Server) composeVarsSave(c *composeRequest) error {
 	if err != nil {
 		return err
 	}
+	// Both audit sides name what was asked for, also if it fails.
+	if validKeys(slices.Collect(maps.Keys(req.Set))) && validKeys(req.Delete) {
+		c.ev.Vars, c.ev.Removed = slices.Sorted(maps.Keys(req.Set)), slices.Sorted(slices.Values(req.Delete))
+	}
 	var out compose.VarsResult
 	if err := s.edit.ComposeVarsSave(c.r.Context(), c.name, c.token, &req, &out); err != nil {
 		return err
@@ -193,12 +201,6 @@ func (s *Server) composeVarsSave(c *composeRequest) error {
 	if !validNames(out.Variables) || !validVarsRevision(out.VarsRevision) {
 		return errComposeProjection
 	}
-	// The helper accepted the request, so its names are valid.
-	for k := range req.Set {
-		c.ev.Vars = append(c.ev.Vars, k)
-	}
-	slices.Sort(c.ev.Vars)
-	c.ev.Removed = req.Delete
 	writeComposeJSON(c.w, out)
 	return nil
 }
@@ -251,12 +253,43 @@ func writeComposeJSON(w http.ResponseWriter, v any) {
 	httpjson.Write(w, http.StatusOK, v)
 }
 
+func validKeys(names []string) bool {
+	return len(names) <= maxComposeVars &&
+		!slices.ContainsFunc(names, func(k string) bool { return !compose.ValidKeyForm(k) })
+}
+
+func (s *Server) composeCheck(c *composeRequest) error {
+	req, err := composeBody(s, c, compose.MaxCheckBody, compose.DecodeCheck)
+	if err != nil {
+		return err
+	}
+	c.ev.Source, c.ev.Pull, c.ev.Profiles = req.Source, req.Pull, req.Profiles
+	// The check outlasts the server's WriteTimeout; an unsupported writer keeps
+	// the server deadline.
+	_ = http.NewResponseController(c.w).SetWriteDeadline(time.Now().Add(helperapi.ComposeCheckTimeout + 5*time.Second))
+	start := time.Now()
+	defer func() { c.ev.DurationMS = time.Since(start).Milliseconds() }()
+	var out compose.CheckResult
+	if err := s.edit.ComposeCheck(c.r.Context(), c.name, c.token, &req, &out); err != nil {
+		return err
+	}
+	if err := checkComposeCheck(&out, req); err != nil {
+		return err
+	}
+	auditCheck(c.ev, &out)
+	writeComposeJSON(c.w, out)
+	return nil
+}
+
 // ---- Failures ----
 
 type composeErrorBody struct {
 	Error  httpjson.Code `json:"error"`
 	Reason string        `json:"reason,omitempty"`
 	Key    string        `json:"key,omitempty"`
+	// Findings and ComposeOutput belong to compose_invalid.
+	Findings      []compose.Finding `json:"findings,omitempty"`
+	ComposeOutput string            `json:"composeOutput,omitempty"`
 }
 
 // composeAllowed is the whitelist of status, code and outcome.
@@ -284,6 +317,12 @@ var composeAllowed = map[string]struct {
 	compose.CodeFileInvalid:      {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 	compose.CodeDirInvalid:       {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 	compose.CodeVariable:         {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
+
+	compose.CodeInvalid:              {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
+	compose.CodePreviousUnavailable:  {http.StatusConflict, compose.OutcomeConflict},
+	compose.CodeConflict:             {http.StatusConflict, compose.OutcomeConflict},
+	compose.CodeDockerUnavailable:    {http.StatusServiceUnavailable, compose.OutcomeUnavailable},
+	compose.CodeTooManyConfirmations: {http.StatusTooManyRequests, compose.OutcomeRateLimited},
 }
 
 // composeReasons lists the reasons a code may carry; "" is allowed for the
@@ -307,6 +346,7 @@ func (s *Server) composeFailure(w http.ResponseWriter, r *http.Request, ev *comp
 		local   *compose.Error
 		body    composeErrorBody
 		retry   int
+		unknown bool
 	)
 	switch {
 	case errors.Is(err, errComposeRequest):
@@ -319,6 +359,10 @@ func (s *Server) composeFailure(w http.ResponseWriter, r *http.Request, ev *comp
 		}
 	case errors.Is(err, helperapi.ErrEditUnavailable):
 		ev.Outcome = compose.OutcomeUnavailable
+		// Anything but a failed connect may have reached the helper.
+		if op, ok := errors.AsType[*net.OpError](err); writes(ev.Operation) && !(ok && op.Op == "dial") {
+			ev.Outcome = compose.OutcomeUnknown
+		}
 		s.log.WarnContext(r.Context(), "compose helper unavailable", "err", err)
 		httpjson.Error(w, http.StatusBadGateway, httpjson.CodeHelperUnavailable)
 		return
@@ -333,8 +377,14 @@ func (s *Server) composeFailure(w http.ResponseWriter, r *http.Request, ev *comp
 			s.composeRejected(w, r, ev)
 			return
 		}
-		body = composeErrorBody{Error: httpjson.Code(failure.Code), Reason: failure.Reason, Key: failure.Key}
-		retry = failure.RetryAfter
+		if failure.Code != compose.CodeInvalid && (failure.Findings != nil || failure.Output != "") ||
+			!validFindings(failure.Findings) || len(failure.Output) > compose.MaxComposeOutput {
+			s.composeRejected(w, r, ev)
+			return
+		}
+		body = composeErrorBody{Error: httpjson.Code(failure.Code), Reason: failure.Reason, Key: failure.Key,
+			Findings: failure.Findings, ComposeOutput: failure.Output}
+		retry, unknown = failure.RetryAfter, failure.Unknown
 	default:
 		s.composeRejected(w, r, ev)
 		return
@@ -342,18 +392,33 @@ func (s *Server) composeFailure(w http.ResponseWriter, r *http.Request, ev *comp
 	code := string(body.Error)
 	allowed := composeAllowed[code]
 	ev.Outcome, ev.Reason = allowed.outcome, body.Reason
+	if unknown && writes(ev.Operation) {
+		ev.Outcome = compose.OutcomeUnknown
+	}
+	for _, f := range body.Findings {
+		ev.Findings = append(ev.Findings, f.Code)
+	}
 	switch code {
 	case compose.CodeElevation:
 		s.auth.RejectElevation(r.Context())
-	case compose.CodeRateLimited, compose.CodeBusy:
+	case compose.CodeRateLimited, compose.CodeBusy, compose.CodeTooManyConfirmations:
 		w.Header().Set("Retry-After", strconv.Itoa(min(max(retry, 1), 60)))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpjson.Write(w, allowed.status, body)
 }
 
+// writes reports whether the operation changes files or variables.
+func writes(op string) bool {
+	return op == compose.OpRegister || op == compose.OpSave || op == compose.OpVarsSave || op == compose.OpVarsImport
+}
+
 func (s *Server) composeRejected(w http.ResponseWriter, r *http.Request, ev *compose.AuditEvent) {
 	ev.Outcome = compose.OutcomeFailed
+	// The helper answered something unusable after the change was asked for.
+	if writes(ev.Operation) {
+		ev.Outcome = compose.OutcomeUnknown
+	}
 	s.log.WarnContext(r.Context(), "helper compose answer rejected")
 	httpjson.Error(w, http.StatusBadGateway, httpjson.CodeDockerError)
 }
@@ -393,7 +458,7 @@ var (
 	composeStates = setOf(compose.StateNotDeployed, compose.StateRunning, compose.StatePartial,
 		compose.StateStopped, compose.StateUnknown)
 	composeFileStates = setOf(compose.FileOK, compose.FileMissing, compose.FileOwnerChanged, compose.FileStorageInvalid)
-	composeReadonly   = setOf("", compose.ReadonlyNotOwner, compose.ReadonlyOwnerChanged)
+	composeReadonly   = setOf("", compose.ReadonlyNotOwner, compose.ReadonlyOwnerChanged, compose.ReadonlyAccount)
 	composeSkipped    = setOf(compose.SkipSyntax, compose.SkipInterpolation, compose.SkipReserved, compose.SkipValue,
 		compose.SkipExists, compose.SkipLimit)
 )

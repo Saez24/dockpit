@@ -41,6 +41,21 @@ var composeCalls = []struct{ method, path, body string }{
 	{"PUT", "/web/vars", `{"set":{"A":"SECRET_VALUE"},"delete":["B"],"baseVarsRevision":""}`},
 	{"POST", "/web/vars/reveal", `{"key":"A"}`},
 	{"POST", "/web/vars/import", `{"overwrite":true}`},
+	{"POST", "/web/check", `{"source":"file","revision":"` + composeRev + `","profiles":[],"pull":"missing","waitSeconds":60}`},
+}
+
+func validComposeCheck() map[string]any {
+	none := []any{}
+	return map[string]any{"source": "file", "revision": composeRev, "varsRevision": composeVRev,
+		"modelHash": strings.Repeat("a", 64), "profiles": none, "availableProfiles": none, "pull": "missing",
+		"waitSeconds": 60, "variables": none, "findings": none,
+		"warnings": []any{map[string]any{"code": "privileged", "level": "high", "service": "app",
+			"key": "privileged", "value": "SECRET_VALUE", "new": true}},
+		"needsAck": []any{"warnings"},
+		"plan": map[string]any{"services": none, "networks": none, "volumes": none, "folders": none,
+			"orphans": none, "forceRecreate": false},
+		"inputs": none, "binds": none, "takeover": nil, "draft": nil,
+		"confirmNonce": strings.Repeat("n", 22), "expiresAt": "2026-12-22T12:00:00Z"}
 }
 
 func composeFake(e *stackEnv) {
@@ -49,6 +64,7 @@ func composeFake(e *stackEnv) {
 	e.fake.set("POST "+composeHlp+"/web", stackJSON(200, map[string]any{"revision": composeRev}))
 	e.fake.set("PUT "+composeHlp+"/web", stackJSON(200, map[string]any{"revision": composeRev}))
 	e.fake.set("PUT "+composeHlp+"/web/vars", stackJSON(200, map[string]any{"varsRevision": composeVRev, "variables": []any{"A"}}))
+	e.fake.set("POST "+composeHlp+"/web/check", stackJSON(200, validComposeCheck()))
 	e.fake.set("POST "+composeHlp+"/web/vars/reveal", stackJSON(200, map[string]any{"value": "SECRET_VALUE"}))
 	e.fake.set("POST "+composeHlp+"/web/vars/import", stackJSON(200, map[string]any{"imported": []any{"A"},
 		"skipped": []any{map[string]any{"line": 2, "reason": "exists"}}, "varsRevision": composeVRev}))
@@ -192,5 +208,66 @@ func TestComposeRevealAudit(t *testing.T) {
 	w := e.do("POST", composeBase+"/web/vars/reveal", `{"key":"A"}`, nil, e.s)
 	if w.Code != 500 || errCode(t, w) != "internal" || strings.Contains(w.Body.String(), "SECRET_VALUE") {
 		t.Errorf("reveal = %d %s", w.Code, w.Body)
+	}
+}
+
+// The answer of a check reaches the browser only if every code, level and
+// bound holds; findings of a refusal too.
+func TestComposeCheckProjection(t *testing.T) {
+	e := newStackEnv(t)
+	with := func(key string, value any) map[string]any {
+		m := validComposeCheck()
+		m[key] = value
+		return m
+	}
+	warning := func(code, level string) []any {
+		return []any{map[string]any{"code": code, "level": level, "value": "x", "new": true}}
+	}
+	body := `{"source":"file","revision":"` + composeRev + `"}`
+	for name, answer := range map[string]map[string]any{
+		"unknown warning": with("warnings", warning("RAW", "high")),
+		"unknown level":   with("warnings", warning("privileged", "RAW")),
+		"unknown finding": with("findings", []any{map[string]any{"code": "RAW"}}),
+		"unknown ack":     with("needsAck", []any{"RAW"}),
+		"other revision":  with("revision", strings.Repeat("C", 43)),
+		"nonce form":      with("confirmNonce", "RAW"),
+		"unknown field":   with("RAW", 1),
+		"draft reason": with("draft", map[string]any{"owner": "alex", "reasons": []any{"RAW"},
+			"containers": []any{}}),
+	} {
+		e.fake.set("POST "+composeHlp+"/web/check", stackJSON(200, answer))
+		w := e.do("POST", composeBase+"/web/check", body, nil, e.s)
+		if w.Code != 502 || strings.Contains(w.Body.String(), "RAW") {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body)
+		}
+	}
+	e.logs.Reset()
+	e.fake.set("POST "+composeHlp+"/web/check", stackJSON(422, map[string]any{"error": "compose_invalid",
+		"findings":      []any{map[string]any{"code": "path_protected", "path": "SECRET_PATH"}},
+		"composeOutput": "SECRET_OUTPUT"}))
+	w := e.do("POST", composeBase+"/web/check", body, nil, e.s)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "SECRET_PATH") ||
+		!strings.Contains(w.Body.String(), "SECRET_OUTPUT") {
+		t.Errorf("refusal = %d %s", w.Code, w.Body)
+	}
+	if logs := e.logs.String(); strings.Contains(logs, "SECRET_") {
+		t.Errorf("log holds text of the refusal: %s", logs)
+	}
+}
+
+// A write without a clear answer is audited as unknown, not as failed.
+func TestComposeUnknownOutcome(t *testing.T) {
+	e := newStackEnv(t)
+	e.fake.set("PUT "+composeHlp+"/web", stackRaw(200, "application/json", "{"))
+	e.fake.set("GET "+composeHlp+"/web", stackRaw(200, "application/json", "{"))
+	for _, c := range []struct{ method, body, outcome string }{
+		{"PUT", `{"yaml":"x","baseRevision":"` + composeRev + `"}`, "unknown"},
+		{"GET", "", "failed"},
+	} {
+		e.logs.Reset()
+		w := e.do(c.method, composeBase+"/web", c.body, nil, e.s)
+		if w.Code != 502 || !strings.Contains(e.logs.String(), `"outcome":"`+c.outcome+`"`) {
+			t.Errorf("%s = %d, log %s", c.method, w.Code, e.logs.String())
+		}
 	}
 }
