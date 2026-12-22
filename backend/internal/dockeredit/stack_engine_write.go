@@ -116,6 +116,54 @@ func (e *HTTPEngine) NetworkCreate(ctx context.Context, body *NetworkCreateBody)
 	return out.ID, nil
 }
 
+// ExternalNetworkBody describes an external network a Compose stack misses
+// (stack-compose spec §9): a bridge network Docker numbers itself, or a
+// macvlan network on a parent interface with one IPv4 pool. There are no free
+// options.
+type ExternalNetworkBody struct {
+	Name, Driver, Parent string
+	Pool                 NetworkCreatePool
+}
+
+// request is the create body of b; "parent" is the only option there is.
+func (b *ExternalNetworkBody) request() ([]byte, error) {
+	bad := fmt.Errorf("%w: invalid external network", ErrEngine)
+	if b == nil || !reNetworkName.MatchString(b.Name) {
+		return nil, bad
+	}
+	body := struct {
+		Name    string             `json:"Name"`
+		Driver  string             `json:"Driver"`
+		Options map[string]string  `json:"Options,omitempty"`
+		IPAM    *NetworkCreateIPAM `json:"IPAM,omitempty"`
+	}{Name: b.Name, Driver: b.Driver}
+	switch b.Driver {
+	case "bridge":
+		if b.Parent != "" || b.Pool != (NetworkCreatePool{}) {
+			return nil, bad
+		}
+	case "macvlan":
+		if b.Parent == "" || b.Pool.Subnet == "" || b.Pool.Gateway == "" {
+			return nil, bad
+		}
+		body.Options = map[string]string{"parent": b.Parent}
+		body.IPAM = &NetworkCreateIPAM{Driver: "default", Config: []NetworkCreatePool{b.Pool}}
+	default:
+		return nil, bad
+	}
+	return json.Marshal(body)
+}
+
+// ExternalNetworkCreate sends POST /networks/create for b.
+func (e *HTTPEngine) ExternalNetworkCreate(ctx context.Context, b *ExternalNetworkBody) error {
+	raw, err := b.request()
+	if err != nil {
+		return err
+	}
+	_, err = e.send(ctx, http.MethodPost, "/networks/create", nil, raw, http.StatusCreated)
+	return err
+}
+
 // networkRemoveCall is the single source of the network removal request. The
 // ID check comes first, so a name or short ID never reaches the request path
 // (ST-29, like RM-3).

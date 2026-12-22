@@ -43,6 +43,9 @@ var composeCalls = []struct{ method, path, body string }{
 	{"POST", "/web/vars/import", `{"overwrite":true}`},
 	{"POST", "/web/check", `{"source":"file","revision":"` + composeRev + `","profiles":[],"pull":"missing","waitSeconds":60}`},
 	{"POST", "/web/deploy", `{"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn","acknowledged":["warnings"]}`},
+	{"POST", "/web/networks", `{"network":"lan","driver":"macvlan","parent":"eth0","subnet":"192.168.1.0/24",` +
+		`"gateway":"192.168.1.1","confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`},
+	{"POST", "/web/volumes", `{"volume":"data","confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`},
 }
 
 func validComposeCheck() map[string]any {
@@ -55,7 +58,7 @@ func validComposeCheck() map[string]any {
 		"needsAck": []any{"warnings"},
 		"plan": map[string]any{"services": none, "networks": none, "volumes": none, "folders": none,
 			"orphans": none, "forceRecreate": false},
-		"inputs": none, "binds": none, "takeover": nil, "draft": nil,
+		"inputs": none, "binds": none, "takeover": nil, "draft": nil, "parentInterfaces": []any{"eth0"},
 		"confirmNonce": strings.Repeat("n", 22), "expiresAt": "2026-12-22T12:00:00Z"}
 }
 
@@ -71,6 +74,8 @@ func validComposeJob() map[string]any {
 
 func composeFake(e *stackEnv) {
 	e.fake.set("POST "+composeHlp+"/web/deploy", stackJSON(202, map[string]any{"jobId": composeJobID}))
+	e.fake.set("POST "+composeHlp+"/web/networks", stackJSON(200, map[string]any{"network": "lan"}))
+	e.fake.set("POST "+composeHlp+"/web/volumes", stackJSON(200, map[string]any{"volume": "data"}))
 	e.fake.set("GET "+composeHlp+"-jobs/"+composeJobID, stackJSON(200, validComposeJob()))
 	e.fake.set("POST "+composeHlp+"-jobs/"+composeJobID+"/cancel", stackJSON(200, map[string]any{"jobId": composeJobID, "stack": "web"}))
 	e.fake.set("GET "+composeHlp, stackJSON(200, validComposeList()))
@@ -250,6 +255,10 @@ func TestComposeCheckProjection(t *testing.T) {
 		"other revision":  with("revision", strings.Repeat("C", 43)),
 		"nonce form":      with("confirmNonce", "RAW"),
 		"unknown field":   with("RAW", 1),
+		"parent form":     with("parentInterfaces", []any{"RAW/x"}),
+		"previous image": with("plan", map[string]any{"services": []any{map[string]any{"name": "app", "image": "x",
+			"previousImage": "RAW"}}, "networks": []any{}, "volumes": []any{}, "folders": []any{}, "orphans": []any{},
+			"forceRecreate": false}),
 		"draft reason": with("draft", map[string]any{"owner": "alex", "reasons": []any{"RAW"},
 			"containers": []any{}}),
 	} {
@@ -270,6 +279,44 @@ func TestComposeCheckProjection(t *testing.T) {
 	}
 	if logs := e.logs.String(); strings.Contains(logs, "SECRET_") {
 		t.Errorf("log holds text of the refusal: %s", logs)
+	}
+}
+
+// The source "deployed" brings revision and profiles with it; reasons of the
+// create routes are whitelisted.
+func TestComposeDeployedAndCreate(t *testing.T) {
+	e := newStackEnv(t)
+	answer := validComposeCheck()
+	answer["source"], answer["profiles"] = "deployed", []any{"debug"}
+	e.fake.set("POST "+composeHlp+"/web/check", stackJSON(200, answer))
+	body := `{"source":"deployed","pull":"missing"}`
+	if w := e.do("POST", composeBase+"/web/check", body, nil, e.s); w.Code != 200 {
+		t.Errorf("check = %d %s", w.Code, w.Body)
+	}
+	create := `{"volume":"data","confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`
+	for reason, status := range map[string]int{"name": 422, "RAW": 502} {
+		e.fake.set("POST "+composeHlp+"/web/volumes", stackJSON(422, map[string]any{"error": "invalid_input", "reason": reason}))
+		if w := e.do("POST", composeBase+"/web/volumes", create, nil, e.s); w.Code != status {
+			t.Errorf("reason %s = %d %s", reason, w.Code, w.Body)
+		}
+	}
+	// Name and addresses are recorded also if the helper refuses.
+	e.fake.set("POST "+composeHlp+"/web/networks", stackJSON(403, map[string]any{"error": "denied"}))
+	e.logs.Reset()
+	e.do("POST", composeBase+"/web/networks", `{"network":"lan-net","driver":"macvlan","parent":"eth0",`+
+		`"subnet":"192.168.1.0/24","gateway":"192.168.1.1","ipRange":"192.168.1.192/27",`+
+		`"confirmNonce":"nnnnnnnnnnnnnnnnnnnnnn"}`, nil, e.s)
+	for _, want := range []string{"lan-net", `"gateway":"192.168.1.1"`, `"ip_range":"192.168.1.192/27"`} {
+		if !strings.Contains(e.logs.String(), want) {
+			t.Errorf("audit misses %s: %s", want, e.logs.String())
+		}
+	}
+	// The helper never names a home; dockpitd does.
+	list := validComposeList()
+	list["home"] = "/home/RAW"
+	e.fake.set("GET "+composeHlp, stackJSON(200, list))
+	if w := e.do("GET", composeBase, "", nil, e.s); w.Code != 502 {
+		t.Errorf("list with a home of the helper = %d %s", w.Code, w.Body)
 	}
 }
 

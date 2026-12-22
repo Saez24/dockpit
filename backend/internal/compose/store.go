@@ -285,31 +285,43 @@ func (s store) clean() error {
 }
 
 func readFile(root *os.Root, name string, limit int64, v any) error {
-	before, err := root.Lstat(name)
+	data, err := readBytes(root, name, limit)
 	if err != nil {
 		return err
-	}
-	if !trustedEntry(before, false) {
-		return fmt.Errorf("untrusted state file %s", name)
-	}
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close() // read-only
-	after, err := f.Stat()
-	if err != nil || !os.SameFile(before, after) || !trustedEntry(after, false) || after.Size() > limit {
-		return fmt.Errorf("invalid state file %s", name)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return fmt.Errorf("read state file %s: %w", name, err)
 	}
 	// Decoder errors can repeat the content of a manipulated file.
 	if dockeredit.DecodeStrict(bytes.NewReader(data), limit, v) != nil {
 		return fmt.Errorf("invalid JSON in %s", name)
 	}
 	return nil
+}
+
+// readBytes reads a state file as the helper writes it.
+func readBytes(root *os.Root, name string, limit int64) ([]byte, error) {
+	before, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !trustedEntry(before, false) {
+		return nil, fmt.Errorf("untrusted state file %s", name)
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() // read-only
+	after, err := f.Stat()
+	if err != nil || !os.SameFile(before, after) || !trustedEntry(after, false) || after.Size() > limit {
+		return nil, fmt.Errorf("invalid state file %s", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read state file %s: %w", name, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("invalid state file %s", name)
+	}
+	return data, nil
 }
 
 // errStored reports a registration that cannot be trusted.
@@ -398,6 +410,21 @@ func (s store) read(name, file string, limit int64, v any) error {
 	}
 	defer dir.Close()
 	return readFile(dir, file, limit, v)
+}
+
+// bytes returns the content of file of the project name.
+func (s store) bytes(name, file string, limit int64) ([]byte, error) {
+	root, err := s.root()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := openDirIn(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return readBytes(dir, file, limit)
 }
 
 // remove deletes file of the project name; a missing one is no error.

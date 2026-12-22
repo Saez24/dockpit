@@ -12,7 +12,7 @@ import (
 	"github.com/Saez24/dockpit/internal/dockeredit"
 )
 
-// Engine is what the list, the check and deploying need of the Docker Engine.
+// Engine is what the stacks need of the Docker Engine.
 type Engine interface {
 	ContainersByLabel(ctx context.Context, labels ...string) ([]dockeredit.StackContainer, error)
 	ContainerList(ctx context.Context) ([]dockeredit.ContainerSummary, error)
@@ -20,6 +20,11 @@ type Engine interface {
 	NetworkInspect(ctx context.Context, name string) ([]byte, error)
 	VolumeInspect(ctx context.Context, name string) ([]byte, error)
 	ImageInspect(ctx context.Context, ref string) ([]byte, error)
+	NetworkList(ctx context.Context) ([]dockeredit.StackNetworkInfo, error)
+	// ExternalNetworkCreate and VolumeCreate make what a model misses (§9);
+	// nothing else is changed through the engine.
+	ExternalNetworkCreate(ctx context.Context, body *dockeredit.ExternalNetworkBody) error
+	VolumeCreate(ctx context.Context, body *dockeredit.VolumeCreateBody) (*dockeredit.VolumeInfo, error)
 }
 
 const (

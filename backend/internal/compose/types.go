@@ -89,7 +89,10 @@ type Project struct {
 type ListResult struct {
 	Availability      Availability `json:"availability"`
 	DockerUnavailable bool         `json:"dockerUnavailable"`
-	Projects          []Project    `json:"projects"`
+	// Home is the home of the asking user below /home, for the suggestion of a
+	// project folder; dockpitd fills it in.
+	Home     string    `json:"home"`
+	Projects []Project `json:"projects"`
 }
 
 // GetResult answers compose.get. Variables are names only; Deployed is null

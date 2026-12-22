@@ -193,6 +193,7 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 	}
 
 	vars := d.as.vars.asMap()
+	mask := d.as.mask
 	needed := map[string]string{}
 	for _, name := range d.as.envNames {
 		if v, ok := vars[name]; ok {
@@ -220,7 +221,7 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 	d.upStarted = true
 	start := s.now()
 	res := s.up.Run(ctx, upRun{plan: d.plan, gid: d.gid, envFile: envFile}, func(line string, cut bool) {
-		line = maskLine(line, cut, vars)
+		line = maskLine(line, cut, mask)
 		j.set(func() { j.out.add(line) })
 	})
 	if res.notStarted || res.ended && res.code == upSandbox {
@@ -385,7 +386,7 @@ func (s *Service) saveDeployed(d *deployment) error {
 	record.State = d.job.id
 	defer s.pruneDeployed(d.job.stack)
 	modelFile, envFile := deployedFiles(record.State)
-	if err := s.store.write(d.job.stack, modelFile, d.as.model); err != nil {
+	if err := s.store.write(d.job.stack, modelFile, d.as.stored); err != nil {
 		return err
 	}
 	if err := s.store.write(d.job.stack, envFile, encodeEnv(env)); err != nil {

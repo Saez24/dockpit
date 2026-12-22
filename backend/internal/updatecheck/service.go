@@ -28,9 +28,11 @@ const (
 )
 
 const (
-	composeProjectLabel = "com.docker.compose.project"
-	composeServiceLabel = "com.docker.compose.service"
-	dockpitStackLabel   = "io.dockpit.stack"
+	composeProjectLabel    = "com.docker.compose.project"
+	composeServiceLabel    = "com.docker.compose.service"
+	dockpitStackLabel      = "io.dockpit.stack"
+	composeOneoffLabel     = "com.docker.compose.oneoff"
+	composeWorkingDirLabel = "com.docker.compose.project.working_dir"
 )
 
 // Config is the host configuration of the check.
@@ -50,6 +52,9 @@ type Service struct {
 	// Stacks names the Dockpit stacks. Set before Start; nil means none, so
 	// every Compose container is unmanaged (fail closed).
 	Stacks func() map[string]bool
+	// Projects names the registered Compose stacks. Set before Start; nil
+	// means none.
+	Projects func() map[string]ComposeProject
 
 	engine     Engine
 	log        *slog.Logger
@@ -166,7 +171,41 @@ func (s *Service) RecordPull(canonical, user string) {
 }
 
 // observed is one container as Docker shows it now.
+// ComposeProject tells the containers of a registered Compose stack
+// (stack-compose spec §8, SC-19).
+type ComposeProject struct {
+	// Dir is the registered folder, Confirmed are the containers taken over.
+	Dir       string
+	Confirmed []string
+	// Images is the image reference per service of the deployed state.
+	Images map[string]string
+}
+
+// owns reports whether the container is an own one of p.
+func (p ComposeProject) owns(id string, labels map[string]string) bool {
+	return p.Dir != "" && !strings.EqualFold(labels[composeOneoffLabel], "True") &&
+		(labels[composeWorkingDirLabel] == p.Dir || slices.Contains(p.Confirmed, id))
+}
+
+// stackSet are the stacks of both kinds as one look sees them.
+type stackSet struct {
+	stacks   map[string]bool
+	projects map[string]ComposeProject
+}
+
+func (s *Service) known() stackSet {
+	var out stackSet
+	if s.Stacks != nil {
+		out.stacks = s.Stacks()
+	}
+	if s.Projects != nil {
+		out.projects = s.Projects()
+	}
+	return out
+}
+
 type observed struct {
+	compose                  bool
 	id, name, stack, service string
 	unmanaged                bool
 	ref                      reference
@@ -239,10 +278,7 @@ func (s *Service) observe(ctx context.Context) (*snapshot, error) {
 			s.log.Warn("update check: backup list unreadable", "error", err)
 		}
 	}
-	var stacks map[string]bool
-	if s.Stacks != nil {
-		stacks = s.Stacks()
-	}
+	known := s.known()
 	snap := &snapshot{complete: true}
 	slices.SortFunc(list, func(a, b dockeredit.ContainerSummary) int { return strings.Compare(a.ID, b.ID) })
 	if len(list) > maxContainers {
@@ -254,7 +290,7 @@ func (s *Service) observe(ctx context.Context) (*snapshot, error) {
 		if backups[c.ID] {
 			continue
 		}
-		o, err := s.observeOne(ctx, c.ID, stacks, images)
+		o, err := s.observeOne(ctx, c.ID, known, images)
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("observe containers: %w", ctx.Err())
 		}
@@ -302,7 +338,7 @@ func (s *Service) inspectImage(ctx context.Context, ref string, seen map[string]
 	return img, nil
 }
 
-func (s *Service) observeOne(ctx context.Context, id string, stacks map[string]bool, images map[string]*image) (observed, error) {
+func (s *Service) observeOne(ctx context.Context, id string, known stackSet, images map[string]*image) (observed, error) {
 	raw, err := s.engine.ContainerInspect(ctx, id, false)
 	if err != nil {
 		return observed{}, fmt.Errorf("container inspect: %w", err)
@@ -328,10 +364,21 @@ func (s *Service) observeOne(ctx context.Context, id string, stacks map[string]b
 	switch {
 	case dockeredit.SwarmManaged(labels):
 		o.unmanaged = true
-	case compose && stacks[project] && labels[dockpitStackLabel] == project:
+	case compose && known.stacks[project] && labels[dockpitStackLabel] == project:
 		o.stack = project
 		if svc := labels[composeServiceLabel]; dockeredit.ValidComposeProject(svc) {
 			o.service = svc
+		}
+	case compose && known.projects[project].owns(id, labels):
+		o.stack, o.compose = project, true
+		svc := labels[composeServiceLabel]
+		if dockeredit.ValidComposeProject(svc) {
+			o.service = svc
+		}
+		// A pinned image ID (stack brought back to its earlier state) is
+		// judged by the reference it stands for.
+		if ref := known.projects[project].Images[svc]; ref != "" && isImageID(in.Config.Image) {
+			o.ref = classifyRef(ref, s.registries)
 		}
 	case compose:
 		o.unmanaged = true
@@ -359,7 +406,7 @@ func (s *Service) observeOne(ctx context.Context, id string, stacks map[string]b
 // status applies the rules of spec §5.3 in their binding order. cached is
 // nil for a reference that was never checked.
 func (s *Service) status(o observed, origins map[string]originEntry, cached *cacheEntry, now time.Time) Container {
-	c := Container{ID: o.id, Name: o.name, Stack: o.stack, Service: o.service, Ref: o.ref.display, Hints: []string{}}
+	c := Container{ID: o.id, Name: o.name, Stack: o.stack, Service: o.service, Compose: o.compose, Ref: o.ref.display, Hints: []string{}}
 	switch {
 	case o.unmanaged:
 		c.Status = StatusUnmanagedCompose

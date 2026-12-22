@@ -16,6 +16,7 @@ const (
 	maxComposeText     = 4096
 	maxComposeList     = 1024
 	maxAuditedWarnings = 100
+	maxComposeParents  = 64
 )
 
 var (
@@ -48,6 +49,7 @@ var (
 
 	reModelHash   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	reNonce       = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+	reImageID     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	reContainerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -100,8 +102,14 @@ func validTakeover(t *compose.Takeover) bool {
 
 // checkComposeCheck validates the answer to req.
 func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error {
-	ok := out.Source == req.Source && out.Revision == req.Revision && out.Pull == req.Pull &&
-		out.WaitSeconds == req.WaitSeconds && slices.Equal(out.Profiles, req.Profiles) && out.Profiles != nil &&
+	// The source "deployed" brings revision and profiles with it.
+	same := out.Revision == req.Revision && slices.Equal(out.Profiles, req.Profiles) && out.Profiles != nil
+	if req.Source == compose.SourceDeployed {
+		same = compose.ValidRevision(out.Revision) && validProfileList(out.Profiles)
+	}
+	ok := same && out.Source == req.Source && out.Pull == req.Pull && out.WaitSeconds == req.WaitSeconds &&
+		out.ParentInterfaces != nil && len(out.ParentInterfaces) <= maxComposeParents &&
+		!slices.ContainsFunc(out.ParentInterfaces, func(n string) bool { return !compose.ValidInterface(n) }) &&
 		texts(out.AvailableProfiles) && validVarsRevision(out.VarsRevision) && reModelHash.MatchString(out.ModelHash) &&
 		reNonce.MatchString(out.ConfirmNonce) && !out.ExpiresAt.IsZero() && out.Variables != nil &&
 		len(out.Variables) <= 512 && out.Findings != nil && validFindings(out.Findings) && out.Warnings != nil &&
@@ -119,7 +127,8 @@ func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error
 			!shortText(w.Service, w.Key, w.Value)
 	})
 	ok = ok && !slices.ContainsFunc(out.Plan.Services, func(s compose.PlanService) bool {
-		return !shortText(s.Name, s.Image)
+		return !shortText(s.Name, s.Image) ||
+			s.PreviousImage != "" && !reImageID.MatchString(s.PreviousImage)
 	})
 	for _, r := range slices.Concat(out.Plan.Networks, out.Plan.Volumes) {
 		ok = ok && shortText(r.Key, r.Name, r.Driver)

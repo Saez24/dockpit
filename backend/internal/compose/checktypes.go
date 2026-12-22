@@ -149,6 +149,9 @@ type CheckVariable struct {
 type PlanService struct {
 	Name  string `json:"name"`
 	Image string `json:"image"`
+	// PreviousImage is the image ID used instead of Image because the
+	// reference means another image by now.
+	PreviousImage string `json:"previousImage,omitempty"`
 }
 
 // PlanResource is one network or volume of the checked model.
@@ -250,14 +253,17 @@ type CheckResult struct {
 	WaitSeconds       int             `json:"waitSeconds"`
 	Variables         []CheckVariable `json:"variables"`
 	// Findings block a deployment until they are resolved.
-	Findings     []Finding    `json:"findings"`
-	Warnings     []Warning    `json:"warnings"`
-	NeedsAck     []string     `json:"needsAck"`
-	Plan         CheckPlan    `json:"plan"`
-	Inputs       []CheckInput `json:"inputs"`
-	Binds        []CheckBind  `json:"binds"`
-	Takeover     *Takeover    `json:"takeover"`
-	Draft        *Draft       `json:"draft"`
-	ConfirmNonce string       `json:"confirmNonce"`
-	ExpiresAt    time.Time    `json:"expiresAt"`
+	Findings []Finding    `json:"findings"`
+	Warnings []Warning    `json:"warnings"`
+	NeedsAck []string     `json:"needsAck"`
+	Plan     CheckPlan    `json:"plan"`
+	Inputs   []CheckInput `json:"inputs"`
+	Binds    []CheckBind  `json:"binds"`
+	Takeover *Takeover    `json:"takeover"`
+	Draft    *Draft       `json:"draft"`
+	// ParentInterfaces are the interfaces a macvlan network can use, filled if
+	// a network is missing.
+	ParentInterfaces []string  `json:"parentInterfaces"`
+	ConfirmNonce     string    `json:"confirmNonce"`
+	ExpiresAt        time.Time `json:"expiresAt"`
 }

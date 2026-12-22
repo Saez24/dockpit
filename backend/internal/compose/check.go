@@ -43,6 +43,10 @@ type checked struct {
 	// MissingNetworks and MissingVolumes may be created with this nonce.
 	MissingNetworks, MissingVolumes []string
 	TakeoverIDs                     []string
+	// State is the deployed state the check worked from, Pins the image IDs
+	// it keeps.
+	State string
+	Pins  map[string]string
 }
 
 // readMounts returns the mounts of the helper; an error refuses the check.
@@ -111,8 +115,7 @@ func (s *Service) assess(ctx context.Context, a account, name string, in CheckRe
 	}
 	newEvent(ev, name, p)
 	if in.Source == SourceDeployed {
-		// Nothing is deployed by this way yet.
-		return none, fail(CodePreviousUnavailable, "", nil)
+		return s.assessDeployed(ctx, a, name, p, v, in, ev)
 	}
 	meta, err := s.metadata(p.Dir, p.File)
 	if err != nil {
@@ -239,8 +242,11 @@ type assessment struct {
 	bound   *checked
 	project *project
 	vars    *variables
-	// model is what up gets on stdin.
-	model []byte
+	// model is what up gets on stdin, stored what is kept if it succeeds: the
+	// same model with the image references instead of pinned IDs.
+	model, stored []byte
+	// mask are the values hidden in the output of the job.
+	mask map[string]string
 	// envNames are the variables of secrets and configs with environment:.
 	envNames []string
 	// folders are the missing bind folders, parents first.
@@ -262,6 +268,8 @@ type evaluation struct {
 	ownerChanged bool
 	version      string
 	answer       ConfigAnswer
+	// previous is set for the source "deployed".
+	previous *previousState
 }
 
 func (s *Service) resolver(actor uint32) (*resolver, error) {
@@ -394,7 +402,13 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		paths.volume(key, m.volumes[key])
 	}
 	paths.recheck()
-	inputs := s.inputs(r, e, &f)
+	var inputs []inputState
+	if e.previous == nil {
+		inputs = s.inputs(r, e, &f)
+	} else {
+		// Of the deployed state only the secrets and configs files are read.
+		inputs = paths.secretInputs()
+	}
 	docker.containerNames(e.name, m, &f)
 	folders, ok := plannedFolders(a, paths)
 	if !ok {
@@ -481,7 +495,14 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 			continue
 		}
 		reaches := func(place string) bool { return within(place, source) }
-		if slices.ContainsFunc(inputs, func(in inputState) bool {
+		guarded := inputs
+		if e.previous != nil {
+			// The next check of the folder reads its file.
+			if info, code := r.resolve(path.Join(p.Dir, p.File)); code == "" {
+				guarded = append(slices.Clone(inputs), inputState{info: info})
+			}
+		}
+		if slices.ContainsFunc(guarded, func(in inputState) bool {
 			return slices.ContainsFunc(in.info.places(), reaches)
 		}) {
 			w.add(WarnBindProject, LevelHigh, b.service, "volumes",
@@ -547,6 +568,11 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		len(last.Inputs) != len(inputs) || slices.ContainsFunc(inputs, func(in inputState) bool {
 		return !slices.Contains(last.Inputs, in.record())
 	})
+	set := e.vars.asMap()
+	secrets := secretHashes(m, paths.secretFiles, set)
+	if e.previous != nil {
+		changed = last.ModelHash != modelHash || !slices.Equal(last.Secrets, secrets)
+	}
 	var draft *Draft
 	if len(reasons) > 0 && changed || e.ownerChanged {
 		slices.Sort(writerNames)
@@ -560,9 +586,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		ModelHash: modelHash, Profiles: e.in.Profiles, AvailableProfiles: append([]string{}, e.answer.Profiles...),
 		Pull: e.in.Pull, WaitSeconds: e.in.WaitSeconds, Variables: []CheckVariable{},
 		Findings: append([]Finding{}, blocking.list...), Warnings: warnings, NeedsAck: needsAck,
-		Plan: checkPlan(m, docker, paths, gone, last, e.vars.asMap()), Inputs: []CheckInput{}, Binds: []CheckBind{},
+		Plan: checkPlan(m, docker, paths, gone, last, set), ParentInterfaces: []string{},
+		Inputs: []CheckInput{}, Binds: []CheckBind{},
 		Takeover: takeoverReport, Draft: draft}
-	set := e.vars.asMap()
 	for _, v := range e.answer.Variables {
 		_, isSet := set[v.Name]
 		result.Variables = append(result.Variables, CheckVariable{v.Name, v.Required, v.HasDefault, isSet})
@@ -582,6 +608,25 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		}
 	}
 
+	if slices.ContainsFunc(blocking.list, func(f Finding) bool { return f.Code == FindNetworkMissing }) {
+		result.ParentInterfaces = s.parents()
+	}
+
+	// Pinning comes last: warnings, takeover and record go by the references.
+	services, names := expectedServices(m), envNames(m)
+	upModel, pins := encoded, map[string]string{}
+	if e.previous != nil && e.in.Pull == PullMissing {
+		if pins, err = s.pin(ctx, m, e.previous.record); err != nil {
+			return none, err
+		}
+		if upModel, err = m.encode(); err != nil {
+			return none, fail(CodeInternal, "", err)
+		}
+		for i, svc := range result.Plan.Services {
+			result.Plan.Services[i].PreviousImage = pins[svc.Name]
+		}
+	}
+
 	bound := &checked{Name: e.name, Source: e.in.Source, Revision: e.in.Revision, VarsRevision: e.vars.VarsRevision,
 		Pull: e.in.Pull, Profiles: e.in.Profiles, WaitSeconds: e.in.WaitSeconds, ModelHash: modelHash,
 		WarningsHash: w.hash(), InputsHash: inputsHash(inputs), NeedsAck: needsAck, TakeoverIDs: takeoverIDs,
@@ -594,22 +639,34 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		}
 		ev.Findings = append(ev.Findings, finding.Code)
 	}
+	bound.Pins = pins
+	if e.previous != nil {
+		bound.State = e.previous.record.State
+	}
 	ev.NeedsAck, ev.Containers, ev.ForceRecreate = needsAck, takeoverIDs, result.Plan.ForceRecreate
 	if takeoverReport != nil {
 		ev.OriginDirs = boundDirs(takeoverReport.OriginDirs)
 	}
 
-	as := &assessment{result: result, bound: bound, project: p, vars: e.vars, model: encoded,
-		envNames: envNames(m), folders: folders, services: expectedServices(m),
+	as := &assessment{result: result, bound: bound, project: p, vars: e.vars, model: upModel, stored: encoded,
+		mask: maps.Clone(set), envNames: names, folders: folders, services: services,
 		record: deployed{Revision: e.in.Revision, VarsRevision: e.vars.VarsRevision, ModelHash: modelHash,
 			Profiles: e.in.Profiles, Inputs: []deployedInput{}, Warnings: []deployedWarning{},
-			Secrets: secretHashes(m, paths.secretFiles, set), Services: []deployedService{}, Volumes: []string{}}}
+			Secrets: secrets, Services: []deployedService{}, Volumes: []string{}}}
 	for _, in := range inputs {
 		as.record.Inputs = append(as.record.Inputs, in.record())
 	}
 	for _, item := range w.list {
 		as.record.Warnings = append(as.record.Warnings,
 			deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()})
+	}
+	if e.previous != nil {
+		as.record.Inputs = mergeInputs(last.Inputs, as.record.Inputs)
+		for _, known := range last.Warnings {
+			if fileWarnings[known.Code] {
+				as.record.Warnings = append(as.record.Warnings, known)
+			}
+		}
 	}
 	for _, v := range result.Plan.Volumes {
 		as.record.Volumes = append(as.record.Volumes, v.Name)
@@ -618,6 +675,19 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		as.draftAuthor = draft.Owner
 	}
 	return as, nil
+}
+
+// mergeInputs keeps the inputs of the deployed state: a file read again
+// replaces its entry. No path is added: a secrets file that is no input of the
+// files would make the next check of the folder see a change.
+func mergeInputs(last, read []deployedInput) []deployedInput {
+	out := slices.Clone(last)
+	for _, in := range read {
+		if i := slices.IndexFunc(out, func(o deployedInput) bool { return o.Path == in.Path }); i >= 0 {
+			out[i] = in
+		}
+	}
+	return out
 }
 
 // secretHashes are the hashes of everything a container gets as a secret or
@@ -648,7 +718,7 @@ func checkPlan(m *model, d *dockerState, paths *pathCheck, gone []string, last *
 	out := CheckPlan{Services: []PlanService{}, Networks: []PlanResource{}, Volumes: []PlanResource{},
 		Folders: append([]string{}, paths.newFolders...), Orphans: gone}
 	for _, name := range slices.Sorted(maps.Keys(m.services)) {
-		out.Services = append(out.Services, PlanService{name, unescape(text(m.services[name]["image"]))})
+		out.Services = append(out.Services, PlanService{Name: name, Image: unescape(text(m.services[name]["image"]))})
 	}
 	resource := func(key string, e object, exists bool) PlanResource {
 		return PlanResource{Key: key, Name: unescape(text(e["name"])), External: isTrue(e["external"]), Exists: exists,

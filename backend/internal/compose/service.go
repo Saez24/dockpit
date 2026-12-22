@@ -58,6 +58,7 @@ type Service struct {
 	// The parts of the check.
 	config                               configRunner
 	mounts                               func() ([]dockeredit.MountEntry, error)
+	sysNet                               string // /sys/class/net
 	policy                               *dockeredit.Policy
 	reserved                             dockeredit.PortSet
 	folders                              dockeredit.StackFolderMaker
@@ -116,7 +117,7 @@ func New(c Config) *Service {
 		up: newUpUnit(), socket: checks.socket, lock: lock, runDir: composeRunDir, audit: audit, jobs: map[string]*job{},
 		store: store{stateDir: c.StateDir}, lookup: c.Lookup, isAdmin: c.IsAdmin, engine: c.Engine, log: log,
 		probe: probe, runner: newFileUnit(c.HelperSocket, c.DockerSocket), now: time.Now,
-		config: newConfigUnit(c.HelperSocket, c.DockerSocket), mounts: readMounts, policy: c.Policy,
+		config: newConfigUnit(c.HelperSocket, c.DockerSocket), mounts: readMounts, sysNet: "/sys/class/net", policy: c.Policy,
 		reserved: c.Reserved, folders: c.Folders, stateDir: c.StateDir, helperSocket: c.HelperSocket,
 		dockerSocket: c.DockerSocket,
 		changes:      limiter{limit: changeRate}, reveals: limiter{limit: revealRate}, gets: limiter{limit: getRate},

@@ -51,6 +51,7 @@ const (
 	ComposeDeployTimeout = 60 * time.Second
 	composeJobTimeout    = 5 * time.Second
 	composeCancelTimeout = 15 * time.Second
+	composeCreateClient  = 30 * time.Second
 )
 
 // ComposeList reads compose.list; it needs no grant.
@@ -104,6 +105,18 @@ func (c *Client) ComposeCheck(ctx context.Context, name, token string, in *compo
 // ComposeDeploy runs compose.deploy.
 func (c *Client) ComposeDeploy(ctx context.Context, name, token string, in *compose.DeployRequest, out *compose.DeployResult) error {
 	return c.composeNamed(ctx, ComposeDeployTimeout, http.MethodPost, name, "/deploy", token, in, out)
+}
+
+// ComposeNetworkCreate runs compose.network.create.
+func (c *Client) ComposeNetworkCreate(ctx context.Context, name, token string, in *compose.NetworkCreateRequest,
+	out *compose.NetworkResult) error {
+	return c.composeNamed(ctx, composeCreateClient, http.MethodPost, name, "/networks", token, in, out)
+}
+
+// ComposeVolumeCreate runs compose.volume.create.
+func (c *Client) ComposeVolumeCreate(ctx context.Context, name, token string, in *compose.VolumeCreateRequest,
+	out *compose.VolumeResult) error {
+	return c.composeNamed(ctx, composeCreateClient, http.MethodPost, name, "/volumes", token, in, out)
 }
 
 // ComposeJob reads compose.job from line from on.

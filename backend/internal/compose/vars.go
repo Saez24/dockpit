@@ -2,6 +2,7 @@ package compose
 
 import (
 	"bytes"
+	"errors"
 	"maps"
 	"regexp"
 	"slices"
@@ -78,6 +79,27 @@ func checkVars(vars map[string]string) error {
 		return variableError(ReasonLimit, "")
 	}
 	return nil
+}
+
+// decodeEnv reads what encodeEnv wrote, the env file of a deployed state. A
+// value neither ends in a backslash nor contains \', so the reading is
+// unambiguous. Anything encodeEnv would not have written is an error.
+func decodeEnv(data []byte) (map[string]string, error) {
+	bad := errors.New("invalid env file")
+	out := map[string]string{}
+	for line := range strings.Lines(string(data)) {
+		line, whole := strings.CutSuffix(line, "\n")
+		k, v, has := strings.Cut(line, "='")
+		v, closed := strings.CutSuffix(v, "'")
+		if !whole || !has || !closed {
+			return nil, bad
+		}
+		out[k] = strings.ReplaceAll(v, `\'`, "'")
+	}
+	if checkVars(out) != nil || !bytes.Equal(encodeEnv(out), data) {
+		return nil, bad
+	}
+	return out, nil
 }
 
 // encodeEnv writes the variables as KEY='value' lines, the form Compose reads

@@ -25,6 +25,8 @@ const composePath = "/v1/docker/compose"
 const (
 	composeTimeout = 14 * time.Second
 	revealTimeout  = 4 * time.Second
+	// Creating a network or volume is a few engine calls.
+	composeCreateTimeout = 28 * time.Second
 	// A check runs Compose and outlasts the server's WriteTimeout.
 	composeCheckTimeout = 85 * time.Second
 	composeCheckWrite   = composeCheckTimeout + 5*time.Second
@@ -66,6 +68,8 @@ func (s *Server) registerComposeRoutes(mux *http.ServeMux) {
 	route("POST "+composePath+"/{name}/vars/import", compose.OpVarsImport, composeTimeout, s.composeImport)
 	route("POST "+composePath+"/{name}/check", compose.OpCheck, composeCheckTimeout, s.composeCheck)
 	route("POST "+composePath+"/{name}/deploy", compose.OpDeploy, composeDeployTimeout, s.composeDeploy)
+	route("POST "+composePath+"/{name}/networks", compose.OpNetworkCreate, composeCreateTimeout, s.composeNetworkCreate)
+	route("POST "+composePath+"/{name}/volumes", compose.OpVolumeCreate, composeCreateTimeout, s.composeVolumeCreate)
 	mux.HandleFunc("GET "+composeJobsPath+"/{jobId}", s.handleComposeJob)
 	mux.HandleFunc("POST "+composeJobsPath+"/{jobId}/cancel", s.handleComposeCancel)
 }
@@ -265,6 +269,22 @@ func (s *Server) composeCheck(c *composeCall) (any, error) {
 	return s.Compose.Check(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev)
 }
 
+func (s *Server) composeNetworkCreate(c *composeCall) (any, error) {
+	req, err := composeBody(c, compose.MaxNetworkBody, compose.DecodeNetworkCreate)
+	if err != nil {
+		return nil, err
+	}
+	return s.Compose.NetworkCreate(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev)
+}
+
+func (s *Server) composeVolumeCreate(c *composeCall) (any, error) {
+	req, err := composeBody(c, compose.MaxVolumeBody, compose.DecodeVolumeCreate)
+	if err != nil {
+		return nil, err
+	}
+	return s.Compose.VolumeCreate(c.ctx, c.user, sha256.Sum256([]byte(bearer(c.r))), c.name, req, c.ev)
+}
+
 func (s *Server) composeDeploy(c *composeCall) (any, error) {
 	req, err := composeBody(c, compose.MaxDeployBody, compose.DecodeDeploy)
 	if err != nil {
@@ -310,6 +330,7 @@ var composeFailures = map[string]struct {
 	outcome string
 }{
 	compose.CodeBadRequest:     {http.StatusBadRequest, compose.OutcomeInvalid},
+	compose.CodeInvalidInput:   {http.StatusUnprocessableEntity, compose.OutcomeInvalid},
 	compose.CodeNotFound:       {http.StatusNotFound, compose.OutcomeInvalid},
 	compose.CodeExists:         {http.StatusConflict, compose.OutcomeConflict},
 	compose.CodeRevision:       {http.StatusConflict, compose.OutcomeConflict},

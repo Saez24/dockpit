@@ -910,6 +910,56 @@ Debian 13 (systemd 257.13, Kernel 6.12.118, Docker 29.10.0, Compose 5.8.0 und da
 
 **Offen:** SC-V-4 (Konsolen-`up` nach dem Bereitstellen) ist nicht gemessen: Die Auto-Mode-Prüfung der Arbeitssitzung hat den Lauf abgelehnt, er braucht die Freigabe des Nutzers. Außerdem Debian 12.
 
+## 27. Nachtrag B4 (2026-12-22)
+
+B4 gebaut: Quelle `deployed` (vorherigen Stand bereitstellen, Images aktualisieren), `network.create`, `volume.create`, Update-Anzeige für registrierte Projekte. Die Übernahme (§10, SC-19) war mit B2/B3 vollständig; sie läuft auch bei `deployed`. `deploy` nimmt jetzt erst die Job-Sperre und holt dann eine gescheiterte Bereinigung nach.
+
+**Abweichungen und Festlegungen der Umsetzung:**
+
+- Gespeichert wird immer das Modell mit den Image-Referenzen; die ID steht nur im Modell, das `up` bekommt. So bewertet der nächste Rückweg und das Aktualisieren wieder die Referenz.
+- Bei `deployed` liest der Config-Worker ohne Compose-Lauf die Secret- und Config-Dateien und probiert die Bind-Quellen (`access` im Plan, argv unverändert).
+- Die Datei muss auch bei `deployed` für den Handelnden lesbar sein (§3.3); fehlt sie oder ist sie unbrauchbar, handelt nur der Eigentümer.
+- Werte für `secrets: environment:` kommen aus `deployed-<jobId>.env`. Die Warnungen, die nur das Lesen der Dateien findet (`name_ignored`, `dotenv_differs`, `dotenv_included`), und die Eingabe-Hashes werden in den neuen Stand übernommen.
+- `bind_contains_project` prüft bei `deployed` die Secret-/Config-Dateien und die Compose-Datei, nicht die übrigen Eingabedateien (ihre Pfade sind nicht gespeichert).
+- §4: `check` liefert zusätzlich `parentInterfaces` und `plan.services[].previousImage`, die Liste `home` (von `dockpitd`).
+- §9: Ohne `parent` aus Bridges von Docker (`docker0`, `docker_gwbridge`, `br-<12 Hex>`). Adressen nur IPv4. Fehler als `invalid_input` + `reason`, `conflict` + `exists`; keine neuen Codes. Anlegen hält die Job-Sperre.
+- §15: Der Update-Check erkennt registrierte Projekte (nur eigene Container) zusätzlich zu `io.dockpit.stack` und kennzeichnet sie mit `compose`.
+
+**Befunde der Sicherheitsprüfung (B4-1 bis B4-4), behoben:**
+
+- B4-1: `deployed.inputs` wächst beim Bereitstellen aus `deployed` nicht mehr. Die gelesenen Secret- und Config-Dateien ersetzen nur Einträge mit gleichem Pfad; neue Pfade werden nicht angehängt, weil sie keine Eingaben des Datei-Checks sind und dieser sonst eine Änderung und einen Entwurf meldete. Secret-Änderungen verfolgt `deployed.secrets`.
+- B4-2: Das Audit nennt den geprüften Ressourcennamen schon vor dem Helper-Aufruf; beide Audits nennen `gateway` und `ip_range`.
+- B4-3: Das Audit der Bereitstellung nennt die wirksame Pull-Richtlinie (`never`).
+- B4-4: Ein Stand ohne Image-ID ergibt `compose_previous_unavailable`, sobald die Referenz wieder ein Image benennt.
+
+**VM (SC-V-6/7):** gemessen, siehe §28.
+
+## 28. VM-Nachweis B4 (2026-12-22)
+
+Debian 13 (systemd 257.13, Docker 29.10.0 mit containerd-Image-Store, Compose 5.8.0), Stand `306725b`, echter Helper und `dockpitd`, Units unter `/run`, Helper unter `/usr/bin/dockpit-helper` (`WorkerPath`), Wegwerfkonten, Rückbau vollständig.
+
+| Nachweis | Befund |
+|---|---|
+| SC-V-6 Portkonflikt v1→v2 | `failed`/`up`, `deployed` bleibt v1; `check {source:"deployed"}` und `deploy` `applied` |
+| Verschobener Tag | `previousImage` = alte ID, `up` mit `sha256:…` und `--pull never` `applied`; `Config.Image` ist die ID. Auch wenn das alte Image nur noch ohne Tag und ohne Container vorliegt (Container von v2 schon neu erstellt) |
+| `sha256:` mit 2.30.2 | Release-Binary direkt (nicht in der `up`-Unit): `up --pull never` startet |
+| containerd-Store | `ImageID` der Containerliste = `Id` von `image inspect` = gespeicherte `imageId` |
+| Fehlendes Image | `409 compose_previous_unavailable`, auch wenn der Tag auf ein anderes Image zeigt; `pull: always` wird weiter geprüft |
+| Aktualisieren | `pull: always` zieht das Image, Container neu mit der Tag-Referenz |
+| Update-Liste | Container mit ID-Referenz erscheint mit `compose` und der Referenz des Stands; nach bestätigter Herkunft `current`, nach verschobenem lokalen Tag `update_available` mit `tag_moved` |
+| `parentInterfaces` aus der Helper-Unit | die physische Schnittstelle und eine Wegwerf-Bridge; keine `docker0`, `br-…`, `veth…`, `lo` |
+| `network.create` | bridge und macvlan angelegt; `lo`, `docker0` `parent`, belegtes Subnetz `overlap`, zweites Anlegen `exists`, fremder Name `name`. Docker 29 erlaubt ein zweites macvlan auf demselben Parent |
+| `volume.create` | angelegt (`local`, ohne Optionen und Labels); `exists`, `name` |
+| Nonce nach dem Anlegen | `deploy` `409 conflict`, neues `check` nötig |
+| SC-V-7 Übernahme | Konsolen-Projekt mit anderem `working_dir`: `takeover` mit Gegenüberstellung, leeres Volume, `remaining`; keine Inspect-Werte; ohne oder mit falschem `confirmName` `403`; danach Container ersetzt, IDs in `project.json`; ein neuer fremder Container verlangt auch bei `deployed` eine neue Bestätigung |
+
+**Beobachtungen:**
+
+- Compose-Pulls belegen keine Herkunft: Container registrierter Stacks stehen in der Update-Liste auf `origin_unconfirmed`, bis ein Admin die Referenz erlaubt. Offen für Schritt 4.
+- Der Job meldet kurz `phase: done` bei leerem `outcome` (Stand wird gespeichert). Die Oberfläche richtet sich nach `outcome`.
+
+**Nicht gemessen:** SC-V-4, Debian 12.
+
 ## Quellen
 
 systemd.exec(5); `src/core/dbus-execute.c` (v252, v257: leere Allow-Liste) und `src/shared/seccomp-util.c` (`@privileged` enthält `@chown`); `docker/compose` `pkg/compose/create.go` (`parseSecurityOpts`: v2.30.0 bis v2.32.4 ohne `builtin`-Ausnahme, ab v2.33.0 mit); `docker/compose` `docs/reference/compose.md`, `compose_up.md`, `pkg/compose/reconcile.go` (Rückfrage bei abweichendem Volume) und `docker/docs` (`--wait`), context7, 2026-12-22; RPM `Recommends` (`rpm-software-management/rpm`, `docs/manual/tags.md`) und `packaging/rpm/dockpit.spec` auf `feature/rpm-test`; sonst PL.

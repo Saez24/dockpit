@@ -133,6 +133,8 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `POST /api/docker/compose/{name}/vars/import` | Verwaltungszugriff | Compose-Stack: `.env` des Projektordners übernehmen |
 | `POST /api/docker/compose/{name}/check` | Verwaltungszugriff | Compose-Stack: Modell prüfen und Bestätigung ausstellen |
 | `POST /api/docker/compose/{name}/deploy` | Verwaltungszugriff | Compose-Stack: bestätigtes Modell bereitstellen (`202`, Job) |
+| `POST /api/docker/compose/{name}/networks` | Verwaltungszugriff | Compose-Stack: fehlendes externes Netzwerk anlegen |
+| `POST /api/docker/compose/{name}/volumes` | Verwaltungszugriff | Compose-Stack: fehlendes externes Volume anlegen |
 | `GET /api/docker/compose-jobs/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Compose-Stack: Stand und Ausgabe des Jobs |
 | `POST /api/docker/compose-jobs/{jobId}/cancel` | Verwaltungszugriff | Compose-Stack: Job abbrechen |
 
@@ -895,7 +897,7 @@ Alle Routen verlangen Verwaltungszugriff; `GET` verlängert ihn **nicht**, die P
 
 ### Stacks mit Docker Compose
 
-Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs/stack-compose.md). Die Compose-Datei liegt im Projektordner unter dem Home eines Admins und wird mit dessen Rechten gelesen und geschrieben; Variablen samt Werten liegen beim Helper (root, `0600`). Stoppen, Entfernen, der Rückweg auf den bereitgestellten Stand und das Löschen einer Registrierung folgen in späteren Teilschritten.
+Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs/stack-compose.md). Die Compose-Datei liegt im Projektordner unter dem Home eines Admins und wird mit dessen Rechten gelesen und geschrieben; Variablen samt Werten liegen beim Helper (root, `0600`). Stoppen, Starten, Entfernen und das Löschen einer Registrierung folgen im nächsten Teilschritt.
 
 **Zugriff:** `GET /api/docker/compose` braucht nur eine Session. Alle anderen Routen brauchen Verwaltungszugriff, schreibende zusätzlich `X-CSRF-Token`, eine zulässige Origin und `Content-Type: application/json`. `{name}`: `^[a-z0-9][a-z0-9_-]{0,31}$` ohne `-dockpit-bak-<8 Hex>`, sonst `404 stack_not_found`. Alle Antworten `Cache-Control: no-store`.
 
@@ -903,7 +905,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 
 | Route | Request (Grenze) | Erfolg `200` |
 |---|---|---|
-| `GET /api/docker/compose` | – | `{availability:{ok,reason,version,minVersion}, dockerUnavailable, projects[]}` |
+| `GET /api/docker/compose` | – | `{availability:{ok,reason,version,minVersion}, dockerUnavailable, home, projects[]}` |
 | `GET /api/docker/compose/{name}` | – | Objekt unten |
 | `POST /api/docker/compose/{name}` | `{dir, file, yaml?}` (1600 KiB) | `{revision}` |
 | `PUT /api/docker/compose/{name}` | `{yaml, baseRevision}` (1600 KiB) | `{revision}` |
@@ -912,6 +914,8 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | `POST /api/docker/compose/{name}/vars/import` | `{overwrite}` (1 KiB) | `{imported[], skipped[{line,reason}], varsRevision}` |
 | `POST /api/docker/compose/{name}/check` | `{source, revision, profiles[], pull, waitSeconds}` (4 KiB) | [Objekt unten](#prüfen-check) |
 | `POST /api/docker/compose/{name}/deploy` | `{confirmNonce, acknowledged[], confirmName?}` (2 KiB) | **`202`** `{jobId}` ([unten](#bereitstellen-und-job)) |
+| `POST /api/docker/compose/{name}/networks` | `{network, driver, parent?, subnet?, gateway?, ipRange?, confirmNonce}` (2 KiB) | `{network}` ([unten](#netzwerke-und-volumes-anlegen)) |
+| `POST /api/docker/compose/{name}/volumes` | `{volume, confirmNonce}` (1 KiB) | `{volume}` |
 | `GET /api/docker/compose-jobs/{jobId}?from=` | – | [Job-Objekt](#bereitstellen-und-job) |
 | `POST /api/docker/compose-jobs/{jobId}/cancel` | `{}` (1 KiB) | `{jobId, stack}` |
 
@@ -921,6 +925,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 - `fileState` registrierter Stacks: `ok`, `missing` (auch: keine reguläre Datei oder nicht ohne Symlink erreichbar), `owner_changed`, `storage_invalid` (dann `dir`, `file`, `owner` leer).
 - `lastOutcome`: Ausgang des letzten Bereitstellens: `""`, `applied`, `failed`, `cancelled`, `interrupted`.
 - `foreignContainers`: Container mit dem Projektnamen, aber anderem Ordner; sie zählen nicht in `containers`.
+- `home` ist das Home des angemeldeten Benutzers, wenn es unter `/home/` liegt, sonst `""`; nur für den Ordnervorschlag (`<home>/compose/<name>`). `dockpitd` liest es aus `/etc/passwd`; Konten nur aus LDAP o. ä. bekommen `""`.
 - Fremde Compose-Projekte (`registered:false`): nur Name, Status und Zähler; `adoptable`, wenn der Name als Stack-Name taugt. Höchstens 200; Einmal-Container (`compose run`) zählen nicht.
 
 **`GET /{name}`:** `{name, dir, file, owner, yaml, revision, changedOutside, fileState, writable, readonlyReason, acl, profiles[], variables[], varsRevision, lastOutcome, lastJobId, deployed}`. `variables` sind nur Namen. `readonlyReason`: `""`, `not_owner`, `owner_changed`, `account` (das Home des Eigentümers enthält den Ordner nicht mehr). `acl`: Die Datei hat eine POSIX-ACL, die beim Speichern verloren geht. `changedOutside`: Die Datei weicht vom zuletzt über Dockpit gespeicherten Stand ab. `profiles` sind die Profile des letzten erfolgreichen Bereitstellens, `deployed` ist `null` oder `{at, by, revision, varsRevision, profiles[]}` dieses Standes. `lastJobId` (`""` oder 22 Zeichen) benennt den letzten Job; abrufen kann ihn nur, wer ihn gestartet hat, und nur solange er im Speicher ist (1 h, nicht über einen Neustart). Fehlt die Datei, bekommt nur der Eigentümer `200` mit `fileState:"missing"` und leerem `yaml`/`revision`, andere `403 compose_file_unreadable`.
@@ -960,7 +965,23 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | 502 | `docker_error`, `helper_unavailable` | Ungültige Helper-Antwort bzw. Helper nicht erreichbar |
 | 503 | `compose_unavailable` | Siehe Verfügbarkeit |
 
-**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,deploy,job_cancel,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe. Scheitert beim Start des Helpers die Bereinigung eines unterbrochenen Jobs, steht `helper_compose_recovery` im Audit und `deploy` antwortet `busy`. Der Helper schreibt `deploy_start` vor dem ersten Schreibzugriff (scheitert das, läuft nichts) und am Ende `deploy` mit `outcome` `success`, `failed`, `cancelled` oder `interrupted`, Job-ID, Modell-Hash, Autor eines fremden Entwurfs, angelegten Ordnern und Image-IDs mit Tags und Digests. Das Abrufen eines Jobs wird nicht protokolliert, nur eine Verweigerung.
+#### Netzwerke und Volumes anlegen
+
+Legt an, was die Prüfung als `network_missing` bzw. `volume_missing` gemeldet hat. `confirmNonce` ist die Nonce dieser Prüfung; sie wird **nicht** verbraucht. Danach neu prüfen (die alte Bestätigung führt beim Bereitstellen zu `409 conflict`). Beides ist extern und bleibt beim Entfernen des Stacks stehen.
+
+- `driver: "bridge"`: keine weiteren Felder, Docker vergibt die Adressen.
+- `driver: "macvlan"`: `parent` aus `parentInterfaces`, `subnet` (IPv4-CIDR, `/8` bis `/30`, Netzadresse) und `gateway` Pflicht, `ipRange` (CIDR im Subnetz) optional; keine Überschneidung mit anderen Docker-Netzen. Hinweis für die Oberfläche: Der Host erreicht macvlan-Container nicht direkt; `ipRange` außerhalb des DHCP-Bereichs wählen.
+- Volume: Treiber `local`, keine Optionen.
+
+| Status | `error` | `reason` |
+|---|---|---|
+| 403 | `denied` | Nonce unbekannt oder abgelaufen |
+| 409 | `conflict` | `exists`: Netzwerk oder Volume gibt es inzwischen |
+| 422 | `invalid_input` | `name` (wurde nicht als fehlend gemeldet oder unzulässig), `driver`, `parent`, `subnet`, `gateway`, `ip_range`, `overlap` |
+
+Dazu `busy` (ein Job läuft), `rate_limited`, `docker_unavailable`, `compose_unavailable`.
+
+**Audit:** `compose_{get,register,save,vars_save,vars_reveal,vars_import,check,deploy,job_cancel,network_create,volume_create,denied}`, im Helper mit Präfix `helper_`; ein Eintrag je Anfrage, die Liste nicht. Nie Werte, YAML oder `.env`-Zeilen. `network_create` und `volume_create` nennen den Ressourcennamen (auch bei Ablehnung durch den Helper), `network_create` dazu `driver`, `parent`, `subnet`, `gateway` und `ip_range`. `deploy` nennt als `pull` die wirksame Richtlinie (`never` beim Bereitstellen des vorherigen Stands). `vars_reveal` wird vor der Antwort geschrieben; scheitert das, wird kein Wert geliefert. Bleibt bei einem schreibenden Aufruf offen, ob er ausgeführt wurde (keine oder keine gültige Antwort), steht `outcome: "unknown"` im Audit. `check` protokolliert Quelle, Pull, Modell-Hash, Profile, Warn- und Befundcodes (mit Dienstname), `needsAck`, zu ersetzende Container-IDs und Dauer, nie Modell, Werte oder Compose-Ausgabe. Scheitert beim Start des Helpers die Bereinigung eines unterbrochenen Jobs, steht `helper_compose_recovery` im Audit und `deploy` antwortet `busy`. Der Helper schreibt `deploy_start` vor dem ersten Schreibzugriff (scheitert das, läuft nichts) und am Ende `deploy` mit `outcome` `success`, `failed`, `cancelled` oder `interrupted`, Job-ID, Modell-Hash, Autor eines fremden Entwurfs, angelegten Ordnern und Image-IDs mit Tags und Digests. Das Abrufen eines Jobs wird nicht protokolliert, nur eine Verweigerung.
 
 #### Bereitstellen und Job
 
@@ -994,7 +1015,12 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 
 Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer eigenen Unit als handelnder Admin, prüft Modell und Pfade und stellt eine Bestätigung aus. Es wird nichts an Docker oder am Host geändert.
 
-**Request:** `source` ist `file` oder `deployed`; bei `file` ist `revision` (aus `GET /{name}`) Pflicht, bei `deployed` sind `revision` und `profiles` verboten. `profiles`: höchstens 16, `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, ohne Doppelte. `pull`: `missing` (Vorgabe) oder `always`. `waitSeconds`: 10 bis 600 (Vorgabe 60). `deployed` antwortet derzeit immer mit dem Code `compose_previous_unavailable`.
+**Request:** `source` ist `file` oder `deployed`; bei `file` ist `revision` (aus `GET /{name}`) Pflicht, bei `deployed` sind `revision` und `profiles` verboten. `profiles`: höchstens 16, `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, ohne Doppelte. `pull`: `missing` (Vorgabe) oder `always`. `waitSeconds`: 10 bis 600 (Vorgabe 60).
+
+**Quelle `deployed`** (ohne `config`, ohne Dateiinhalt): Grundlage sind Modell, Variablenwerte, Profile und Image-IDs des letzten erfolgreichen Bereitstellens. Seither geänderte Dateien und Variablen wirken **nicht**. Die Datei muss für den Handelnden weiter lesbar sein; fehlt sie oder ist sie unbrauchbar, handelt nur der Eigentümer. Secret- und Config-Dateien werden mit ihrem heutigen Inhalt verwendet (`inputs` nennt nur diese). Die Antwort trägt `revision` und `profiles` des Standes, `variables` ist leer.
+
+- `pull: "missing"` ist **„Vorherigen Stand bereitstellen“**: `up` läuft mit `--pull never`. Zeigt ein Image-Tag inzwischen auf ein anderes Image, verwendet der Lauf die gespeicherte ID und nennt sie in `plan.services[].previousImage`. Fehlt das Image: `409 compose_previous_unavailable`. Neuere Dienste bleiben laufen (`plan.orphans`); Daten in Volumes und Binds werden nicht zurückgesetzt. Die Oberfläche bietet das an, wenn `lastOutcome` `failed`, `cancelled` oder `interrupted` ist und `deployed` nicht `null`.
+- `pull: "always"` ist **„Aktualisieren“**: dieselben Image-Referenzen werden neu geladen.
 
 **Antwort `200`:**
 
@@ -1008,7 +1034,7 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
   "warnings":  [{ "code", "level", "service"?, "key"?, "line"?, "value", "new" }],
   "needsAck":  ["warnings" | "takeover" | "foreign_draft"],
   "plan": {
-    "services": [{ "name", "image" }],
+    "services": [{ "name", "image", "previousImage"?: "sha256:<64 hex>" }],
     "networks": [{ "key", "name", "external", "exists", "driver" }],
     "volumes":  [{ "key", "name", "external", "exists", "driver" }],
     "folders": [], "orphans": [], "forceRecreate": false
@@ -1022,11 +1048,13 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
       "new": { … wie old } }]
   },
   "draft": null | { "owner", "reasons": [], "containers": [] },
+  "parentInterfaces": [],
   "confirmNonce": "<22>", "expiresAt": "<RFC 3339>"
 }
 ```
 
 - `findings` in einer `200` enthält nur, was sich vor dem Bereitstellen beheben lässt: `network_missing`, `volume_missing`.
+- `parentInterfaces` ist nur bei `network_missing` gefüllt: die Schnittstellen, die ein macvlan-Netz nutzen kann (physisch, Bond, Bridge, VLAN; ohne die Bridges von Docker).
 - `warnings[].level`: `normal`, `high`. `value` ist kanonisches JSON als Zeichenkette, höchstens 2 KiB; ein längerer Wert ist mit `…` abgeschnitten und dann kein gültiges JSON. `new`: beim letzten erfolgreichen Bereitstellen nicht vorhanden.
 - `needsAck`: welche Bestätigungen das Bereitstellen verlangen wird.
 - `draft.reasons`: `others_writable`, `not_owner`, `owner_changed`, `container_writable`, `bind_contains_project`.
@@ -1040,7 +1068,8 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
 | Status | `error` | Bedeutung |
 |---|---|---|
 | 409 | `conflict` | Eine Eingabedatei hat sich während der Prüfung geändert, oder zu viele zu ersetzende Container |
-| 409 | `compose_previous_unavailable` | Kein bereitgestellter Stand vorhanden |
+| 409 | `compose_previous_unavailable` | Kein bereitgestellter Stand vorhanden oder sein Image fehlt |
+| 409 | `stack_storage_invalid` | Der gespeicherte Stand ist nicht vertrauenswürdig |
 | 429 | `too_many_confirmations` | Zu viele offene Bestätigungen, mit `Retry-After` |
 | 503 | `docker_unavailable` | Docker nicht erreichbar |
 
@@ -1122,6 +1151,7 @@ Fragt keine Registry an. Antwort:
 
 - **Zuerst `enabled` auswerten.** `reason`: `""`, `not_configured` (Policy-Schlüssel `updateCheck` fehlt), `registries_not_set`, `unavailable` (Policy oder Zustand unbrauchbar, Helper-Modul fehlt). Ohne Helper-Modul ist `containers` leer.
 - `lastRunAt`, `nextRunAt` und `checkedAt` fehlen, wenn es keinen Wert gibt.
+- `compose: true` (sonst fehlt das Feld): Container eines registrierten [Compose-Stacks](#stacks-mit-docker-compose). `stack` und `service` sind gesetzt, aktualisiert wird er über `check` mit `source: "deployed"`, `pull: "always"`, **nicht** über die Routen der bisherigen Stacks. Läuft er mit einer festgehaltenen Image-ID, gilt `ref` die Referenz des bereitgestellten Standes.
 - `status`: `current`, `update_available`, `pinned`, `local`, `not_allowed`, `unsupported_ref`, `unmanaged_compose`, `unknown`, `error`.
 - `code`: `""`, `origin_unconfirmed` (bei `unknown`: die Referenz wird erst nach Zustimmung abgefragt), bei `error`: `image_not_found`, `registry_rate_limited`, `registry_unreachable`, `registry_insecure`, `timeout`, `check_failed`.
 - `origin`: `""`, `pulled` (Dockpit hat das Image selbst geladen), `consent` (Zustimmung).

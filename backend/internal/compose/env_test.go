@@ -64,6 +64,24 @@ type env struct {
 	mounted     []dockeredit.MountEntry
 	// images are image inspects by reference.
 	images map[string]string
+	// The changes asked of Docker.
+	netList     []dockeredit.StackNetworkInfo
+	madeNets    []dockeredit.ExternalNetworkBody
+	madeVolumes []string
+}
+
+func (e *env) NetworkList(context.Context) ([]dockeredit.StackNetworkInfo, error) {
+	return e.netList, e.engineErr
+}
+
+func (e *env) ExternalNetworkCreate(_ context.Context, b *dockeredit.ExternalNetworkBody) error {
+	e.madeNets = append(e.madeNets, *b)
+	return e.engineErr
+}
+
+func (e *env) VolumeCreate(_ context.Context, b *dockeredit.VolumeCreateBody) (*dockeredit.VolumeInfo, error) {
+	e.madeVolumes = append(e.madeVolumes, b.Name)
+	return &dockeredit.VolumeInfo{Name: b.Name}, e.engineErr
 }
 
 func (e *env) ImageInspect(_ context.Context, ref string) ([]byte, error) {
