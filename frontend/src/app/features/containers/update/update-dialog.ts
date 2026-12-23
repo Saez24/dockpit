@@ -19,6 +19,7 @@ import { formatBytes } from '../../../shared/format/units';
 import { WARNING_LABELS } from '../edit/edit-warnings';
 import { ImagePull, PullSettled } from '../pull/image-pull';
 import { imageChangeRows } from './image-change-rows';
+import { LayerChangesList } from './layer-changes';
 import { updateErrorInfo, UpdateErrorInfo } from './update-errors';
 import { UpdateNotice } from './update-notice';
 
@@ -43,6 +44,9 @@ export async function openUpdateDialog(injector: Injector, data: UpdateDialogDat
   return (await firstValueFrom(ref.afterClosed())) === true;
 }
 
+const WARNING_ORDER = ['rollback_data_compat', 'origin_unverified'];
+const warningRank = (code: string) => (WARNING_ORDER.indexOf(code) + 1 || WARNING_ORDER.length + 1);
+
 const OUTCOME_KEYS = {
   applied: 'update.outcome.applied',
   rolled_back: 'update.outcome.rolled_back',
@@ -50,12 +54,13 @@ const OUTCOME_KEYS = {
 } as const;
 
 /**
- * „Aktualisieren“ (container-update.md §8.1): ggf. neues Image laden → Vorschau → Name eintippen →
- * Job → Ergebnis. Serverwerte nur als Text gebunden. `apply` wird nie automatisch wiederholt.
+ * „Aktualisieren“ (updates-registry-settings.md §6.2): ggf. neues Image laden → Vorschau → ohne
+ * Warnung sofort anwenden, sonst „Trotzdem aktualisieren“ → Job → Ergebnis. Serverwerte nur als
+ * Text gebunden. `apply` wird nie automatisch wiederholt.
  */
 @Component({
   selector: 'app-update-dialog',
-  imports: [DatePipe, JsonPipe, FormField, ImagePull, MatDialogTitle, MatDialogContent, MatDialogActions],
+  imports: [DatePipe, JsonPipe, FormField, ImagePull, LayerChangesList, MatDialogTitle, MatDialogContent, MatDialogActions],
   styleUrl: './update-dialog.scss',
   template: `
     <h2 mat-dialog-title id="ud-title" tabindex="-1">{{ locale.format('update.title', { name: data.name }) }}</h2>
@@ -64,6 +69,7 @@ const OUTCOME_KEYS = {
         <div role="status">
           @if (pending() && !sent()) { <p class="muted">{{ locale.t('update.loading') }}</p> }
           @if (upToDate()) { <p data-up-to-date>{{ locale.t('update.upToDate') }}</p> }
+          @if (ackNotice() && !sent()) { <p class="warn" data-ack>{{ locale.t('errors.ack_required') }}</p> }
           @if (sent() && !jobId() && pending()) { <p>{{ locale.t('update.starting') }}</p> }
           @if (jobId()) {
             @if (job(); as job) {
@@ -100,7 +106,11 @@ const OUTCOME_KEYS = {
             @if (warnings().length) {
               <section class="warnings" aria-labelledby="ud-warnings">
                 <h3 id="ud-warnings">{{ locale.t('update.warningsHeading') }}</h3>
-                <ul data-warnings>@for (text of warnings(); track $index) { <li>{{ text }}</li> }</ul>
+                <ul data-warnings>
+                  @for (w of warnings(); track w.code) {
+                    <li>{{ w.text }}@if (w.changes) { <app-layer-changes [changes]="w.changes" /> }</li>
+                  }
+                </ul>
               </section>
             }
 
@@ -179,8 +189,6 @@ const OUTCOME_KEYS = {
             }
             <p class="muted">{{ locale.t('confirm.audit') }}</p>
             <p class="muted">{{ locale.t('edit.expires') }} {{ plan.expiresAt | date:'HH:mm:ss' }}</p>
-            <label for="ud-name">{{ locale.format('confirm.typeName', { name: plan.confirmName }) }}</label>
-            <input id="ud-name" type="text" [formField]="f.typed" autocomplete="off" autocapitalize="off" spellcheck="false" />
           }
         }
       </mat-dialog-content>
@@ -199,7 +207,9 @@ const OUTCOME_KEYS = {
           </button>
         }
         @if (confirmable()) {
-          <button type="submit" class="primary" data-action="apply" [disabled]="!canSubmit()">{{ locale.t('update.submit') }}</button>
+          <button type="submit" class="primary" data-action="apply" [disabled]="!canSubmit()">
+            {{ locale.t(warnings().length ? 'update.submitAnyway' : 'update.submit') }}
+          </button>
         }
       </mat-dialog-actions>
     </form>`,
@@ -217,7 +227,7 @@ export class UpdateDialog {
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
-  private readonly model = signal({ typed: '', keepBackup: false, wait: 30 });
+  private readonly model = signal({ keepBackup: false, wait: 30 });
   protected readonly f = form(this.model, (p) => {
     min(p.wait, 10);
     max(p.wait, 120);
@@ -237,6 +247,10 @@ export class UpdateDialog {
   protected readonly retry = createCountdown();
   private digest = this.data.remoteDigest;
   private pulled = false;
+  /** Gesetzt nach Warnung, `apply` oder „Vorschau neu erstellen“: nichts mehr ohne Klick anwenden. */
+  private needsClick = false;
+  /** `apply` wurde mit `ack_required` abgelehnt. */
+  protected readonly ackNotice = signal(false);
 
   protected readonly upToDate = computed(() => this.error()?.action === 'upToDate');
   protected readonly waitValid = computed(() => {
@@ -256,8 +270,7 @@ export class UpdateDialog {
     return action === 'retry' || action === 'conflict' || this.confirmable() && this.changedOptions();
   });
   protected readonly canSubmit = computed(() => {
-    const plan = this.plan();
-    return !!plan && this.confirmable() && !this.changedOptions() && this.model().typed === plan.confirmName;
+    return this.confirmable() && !this.changedOptions();
   });
   protected readonly needsElevation = computed(() => this.pollElevation());
   protected readonly hintKeys = computed(() =>
@@ -272,12 +285,13 @@ export class UpdateDialog {
     });
     return `${this.locale.t('edit.layerLost')} ${this.locale.format('update.layerSize', { size })}`;
   });
-  /** `rollback_data_compat` zuerst; unbekannte Codes als Code. */
+  /** `rollback_data_compat` zuerst, dann `origin_unverified`; unbekannte Codes als Code. */
   protected readonly warnings = computed(() => {
     const plan = this.plan();
     if (!plan) return [];
-    const list = [...plan.warnings].sort((a, b) => Number(b === 'rollback_data_compat') - Number(a === 'rollback_data_compat'));
-    return list.map((code) => this.warningText(code, plan));
+    return [...new Set(plan.warnings)].sort((a, b) => warningRank(a) - warningRank(b)).map((code) => ({
+      code, text: this.warningText(code, plan), changes: code === 'writable_layer' ? plan.impact.changes : undefined,
+    }));
   });
   protected readonly imageRows = computed(() => {
     const changes = this.plan()?.update.imageChanges;
@@ -304,6 +318,7 @@ export class UpdateDialog {
 
   protected reload(): void {
     if (this.pending() || this.retry.seconds() > 0 || !this.waitValid() || this.sent()) return;
+    this.needsClick = true;
     void this.preview(this.error()?.action === 'conflict');
   }
 
@@ -314,20 +329,26 @@ export class UpdateDialog {
     void this.preview();
   }
 
-  protected async apply(event: Event): Promise<void> {
+  protected apply(event: Event): void {
     event.preventDefault();
+    void this.send();
+  }
+
+  private async send(): Promise<void> {
     const plan = this.plan();
     if (!plan || !this.canSubmit()) return;
     if (Date.now() >= Date.parse(plan.expiresAt)) {
       this.fail({ text: this.locale.t('edit.expired'), action: 'retry', details: [], retryAfter: 0, pullRef: '' });
       return;
     }
+    this.needsClick = true;
+    this.ackNotice.set(false);
     this.sent.set(true);
     this.busy(true);
     this.focus('#ud-title');
     try {
       const job = await firstValueFrom(this.api.apply(this.data.id,
-        { confirmNonce: plan.confirmNonce, confirmName: plan.confirmName }));
+        { confirmNonce: plan.confirmNonce, acknowledged: [...plan.warnings] }));
       this.busy(false);
       if (this.destroyRef.destroyed) return;
       this.jobId.set(job.jobId);
@@ -343,6 +364,14 @@ export class UpdateDialog {
         // Klare Ablehnung: nichts wurde verändert, die Nonce ist aber verbraucht.
         this.sent.set(false);
         if (this.destroyRef.destroyed) this.notice.clear(this.data.id);
+      }
+      if (info.action === 'ack') {
+        // Die Nonce ist verbraucht: neue Vorschau, angewendet wird erst wieder per Klick.
+        if (this.destroyRef.destroyed) return;
+        this.ackNotice.set(true);
+        this.focus('#ud-title');
+        void this.preview();
+        return;
       }
       // Ein `error` bei `none` lässt keine weitere Vorschau zu; nach `404` ist das richtig.
       this.fail(info);
@@ -385,7 +414,6 @@ export class UpdateDialog {
     this.busy(true);
     this.error.set(null);
     this.plan.set(null);
-    this.model.update((m) => ({ ...m, typed: '' }));
     const options = { keepBackup: this.model().keepBackup, wait: this.model().wait };
     try {
       if (refreshDigest) this.digest = (await this.api.currentDigest(this.data.id)) || this.digest;
@@ -395,6 +423,8 @@ export class UpdateDialog {
       if (this.destroyRef.destroyed) return;
       this.planned.set(options);
       this.plan.set(plan);
+      if (plan.warnings.length) this.needsClick = true;
+      else if (!this.needsClick) void this.send();
     } catch (error) {
       this.busy(false);
       if (this.destroyRef.destroyed) return;
@@ -436,6 +466,7 @@ export class UpdateDialog {
       case 'tag_points_elsewhere':
       case 'image_user_root':
       case 'origin_unverified':
+      case 'writable_layer':
         return this.locale.t(`update.warning.${code}`);
       case 'shared_tag':
         return this.locale.format('update.warning.shared_tag', {

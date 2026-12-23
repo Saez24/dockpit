@@ -16,6 +16,7 @@ import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes } from '../../../shared/format/units';
 import { WARNING_LABELS } from '../../containers/edit/edit-warnings';
 import { imageChangeRows } from '../../containers/update/image-change-rows';
+import { LayerChangesList } from '../../containers/update/layer-changes';
 import { stackNoticeId, UpdateNotice } from '../../containers/update/update-notice';
 import type { StackJobPlan } from '../shared/stack-job-plan';
 import { StackPreviewSources } from '../shared/stack-preview-sources';
@@ -49,13 +50,14 @@ export async function openStackUpdateDialog(injector: Injector, data: StackUpdat
 const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
 
 /**
- * „Aktualisieren“ für einen Stack (container-update.md §9): Vorschau → ggf. fehlende Images laden →
- * Stack-Name eintippen → `apply`. Den Fortschritt zeigt danach die Stack-Seite (`app-stack-job`).
+ * „Aktualisieren“ für einen Stack (updates-registry-settings.md §6.2): Vorschau → ggf. fehlende Images
+ * laden → sofort `apply` nur ohne Warnung, mit genau einem Image und ohne abweichenden Entwurf; sonst
+ * Klick („Aktualisieren“ bzw. „Trotzdem aktualisieren“). Den Fortschritt zeigt danach die Stack-Seite (`app-stack-job`).
  * Serverwerte nur als Text gebunden. `apply` wird nie automatisch wiederholt.
  */
 @Component({
   selector: 'app-stack-update-dialog',
-  imports: [DatePipe, FormField, StackPreviewSources, StackPullChain, MatDialogTitle, MatDialogContent, MatDialogActions],
+  imports: [DatePipe, FormField, LayerChangesList, StackPreviewSources, StackPullChain, MatDialogTitle, MatDialogContent, MatDialogActions],
   styleUrls: ['../../containers/update/update-dialog.scss', './stack-update-dialog.scss'],
   template: `
     <h2 mat-dialog-title id="su-title" tabindex="-1">{{ locale.format('update.stack.title', { name: data.name }) }}</h2>
@@ -66,6 +68,7 @@ const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
         <div role="status">
           @if (pending()) { <p class="muted">{{ locale.t(sent() ? 'update.starting' : 'update.stack.loading') }}</p> }
           @if (upToDate()) { <p data-up-to-date>{{ error()!.text }}</p> }
+          @if (ackNotice() && !sent()) { <p class="warn" data-ack>{{ locale.t('errors.ack_required') }}</p> }
         </div>
         <div role="alert">
           @if (error(); as e) {
@@ -112,7 +115,11 @@ const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
             @if (warnings().length) {
               <section class="warnings" aria-labelledby="su-warnings">
                 <h3 id="su-warnings">{{ locale.t('update.warningsHeading') }}</h3>
-                <ul data-warnings>@for (text of warnings(); track $index) { <li>{{ text }}</li> }</ul>
+                <ul data-warnings>
+                  @for (w of warnings(); track $index) {
+                    <li>{{ w.text }}@if (w.changes) { <app-layer-changes [changes]="w.changes" /> }</li>
+                  }
+                </ul>
               </section>
             }
 
@@ -186,8 +193,6 @@ const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
             @if (changedOptions()) { <p class="warn" role="status">{{ locale.t('update.optionsChanged') }}</p> }
             <p class="muted">{{ locale.t('confirm.audit') }}</p>
             <p class="muted">{{ locale.t('edit.expires') }} {{ plan.expiresAt | date:'HH:mm:ss' }}</p>
-            <label for="su-name">{{ locale.format('stacks.preview.typeName', { name: plan.confirmName }) }}</label>
-            <input id="su-name" type="text" [formField]="f.typed" autocomplete="off" autocapitalize="off" spellcheck="false" />
           }
         }
       </mat-dialog-content>
@@ -202,7 +207,9 @@ const PULL_REF = /^[a-z0-9][a-z0-9._:/-]{0,254}@sha256:[a-f0-9]{64}$/;
           </button>
         }
         @if (confirmable()) {
-          <button type="submit" class="primary" data-action="apply" [disabled]="!canSubmit()">{{ locale.t('update.submit') }}</button>
+          <button type="submit" class="primary" data-action="apply" [disabled]="!canSubmit()">
+            {{ locale.t(warnings().length ? 'update.submitAnyway' : 'update.stack.submit') }}
+          </button>
         }
       </mat-dialog-actions>
     </form>`,
@@ -219,7 +226,7 @@ export class StackUpdateDialog {
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
-  private readonly model = signal({ typed: '', keepBackup: false, wait: 30 });
+  private readonly model = signal({ keepBackup: false, wait: 30 });
   protected readonly f = form(this.model, (p) => {
     min(p.wait, 10);
     max(p.wait, 120);
@@ -240,6 +247,10 @@ export class StackUpdateDialog {
   protected readonly retry = createCountdown();
   /** Schon geladene Refs: fehlt eines erneut, wird nicht weiter geladen. */
   private readonly pulled = new Set<string>();
+  /** Gesetzt nach Warnung, `apply` oder „Vorschau neu erstellen“: nichts mehr ohne Klick anwenden. */
+  private needsClick = false;
+  /** `apply` wurde mit `ack_required` abgelehnt. */
+  protected readonly ackNotice = signal(false);
 
   protected readonly upToDate = computed(() => this.error()?.action === 'upToDate');
   protected readonly waitValid = computed(() => {
@@ -254,8 +265,7 @@ export class StackUpdateDialog {
     return action === 'retry' || action === 'conflict' || this.confirmable() && this.changedOptions();
   });
   protected readonly canSubmit = computed(() => {
-    const plan = this.plan();
-    return !!plan && this.confirmable() && !this.changedOptions() && this.model().typed === plan.confirmName;
+    return this.confirmable() && !this.changedOptions();
   });
   protected readonly services = computed(() => {
     const plan = this.plan();
@@ -264,14 +274,20 @@ export class StackUpdateDialog {
     const ordered = plan.order.flatMap((n) => byName.get(n) ?? []);
     return [...ordered, ...plan.services.filter((s) => !plan.order.includes(s.service))];
   });
-  /** `rollback_data_compat` zuerst; Dienst-Warnungen mit Dienstname. */
+  /**
+   * `rollback_data_compat` zuerst; Dienst-Warnungen mit Dienstname. Jeder Code steht hier: Aus
+   * genau dieser Liste entsteht `acknowledged`, nichts wird ungesehen bestätigt.
+   */
   protected readonly warnings = computed(() => {
     const plan = this.plan();
     if (!plan) return [];
-    const list = this.services().flatMap((s) => (s.warnings ?? []).filter((w) => w !== 'diff_unavailable')
-      .map((code) => ({ code, text: `${this.locale.format('stacks.images.service', { service: s.service })}: ${this.warningText(code, s)}` })));
+    const list = this.services().flatMap((s) => (s.warnings ?? [])
+      .map((code) => ({
+        code, text: `${this.locale.format('stacks.images.service', { service: s.service })}: ${this.warningText(code, s)}`,
+        changes: code === 'writable_layer' ? s.impact?.changes : undefined,
+      })));
     list.sort((a, b) => Number(b.code === 'rollback_data_compat') - Number(a.code === 'rollback_data_compat'));
-    return [...list.map((w) => w.text), ...plan.warnings.map((code) => this.stackWarningText(code, plan))];
+    return [...list, ...plan.warnings.map((code) => ({ code, text: this.stackWarningText(code, plan), changes: undefined }))];
   });
 
   constructor() {
@@ -325,6 +341,7 @@ export class StackUpdateDialog {
 
   protected reload(): void {
     if (this.pending() || this.retry.seconds() > 0 || !this.waitValid() || !this.selected().length || this.sent()) return;
+    this.needsClick = true;
     void this.preview(this.error()?.action === 'conflict');
   }
 
@@ -334,8 +351,12 @@ export class StackUpdateDialog {
     void this.preview();
   }
 
-  protected async apply(event: Event): Promise<void> {
+  protected apply(event: Event): void {
     event.preventDefault();
+    void this.send();
+  }
+
+  private async send(): Promise<void> {
     const plan = this.plan();
     if (!plan || !this.canSubmit()) return;
     if (Date.now() >= Date.parse(plan.expiresAt)) {
@@ -344,13 +365,18 @@ export class StackUpdateDialog {
     }
     const name = this.data.name;
     const id = stackNoticeId(name);
+    this.needsClick = true;
+    this.ackNotice.set(false);
     this.sent.set(true);
     this.busy(true);
     this.focus('#su-title');
     // Steht, bis die Stack-Seite ein Ergebnis hat (auch wenn der Dialog vorher verschwindet).
     this.notice.set(id, this.locale.format('update.stack.notice.running', { name }));
     try {
-      const { jobId } = await this.api.updateApply(name, { confirmNonce: plan.confirmNonce, confirmName: plan.confirmName });
+      const { jobId } = await this.api.updateApply(name, {
+        confirmNonce: plan.confirmNonce,
+        acknowledged: [...new Set(this.warnings().map((w) => w.code))],
+      });
       this.jobs.set(name, jobId, 'update');
       this.busy(false);
       if (this.destroyRef.destroyed) return;
@@ -375,6 +401,14 @@ export class StackUpdateDialog {
         this.sent.set(false);
         this.notice.clear(id);
       }
+      if (info.action === 'ack') {
+        // Die Nonce ist verbraucht: neue Vorschau, angewendet wird erst wieder per Klick.
+        if (this.destroyRef.destroyed) return;
+        this.ackNotice.set(true);
+        this.focus('#su-title');
+        void this.preview();
+        return;
+      }
       this.fail(info);
     }
   }
@@ -383,7 +417,6 @@ export class StackUpdateDialog {
     this.busy(true);
     this.error.set(null);
     this.plan.set(null);
-    this.model.update((m) => ({ ...m, typed: '' }));
     try {
       if (refresh) {
         const targets = await this.api.updateTargets(this.data.name);
@@ -402,6 +435,9 @@ export class StackUpdateDialog {
       if (this.destroyRef.destroyed) return;
       this.planned.set(options);
       this.plan.set(plan);
+      if (this.warnings().length) this.needsClick = true;
+      // Bei Auswahl oder abweichendem Entwurf erst lesen bzw. wählen lassen.
+      else if (!this.needsClick && this.targets().length === 1 && !this.data.draftDiffers) void this.send();
     } catch (error) {
       this.busy(false);
       if (this.destroyRef.destroyed) return;
@@ -446,7 +482,7 @@ export class StackUpdateDialog {
 
   private warningText(code: string, s: StackUpdateService): string {
     if (code === 'image_user_root') return this.locale.t('update.stack.warning.image_user_root');
-    if (code === 'origin_unverified') return this.locale.t('update.warning.origin_unverified');
+    if (code === 'origin_unverified' || code === 'writable_layer') return this.locale.t(`update.warning.${code}`);
     if (code === 'image_new_published_ports') {
       return this.locale.format('update.warning.image_new_published_ports', { ports: s.imageChanges?.exposedPorts?.added?.join(', ') ?? '' });
     }

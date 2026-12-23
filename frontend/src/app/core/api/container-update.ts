@@ -33,7 +33,19 @@ export interface UpdateInfo {
   imageChanges: ImageChanges;
 }
 
-export interface UpdatePreview extends EditPreview { update: UpdateInfo }
+/**
+ * Was beim Ersetzen aus der Container-Schicht verloren geht; kommt nur mit `writable_layer`.
+ * `paths` höchstens 50; bei `complete: false` sagen `total` und `paths` nichts aus.
+ */
+export interface LayerChanges { paths: string[]; total: number; complete: boolean }
+
+export interface UpdatePreview extends EditPreview {
+  impact: EditPreview['impact'] & { changes?: LayerChanges };
+  update: UpdateInfo;
+}
+
+/** `acknowledged`: jeder Warncode der Vorschau, sonst `409 ack_required` (Nonce verbraucht). */
+export interface UpdateApplyRequest { confirmNonce: string; acknowledged: string[] }
 
 export interface UpdatePreviewRequest {
   remoteDigest: string;

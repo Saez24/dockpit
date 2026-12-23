@@ -37,6 +37,7 @@ const plan = () => ({
 describe('Stack-Update', () => {
   let ctrl: HttpTestingController;
   let close: ReturnType<typeof vi.fn>;
+  let data: { name: string; draftDiffers: boolean; targets: { ref: string; remoteDigest: string; services: string[] }[] };
   const auth = { user: signal('admin'), csrf: () => 't', elevated: () => true, canElevate: signal(true),
     refresh: async () => undefined, expire: () => undefined, requestElevation: vi.fn(async () => true),
     elevationRound: () => 0, rejectElevation: () => undefined, renewElevation: (): Promise<boolean> => auth.requestElevation() };
@@ -44,13 +45,14 @@ describe('Stack-Update', () => {
   beforeEach(async () => {
     close = vi.fn();
     auth.requestElevation.mockClear();
+    data = { name: 'media', draftDiffers: true, targets: [{ ref: REF, remoteDigest: DIGEST, services: ['web'] }] };
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(withInterceptors([authInterceptor])),
         provideHttpClientTesting(),
         { provide: AuthService, useValue: auth },
-        { provide: MAT_DIALOG_DATA, useValue: { name: 'media', draftDiffers: true, targets: [{ ref: REF, remoteDigest: DIGEST, services: ['web'] }] } },
+        { provide: MAT_DIALOG_DATA, useFactory: () => data },
         { provide: MatDialogRef, useValue: { close, disableClose: false } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
@@ -83,10 +85,6 @@ describe('Stack-Update', () => {
   }
 
   async function confirm(f: ComponentFixture<unknown>) {
-    const input = q<HTMLInputElement>(f, '#su-name')!;
-    input.value = 'media';
-    input.dispatchEvent(new Event('input'));
-    await settle(f);
     q(f, '[data-action="apply"]')!.click();
     await settle(f);
     return ctrl.expectOne(APPLY_URL);
@@ -109,12 +107,111 @@ describe('Stack-Update', () => {
     expect(text(f)).toContain('1000 → (leer)');
     expect(text(f)).toContain('kein Datenbackup');
     expect(q<HTMLInputElement>(f, '[data-keep-backup]')!.checked).toBe(false);
-    expect(q(f, '[data-action="apply"]')!.disabled).toBe(true);
+    expect(q(f, '#su-name')).toBeNull();
+    expect(q(f, '[data-action="apply"]')!.textContent).toContain(de['update.submitAnyway']);
+    ctrl.expectNone(APPLY_URL);
     (await confirm(f)).flush({ jobId: JOB }, { status: 202, statusText: 'Accepted' });
     await settle(f);
     expect(close).toHaveBeenCalledWith(expect.objectContaining({ jobId: JOB, plan: expect.objectContaining({ update: true }) }));
     expect(TestBed.inject(StackJobs).kind(JOB)).toBe('update');
     expect(notices()).toContain('noch offen');
+  });
+
+  const quiet = () => ({ ...plan(), warnings: [] as string[], services: [{ ...plan().services[0], warnings: [] as string[] }] });
+
+  it('ohne Warnung, ein Image, Entwurf gleich: sofort angewendet', async () => {
+    data.draftDiffers = false;
+    const f = await open(false);
+    ctrl.expectOne(PREVIEW_URL).flush(quiet());
+    await settle(f);
+    const req = ctrl.expectOne(APPLY_URL);
+    expect(req.request.body).toEqual({ confirmNonce: JOB, acknowledged: [] });
+    req.flush({ jobId: JOB }, { status: 202, statusText: 'Accepted' });
+    await settle(f);
+    expect(close).toHaveBeenCalledWith(expect.objectContaining({ jobId: JOB }));
+  });
+
+  it.each([
+    ['mehrere Images', false, ['nginx:latest', 'redis:latest']],
+    ['abweichender Entwurf', true, ['nginx:latest']],
+  ])('ohne Warnung, aber %s: Dialog mit „Aktualisieren“', async (_, draftDiffers, refs) => {
+    data.draftDiffers = draftDiffers;
+    data.targets = refs.map((ref) => ({ ref, remoteDigest: DIGEST, services: ['web'] }));
+    const f = await open(false);
+    ctrl.expectOne(PREVIEW_URL).flush(quiet());
+    await settle(f);
+    ctrl.expectNone(APPLY_URL);
+    expect(q(f, '[data-action="apply"]')!.textContent!.trim()).toBe(de['update.stack.submit']);
+    expect(q(f, '[data-keep-backup]')).not.toBeNull();
+    expect(q(f, '#su-wait')).not.toBeNull();
+    expect(el(f).querySelectorAll('[data-ref]').length).toBe(refs.length > 1 ? refs.length : 0);
+    expect(!!q(f, '[data-draft]')).toBe(draftDiffers);
+    expect((await confirm(f)).request.body.acknowledged).toEqual([]);
+  });
+
+  it('nur diff_unavailable: Text sichtbar, kein apply ohne Klick, Code erst mit dem Klick bestätigt', async () => {
+    data.draftDiffers = false;
+    const f = await open(false);
+    const body = quiet();
+    ctrl.expectOne(PREVIEW_URL).flush({ ...body, services: [{ ...body.services[0], warnings: ['diff_unavailable'] }] });
+    await settle(f);
+    ctrl.expectNone(APPLY_URL);
+    expect(q(f, '[data-warnings]')!.textContent).toContain(de['stacks.warning.diff_unavailable']);
+    expect((await confirm(f)).request.body.acknowledged).toEqual(['diff_unavailable']);
+  });
+
+  it('„Vorschau neu erstellen“ wendet auch ohne Warnung erst per Klick an', async () => {
+    data.draftDiffers = false;
+    const f = await open(false);
+    ctrl.expectOne(PREVIEW_URL).flush({ error: 'busy' }, { status: 409, statusText: 'Conflict' });
+    await settle(f);
+    q(f, '[data-action="reload"]')!.click();
+    await settle(f);
+    ctrl.expectOne(PREVIEW_URL).flush(quiet());
+    await settle(f);
+    ctrl.expectNone(APPLY_URL);
+    expect(q(f, '[data-action="apply"]')!.disabled).toBe(false);
+  });
+
+  it('bestätigt die Vereinigung aus Stack- und Dienst-Warnungen', async () => {
+    const f = await open(false);
+    const body = plan();
+    ctrl.expectOne(PREVIEW_URL).flush({
+      ...body,
+      services: [{ ...body.services[0], warnings: ['rollback_data_compat', 'diff_unavailable', 'shared_tag'] }],
+    });
+    await settle(f);
+    expect((await confirm(f)).request.body.acknowledged).toEqual(['rollback_data_compat', 'diff_unavailable', 'shared_tag']);
+  });
+
+  it('writable_layer eines Diensts zeigt die Dateiliste', async () => {
+    const f = await open(false);
+    const body = plan();
+    ctrl.expectOne(PREVIEW_URL).flush({
+      ...body,
+      services: [{ ...body.services[0], warnings: ['writable_layer'],
+        impact: { ...body.services[0].impact, changes: { paths: ['/etc/app.conf'], total: 1, complete: true } } }],
+    });
+    await settle(f);
+    expect(q(f, '[data-warnings]')!.textContent).toContain(de['update.warning.writable_layer']);
+    expect(q(f, '[data-layer-paths]')!.textContent).toContain('/etc/app.conf');
+  });
+
+  it('ack_required: neue Vorschau, auch ohne Warnung erst per Klick angewendet', async () => {
+    data.draftDiffers = false;
+    const f = await open();
+    (await confirm(f)).flush({ error: 'ack_required' }, { status: 409, statusText: 'Conflict' });
+    await settle(f);
+    ctrl.expectOne(PREVIEW_URL).flush(quiet());
+    await settle(f);
+    ctrl.expectNone(APPLY_URL);
+    expect(q(f, '[data-ack]')).not.toBeNull();
+    expect(notices()).toBe('');
+    (await confirm(f)).flush({ error: 'ack_required' }, { status: 409, statusText: 'Conflict' });
+    await settle(f);
+    ctrl.expectOne(PREVIEW_URL).flush(quiet());
+    await settle(f);
+    ctrl.expectNone(APPLY_URL);
   });
 
   it('origin_unverified eines Diensts steht als Text unter den Hinweisen', async () => {

@@ -184,6 +184,28 @@ describe('ComposeStackPage', () => {
     http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
   });
 
+  it('writable_layer: Text und Dateiliste, deploy sendet die eigene Bestätigung', async () => {
+    await open(composeDetail());
+    await click('[data-action="deploy"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck({
+      needsAck: ['writable_layer'],
+      warnings: [{ code: 'writable_layer', level: 'high', service: 'a', value: '{"service":"a"}', new: true,
+        changes: { paths: ['/etc/app.conf'], total: 1, complete: true } }],
+    }));
+    const dialog = await vi.waitFor(() => {
+      const d = document.querySelector('app-compose-check-dialog');
+      expect(d?.querySelector('[data-warning="writable_layer"] [data-layer-paths]')).toBeTruthy();
+      return d!;
+    });
+    expect(dialog.textContent).toContain(de['composeWarnings.writable_layer']);
+    expect(dialog.querySelector('[data-layer-paths]')!.textContent!.trim()).toBe('/etc/app.conf');
+    expect(dialog.querySelector('[data-warning="writable_layer"] pre')).toBeNull();
+    await click('app-compose-check-dialog [data-action="deploy"]');
+    const deploy = await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    expect(deploy.request.body.acknowledged).toEqual(['writable_layer']);
+    http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+  });
+
   it('Übernahme: erst nach Eingabe des Namens', async () => {
     await open(composeDetail());
     await click('[data-action="deploy"]');

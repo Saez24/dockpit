@@ -1060,7 +1060,7 @@ Dazu `busy` (ein Job läuft), `rate_limited`, `docker_unavailable`, `compose_una
 
 #### Bereitstellen und Job
 
-`deploy` wiederholt die Prüfung, die `confirmNonce` bestätigt hat, und startet den Job nur, wenn sich nichts geändert hat (`409 conflict`, auch bei geänderter Datei). Vom Client kommt kein Modell. Die Nonce gilt genau einmal, auch bei einer Ablehnung. `acknowledged` muss alle Einträge aus `needsAck` enthalten (`warnings`, `takeover`, `foreign_draft`, `origin_unverified`); bei `takeover` ist `confirmName` der getippte Stack-Name. Die Anfrage kann bis zu 60 s dauern. Weitere Fehler wie bei `check`, dazu `503 compose_unavailable` mit `reason: "docker_socket_unusable"`.
+`deploy` wiederholt die Prüfung, die `confirmNonce` bestätigt hat, und startet den Job nur, wenn sich nichts geändert hat (`409 conflict`, auch bei geänderter Datei). Vom Client kommt kein Modell. Die Nonce gilt genau einmal, auch bei einer Ablehnung. `acknowledged` muss alle Einträge aus `needsAck` enthalten (`warnings`, `takeover`, `foreign_draft`, `origin_unverified`, `writable_layer`); bei `takeover` ist `confirmName` der getippte Stack-Name. Die Anfrage kann bis zu 60 s dauern. Weitere Fehler wie bei `check`, dazu `503 compose_unavailable` mit `reason: "docker_socket_unusable"`.
 
 **Job-Objekt:**
 
@@ -1144,8 +1144,8 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
   "pull": "missing", "waitSeconds": 60,
   "variables": [{ "name", "required", "hasDefault", "set" }],
   "findings":  [{ "code", "service"?, "key"?, "line"?, "name"?, "path"?, "command"? }],
-  "warnings":  [{ "code", "level", "service"?, "key"?, "line"?, "value", "new" }],
-  "needsAck":  ["warnings" | "takeover" | "foreign_draft" | "origin_unverified"],
+  "warnings":  [{ "code", "level", "service"?, "key"?, "line"?, "value", "new", "changes"?: { "paths", "total", "complete" } }],
+  "needsAck":  ["warnings" | "takeover" | "foreign_draft" | "origin_unverified" | "writable_layer"],
   "plan": {
     "services": [{ "name", "image", "previousImage"?: "sha256:<64 hex>" }],
     "networks": [{ "key", "name", "external", "exists", "driver" }],
@@ -1246,6 +1246,7 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `policy_registry`, `policy_host_network`, `policy_cap_add`, `policy_device` | Image, `host`, Capability bzw. Gerätepfad |
 | `policy_unreadable` | `null` |
 | `origin_unverified` | `{"image"}`: nichts belegt, dass das vorhandene Image aus dieser Registry stammt (nur bei `pull: "always"`, nicht bei Digest- oder ID-Referenzen; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
+| `writable_layer` | `{"service"}`: Der Lauf ersetzt einen Container mit eigenen Änderungen in der Container-Schicht; `changes` wie bei [Container-Schicht](#container-schicht-changes) (nur bei `pull: "always"`; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
 
 ### Update-Check
 
@@ -1363,15 +1364,21 @@ Max. 1 KiB, unbekannte Felder sind ein Fehler:
 |---|---|
 | `confirmNonce`, `expiresAt`, `confirmName` | Bestätigung wie beim Bearbeiten |
 | `changes`, `adjustments`, `calls`, `createBody` | wie beim Bearbeiten; `changes` ist leer, `calls` enthält vor dem Anlegen das Setzen des Tags |
-| `impact` | `downtime`, `willStart`, `writableLayerBytes`, `writableLayerLost`, `anonymousVolumesKept`, `anonymousVolumesDetached`, `namedVolumesCreated`, `backupName`, `imageVolumesCreated` |
-| `warnings` | `rollback_data_compat`, `shared_tag`, `tag_points_elsewhere`, `image_user_root`, `image_new_published_ports`, `origin_unverified` (nichts belegt, dass das laufende Image aus dieser Registry stammt) und die Warnungen der Bearbeitung |
+| `impact` | `downtime`, `willStart`, `writableLayerBytes`, `writableLayerLost`, `anonymousVolumesKept`, `anonymousVolumesDetached`, `namedVolumesCreated`, `backupName`, `imageVolumesCreated`; nur mit der Warnung `writable_layer` zusätzlich `changes` ([Container-Schicht](#container-schicht-changes)) |
+| `warnings` | `rollback_data_compat`, `shared_tag`, `tag_points_elsewhere`, `image_user_root`, `image_new_published_ports`, `origin_unverified` (nichts belegt, dass das laufende Image aus dieser Registry stammt), `writable_layer` (beim Ersetzen gehen Änderungen in der Container-Schicht verloren) und die Warnungen der Bearbeitung |
 | `update` | `ref`, `oldImageId`, `tagImageId`, `newImageId`, `remoteDigest`, `sharedTag{containers,stacks}`, `imageChanges` |
 
 `imageChanges` enthält nur geänderte Felder: `user{old,new}`, `entrypoint`, `cmd`, `healthcheck` (je `{old[],new[]}`), `exposedPorts`, `volumes` (je `{added[],removed[]}`), `labelKeys`, `envNames` (je `{added[],changed[],removed[]}`, nur Namen).
 
 #### `POST /api/docker/containers/{id}/update/apply`
 
-`{confirmNonce, confirmName}`, max. 1 KiB. Antwort `202 {"jobId":"…"}`. Die Registry wird nicht erneut gefragt. Bei `502` oder abgebrochener Verbindung ist offen, ob der Job läuft: nicht wiederholen, sondern den Container prüfen.
+`{confirmNonce, acknowledged[]}`, max. 2 KiB. Antwort `202 {"jobId":"…"}`. Die Registry wird nicht erneut gefragt. Bei `502` oder abgebrochener Verbindung ist offen, ob der Job läuft: nicht wiederholen, sondern den Container prüfen.
+
+`acknowledged` (höchstens 32 Codes, `^[a-z_]{1,64}$`) muss **jeden** Code aus `warnings` der Vorschau enthalten, sonst `409 ack_required`, ohne Schreibzugriff auf Docker. Die Nonce ist dann verbraucht; vor dem nächsten Versuch ist eine neue Vorschau nötig. `apply` misst neu: Eine Warnung, die nicht in der Vorschau stand, ergibt `409 conflict`. Eine Namenseingabe gibt es nicht; `confirmName` wird übergangsweise noch angenommen und ignoriert. Die Oberfläche wendet ohne Warnung direkt nach der Vorschau an.
+
+##### Container-Schicht (`changes`)
+
+`{paths[], total, complete}`: die Dateien, die der Container außerhalb seiner Mounts (und außerhalb von `/run`, `/var/run`, `/tmp`) geändert, angelegt oder gelöscht hat. `paths` höchstens 50, je höchstens 200 Zeichen und ohne Steuer- und Bidi-Zeichen; der Container bestimmt sie, also nur als Text anzeigen. `complete: false`: nicht lesbar oder über den Grenzen; `total` ist dann `0`, `paths` leer und die Warnung gilt trotzdem.
 
 Den Status liefert `GET /api/docker/edit-jobs/{jobId}` (`kind: "update"`). Scheitert der Job, wird der alte Container wiederhergestellt und der Tag zurückgesetzt. `hints`: `tag_restore_failed` (das alte Image fehlt, der Tag zeigt auf das neue), `tag_moved_externally` (der Tag wurde von außen geändert und bleibt so).
 
@@ -1386,6 +1393,7 @@ Den Status liefert `GET /api/docker/edit-jobs/{jobId}` (`kind: "update"`). Schei
 | 409 | `conflict` | Zustand oder Digest weicht von der Erwartung bzw. Vorschau ab |
 | 409 | `busy`, `port_in_use` | Anderer Vorgang hält die Sperre bzw. Port belegt |
 | 409 | `check_stale` | Die Registry-Abfrage der Vorschau ist gescheitert; `code` wie bei `GET /api/docker/updates` |
+| 409 | `ack_required` | `apply`: Eine Warnung fehlt in `acknowledged`; neue Vorschau nötig |
 | 415 | `unsupported_media_type` | JSON erforderlich |
 | 422 | `update_check_disabled` | Update-Check ausgeschaltet |
 | 422 | `update_unsupported` | Nicht aktualisierbar; `status` nennt den Update-Status |
@@ -1417,14 +1425,14 @@ Antwort `200`: die Stack-Vorschau wie beim Bereitstellen ([Stacks](#stacks)) mit
 
 | Feld | Inhalt |
 |---|---|
-| `services[]` | `action` nur `replace` oder `unchanged`; bei `replace` zusätzlich `imageChanges` wie beim [Einzelcontainer](#einzelcontainer-aktualisieren); Warnungen zusätzlich `image_user_root`, `image_new_published_ports`, `origin_unverified` |
+| `services[]` | `action` nur `replace` oder `unchanged`; bei `replace` zusätzlich `imageChanges` wie beim [Einzelcontainer](#einzelcontainer-aktualisieren); Warnungen zusätzlich `image_user_root`, `image_new_published_ports`, `origin_unverified`, `writable_layer` (dann `impact.changes`, siehe [Container-Schicht](#container-schicht-changes)) |
 | `warnings` | `orphaned_services`, `shared_tag`, `tag_points_elsewhere` |
 | `updates[]` | je verschobenem Tag `ref`, `tagImageId`, `newImageId`, `remoteDigest`, `sharedTag{containers,stacks}` |
 | `networksCreated`, `volumesCreated` | leer (ein Update legt nichts an) |
 
 #### `POST /api/docker/stacks/{name}/update/apply`
 
-`{confirmNonce, confirmName}` (`confirmName` = Stack-Name), max. 1 KiB. Antwort `202 {"jobId":"…"}`. Die Registry wird nicht erneut gefragt. Bei `500`, `502`, `503` oder abgebrochener Verbindung ist offen, ob der Job läuft: nicht wiederholen, sondern den Stack prüfen. Die Nonce eines Bereitstellens gilt hier nicht und umgekehrt.
+`{confirmNonce, acknowledged[]}`, max. 2 KiB. `acknowledged` muss jeden Code aus `warnings` **und** aus allen `services[].warnings` der Vorschau enthalten, sonst `409 ack_required`; Regeln wie beim [Einzelcontainer](#post-apidockercontainersidupdateapply), die Oberfläche wendet bei Stacks aber nur dann ohne Klick an, wenn genau ein Image-Ziel angeboten wird und der Entwurf nicht vom bereitgestellten Stand abweicht. Antwort `202 {"jobId":"…"}`. Die Registry wird nicht erneut gefragt. Bei `500`, `502`, `503` oder abgebrochener Verbindung ist offen, ob der Job läuft: nicht wiederholen, sondern den Stack prüfen. Die Nonce eines Bereitstellens gilt hier nicht und umgekehrt.
 
 Den Status liefert `GET /api/docker/stack-jobs/{jobId}` mit `kind: "stack_update"`, der zusätzlichen Phase `retag` und dem Schritt `retag`. Zurückgesetzt wird ganz oder gar nicht, einschließlich der Tags. `notes` kann `image_changed` enthalten. `hints` (nur beim Update, sonst fehlend): `tag_restore_failed`, `tag_moved_externally`.
 
@@ -1437,6 +1445,7 @@ Zusätzlich bzw. abweichend zu den Fehlern der [Stacks](#stacks):
 | 409 | `stack_out_of_sync` | Der Stack weicht vom bereitgestellten Stand ab (z. B. geänderte `.env`, fehlendes Netzwerk): zuerst bereitstellen |
 | 409 | `check_stale` | Die Registry-Abfrage ist gescheitert; `code` wie bei `GET /api/docker/updates` |
 | 409 | `conflict`, `stack_revision_conflict` | Zustand oder Digest weicht von der Erwartung bzw. Vorschau ab |
+| 409 | `ack_required` | `apply`: Eine Warnung fehlt in `acknowledged`; neue Vorschau nötig |
 | 422 | `update_check_disabled` | Update-Check ausgeschaltet |
 | 422 | `update_unsupported` | Nicht aktualisierbar; `status` nennt den Update-Status (fehlt bei falscher Plattform) |
 | 422 | `no_update` | Bereits aktuell |
