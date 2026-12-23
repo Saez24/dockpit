@@ -1246,7 +1246,7 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `policy_registry`, `policy_host_network`, `policy_cap_add`, `policy_device` | Image, `host`, Capability bzw. Gerätepfad |
 | `policy_unreadable` | `null` |
 | `origin_unverified` | `{"image"}`: nichts belegt, dass das vorhandene Image aus dieser Registry stammt (nur bei `pull: "always"`, nicht bei Digest- oder ID-Referenzen; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
-| `writable_layer` | `{"service"}`: Der Lauf ersetzt einen Container mit eigenen Änderungen in der Container-Schicht; `changes` wie bei [Container-Schicht](#container-schicht-changes) (nur bei `pull: "always"`; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
+| `writable_layer` | `{"service"}`: Der Lauf ersetzt einen Container mit eigenen Änderungen in der Container-Schicht; `changes` wie bei [Container-Schicht](#container-schicht-changes) (bei `pull: "always"` für alle Container der Dienste im Modell; sonst vor der ersten erfolgreichen Bereitstellung durch Dockpit ebenfalls für alle, danach nur für solche aus einem anderen Projektordner, auch bereits übernommene; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
 
 ### Update-Check
 

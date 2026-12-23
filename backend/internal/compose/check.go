@@ -491,12 +491,19 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		}
 	}
 
+	// What the run may replace and lose: before the first successful deployment
+	// every container (N-13), later those made in another folder (N-11), also
+	// ones a takeover confirmed already: a run that failed may have left them.
+	// A run with pull "always" may replace any.
+	replaced := docker.project
 	if e.in.Pull == PullAlways {
 		if err := s.originWarnings(ctx, m, docker, w); err != nil {
 			return none, err
 		}
-		ev.ChangedFiles = s.layerWarnings(ctx, m, docker, w)
+	} else if p.Deployed != nil {
+		_, replaced = docker.split(p.Dir, nil)
 	}
+	ev.ChangedFiles = s.layerWarnings(ctx, m, replaced, w)
 
 	// Who else can change what is deployed (N-1).
 	mounts, err := s.writeMounts(ctx, docker)

@@ -1,6 +1,6 @@
 # Spezifikation: Update-Prüfung immer an, Aktualisieren, Registry-Anmeldungen, Einstellungsseite
 
-Status: **Elena: freigegeben mit Auflagen (S-1 bis S-19, eingearbeitet, §15). Restauflagen R-1 bis R-5 eingearbeitet. Nutzerentscheidungen N-1 bis N-11 getroffen (§14). Gebaut: R0 bis R6 (§13); die Release-Sperren (§12) gelten.** Verfasst von Lars, 2026-12-22. Stand des Codes: `main` `e4d3d1e`.
+Status: **Elena: freigegeben mit Auflagen (S-1 bis S-19, eingearbeitet, §15). Restauflagen R-1 bis R-5 eingearbeitet. Nutzerentscheidungen N-1 bis N-13 getroffen (§14). Gebaut: R0 bis R6 und R6c (§13); die Release-Sperren (§12) gelten.** Verfasst von Lars, 2026-12-22. Stand des Codes: `main` `e4d3d1e`.
 
 Baut auf [container-update.md](container-update.md) („CU“), [stack-compose.md](stack-compose.md) („SC“) und [image-pull.md](image-pull.md) („PL“) auf. Was hier nicht abweicht, gilt von dort (Peer-Prüfung, Verwaltungszugriff, CSRF, Origin, `no-store`, Bodies nie protokollieren, generische Fehler). Kennungen: Anforderungen **UR-n**, Unit-Tests **UR-T-n**, VM-Nachweise **UR-V-n**, Nutzerfragen **N-n** (§14), Elenas Befunde **S-n** (§15).
 
@@ -222,7 +222,7 @@ Regeln (Elena, verbindlich):
 4. Nicht lesbar, abgeschnitten, unbekanntes `Kind`, ungültiger Pfad oder Grenze überschritten → Warnung (fail closed), ohne verlässliche Anzahl.
 5. Vorschau und „Alle“-Liste liefern `changes {paths[] (≤ 50), total, complete}`; in der Vorschau heißt das Feld `impact.changes`. Die Pfade einer Antwort sind zusammen ≤ 64 KiB. Die Messung endet spätestens 3 s vor der Anfrage-Deadline; dann wird ohne Anzahl gewarnt. **Pfade bestimmt der Container:** Der Helper entfernt Steuer- und Bidi-Zeichen und kürzt je Pfad auf 200 Zeichen; die Oberfläche bindet sie nur als Text (kein `innerHTML`). Ins Audit und Log geht **nur die Anzahl**.
 
-Bleibt ein Eintrag übrig, warnt `writable_layer`; in „Alle“ ist die Einheit abgewählt. Gilt für alle drei Wege, denn auch Compose ersetzt den Container. Bei Compose prüft der Helper bei `check` mit `pull: always` jeden betroffenen Container; ab R6c (N-11) zusätzlich immer bei der Übernahme fremder Container, unabhängig von `pull`. Ein normales Deploy mit `pull: missing` bleibt ohne diese Warnung, auch wenn es wegen geänderter Konfiguration neu erstellt. Volumes, Binds und Logs des Logging-Treibers zählen nicht.
+Bleibt ein Eintrag übrig, warnt `writable_layer`; in „Alle“ ist die Einheit abgewählt. Gilt für alle drei Wege, denn auch Compose ersetzt den Container. Bei Compose misst der Helper bei `check` (und erneut bei `deploy`) die Container der Dienste im Modell: mit `pull: always` alle; sonst, solange Dockpit den Stack noch nie erfolgreich bereitgestellt hat, ebenfalls alle (N-13, etwa von der Konsole aus demselben Ordner gestartet); danach nur die, deren Projektordner-Label nicht der Ordner des Stacks ist (N-11). Dazu zählen auch Container, deren Übernahme schon bestätigt ist: Scheitert `up`, bleiben sie bestehen und der nächste Lauf fragt erneut. Ein normales Deploy mit `pull: missing` eines bereits bereitgestellten Stacks bleibt ohne diese Warnung, auch wenn es wegen geänderter Konfiguration neu erstellt. Volumes, Binds und Logs des Logging-Treibers zählen nicht.
 
 **Messung UR-V-9 (2026-12-23, nur containerd-Store, CE 29.10):**
 
@@ -418,12 +418,12 @@ Je Schritt ein Bereich, ein PR von `main`, Review Elena; nach jedem Schritt anha
 | R5 | Frontend | Intervall, Zustimmungsdialog weg, fremde anzeigen, `API.md` | Kilian | Vitest | R3, R4 |
 | R6 | Backend | `acknowledged`, `ack_required`, `writable_layer` über `/changes`, ohne Namenseingabe (`confirmName` übergangsweise) | Gregor | UR-T-10; CU-VM-3, 6, 7, 8, 10 | R4 |
 | R6b | Frontend | Update-Dialoge: bestätigen statt Name, nach `ack_required` neue Vorschau holen, `API.md` | Kilian | Vitest | R6 |
-| R6c | Backend | `writable_layer` bei der Übernahme fremder Container immer, unabhängig von `pull` (N-11) | Gregor | Unit-Tests | R6; vor R12 |
+| R6c | Backend | `writable_layer` unabhängig von `pull` bei der Übernahme fremder Container (N-11, auch nach gescheitertem Lauf) und beim ersten Bereitstellen (N-13) | Gregor | Unit-Tests | R6; vor R12 |
 | R7 | Backend | Dienst-Update im Compose-Stack | Gregor | UR-T-9; UR-V-5 (**vorab** als Messung) | R2, R6 |
 | R8 | Frontend | „Aktualisieren“ je Container und Dienst, `API.md` | Kilian | UR-T-11 | R5, R6b, R7 |
 | R9 | Backend | Job „Alle aktualisieren“ | Gregor | UR-T-10 | R7 |
 | R10 | Frontend | Liste und Fortschritt, `API.md` | Kilian | UR-T-11, Sichttest | R8, R9 |
-| R11 | Packaging | `INSTALL.md` (Namensabfluss, Token, Backup, Realm, Kontozuordnung, Kontingent; aus dem R2-Review: `compose up` pausiert bei Ablehnung nicht, ein abgelaufener Token wird je Deploy erneut versucht, in UR-V-2 mitmessen; aus R6c: Dateiverlust-Warnung bei Compose nur bei „Images neu laden“ und bei der Übernahme, nicht beim normalen Deploy), Release-Notes/Changelog (`build-deb.sh`), Manpage, Beispielpolicy, `postinst`-Hinweis | Lars | `lintian`; UR-V-7 | R4; Ergänzung nach R10 |
+| R11 | Packaging | `INSTALL.md` (Namensabfluss, Token, Backup, Realm, Kontozuordnung, Kontingent; aus dem R2-Review: `compose up` pausiert bei Ablehnung nicht, ein abgelaufener Token wird je Deploy erneut versucht, in UR-V-2 mitmessen; aus R6c: Dateiverlust-Warnung bei Compose bei „Images neu laden“, beim ersten Bereitstellen durch Dockpit und für Container aus einem anderen Ordner (Übernahme), nicht beim späteren normalen Deploy), Release-Notes/Changelog (`build-deb.sh`), Manpage, Beispielpolicy, `postinst`-Hinweis | Lars | `lintian`; UR-V-7 | R4; Ergänzung nach R10 |
 | R12 | Abnahme | alle VM-Nachweise Debian 13, Freigabe | Finn, Elena | §12 | alle |
 
 UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne Dockpit-Code): Warnt fast jeder Container oder reichen die Grenzen nicht, wird der Nutzer vor dem Bau erneut gefragt. Für den containerd-Store geschehen (§6.2, N-10).
@@ -444,6 +444,7 @@ UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne
 | N-10 | Grenze für `/changes` nach UR-V-9: 10 000 oder 50 000 Einträge? | **10 000 bleibt**; Paperless warnt ohne verlässliche Anzahl |
 | N-11 | Compose warnt bisher nur bei `pull: always` (Spec-Lücke): wann zusätzlich? | **Immer bei der Übernahme fremder Container**, unabhängig von `pull`; normales Deploy mit `missing` ohne Warnung (R6c) |
 | N-12 | Alter Stack ohne Warnung: auch bei mehreren Images oder abweichendem Entwurf sofort anwenden? | **Nein, dort anhalten** |
+| N-13 | Stack von der Konsole aus demselben Ordner gestartet, dann erstmals mit Dockpit bereitgestellt: keine Übernahme, Compose kann die Container aber ersetzen. Auch warnen? | **Ja, auch beim ersten Bereitstellen warnen** (Nutzerentscheidung, R6c) |
 
 ## 15. Elenas Auflagen
 
