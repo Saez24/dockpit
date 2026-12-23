@@ -405,7 +405,7 @@ Unit-Tests mit Fake-Engine, Fake-Uhr, ohne root.
 | – | R6 und R6c nicht ohne Oberfläche (R6b) und S-3/S-4 |
 | – | Dienst-Update nicht ohne UR-V-5; „Alle“ nicht ohne UR-V-6 und 9 |
 
-Der Nutzer installiert Pakete aus `main`: „kein Release“ heißt auch kein Paket an den Zielserver, solange die Sperre gilt. CU-VM-1, 2, 4, 5 bleiben offen; fällt CU-VM-3, ist das Update nicht auslieferbar. O-6 (SC) und SC-V-4 sind unberührt. **Debian 12:** ohne VM ungeprüft; `docker.io` 20.10 kann weder laden noch prüfen (PL §3).
+Der Nutzer installiert Pakete aus `main`: „kein Release“ heißt auch kein Paket an den Zielserver, solange die Sperre gilt. **Befristete Ausnahme (Nutzerentscheidung 2026-12-23):** `debian-server` ist die Testmaschine des Nutzers, Pakete aus `main` dürfen bis zur R12-Abnahme dorthin; für Tags `v*` und Releases gilt die Sperre unverändert (ROADMAP „Release-Sperre (erweitert)“). CU-VM-1, 2, 4, 5 bleiben offen; fällt CU-VM-3, ist das Update nicht auslieferbar. O-6 (SC) und SC-V-4 sind unberührt. **Debian 12:** ohne VM ungeprüft; `docker.io` 20.10 kann weder laden noch prüfen (PL §3).
 
 ## 13. Umsetzungsplan
 
