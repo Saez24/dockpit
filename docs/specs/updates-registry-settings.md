@@ -1,6 +1,6 @@
 # Spezifikation: Update-Prüfung immer an, Aktualisieren, Registry-Anmeldungen, Einstellungsseite
 
-Status: **Elena: freigegeben mit Auflagen (S-1 bis S-19, eingearbeitet, §15). Restauflagen R-1 bis R-5 eingearbeitet. Nutzerentscheidungen N-1 bis N-9 getroffen (§14). Nichts ist gebaut.** Verfasst von Lars, 2026-12-22. Stand des Codes: `main` `e4d3d1e`.
+Status: **Elena: freigegeben mit Auflagen (S-1 bis S-19, eingearbeitet, §15). Restauflagen R-1 bis R-5 eingearbeitet. Nutzerentscheidungen N-1 bis N-11 getroffen (§14). Gebaut: R0 bis R6 (§13); die Release-Sperren (§12) gelten.** Verfasst von Lars, 2026-12-22. Stand des Codes: `main` `e4d3d1e`.
 
 Baut auf [container-update.md](container-update.md) („CU“), [stack-compose.md](stack-compose.md) („SC“) und [image-pull.md](image-pull.md) („PL“) auf. Was hier nicht abweicht, gilt von dort (Peer-Prüfung, Verwaltungszugriff, CSRF, Origin, `no-store`, Bodies nie protokollieren, generische Fehler). Kennungen: Anforderungen **UR-n**, Unit-Tests **UR-T-n**, VM-Nachweise **UR-V-n**, Nutzerfragen **N-n** (§14), Elenas Befunde **S-n** (§15).
 
@@ -199,7 +199,7 @@ Sie werden geprüft und zeigen den Status mit Zusatz „außerhalb von Dockpit v
 
 ### 6.2 Ein Klick und Warnungen (S-3, S-4, N-7)
 
-- `apply` verlangt `{confirmNonce, acknowledged[]}`. **Der Helper verlangt jede Warnung des Plans in `acknowledged`**, sonst `ack_required`, ohne Docker-Schreibaufruf. Gilt für Einzelcontainer und alte Stacks; Compose behält `compose_ack_required`. `confirmName` wird nur übergangsweise angenommen und ignoriert und entfällt mit dem Frontend-Schritt R6b.
+- `apply` verlangt `{confirmNonce, acknowledged[]}`. **Der Helper verlangt jede Warnung des Plans in `acknowledged`**, sonst `ack_required`, ohne Docker-Schreibaufruf. `ack_required` verbraucht die Nonce; vor dem nächsten Versuch ist eine neue Vorschau nötig. Gilt für Einzelcontainer und alte Stacks; Compose behält `compose_ack_required`. `confirmName` wird nur übergangsweise angenommen und ignoriert und entfällt mit dem Frontend-Schritt R6b.
 - **`apply` misst neu (R-4).** Eine Warnung, die nicht im Plan stand, ergibt `conflict`, nichts wird geändert. In den Plan-Hash geht nur der Warncode ein, nicht Größe, Anzahl oder Pfadliste.
 - **Compose (R-3):** `writable_layer`, `origin_unverified` und `inputs_changed` sind bei **jedem** Lauf zu bestätigen, auch wenn sie schon beim letzten Mal auftraten.
 - Ohne Warnung wendet die Oberfläche nach der Vorschau sofort an. Mit Warnungen (`image_user_root`, `image_new_published_ports`, `shared_tag`, `tag_points_elsewhere`, `rollback_data_compat`, `origin_unverified`, `writable_layer`, `inputs_changed`) zeigt sie diese mit „Trotzdem aktualisieren“, ohne Namenseingabe.
@@ -220,11 +220,21 @@ Regeln (Elena, verbindlich):
 2. Ausgenommen sind nur die Mount-Ziele des Containers samt den dafür angelegten Elternordnern sowie `/run`, `/var/run` und `/tmp` (jeweils mit Inhalt). **Nicht** ausgenommen: `/var/log`, `/var/cache`, Endungsmuster. Es gibt keine pflegbare Liste. Einträge **unterhalb** eines Mount-Ziels zählen.
 3. Löschungen (`Kind` 2) zählen; die Mount-Ausnahme gilt nur für `Kind` 0 und 1.
 4. Nicht lesbar, abgeschnitten, unbekanntes `Kind`, ungültiger Pfad oder Grenze überschritten → Warnung (fail closed), ohne verlässliche Anzahl.
-5. Vorschau und „Alle“-Liste liefern `changes {paths[] (≤ 50), total, complete}`. **Pfade bestimmt der Container:** Der Helper entfernt Steuer- und Bidi-Zeichen und kürzt je Pfad auf 200 Zeichen; die Oberfläche bindet sie nur als Text (kein `innerHTML`). Ins Audit und Log geht **nur die Anzahl**.
+5. Vorschau und „Alle“-Liste liefern `changes {paths[] (≤ 50), total, complete}`; in der Vorschau heißt das Feld `impact.changes`. Die Pfade einer Antwort sind zusammen ≤ 64 KiB. Die Messung endet spätestens 3 s vor der Anfrage-Deadline; dann wird ohne Anzahl gewarnt. **Pfade bestimmt der Container:** Der Helper entfernt Steuer- und Bidi-Zeichen und kürzt je Pfad auf 200 Zeichen; die Oberfläche bindet sie nur als Text (kein `innerHTML`). Ins Audit und Log geht **nur die Anzahl**.
 
-Bleibt ein Eintrag übrig, warnt `writable_layer`; in „Alle“ ist die Einheit abgewählt. Gilt für alle drei Wege, denn auch Compose ersetzt den Container: Der Helper prüft bei `check` mit `pull: always` jeden betroffenen Container. Volumes, Binds und Logs des Logging-Treibers zählen nicht.
+Bleibt ein Eintrag übrig, warnt `writable_layer`; in „Alle“ ist die Einheit abgewählt. Gilt für alle drei Wege, denn auch Compose ersetzt den Container. Bei Compose prüft der Helper bei `check` mit `pull: always` jeden betroffenen Container; ab R6c (N-11) zusätzlich immer bei der Übernahme fremder Container, unabhängig von `pull`. Ein normales Deploy mit `pull: missing` bleibt ohne diese Warnung, auch wenn es wegen geänderter Konfiguration neu erstellt. Volumes, Binds und Logs des Logging-Treibers zählen nicht.
 
-**Erwartung (nicht gemessen):** Auch mit den Ausnahmen werden viele Container warnen, etwa durch Caches, Logdateien oder beim Start erzeugte Konfiguration; das Beispiel der API nennt auch Einträge unter `/dev`. Im containerd-Store vergleicht `moby` das ganze Dateisystem des Containers mit dem Image (`daemon/containerd/image_changes.go`, v26.1.0); bei großen Images kann die Zeitgrenze greifen. Beides misst UR-V-9.
+**Messung UR-V-9 (2026-12-23, nur containerd-Store, CE 29.10):**
+
+| Container | Ergebnis nach den Regeln oben |
+|---|---|
+| postgres, redis, WUD, Portainer, whoami | keine Warnung |
+| nginx | Warnung direkt nach dem Start (6 Einträge übrig) |
+| linuxserver/nginx | Warnung direkt nach dem Start (14 übrig) |
+| Paperless | 20 323 Einträge, 2,0 MB, 2,1–4,9 s; 18 475 übrig. Über der Grenze von 10 000, also Warnung ohne verlässliche Anzahl (N-10) |
+| unberührt (nie gestartet) | 0 Einträge |
+
+Offen: klassischer Store, `docker.io` 26.1, Stack `network`. Im containerd-Store vergleicht `moby` das ganze Dateisystem des Containers mit dem Image (`daemon/containerd/image_changes.go`, v26.1.0).
 
 ### 6.3 Dienst in einem Compose-Stack
 
@@ -386,7 +396,7 @@ Unit-Tests mit Fake-Engine, Fake-Uhr, ohne root.
 | – | Anmeldungen nicht ohne UR-V-1 bis 4, 10 und Elena |
 | – | R4 nicht ohne Release-Notes und `INSTALL.md` (S-14) |
 | – | R4 und R9 nicht ohne UR-V-11 (containerd-Store) |
-| – | R6 nicht ohne Oberfläche (R6b) und S-3/S-4 |
+| – | R6 und R6c nicht ohne Oberfläche (R6b) und S-3/S-4 |
 | – | Dienst-Update nicht ohne UR-V-5; „Alle“ nicht ohne UR-V-6 und 9 |
 
 Der Nutzer installiert Pakete aus `main`: „kein Release“ heißt auch kein Paket an den Zielserver, solange die Sperre gilt. CU-VM-1, 2, 4, 5 bleiben offen; fällt CU-VM-3, ist das Update nicht auslieferbar. O-6 (SC) und SC-V-4 sind unberührt. **Debian 12:** ohne VM ungeprüft; `docker.io` 20.10 kann weder laden noch prüfen (PL §3).
@@ -407,15 +417,16 @@ Je Schritt ein Bereich, ein PR von `main`, Review Elena; nach jedem Schritt anha
 | R4 | Backend | Prüfung immer an, Einstellungen, `origins`-Route weg, `managed`, Belege, `origin_unverified` | Gregor | UR-T-7, 8; CU-VM-9 (klassisch), UR-V-11 | R0 |
 | R5 | Frontend | Intervall, Zustimmungsdialog weg, fremde anzeigen, `API.md` | Kilian | Vitest | R3, R4 |
 | R6 | Backend | `acknowledged`, `ack_required`, `writable_layer` über `/changes`, ohne Namenseingabe (`confirmName` übergangsweise) | Gregor | UR-T-10; CU-VM-3, 6, 7, 8, 10 | R4 |
-| R6b | Frontend | Update-Dialoge: bestätigen statt Name, `API.md` | Kilian | Vitest | R6 |
+| R6b | Frontend | Update-Dialoge: bestätigen statt Name, nach `ack_required` neue Vorschau holen, `API.md` | Kilian | Vitest | R6 |
+| R6c | Backend | `writable_layer` bei der Übernahme fremder Container immer, unabhängig von `pull` (N-11) | Gregor | Unit-Tests | R6; vor R12 |
 | R7 | Backend | Dienst-Update im Compose-Stack | Gregor | UR-T-9; UR-V-5 (**vorab** als Messung) | R2, R6 |
 | R8 | Frontend | „Aktualisieren“ je Container und Dienst, `API.md` | Kilian | UR-T-11 | R5, R6b, R7 |
 | R9 | Backend | Job „Alle aktualisieren“ | Gregor | UR-T-10 | R7 |
 | R10 | Frontend | Liste und Fortschritt, `API.md` | Kilian | UR-T-11, Sichttest | R8, R9 |
-| R11 | Packaging | `INSTALL.md` (Namensabfluss, Token, Backup, Realm, Kontozuordnung, Kontingent; aus dem R2-Review: `compose up` pausiert bei Ablehnung nicht, ein abgelaufener Token wird je Deploy erneut versucht, in UR-V-2 mitmessen), Release-Notes/Changelog (`build-deb.sh`), Manpage, Beispielpolicy, `postinst`-Hinweis | Lars | `lintian`; UR-V-7 | R4; Ergänzung nach R10 |
+| R11 | Packaging | `INSTALL.md` (Namensabfluss, Token, Backup, Realm, Kontozuordnung, Kontingent; aus dem R2-Review: `compose up` pausiert bei Ablehnung nicht, ein abgelaufener Token wird je Deploy erneut versucht, in UR-V-2 mitmessen; aus R6c: Dateiverlust-Warnung bei Compose nur bei „Images neu laden“ und bei der Übernahme, nicht beim normalen Deploy), Release-Notes/Changelog (`build-deb.sh`), Manpage, Beispielpolicy, `postinst`-Hinweis | Lars | `lintian`; UR-V-7 | R4; Ergänzung nach R10 |
 | R12 | Abnahme | alle VM-Nachweise Debian 13, Freigabe | Finn, Elena | §12 | alle |
 
-UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne Dockpit-Code): Warnt fast jeder Container oder reichen die Grenzen nicht, wird der Nutzer vor dem Bau erneut gefragt.
+UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne Dockpit-Code): Warnt fast jeder Container oder reichen die Grenzen nicht, wird der Nutzer vor dem Bau erneut gefragt. Für den containerd-Store geschehen (§6.2, N-10).
 
 ## 14. Nutzerentscheidungen
 
@@ -430,6 +441,8 @@ UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne
 | N-7 | Sicherung beim Ein-Klick-Update? | **Nein, löschen** |
 | N-8 | Registries mit Port? | **Nein** |
 | N-9 | Woran erkennt die Warnung eigene Änderungen im Container? | **Dateiliste prüfen** (`/changes`, Regeln §6.2) |
+| N-10 | Grenze für `/changes` nach UR-V-9: 10 000 oder 50 000 Einträge? | **10 000 bleibt**; Paperless warnt ohne verlässliche Anzahl |
+| N-11 | Compose warnt bisher nur bei `pull: always` (Spec-Lücke): wann zusätzlich? | **Immer bei der Übernahme fremder Container**, unabhängig von `pull`; normales Deploy mit `missing` ohne Warnung (R6c) |
 
 ## 15. Elenas Auflagen
 
