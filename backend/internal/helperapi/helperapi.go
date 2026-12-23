@@ -27,6 +27,7 @@ import (
 	"github.com/Saez24/dockpit/internal/registryauth"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/secretfolder"
+	"github.com/Saez24/dockpit/internal/updateall"
 	"github.com/Saez24/dockpit/internal/updatecheck"
 )
 
@@ -301,6 +302,12 @@ type Server struct {
 	// UpdateAudit receives the audit events of the update routes that the
 	// service does not record itself (denied, invalid body).
 	UpdateAudit func(updatecheck.AuditEvent)
+	// UpdateAll implements the job "Alle aktualisieren" (optional; nil keeps
+	// its routes off).
+	UpdateAll *updateall.Service
+	// UpdateAllAudit receives the audit events of those routes that the job
+	// does not record itself (denied, invalid body).
+	UpdateAllAudit func(updateall.AuditEvent)
 	// Registry implements the registry credential operations (optional; nil
 	// keeps the routes off).
 	Registry *registryauth.Service
@@ -372,6 +379,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Updates != nil {
 		s.registerUpdateRoutes(mux)
+	}
+	if s.UpdateAll != nil {
+		s.registerUpdateAllRoutes(mux)
 	}
 	if s.Registry != nil {
 		s.registerRegistryRoutes(mux)

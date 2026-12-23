@@ -247,10 +247,17 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
       - Elena N-2: Ein unbekannter Wert in `needsAck` würde ungesehen bestätigt; mit dem heutigen Backend nicht erreichbar.
       - Wird die Seite verlassen, während ein Bereitstellen mit `conflict` scheitert, kann noch eine Prüfung (ohne Bereitstellen) gesendet werden.
       - Backend: Der Helper nimmt `confirmName` weiter an und ignoriert es (siehe „Offen aus R6b“).
-  - ⏳ **Nächster Schritt:** R9 (Backend, Job „Alle aktualisieren“, Spec §7).
+  - ✅ R9 (Backend, Branch `feature/updates-all-job`, `a65d1e7`, `f3491b4`, `dce7e12`, `cc94979`, 2026-12-23): „Alle aktualisieren“ als Job im Helper mit `dockpitd`-Spiegel (Spec §7/§8). Elena: freigegeben inkl. Delta-Review; `make test` und `-race` der betroffenen Pakete grün, `govulncheck` nicht gelaufen (nicht installiert). Gegen echtes Docker nicht geprüft (UR-V-6 offen). Nutzerentscheidung 2026-12-23: Alte Dockpit-Stacks laufen nicht mit, sie stehen als übersprungen in der Liste (Spec §7).
+    - ⏳ Offen aus R9 (Restpunkte, keine Auflagen):
+      - `SharedRef` kürzt bei mehr als 64 Nutzern eines Tags ohne Hinweis, auch beim Einzel-Update (bräuchte ein Feld `complete`).
+      - Kleines Zeitfenster zwischen Stopp-Prüfung und `StartUpdate`.
+      - Ein verfallener oder ersetzter fertiger Plan bekommt keinen Audit-Eintrag `update_all_end` (nichts geändert).
+      - Ein verwaister Container eines Dienstes ohne Modell-Eintrag sperrt seinen Stack für „Alle“ (`compose_invalid`).
+  - ⏳ **Nächster Schritt:** R10 (Frontend, Kilian: Liste und Fortschritt, `API.md`, `de.json`, UR-T-11, Sichttest; Spec §7 bis §9).
+    - Merkposten: Texte für alle `reason`-Codes, auch `too_many_shared`, `too_many_services` und `dockpit_stack`, plus Ersatztext für unbekannte Codes. Läuft der Verwaltungszugriff während eines langen `prepare` ab (Polling verlängert ihn nicht), ist der Plan verfallen; das verständlich melden. Der Status wird 1 h nach Ende vergessen.
   - UR-V-9 (2026-12-23, nur containerd-Store, CE 29.10) gemessen, Werte in Spec §6.2; Grenze 10 000 Einträge bleibt (N-10). Offen: klassischer Store, `docker.io` 26.1, Stack `network`.
   - ⏳ Später, aus Elenas Review R6: (1) Die Layer-Messung alter Stacks läuft unter `st.mu` (`stack_update.go`): außerhalb messen und den Snapshot neu prüfen. (2) `CapLayerPaths` zählt Rohbytes statt der JSON-escapten Länge.
-  - **Release-Sperre (erweitert):** kein Tag `v*` und kein Paket aus `main` auf den Zielserver, bis vorliegen: UR-V-1 bis 4, UR-V-10, UR-V-11, CU-VM-9 (klassischer Store), CU-VM-3, 6, 7, 8 und 10 (Update-Wege), R6/R6b/R6c (für die Oberflächentexte auch R8), die Korrektur der ausgelieferten Texte „ab Werk aus“ (`INSTALL.md`, `packaging/deb/dockpit-helper.8`, `packaging/build-deb.sh`; R11) und Elenas Abnahme.
+  - **Release-Sperre (erweitert):** kein Tag `v*` und kein Paket aus `main` auf den Zielserver, bis vorliegen: UR-V-1 bis 4, UR-V-6, UR-V-9 (offener Teil), UR-V-10, UR-V-11, CU-VM-9 (klassischer Store), CU-VM-3, 6, 7, 8 und 10 (Update-Wege), R6/R6b/R6c (für die Oberflächentexte auch R8), die Korrektur der ausgelieferten Texte „ab Werk aus“ (`INSTALL.md`, `packaging/deb/dockpit-helper.8`, `packaging/build-deb.sh`; R11) und Elenas Abnahme.
   - ⏳ Offen aus R4: L-2: zwei Fehlalarme bei `origin_unverified` (fail closed).
   - ⏳ Offene Auflagen aus dem Review R5 (Elena):
     - M-1: `docs/INSTALL.md` beschreibt die Update-Prüfung sicherheitsrelevant falsch (ab Werk aus, abschaltbar, Zustimmung, `update-origins.json`, Audit `helper_docker_update_origin_set`). In R11 den ganzen Abschnitt neu schreiben; Release-Sperre bis dahin.

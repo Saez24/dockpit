@@ -83,6 +83,11 @@ func (c *Client) settingsRequest(ctx context.Context, method, path, token string
 
 // updateRequest sends one update request and decodes a bounded JSON answer.
 func (c *Client) updateRequest(ctx context.Context, method, path, token string, in, out any, ok int) error {
+	return c.boundedUpdateRequest(ctx, method, path, token, in, out, ok, maxUpdateResponse)
+}
+
+// boundedUpdateRequest is [Client.updateRequest] with its own response limit.
+func (c *Client) boundedUpdateRequest(ctx context.Context, method, path, token string, in, out any, ok, limit int) error {
 	var body io.Reader = http.NoBody
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -119,8 +124,8 @@ func (c *Client) updateRequest(ctx context.Context, method, path, token string, 
 		}
 		return &UpdateFailure{Status: resp.StatusCode}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxUpdateResponse+1))
-	if err != nil || len(data) > maxUpdateResponse {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil || len(data) > limit {
 		return errBadUpdateResponse
 	}
 	if resp.StatusCode == ok {

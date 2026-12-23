@@ -44,6 +44,7 @@ import (
 	"github.com/Saez24/dockpit/internal/setup"
 	"github.com/Saez24/dockpit/internal/stackspec"
 	"github.com/Saez24/dockpit/internal/sysmon"
+	"github.com/Saez24/dockpit/internal/updateall"
 	"github.com/Saez24/dockpit/internal/updatecheck"
 )
 
@@ -240,6 +241,22 @@ func main() {
 		stacks.Interrupt()
 	}()
 
+	// "Alle aktualisieren" uses the single operations under one job lock.
+	all := &updateall.Service{
+		Updates: updates, Stacks: stacks, Lock: stacks.TryJobLock, Authorize: elevateAuthorize, Log: editLog,
+		Audit: journalAudit.HelperUpdateAll, EditAudit: journalAudit.HelperEdit,
+		ComposeAudit: journalAudit.HelperCompose, ComposeAuditSync: journalAudit.HelperComposeSync,
+	}
+	if srv.Edit != nil {
+		all.Containers, all.Pulls = srv.Edit, pull
+	}
+	srv.UpdateAll, srv.UpdateAllAudit = all, journalAudit.HelperUpdateAll
+	// SIGTERM: no further unit starts.
+	go func() {
+		<-ctx.Done()
+		all.Interrupt()
+	}()
+
 	// After Stacks is set; ends with SIGTERM, also in the middle of a run.
 	updates.Start(ctx)
 
@@ -281,14 +298,14 @@ func main() {
 		}
 		log.Print("shutdown grace expired; open requests were cut")
 	}
+	at := time.Now()
+	if ctx.Err() != nil {
+		at = <-sigterm // sent right after the signal
+	}
 	if srv.Edit != nil {
 		// A running stack job finishes its current Docker call and writes
 		// its interrupted journal entry; the wait ends at SIGTERM + 66 s,
 		// below TimeoutStopSec=70s (§11.8).
-		at := time.Now()
-		if ctx.Err() != nil {
-			at = <-sigterm // sent right after the signal
-		}
 		// Interrupt is idempotent; calling it here makes the D4-2 guarantee
 		// independent of the signal goroutine's scheduling.
 		srv.Edit.Interrupt()
@@ -302,6 +319,14 @@ func main() {
 	// As for Edit: independent of the signal goroutine's scheduling.
 	stacks.Interrupt()
 	srv.Compose.Wait()
+	// The current unit of "Alle aktualisieren" ends within the same deadline;
+	// otherwise the recovery of its job takes over.
+	all.Interrupt()
+	actx, acancel := context.WithDeadline(context.Background(), helperapi.StopDeadline(at))
+	if !all.Wait(actx) {
+		log.Print("update all still running at exit; recovery takes over")
+	}
+	acancel()
 	updates.Wait()
 	log.Print("dockpit-helper beendet")
 }

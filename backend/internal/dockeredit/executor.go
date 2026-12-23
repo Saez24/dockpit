@@ -917,17 +917,26 @@ func (s *Service) verifyMountsOf(ctx context.Context, id string, binds map[strin
 
 // runJob drives a job to its end state and releases the job lock there.
 func (s *Service) runJob(j *job) {
+	if s.driveJob(j) {
+		s.jobs.run.Unlock()
+	}
+}
+
+// driveJob drives a job to its end state while the job lock is held. It
+// reports false only for a simulated process death, after which the lock
+// stays as it is.
+func (s *Service) driveJob(j *job) (ended bool) {
 	ctx := s.jobs.ctx
 	err := s.forward(ctx, j)
 	if errors.Is(err, errCrash) {
-		return // simulated process death: lock and journal stay as they are
+		return false // simulated process death: lock and journal stay as they are
 	}
 	var outcome, msg, note, step string
 	var tag tagResult
 	if err == nil {
 		note, err = s.commit(ctx, j.rec)
 		if errors.Is(err, errCrash) {
-			return
+			return false
 		}
 		outcome, msg = OutcomeApplied, appliedMessage(note, j.rec.KeepBackup)
 	} else {
@@ -939,11 +948,11 @@ func (s *Service) runJob(j *job) {
 		s.log().Warn("edit job failed; rolling back", "job", j.rec.JobID, "step", step, "error", err)
 		rbErr := s.rollback(ctx, j.rec)
 		if errors.Is(rbErr, errCrash) {
-			return
+			return false
 		}
 		tag, rbErr = s.restoreTag(ctx, j.rec, rbErr)
 		if errors.Is(rbErr, errCrash) {
-			return
+			return false
 		}
 		outcome = OutcomeRolledBack
 		if rbErr != nil {
@@ -987,7 +996,7 @@ func (s *Service) runJob(j *job) {
 	if outcome == OutcomeApplied {
 		s.cleanup(ctx)
 	}
-	s.jobs.run.Unlock()
+	return true
 }
 
 // settle finishes the journal of an ended job or recovery: removed on

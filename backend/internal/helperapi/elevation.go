@@ -122,6 +122,9 @@ func (s *Server) handleDropElevation(w http.ResponseWriter, r *http.Request) {
 	if s.Compose != nil {
 		s.Compose.DropGrant(key)
 	}
+	if s.UpdateAll != nil {
+		s.UpdateAll.DropGrant(key) // a running apply goes on
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

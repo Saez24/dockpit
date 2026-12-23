@@ -263,6 +263,24 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 		return fail(editErr(ErrCodeRateLimited, err))
 	}
 	defer release()
+	res, plan, e := s.planUpdate(ctx, user, grantHash, id, req, ev)
+	if e != nil {
+		return fail(e)
+	}
+	nonce, exp, err := s.Nonces.Issue(plan, s.now())
+	if err != nil {
+		return fail(editErr(ErrCodeTooManyNonces, err))
+	}
+	res.ConfirmNonce, res.ExpiresAt = nonce, exp
+	ev.Outcome = "success"
+	return res, ev, nil
+}
+
+// planUpdate runs the checks of an update preview and returns the response
+// without a confirmation, and the plan an apply works from. It fills ev.
+func (s *Service) planUpdate(ctx context.Context, user string, grantHash [sha256.Size]byte, id string,
+	req *UpdatePreviewRequest, ev *AuditEvent) (*UpdatePreviewResult, *Plan, *Error) {
+	fail := func(e *Error) (*UpdatePreviewResult, *Plan, *Error) { return nil, nil, e }
 	if req.WaitSeconds < 10 || req.WaitSeconds > 120 {
 		return fail(editErr(ErrCodeInvalid, nil, violation(CodeInvalidValue, "waitSeconds")))
 	}
@@ -366,19 +384,14 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 	if plan.PlanHash, err = planDigest(plan); err != nil {
 		return fail(editErr(ErrCodeUnsupported, err))
 	}
-	nonce, exp, err := s.Nonces.Issue(plan, s.now())
-	if err != nil {
-		return fail(editErr(ErrCodeTooManyNonces, err))
-	}
 	adjustments := markSensitive(append(slices.Clone(cur.norm.Adjustments), chk.devAdj...))
 	if adjustments == nil {
 		adjustments = []Adjustment{}
 	}
 	ev.AdjustmentPaths, ev.AdjustmentsDropped = AdjustmentAuditPaths(adjustments)
 	ev.Warnings = warns
-	ev.Outcome = "success"
 	return &UpdatePreviewResult{
-		ConfirmNonce: nonce, ExpiresAt: exp, ConfirmName: old.Name, Changes: []Change{}, Adjustments: adjustments,
+		ConfirmName: old.Name, Changes: []Change{}, Adjustments: adjustments,
 		Impact: impact, Warnings: warns,
 		Calls:      updateCalls(id, backup, cur.in, spec, running, req, uc.newID, cand.Canonical),
 		CreateBody: masked,
@@ -386,7 +399,7 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 			Ref: cand.Canonical, OldImageID: uc.oldID, TagImageID: uc.tagOld, NewImageID: uc.newID,
 			RemoteDigest: digest, SharedTag: shared, ImageChanges: uc.image.changes,
 		},
-	}, ev, nil
+	}, plan, nil
 }
 
 // updateWarnings are the warnings of a container update except

@@ -36,6 +36,8 @@ type job struct {
 	// kind is set at the start and never changes.
 	kind   string
 	cancel context.CancelCauseFunc
+	// ended is closed once the job released what it held.
+	ended chan struct{}
 
 	// mu guards the fields below.
 	mu              sync.Mutex

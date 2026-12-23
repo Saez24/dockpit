@@ -18,6 +18,7 @@ import (
 	"github.com/Saez24/dockpit/internal/registryauth"
 	"github.com/Saez24/dockpit/internal/reqinfo"
 	"github.com/Saez24/dockpit/internal/secretfolder"
+	"github.com/Saez24/dockpit/internal/updateall"
 	"github.com/Saez24/dockpit/internal/updatecheck"
 )
 
@@ -331,6 +332,45 @@ func updateAttrs(ev updatecheck.AuditEvent) []any {
 	}
 	if len(ev.Registries) > 0 {
 		attrs = append(attrs, "credential_registries", ev.Registries)
+	}
+	return attrs
+}
+
+// HelperUpdateAll records an event of the job "Alle aktualisieren" of the
+// root helper as helper_docker_<operation>.
+func (a *Logger) HelperUpdateAll(ev updateall.AuditEvent) {
+	a.Attrs(ev.User, "helper_docker_"+ev.Operation, updateAllAttrs(ev)...)
+}
+
+// UpdateAll records an event of dockpitd as docker_<operation> with request
+// correlation.
+func (a *Logger) UpdateAll(r *http.Request, ev updateall.AuditEvent) {
+	ip := ""
+	if addr := reqinfo.ClientIP(r); addr.IsValid() {
+		ip = addr.String()
+	}
+	a.Attrs(ev.User, "docker_"+ev.Operation,
+		append([]any{"request_id", reqinfo.ID(r.Context()), "ip", ip}, updateAllAttrs(ev)...)...)
+}
+
+// updateAllAttrs are the whitelisted attributes of an event of a run.
+func updateAllAttrs(ev updateall.AuditEvent) []any {
+	attrs := []any{"outcome", ev.Outcome, "job", ev.JobID}
+	if ev.Starter != "" {
+		attrs = append(attrs, "started_by", ev.Starter)
+	}
+	if ev.Reason != "" {
+		attrs = append(attrs, "reason", ev.Reason)
+	}
+	if len(ev.Units) > 0 {
+		attrs = append(attrs, "units", ev.Units)
+	}
+	if ev.UnitsDropped > 0 {
+		attrs = append(attrs, "units_dropped", ev.UnitsDropped)
+	}
+	if ev.Operation == updateall.OpEnd {
+		attrs = append(attrs, "updated", ev.Updated, "rolled_back", ev.RolledBack, "failed", ev.Failed,
+			"skipped", ev.Skipped, "not_run", ev.NotRun)
 	}
 	return attrs
 }
