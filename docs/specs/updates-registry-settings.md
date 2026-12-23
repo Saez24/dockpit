@@ -250,6 +250,8 @@ Offen: klassischer Store, `docker.io` 26.1, Stack `network`. Im containerd-Store
 - Compose-Pfad ohne `imageChanges` und `shared_tag` (SC F-5); die Prüfung CU §7.4 gibt es hier nicht.
 - Der Knopf „Images aktualisieren“ für den ganzen Stack bleibt; für ihn gelten `origin_unverified`, `writable_layer` und UR-8 ebenso.
 
+**Messung UR-V-5 (2026-12-23, CE 29.10, Compose 2.30.2 und 5.8.0, ohne die Sandbox der Unit):** `--no-deps` beschränkt Pull und Neuerstellung auf die genannten Dienste. Ist nur das Ziel genannt, meldet Compose Exit 0, während Abhängige ohne Netz (`network_mode`), beendet (`pid`) oder nicht neu startbar sind. Ziel und Abhängige in einem Lauf sind für die `service:`-Formen korrekt, für `container:` nicht (Exit 1 bzw. mit 5.8.0 Exit 0 ohne Netz). Ein fehlendes oder gestopptes Namespace-Ziel lässt den laufenden Abhängigen auf `created` zurück. `--no-start` lässt gestoppte Dienste gestoppt, hält aber auch laufende an, deshalb die Trennung je Dienst. Bei Replikaten werden alle neu erstellt. Nicht gemessen: `docker.io` 26.1, klassischer Store, `links`, anonyme Volumes, Lauf innerhalb der Unit.
+
 ### 6.4 Herkunftshinweis je Image (N-3, S-10)
 
 - **containerd-Store** (`/info` `DriverStatus`, wie PL §6.3): belegt ist ein Image nur, wenn `RD(C)` einen Digest enthält, den Dockpit selbst geladen oder gesehen hat. Sonst `origin_unverified`.
@@ -258,9 +260,6 @@ Offen: klassischer Store, `docker.io` 26.1, Stack `network`. Im containerd-Store
 - Liste unlesbar oder Store unklar → Hinweis. Klassischer Store: kein Hinweis (`RepoDigests` entstehen dort nur durch Pull oder Push).
 - Wirkung: zu bestätigende Warnung in Vorschau und `check` mit `pull: always` (mit und ohne `services`); in „Alle“ abgewählt.
 - Folge auf containerd-Hosts: Was beim ersten Lauf nach dem Upgrade schon veraltet ist, hat noch keinen Beleg und wird einmal bestätigt.
-
-**Messung UR-V-5 (2026-12-23, CE 29.10, Compose 2.30.2 und 5.8.0, ohne die Sandbox der Unit):** `--no-deps` beschränkt Pull und Neuerstellung auf die genannten Dienste. Ist nur das Ziel genannt, meldet Compose Exit 0, während Abhängige ohne Netz (`network_mode`), beendet (`pid`) oder nicht neu startbar sind. Ziel und Abhängige in einem Lauf sind für die `service:`-Formen korrekt, für `container:` nicht (Exit 1 bzw. mit 5.8.0 Exit 0 ohne Netz). Ein fehlendes oder gestopptes Namespace-Ziel lässt den laufenden Abhängigen auf `created` zurück. `--no-start` lässt gestoppte Dienste gestoppt, hält aber auch laufende an, deshalb die Trennung je Dienst. Bei Replikaten werden alle neu erstellt. Nicht gemessen: `docker.io` 26.1, klassischer Store, `links`, anonyme Volumes, Lauf innerhalb der Unit.
-
 
 ## 7. „Alle aktualisieren“
 
