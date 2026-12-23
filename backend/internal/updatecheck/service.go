@@ -282,6 +282,7 @@ type observed struct {
 	// swarm containers are not checked. foreign ones belong to a Compose
 	// project Dockpit does not manage: checked, never changed.
 	swarm, foreign     bool
+	stopped            bool // not running, or paused
 	ref                reference
 	domain             string   // registry of the image reference, "" if none
 	imageID            string   // C
@@ -419,9 +420,13 @@ func (s *Service) observeOne(ctx context.Context, id string, known stackSet, ima
 		return observed{}, fmt.Errorf("container inspect: %w", err)
 	}
 	var in struct {
-		ID     string `json:"Id"`
-		Name   string `json:"Name"`
-		Image  string `json:"Image"`
+		ID    string `json:"Id"`
+		Name  string `json:"Name"`
+		Image string `json:"Image"`
+		State struct {
+			Running bool `json:"Running"`
+			Paused  bool `json:"Paused"`
+		} `json:"State"`
 		Config struct {
 			Image  string            `json:"Image"`
 			Labels map[string]string `json:"Labels"`
@@ -432,7 +437,8 @@ func (s *Service) observeOne(ctx context.Context, id string, known stackSet, ima
 	}
 	name := strings.TrimPrefix(in.Name, "/")
 	o := observed{id: id, name: name[:min(len(name), maxName)], imageID: in.Image,
-		ref: classifyRef(in.Config.Image, known.registries), domain: domainOf(in.Config.Image)}
+		ref: classifyRef(in.Config.Image, known.registries), domain: domainOf(in.Config.Image),
+		stopped: !in.State.Running || in.State.Paused}
 	// Rule 1 of spec §5.3.
 	labels := in.Config.Labels
 	project, compose := labels[composeProjectLabel]
@@ -482,7 +488,7 @@ func (s *Service) observeOne(ctx context.Context, id string, known stackSet, ima
 // nil for a reference that was never checked.
 func (s *Service) status(o observed, cached *cacheEntry, now time.Time) Container {
 	c := Container{ID: o.id, Name: o.name, Stack: o.stack, Service: o.service, Compose: o.compose,
-		Managed: !o.swarm && !o.foreign, Ref: o.ref.display, Hints: []string{}}
+		Managed: !o.swarm && !o.foreign, Ref: o.ref.display, Hints: []string{}, Stopped: o.stopped}
 	switch {
 	case o.swarm:
 		c.Status = StatusUnmanagedCompose

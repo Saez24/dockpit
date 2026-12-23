@@ -182,6 +182,36 @@ func (s *Service) take(user string, now time.Time) bool {
 // user and canonical reference is returned instead (200, idempotent).
 // Every outcome is audited here.
 func (s *Service) Pull(ctx context.Context, user, ref string) (res *Started, created bool, err error) {
+	return s.start(ctx, user, ref, true)
+}
+
+// PullForRun is [Service.Pull] for a helper run over many units (registry
+// spec §7): it does not count against the start quota of the user. Every
+// other check, the single pull lock and the audit are the same.
+func (s *Service) PullForRun(ctx context.Context, user, ref string) (res *Started, created bool, err error) {
+	return s.start(ctx, user, ref, false)
+}
+
+// Await blocks until the job of user ended or ctx is done, and returns its
+// status.
+func (s *Service) Await(ctx context.Context, user, jobID string) (*Status, error) {
+	s.mu.Lock()
+	j, ok := s.jobs[jobID]
+	s.mu.Unlock()
+	if !ok || j.user != user {
+		return nil, pullErr(http.StatusNotFound, CodeNotFound, nil)
+	}
+	select {
+	case <-j.finished:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return j.status.clone(), nil
+}
+
+func (s *Service) start(ctx context.Context, user, ref string, counted bool) (res *Started, created bool, err error) {
 	ev := AuditEvent{Operation: OpStart, User: user}
 	fail := func(outcome string, e *Error) (*Started, bool, error) {
 		ev.Outcome = outcome
@@ -195,7 +225,7 @@ func (s *Service) Pull(ctx context.Context, user, ref string) (res *Started, cre
 		return nil, false, e
 	}
 	// 1: rate limit.
-	if !s.take(user, s.now()) {
+	if counted && !s.take(user, s.now()) {
 		return fail(CodeRateLimited, pullErr(http.StatusTooManyRequests, CodeRateLimited, nil))
 	}
 	// 2: registries set and not empty (spec §4.3).
@@ -338,7 +368,7 @@ func (s *Service) prepare(ctx context.Context, base context.Context, p dockeredi
 	// 8: job.
 	now := s.now().UTC()
 	j := &job{
-		id: randomID(), user: user, ref: p, auth: auth, platform: [2]string{v.Os, v.Arch}, space: ws, started: time.Now(),
+		id: randomID(), finished: make(chan struct{}), user: user, ref: p, auth: auth, platform: [2]string{v.Os, v.Arch}, space: ws, started: time.Now(),
 		status: &Status{
 			Kind: KindPull, Ref: p.Canonical, PinnedByDigest: p.PinnedByDigest, Phase: PhaseStarting,
 			Message: msgRunning, StartedAt: now, UpdatedAt: now,

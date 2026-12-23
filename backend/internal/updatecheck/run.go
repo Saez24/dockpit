@@ -420,3 +420,16 @@ func (s *Service) saveLocked() bool {
 	}
 	return true
 }
+
+// RegistryPause returns why the registry is not asked at the moment:
+// registry_rate_limited after a 429, registry_auth_failed after a refused
+// login, "" if it is asked.
+func (s *Service) RegistryPause(domain string) string {
+	switch {
+	case s.creds.Paused(domain):
+		return CodeRegistryAuthFailed
+	case s.isPaused(domain):
+		return CodeRegistryRateLimited
+	}
+	return ""
+}

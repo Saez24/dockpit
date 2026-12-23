@@ -108,7 +108,6 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		return none, err
 	}
 
-	busy := &Error{Code: CodeBusy, RetryAfter: 5}
 	// From here on the stack cannot be changed by another request.
 	release, err := s.acquire(name)
 	if err != nil {
@@ -139,9 +138,21 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 	if !bound.same(as.bound) {
 		return none, fail(CodeConflict, "", errors.New("state changed since the check"))
 	}
+	j, err := s.startDeploy(a, name, as, req, bound.TakeoverIDs, release, ev, record)
+	if err != nil {
+		return none, err
+	}
+	started = true
+	return DeployResult{JobID: j.id}, nil
+}
+
+// startDeploy records and launches the job for a judged model. release
+// follows the end of the job; on an error it is not called.
+func (s *Service) startDeploy(a account, name string, as *assessment, req CheckRequest, takeoverIDs []string,
+	release func(), ev *AuditEvent, record func(AuditEvent) error) (*job, error) {
 	socket, gid, ok := s.socket()
 	if !ok {
-		return none, fail(CodeUnavailable, ReasonDockerSocket, nil)
+		return nil, fail(CodeUnavailable, ReasonDockerSocket, nil)
 	}
 
 	j := &job{id: newJobID(), user: a.name, stack: name, kind: KindDeploy}
@@ -151,7 +162,7 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		err = s.store.write(name, jobFileName, marker)
 	}
 	if err != nil {
-		return none, fail(CodeStorage, "", err)
+		return nil, fail(CodeStorage, "", err)
 	}
 	drop := func() {
 		if err := s.store.remove(name, jobFileName); err != nil {
@@ -170,11 +181,11 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 	start.Operation, start.Outcome = OpDeployStart, OutcomeSuccess
 	if record == nil {
 		drop()
-		return none, fail(CodeInternal, "", errors.New("no audit"))
+		return nil, fail(CodeInternal, "", errors.New("no audit"))
 	}
 	if err := record(start); err != nil {
 		drop()
-		return none, fail(CodeInternal, "", fmt.Errorf("audit: %w", err))
+		return nil, fail(CodeInternal, "", fmt.Errorf("audit: %w", err))
 	}
 
 	j.phase, j.force = PhaseFolders, forceRecreate
@@ -184,8 +195,8 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		j.services = append(j.services, ServiceStatus{Name: svc.name, State: ServiceUnknown, Expected: svc.replicas})
 	}
 	d := &deployment{
-		actor: a, job: j, as: as, ev: *ev, takeover: bound.TakeoverIDs,
-		confirmed: slices.Concat(as.project.takeoverIDs(), bound.TakeoverIDs),
+		actor: a, job: j, as: as, ev: *ev, takeover: takeoverIDs,
+		confirmed: slices.Concat(as.project.takeoverIDs(), takeoverIDs),
 		wait:      time.Duration(req.WaitSeconds) * time.Second, gid: gid,
 		plan: upPlan{Name: name, Dir: as.project.Dir, Profiles: req.Profiles, Pull: pull,
 			ForceRecreate: forceRecreate, Socket: socket, HelperSocket: s.helperSocket, Model: as.model,
@@ -202,10 +213,9 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 
 	if !s.launch(j, release, func(ctx context.Context) { s.runJob(ctx, d) }) {
 		drop()
-		return none, busy
+		return nil, &Error{Code: CodeBusy, RetryAfter: 5}
 	}
-	started = true
-	return DeployResult{JobID: j.id}, nil
+	return j, nil
 }
 
 // acquire takes the job lock for the stack name. release frees it again.
@@ -215,18 +225,27 @@ func (s *Service) acquire(name string) (release func(), err error) {
 	if !ok {
 		return nil, busy
 	}
-	// Only with the lock: recovering stops the units of a job.
-	if s.recovering.Load() && !s.recover() {
+	clearActive, err := s.hold(name)
+	if err != nil {
 		unlock()
-		return nil, busy
+		return nil, err
 	}
-	s.setActive(name)
 	// A job clears the stack itself before it publishes its outcome; clearing
 	// it again here happens before the lock is free for another one.
 	return func() {
-		s.setActive("")
+		clearActive()
 		unlock()
 	}, nil
+}
+
+// hold marks name as the stack a job works on. The job lock is held.
+func (s *Service) hold(name string) (release func(), err error) {
+	// Only with the lock: recovering stops the units of a job.
+	if s.recovering.Load() && !s.recover() {
+		return nil, &Error{Code: CodeBusy, RetryAfter: 5}
+	}
+	s.setActive(name)
+	return func() { s.setActive("") }, nil
 }
 
 // launch registers j and runs it in the background; release follows its end.
@@ -238,10 +257,11 @@ func (s *Service) launch(j *job, release func(), run func(context.Context)) bool
 		return false
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	j.cancel = cancel
+	j.cancel, j.ended = cancel, make(chan struct{})
 	s.pruneJobs()
 	s.jobs[j.id] = j
 	s.wg.Go(func() {
+		defer close(j.ended)
 		defer release()
 		run(ctx)
 	})

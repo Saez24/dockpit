@@ -71,6 +71,9 @@ type Container struct {
 	Hints        []string  `json:"hints"`
 	RemoteDigest string    `json:"remoteDigest"`
 	CheckedAt    time.Time `json:"checkedAt,omitzero"`
+	// Stopped marks a container that does not run. "Alle aktualisieren" leaves
+	// it out; it is not part of the answer.
+	Stopped bool `json:"-"`
 }
 
 // List is the response of docker.update.list.

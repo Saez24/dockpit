@@ -32,6 +32,7 @@ const nginx = "docker.io/library/nginx:latest"
 type fakeContainer struct {
 	id, name, ref, image string
 	labels               map[string]string
+	state                map[string]any // "State" of the inspect answer
 }
 
 type fakeImage struct {
@@ -104,8 +105,12 @@ func (e *fakeEngine) ContainerInspect(_ context.Context, id string, _ bool) ([]b
 	defer e.mu.Unlock()
 	for _, c := range e.containers {
 		if c.id == id {
-			return json.Marshal(map[string]any{"Id": c.id, "Name": "/" + c.name, "Image": c.image,
-				"Config": map[string]any{"Image": c.ref, "Labels": c.labels}})
+			doc := map[string]any{"Id": c.id, "Name": "/" + c.name, "Image": c.image,
+				"Config": map[string]any{"Image": c.ref, "Labels": c.labels}}
+			if c.state != nil {
+				doc["State"] = c.state
+			}
+			return json.Marshal(doc)
 		}
 	}
 	return nil, dockeredit.ErrNotFound

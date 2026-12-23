@@ -66,6 +66,8 @@ type job struct {
 	stopShutdown func() bool
 	status       *Status
 	done         time.Time
+	// finished is closed once the job ended and released the pull lock.
+	finished chan struct{}
 	// auth is the registry login of the pull; with one, no remote text is
 	// ever logged (UR-11).
 	auth registryauth.Auth
@@ -82,6 +84,7 @@ type result struct {
 // runJob drives a job to its end state, audits it and releases the pull
 // lock there.
 func (s *Service) runJob(j *job) {
+	defer close(j.finished) // after the unlock: a follow-up pull can start
 	defer s.run.Unlock()
 	defer closeAll(j.space)
 	defer j.stopShutdown()
