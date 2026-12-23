@@ -9,6 +9,9 @@ import { composeListResource, reloadEvery } from '../../../../core/api/resources
 import { AuthService } from '../../../../core/auth/auth.service';
 import { LocaleService } from '../../../../core/i18n/locale.service';
 import { SafeText } from '../../../../shared/safe-text/safe-text';
+import { updateUnitCount } from '../../../../core/api/update-all';
+import { injectUpdates } from '../../../containers/update/update-state';
+import { UpdateAllEntry } from '../../../updates/update-all-entry';
 import { composeErrorBody, composeErrorText } from '../shared/compose-texts';
 import { ComposeFindings } from '../shared/findings';
 import { canStart, canStop } from '../shared/lifecycle';
@@ -29,7 +32,7 @@ export function unavailableText(locale: LocaleService, a: ComposeList['availabil
 
 /** Liste der Compose-Stacks `/stacks` (stack-compose-ui.md §2). */
 @Component({
-  imports: [ComposeFindings, MatButton, RouterLink, SafeText],
+  imports: [ComposeFindings, MatButton, RouterLink, SafeText, UpdateAllEntry],
   styleUrl: './list.scss',
   templateUrl: './list.html',
 })
@@ -39,6 +42,10 @@ export class ComposeStackList {
   private readonly api = inject(ComposeService);
   private readonly router = inject(Router);
   protected readonly canElevate = inject(AuthService).canElevate;
+  protected readonly updates = injectUpdates();
+  /** Hauptaktion ist „Alle aktualisieren“, sobald es sie gibt. */
+  protected readonly createStyle = computed(() =>
+    (this.canElevate() && updateUnitCount(this.updates.data()) > 0 ? 'outlined' : 'filled'));
   /** Name des Stacks, der gerade gestoppt bzw. gestartet wird. */
   protected readonly busy = signal('');
   protected readonly failed = signal<{ name: string; text: string; findings: Finding[] } | null>(null);

@@ -28,7 +28,7 @@ describe('ComposeStackList: Stoppen und Starten', () => {
       providers: [
         provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: LOCALE_LOADER, useValue: async () => de },
-        { provide: AuthService, useValue: { canElevate: signal(true) } },
+        { provide: AuthService, useValue: { canElevate: signal(true), elevated: signal(false) } },
       ],
     });
     await TestBed.inject(LocaleService).init();

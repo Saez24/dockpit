@@ -1,12 +1,15 @@
 <header class="page-head">
   <h2 id="stacks-title" tabindex="-1">{{ locale.t('compose.list.title') }}</h2>
-  @if (unavailable()) {
-    <button matButton="filled" type="button" data-action="create" disabled disabledInteractive aria-describedby="compose-banner">
-      {{ locale.t('compose.new.title') }}
-    </button>
-  } @else {
-    <a matButton="filled" routerLink="/stacks/new" data-action="create">{{ locale.t('compose.new.title') }}</a>
-  }
+  <div class="head-actions">
+    <app-update-all-entry [list]="updates.data()" />
+    @if (unavailable()) {
+      <button [matButton]="createStyle()" type="button" data-action="create" disabled disabledInteractive aria-describedby="compose-banner">
+        {{ locale.t('compose.new.title') }}
+      </button>
+    } @else {
+      <a [matButton]="createStyle()" routerLink="/stacks/new" data-action="create">{{ locale.t('compose.new.title') }}</a>
+    }
+  </div>
 </header>
 <p class="muted">{{ locale.t('compose.list.intro') }}</p>
 <p class="muted" data-note="root">{{ locale.t('compose.list.warning') }}</p>

@@ -1,0 +1,34 @@
+:host { display: block; max-inline-size: 60rem; }
+h2:focus { outline: none; }
+p { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
+progress { display: block; inline-size: 100%; max-inline-size: 24rem; margin-block-end: var(--space-3); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+.units { margin-block-start: var(--space-3); }
+article { padding-block: var(--space-3); }
+article + article { border-top: 1px solid var(--border); }
+.skipped {
+  margin-block-start: var(--space-3);
+
+  ul { margin: 0; padding-inline-start: 1.2rem; font-size: small; }
+  li { overflow-wrap: anywhere; }
+}
+.name { font-family: var(--font-mono); }
+summary { cursor: pointer; min-block-size: 44px; padding-block: var(--space-3); box-sizing: border-box; scroll-margin-block-end: 9rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.actions button { min-block-size: 44px; border-radius: var(--r-md); }
+.bar {
+  position: sticky;
+  bottom: 0;
+  margin-block-start: var(--space-3);
+  padding-block: var(--space-3);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  padding-inline: var(--space-3);
+}
+.link { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--accent); }
+
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .actions button, .link { min-block-size: 32px; }
+  summary { min-block-size: 32px; padding-block: var(--space-2); }
+}

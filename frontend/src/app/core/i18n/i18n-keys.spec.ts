@@ -132,6 +132,13 @@ describe('i18n-Schlüssel', () => {
       .toEqual([]);
   });
 
+  it('jeder reason-Code von „Alle aktualisieren“ hat einen updateAll.reason.<code>-Text', () => {
+    const types = fs.readFileSync(`${GO_DIR}/updateall/types.go`, 'utf8');
+    const codes = [...types.matchAll(/^\s*Reason\w+\s*=\s*"([a-z_]+)"/gm)].map((m) => m[1]);
+    expect(codes.length).toBeGreaterThan(15);
+    expect(codes.filter((c) => !Object.hasOwn(dict, `updateAll.reason.${c}`))).toEqual([]);
+  });
+
   it('jeder neue Stack-Fehlercode aus stack-apply.md §14 hat einen errors.<code>-Text', () => {
     const spec = fs.readFileSync(STACK_SPEC, 'utf8');
     const codes = [...spec.matchAll(/`([a-z_]+)` \*\(neu[^)]*\)\*/g)].map((m) => m[1]);

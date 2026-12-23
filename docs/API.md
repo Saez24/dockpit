@@ -88,6 +88,10 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/networks` | Session | Docker-Netzwerke mit Subnetzen (Auswahl im Bearbeitungsformular) |
 | `GET /api/docker/updates` | Session (verlängert den Verwaltungszugriff nicht) | Update-Check: Status je Container ([Abschnitt](#update-check)) |
 | `POST /api/docker/updates/check` | Verwaltungszugriff | Update-Check: Lauf starten |
+| `POST /api/docker/updates/all/prepare` | Verwaltungszugriff | Alle aktualisieren: Liste erstellen ([Abschnitt](#alle-aktualisieren)) |
+| `GET /api/docker/updates/all`, `GET …/all/{jobId}` | Verwaltungszugriff (ohne Verlängerung) | Alle aktualisieren: Status des Laufs |
+| `POST /api/docker/updates/all/apply` | Verwaltungszugriff | Alle aktualisieren: gewählte Einheiten starten |
+| `POST /api/docker/updates/all/{jobId}/cancel` | Verwaltungszugriff | Alle aktualisieren: Lauf abbrechen |
 | `GET /api/settings` | Session (verlängert den Verwaltungszugriff nicht) | Einstellungen lesen ([Abschnitt](#einstellungen)) |
 | `PUT /api/settings/updates` | Verwaltungszugriff | Intervall der Update-Prüfung setzen |
 | `POST /api/docker/containers/{id}/update/preview` | Verwaltungszugriff | Update eines Einzelcontainers: Vorschau mit Nonce ([Abschnitt](#einzelcontainer-aktualisieren)) |
@@ -1460,6 +1464,67 @@ Zusätzlich bzw. abweichend zu den Fehlern der [Stacks](#stacks):
 | 422 | `no_update` | Bereits aktuell |
 | 422 | `image_missing` | `missingImages[{service, ref}]`: `ref` als `name@sha256:…` über [Image laden](#image-laden) holen, dann erneut Vorschau; ohne Digest fehlt der Tag selbst |
 | 422 | `policy_violation` | Mit `findings`; aus dem neuen Image `label_reserved`, `label_privileged` |
+
+---
+
+### Alle aktualisieren
+
+Spezifikation `specs/updates-registry-settings.md` §7 und §8. Ein Lauf im Helper, helperweit höchstens einer. Alle Routen verlangen Verwaltungszugriff; ändernde zusätzlich `X-CSRF-Token` und eine zulässige Origin. Jeder Administrator mit Verwaltungszugriff darf den Status lesen und abbrechen.
+
+| Route | Body | Antwort |
+|---|---|---|
+| `POST /api/docker/updates/all/prepare` | leer | `202 {"jobId": "…"}`; die Liste entsteht im Hintergrund |
+| `GET /api/docker/updates/all` | – | Status des aktuellen bzw. letzten Laufs |
+| `GET /api/docker/updates/all/{jobId}` | – | Status dieses Laufs |
+| `POST /api/docker/updates/all/apply` | siehe unten, höchstens 16 KiB, strikt | `202 {"jobId": "…"}` |
+| `POST /api/docker/updates/all/{jobId}/cancel` | leer | `200 {"jobId": "…"}` |
+
+#### Status
+
+```json
+{
+  "jobId": "<22 Zeichen>", "phase": "ready", "outcome": "", "reason": "",
+  "startedBy": "saez", "startedAt": "2026-12-23T12:00:00Z", "finishedAt": null,
+  "confirmNonce": "<22 Zeichen>", "expiresAt": "2026-12-23T12:15:00Z",
+  "units": [ { "id": "u1", "kind": "stack", "name": "paperless", "services": ["db","web"], "stoppedServices": ["db"],
+    "selected": true, "acknowledge": ["inputs_changed"], "warnings": [], "step": "", "outcome": "", "reason": "", "jobId": "" } ],
+  "skipped": [ { "kind": "container", "name": "alt", "reason": "dockpit_stack" } ]
+}
+```
+
+- `phase`: `preparing`, `ready`, `applying`, `done`. `outcome` (erst bei `done`): `completed`, `failed`, `cancelled`, `interrupted`; `reason` nennt, warum der Lauf nicht vollständig war.
+- `confirmNonce` und `expiresAt` (15 min) erhält nur, wer `prepare` gestartet hat, mit demselben Verwaltungszugriff, solange bestätigt werden kann.
+- Einheit: `kind` `stack` (alle betroffenen Dienste eines Compose-Stacks, ohne automatischen Rückweg) oder `container`. `selected` ist die Vorauswahl. `acknowledge` sind die Codes, die `apply` für diese Einheit verlangt. Stack: `warnings` wie bei [Prüfen](#prüfen-check). Container: `ref`, `changes`, `imageChanges`, `sharedTag` wie in der [Vorschau](#einzelcontainer-aktualisieren).
+- `step`: `""`, `pull`, `check`, `update`. `outcome` je Einheit: `""`, `updated`, `rolled_back`, `failed`, `skipped`, `not_run`.
+- Höchstens 64 Einheiten und 1024 Einträge in `skipped`. Ein beendeter Lauf bleibt eine Stunde abrufbar, ein Helper-Neustart verwirft ihn.
+
+`reason`-Codes des Laufs, der Einheiten und der Übersprungenen: `unmanaged`, `local`, `pinned`, `error`, `dockpit_stack`, `stopped`, `unit_limit`, `takeover`, `foreign_draft`, `too_many_warnings`, `too_many_shared`, `too_many_services`, `no_service`, `not_selected`, `cancelled`, `timeout`, `shutdown`, `not_authorized`, `verify`, `update_unsupported`. Dazu kommen die Fehlercodes der Einzelvorgänge (Laden, Vorschau, `check`, Job) und deren Job-Gründe. Clients brauchen einen Ersatztext für unbekannte Codes.
+
+#### `apply`
+
+```json
+{ "confirmNonce": "<22 Zeichen>", "units": ["u1","u3"], "acknowledged": [ { "unit": "u1", "codes": ["inputs_changed"] } ] }
+```
+
+Nur Einheiten aus der Liste; jede Warnung jeder gewählten Einheit muss für diese Einheit bestätigt sein. Der erste Versuch mit gültiger Nonce verbraucht sie, außer bei `busy`. Nie automatisch wiederholen.
+
+#### Fehler
+
+| Fehler | Bedeutung |
+|---|---|
+| `400 invalid_input`, `422 invalid_input` | Body nicht lesbar oder Einheit nicht in der Liste |
+| `415 unsupported_media_type` | `apply` ohne `application/json` |
+| `403 elevation_required` | Kein Verwaltungszugriff |
+| `403 denied` | Bestätigung ungültig oder abgelaufen |
+| `404 not_found` | Kein solcher Lauf |
+| `409 busy` | Ein Lauf oder ein anderer ändernder Vorgang läuft (`Retry-After`: 5) |
+| `409 ack_required` | Nicht jede Warnung bestätigt; nichts gestartet |
+| `422 update_check_disabled` | Prüfung ausgeschaltet oder nicht verfügbar |
+| `429 rate_limited` | Höchstens 3 `prepare` in 10 min (`Retry-After`: 600) |
+| `503 docker_unavailable` | Docker nicht erreichbar |
+| `500 internal`, `502 helper_unavailable` | wie bei der Update-Liste |
+
+**Audit:** `update_all_prepare`, `update_all_start`, je Einheit die Ereignisse des Einzelvorgangs, `update_all_end`, Abbruch mit beiden Benutzern.
 
 ---
 

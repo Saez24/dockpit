@@ -431,3 +431,14 @@ Verträge: `API.md` „Stacks mit Docker Compose“, `specs/stack-compose-ui.md`
 - **Entfernen** (`remove-dialog`, lazy): Vorschau mit Docker-Aufrufen, Volumes-Häkchen (neue Vorschau), Namenseingabe. Ohne Volumes warnt der Dialog, dass der gespeicherte Stand verworfen wird.
 - **Registrierung löschen:** nur Eigentümer bzw. bei möglicherweise verwaistem Konto (der Server entscheidet), gesperrt solange Container da sind, mit Namenseingabe.
 - **`compose_file_unreadable`:** Stoppen, Starten, Entfernen (und ggf. Löschen) bleiben nutzbar.
+
+## 20. Alle aktualisieren (updates-registry-settings.md §7, §9, Schritt R10)
+
+Backend-Vertrag: `API.md` „Alle aktualisieren“.
+
+- **Einstieg** (`features/updates/update-all-entry.ts`, Container- und Stack-Liste): „Alle aktualisieren (n)“ bei Verwaltungsrecht und n > 0, dann Hauptaktion („Neu“ wird `outlined`). n zählt Einheiten (Compose-Stack = 1, Einzelcontainer = 1, alte Dockpit-Stacks nicht). Gestoppte Container nennt `GET /api/docker/updates` nicht: Sie zählen mit und stehen in der Liste unter „Übersprungen“. „Update-Lauf anzeigen“ führt zurück zum Lauf.
+- **Seite** `/updates` (lazy, ohne Menüpunkt; `features/updates/update-all.ts`, `update-unit.ts`, Typen `core/api/update-all.ts`). Beim Betreten immer zuerst der Status. `prepare` folgt nur dem Merker aus dem Klick (`UpdateAllService`, einmal verbraucht, nicht im Router-State) und nur ohne offenen Lauf. Die Liste eines anderen Administrators ist nur lesbar.
+- **Bestätigung:** Vorauswahl des Helpers, je gewählter Einheit mit Warnungen eine eigene, nie vorausgehakte Checkbox. `apply` wird nie automatisch wiederholt; nach unklarer Antwort wird nur der Status gelesen.
+- **Nachladen:** 2 s bei `preparing`/`applying`, 15 s bei `ready`, Ende bei `done`, beim Verlassen und bei Fehlern (dann „Status erneut abrufen“).
+- **Gründe** (`features/updates/reason-text.ts`): `updateAll.reason.*`, sonst `errors.*`, sonst Ersatztext mit Code.
+

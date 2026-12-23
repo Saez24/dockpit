@@ -27,6 +27,8 @@ export const routes: Routes = [
         path: 'stacks/:name', canDeactivate: [confirmLeave],
         loadComponent: () => import('./features/stacks/compose/page/page').then((m) => m.ComposeStackPage),
       },
+      // Ohne Menüpunkt: Einstieg über „Alle aktualisieren“ (Container- und Stack-Liste).
+      { path: 'updates', loadComponent: () => import('./features/updates/update-all').then((m) => m.UpdateAll) },
       { path: 'settings', loadComponent: () => import('./features/settings/settings').then((m) => m.Settings) },
     ],
   },

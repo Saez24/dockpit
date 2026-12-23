@@ -1,0 +1,139 @@
+<h2 id="update-all-title" tabindex="-1">{{ locale.t(selectable() ? 'updateAll.title' : 'updateAll.pageTitle') }}</h2>
+<p class="visually-hidden" role="status" data-announce>{{ announcement() }}</p>
+
+<div role="alert">
+  @if (rollbackFailed()) { <p class="bad" data-rollback-failed>{{ locale.t('updateAll.reason.rollback_failed') }}</p> }
+  @if (actionError()) { <p class="bad" data-action-error>{{ actionError() }}</p> }
+  @if (retry.seconds() > 0) { <p class="warn" data-rate-limit>{{ locale.format('updateAll.error.rateLimited', { seconds: retry.seconds() }) }}</p> }
+  @if (pollError()) { <p class="warn" data-poll-error>{{ pollError() }}</p> }
+  @if (lost()) { <p class="warn" data-lost>{{ locale.t('updateAll.lost') }}</p> }
+  @if (locked()) {
+    <p class="warn" data-locked>
+      {{ locale.t(phase() === 'applying' || phase() === 'preparing' ? 'updateAll.elevationRunning'
+        : phase() === 'ready' ? 'updateAll.grantLost' : 'errors.elevation_required') }}
+    </p>
+  }
+</div>
+<div class="actions">
+  @if (locked() && canElevate()) {
+    <button matButton="outlined" type="button" data-action="elevate" (click)="elevate()">{{ locale.t('update.elevate') }}</button>
+  }
+  @if (pollError()) {
+    <button matButton="outlined" type="button" data-action="refresh" (click)="refresh()">{{ locale.t('compose.job.retry') }}</button>
+  }
+</div>
+
+@if (loading()) {
+  <p class="muted">{{ locale.t('common.loading') }}</p>
+} @else if (run(); as run) {
+  @switch (run.phase) {
+    @case ('preparing') {
+      <p>{{ locale.t('updateAll.preparing') }}</p>
+      <p class="muted">{{ countText('updateAll.checked', run.units.length) }}</p>
+      @if (!locked() && !pollError() && !lost()) { <progress [attr.aria-label]="locale.t('updateAll.phase.preparing')"></progress> }
+    }
+    @case ('ready') {
+      <p>{{ locale.t('updateAll.intro') }}</p>
+      @if (foreign()) {
+        <p class="warn" data-foreign><app-safe-text [text]="locale.format('updateAll.preparedBy', { name: run.startedBy })" [note]="false" /></p>
+      } @else if (selectable()) {
+        <p data-status-line>
+          {{ countText('updateAll.ready', run.units.length) }}
+          {{ locale.format('updateAll.selectedCount', { n: chosen().length, total: run.units.length }) }} ·
+          {{ locale.format('updateAll.expiresIn', { time: expiresIn() }) }}
+        </p>
+      } @else if (expired()) {
+        <p class="warn" data-expired>{{ locale.t(run.confirmNonce ? 'updateAll.expired' : 'updateAll.unconfirmable') }}</p>
+      }
+    }
+    @case ('applying') {
+      @if (foreign()) {
+        <p data-foreign><app-safe-text [text]="locale.format('updateAll.otherAdmin', { name: run.startedBy })" [note]="false" /></p>
+      }
+      <p data-progress>{{ locale.format('updateAll.progress', progress()) }}</p>
+      <progress [value]="progress().done" [max]="progress().total || 1" [attr.aria-label]="locale.t('updateAll.phase.applying')"></progress>
+    }
+    @case ('done') {
+      @if (run.outcome && (run.units.length || run.outcome !== 'completed')) {
+        <p data-run-outcome>{{ locale.t(`updateAll.outcome.${run.outcome}`) }} {{ runReason() }}</p>
+      }
+      @if (run.units.length) {
+        <p data-summary>{{ summary() }}</p>
+        <p class="muted">{{ locale.t('updateAll.keptNote') }}</p>
+      } @else if (run.outcome === 'completed') {
+        <p data-empty>{{ locale.t('updateAll.empty') }}</p>
+      }
+    }
+  }
+
+  @if (units().length) {
+    <div class="card units">
+      @for (u of units(); track u.id) {
+        <article [attr.data-unit]="u.id">
+          <app-update-unit [unit]="u" [selectable]="selectable()" [selected]="isSelected(u)" [acknowledged]="isAcknowledged(u)"
+            [progress]="run.phase === 'applying' ? 'applying' : run.phase === 'done' ? 'done' : ''" [runReason]="run.reason"
+            (selectedChange)="select(u, $event)" (acknowledgedChange)="acknowledge(u, $event)" />
+        </article>
+      }
+    </div>
+  }
+
+  @if (run.skipped.length) {
+    <details class="skipped" data-skipped>
+      <summary>{{ locale.t('updateAll.skipped.title') }} ({{ run.skipped.length }})</summary>
+      <p class="muted">{{ locale.t('updateAll.skipped.help') }}</p>
+      <ul>
+        @for (s of run.skipped; track $index) {
+          <li>
+            <span class="name"><app-safe-text [text]="s.name" [note]="false" /></span>
+            <span class="muted">{{ locale.t(`updateAll.kind.${s.kind}`) }}</span> · {{ reason(s.reason) }}
+          </li>
+        }
+      </ul>
+    </details>
+  }
+
+  <div class="bar" data-bar>
+    @if (selectable()) {
+      @if (unconfirmed().length) {
+        <p class="warn" id="ua-blocked">{{ countText('updateAll.unconfirmed', unconfirmed().length) }}</p>
+      } @else if (!chosen().length) {
+        <p class="warn" id="ua-blocked">{{ locale.t('updateAll.noneSelected') }}</p>
+      }
+      <p class="muted">{{ locale.t('confirm.audit') }}</p>
+    }
+    @if ((run.phase === 'preparing' || run.phase === 'applying') && !locked() && !lost()) {
+      <p class="muted" id="ua-cancel-help">{{ locale.t(run.phase === 'preparing' ? 'updateAll.cancelPreparing' : 'updateAll.cancelHelp') }}</p>
+    }
+    <div class="actions">
+      @if (selectable()) {
+        <button matButton="filled" type="button" data-action="apply" [disabled]="!canApply()" disabledInteractive
+          [attr.aria-describedby]="unconfirmed().length || !chosen().length ? 'ua-blocked' : null" (click)="apply()">
+          {{ locale.t('update.submit') }} ({{ chosen().length }})
+        </button>
+      }
+      @if (run.phase !== 'done' && !locked() && !lost()) {
+        <button matButton="outlined" type="button" data-action="cancel" [disabled]="sending() || cancelling()" disabledInteractive
+          [attr.aria-describedby]="run.phase === 'ready' ? null : 'ua-cancel-help'" (click)="cancel()">
+          {{ locale.t(cancelling() ? 'compose.job.cancelling' : 'updateAll.cancel') }}
+        </button>
+      }
+      @if (!locked() && (lost() || run.phase === 'done' || run.phase === 'ready' && !selectable())) {
+        <button matButton="outlined" type="button" data-action="prepare" [attr.aria-describedby]="foreign() && run.phase === 'ready' ? 'ua-replace' : null"
+          [disabled]="sending() || retry.seconds() > 0" (click)="prepare()">
+          {{ locale.t(run.phase === 'ready' && foreign() ? 'updateAll.createOwn' : 'updateAll.recreate') }}
+        </button>
+      }
+      <a class="link" routerLink="/containers">{{ locale.t('updateAll.toContainers') }}</a>
+    </div>
+    @if (foreign() && run.phase === 'ready') { <p class="muted" id="ua-replace">{{ locale.t('updateAll.replaceNote') }}</p> }
+  </div>
+} @else if (!locked() && !pollError()) {
+  <p data-no-run>{{ locale.t('updateAll.noRun') }}</p>
+  <div class="actions">
+    <button matButton="filled" type="button" data-action="prepare" [disabled]="sending() || retry.seconds() > 0" (click)="prepare()">
+      {{ locale.t('updateAll.create') }}
+    </button>
+    <a class="link" routerLink="/containers">{{ locale.t('updateAll.toContainers') }}</a>
+  </div>
+}

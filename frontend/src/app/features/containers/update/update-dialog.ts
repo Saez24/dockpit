@@ -17,12 +17,12 @@ import { createCountdown } from '../../../core/api/retry-after';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
 import { formatBytes } from '../../../shared/format/units';
-import { WARNING_LABELS } from '../edit/edit-warnings';
 import { ImagePull, PullSettled } from '../pull/image-pull';
 import { imageChangeRows } from './image-change-rows';
 import { LayerChangesList } from './layer-changes';
 import { updateErrorInfo, UpdateErrorInfo } from './update-errors';
 import { UpdateNotice } from './update-notice';
+import { sortWarningCodes, updateWarningText } from './update-warnings';
 
 export interface UpdateDialogData {
   id: string;
@@ -44,9 +44,6 @@ export async function openUpdateDialog(injector: Injector, data: UpdateDialogDat
   });
   return (await firstValueFrom(ref.afterClosed())) === true;
 }
-
-const WARNING_ORDER = ['rollback_data_compat', 'origin_unverified'];
-const warningRank = (code: string) => (WARNING_ORDER.indexOf(code) + 1 || WARNING_ORDER.length + 1);
 
 const OUTCOME_KEYS = {
   applied: 'update.outcome.applied',
@@ -293,8 +290,8 @@ export class UpdateDialog {
   protected readonly warnings = computed(() => {
     const plan = this.plan();
     if (!plan) return [];
-    return [...new Set(plan.warnings)].sort((a, b) => warningRank(a) - warningRank(b)).map((code) => ({
-      code, text: this.warningText(code, plan), changes: code === 'writable_layer' ? plan.impact.changes : undefined,
+    return sortWarningCodes(plan.warnings).map((code) => ({
+      code, text: updateWarningText(this.locale, code, plan.update), changes: code === 'writable_layer' ? plan.impact.changes : undefined,
     }));
   });
   protected readonly imageRows = computed(() => {
@@ -461,29 +458,5 @@ export class UpdateDialog {
     this.pending.set(on);
     // Während einer Anfrage weder Escape noch Klick auf den Hintergrund: das Ergebnis muss ankommen.
     this.ref.disableClose = on;
-  }
-
-  private warningText(code: string, plan: UpdatePreview): string {
-    const { containers, stacks } = plan.update.sharedTag;
-    switch (code) {
-      case 'rollback_data_compat':
-      case 'tag_points_elsewhere':
-      case 'image_user_root':
-      case 'origin_unverified':
-      case 'writable_layer':
-        return this.locale.t(`update.warning.${code}`);
-      case 'shared_tag':
-        return this.locale.format('update.warning.shared_tag', {
-          names: [...containers, ...stacks.map((s) => this.locale.format('update.stackName', { name: s }))].join(', '),
-        });
-      case 'image_new_published_ports':
-        return this.locale.format('update.warning.image_new_published_ports', {
-          ports: plan.update.imageChanges.exposedPorts?.added.join(', ') ?? '',
-        });
-      default: {
-        const key = WARNING_LABELS[code];
-        return key ? this.locale.t(key) : code;
-      }
-    }
   }
 }
