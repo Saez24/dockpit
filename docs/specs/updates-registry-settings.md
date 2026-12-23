@@ -274,7 +274,7 @@ Ein **Job im Helper**, damit Schließen des Browsers, Ablauf des Verwaltungszugr
 
 **Reihenfolge:** seriell, erst Compose-Stacks (nach Name), dann Einzelcontainer (nach Name). Keine geratenen Abhängigkeiten.
 
-**Übersprungen** (mit Grund): fremd, `local`, `pinned`, `error`; alte Dockpit-Stacks (`dockpit_stack`; Entscheidung 2026-12-23: sie laufen nicht mit, wie beim Knopf je Zeile, §6.1); gestoppte Container (N-5); Einheiten, die eine Namenseingabe bräuchten (`takeover`, `foreign_draft`), deren Datei fehlt und nicht dem Admin gehört, oder mit Ablehnung (`policy_violation`, UR-8). Sie bleiben einzeln aktualisierbar.
+**Übersprungen** (mit Grund): fremd, `local`, `pinned`, `error`; alte Dockpit-Stacks (`dockpit_stack`; Entscheidung 2026-12-23: sie laufen nicht mit, wie beim Knopf je Zeile, §6.1); gestoppte Container (N-5); Einheiten, die eine Namenseingabe bräuchten (`takeover`, `foreign_draft`), deren Datei fehlt und nicht dem Admin gehört, oder mit Ablehnung (`policy_violation`, UR-8). Ebenso übersprungen: Einheiten, deren Dienstliste oder Liste zum gemeinsamen Tag länger als 64 ist (`too_many_services`, `too_many_shared`), denn bestätigt wird nur, was angezeigt wird. Sie bleiben einzeln aktualisierbar.
 
 **Teilfehler:** Jede Einheit endet `updated`, `rolled_back`, `failed`, `skipped` oder `not_run`. Nach einem Fehler läuft die nächste, mit zwei Ausnahmen:
 
@@ -306,7 +306,7 @@ Neue Warnungen oder abweichender Zustand bei der erneuten Prüfung → `skipped`
 | entfällt | `POST /v1/docker/updates/origins` | – | – |
 
 - **`set` und `delete` schreiben ihr Audit synchron vor der Änderung** (scheitert das, ändert sich nichts) und danach das Ergebnis. Audit von Prüflauf, Pull und Deploy nennt die benutzten Registries (nur Namen) (S-12).
-- `dockpitd` spiegelt die Routen unter `/api/settings`, `/api/registries`, `/api/docker/updates/all/…` (CSRF + Origin bei Änderungen, typisierte Projektion; `addresses[]` ermittelt `dockpitd` selbst, nie der Browser). Bodies ≤ 8 KiB, strikt. `{registry}` nach §2.1.
+- `dockpitd` spiegelt die Routen unter `/api/settings`, `/api/registries`, `/api/docker/updates/all/…` (CSRF + Origin bei Änderungen, typisierte Projektion; `addresses[]` ermittelt `dockpitd` selbst, nie der Browser). Bodies ≤ 8 KiB, strikt; Ausnahme `update/all/apply` ≤ 16 KiB (64 Einheiten mit allen Warnungen). `{registry}` nach §2.1.
 - `set`: Felder, Adressen (UR-6), `POST /auth`; `401` → nichts gespeichert; `/auth` nicht erreichbar → gespeichert mit Hinweis `unverified`. 5 je Minute je Benutzer. Rückweg: entfernen (der alte Token ist nach dem Ersetzen weg).
 - `delete`: `confirmName` = Registry. **Vorschau (S-18):** Die Listenantwort führt je Registry `usedBy` (Anzahl und bis zu 50 Namen aller Container mit Images dieser Domain, auch Stack-Dienste und fremde); der Dialog zeigt sie und sagt, dass deren nächster Pull ohne Anmeldung läuft und eine nur durch die Anmeldung freigeschaltete Registry wieder gesperrt ist.
 - Dateien nur §2.1, §4, §5.1, §6.4. Keine neuen Capabilities, `ReadWritePaths` oder Adressfamilien.
