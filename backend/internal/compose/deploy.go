@@ -23,11 +23,13 @@ type jobFile struct {
 	StartedAt time.Time `json:"startedAt"`
 	// Kind is empty for a deployment.
 	Kind string `json:"kind,omitempty"`
+	// Services are those of a service update.
+	Services []string `json:"services,omitempty"`
 }
 
 const (
 	jobFileName = "job.json"
-	maxJobFile  = 4 << 10
+	maxJobFile  = 16 << 10
 )
 
 // reDeployedFile matches the files of a deployed state, also of older ones.
@@ -46,7 +48,8 @@ func (c *checked) same(o *checked) bool {
 		slices.Equal(c.Profiles, o.Profiles) && slices.Equal(c.NeedsAck, o.NeedsAck) &&
 		slices.Equal(c.TakeoverIDs, o.TakeoverIDs) && slices.Equal(c.MissingNetworks, o.MissingNetworks) &&
 		slices.Equal(c.MissingVolumes, o.MissingVolumes) && c.State == o.State && maps.Equal(c.Pins, o.Pins) &&
-		slices.Equal(c.Registries, o.Registries)
+		slices.Equal(c.Registries, o.Registries) && slices.Equal(c.Selected, o.Selected) &&
+		slices.Equal(c.Added, o.Added) && slices.Equal(c.Stopped, o.Stopped)
 }
 
 // confirmed reports why the request does not confirm what the check asked for.
@@ -111,7 +114,7 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 
 	// For the source "deployed", revision and profiles come from the state.
 	req := CheckRequest{Source: bound.Source, Revision: bound.Revision, Profiles: slices.Clone(bound.Profiles),
-		Pull: bound.Pull, WaitSeconds: bound.WaitSeconds}
+		Pull: bound.Pull, WaitSeconds: bound.WaitSeconds, Services: slices.Clone(bound.Selected)}
 	ev.Source, ev.Pull, ev.Profiles = req.Source, req.Pull, req.Profiles
 	ev.NeedsAck = nil // assess names them again
 	as, err := s.assess(ctx, a, name, req, ev)
@@ -133,7 +136,8 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 	}
 
 	j := &job{id: newJobID(), user: a.name, stack: name, kind: KindDeploy}
-	marker, err := encodeJSON(jobFile{Version: 1, JobID: j.id, Stack: name, User: a.name, StartedAt: s.now().UTC()})
+	marker, err := encodeJSON(jobFile{Version: 1, JobID: j.id, Stack: name, User: a.name, StartedAt: s.now().UTC(),
+		Services: ev.Services})
 	if err == nil {
 		err = s.store.write(name, jobFileName, marker)
 	}
@@ -177,6 +181,14 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		plan: upPlan{Name: name, Dir: as.project.Dir, Profiles: req.Profiles, Pull: pull,
 			ForceRecreate: forceRecreate, Socket: socket, HelperSocket: s.helperSocket, Model: as.model,
 			Auth: !as.auth.IsZero()},
+	}
+	if sel := as.result.Selection; sel != nil {
+		d.plan.Stopped = sel.Stopped
+		for _, svc := range sel.all() {
+			if !slices.Contains(sel.Stopped, svc) {
+				d.plan.Services = append(d.plan.Services, svc)
+			}
+		}
 	}
 
 	if !s.launch(j, release, func(ctx context.Context) { s.runJob(ctx, d) }) {

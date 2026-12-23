@@ -3,6 +3,7 @@ package compose
 import (
 	"io"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -19,7 +20,7 @@ const (
 
 // Bounds of a check.
 const (
-	MaxCheckBody     = 4 << 10
+	MaxCheckBody     = 16 << 10
 	MaxComposeOutput = 8 << 10
 	// MaxRawOutput is what the config worker captures of stderr; the helper
 	// masks it before it cuts it to MaxComposeOutput.
@@ -28,6 +29,7 @@ const (
 	minWaitSeconds     = 10
 	maxWaitSeconds     = 600
 	maxProfiles        = 16
+	maxSelection       = 64
 	// Caps of the lists of an answer; a model that exceeds them is rejected.
 	MaxFindings     = 200
 	MaxWarnings     = 500
@@ -47,6 +49,9 @@ const (
 	// AckWritableLayer is asked for on every run that may replace a container
 	// with changes of its own (§6.2, R-3).
 	AckWritableLayer = "writable_layer"
+	// AckInputsChanged is asked for on every service update whose secrets or
+	// configs differ from the deployed ones (§6.3).
+	AckInputsChanged = "inputs_changed"
 )
 
 // Levels of a warning.
@@ -69,6 +74,29 @@ var reProfile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // ValidProfile reports whether p has the form of a profile name.
 func ValidProfile(p string) bool { return reProfile.MatchString(p) }
 
+var reService = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+
+// ValidService reports whether s has the form of a service name.
+func ValidService(s string) bool { return reService.MatchString(s) }
+
+// Selection is what a service update concerns (registry spec §6.3). The lists
+// are sorted and never null.
+type Selection struct {
+	// Selected are the services of the request, Added those that depend on
+	// them and are updated with them. Stopped are the ones of both that have no
+	// running container: they get a new one that is not started.
+	Selected []string `json:"selected"`
+	Added    []string `json:"added"`
+	Stopped  []string `json:"stopped"`
+}
+
+// all returns selected and added, sorted.
+func (s *Selection) all() []string {
+	out := slices.Concat(s.Selected, s.Added)
+	slices.Sort(out)
+	return out
+}
+
 // CheckRequest asks for a check of a stack.
 type CheckRequest struct {
 	Source      string   `json:"source"`
@@ -76,6 +104,9 @@ type CheckRequest struct {
 	Profiles    []string `json:"profiles"`
 	Pull        string   `json:"pull"`
 	WaitSeconds int      `json:"waitSeconds"`
+	// Services limits an update to these services of the deployed state; null
+	// means the whole stack. Only with source "deployed" and pull "always".
+	Services []string `json:"services,omitempty"`
 }
 
 // DecodeCheck reads and validates a check body and fills in the defaults.
@@ -105,6 +136,18 @@ func (v *CheckRequest) normalize() error {
 		v.Source == SourceDeployed && (v.Revision != "" || len(v.Profiles) > 0),
 		len(v.Profiles) > maxProfiles:
 		return bad
+	}
+	// An empty list is refused: dropped on the way it would mean everything.
+	if v.Services != nil {
+		if len(v.Services) == 0 || len(v.Services) > maxSelection || v.Source != SourceDeployed ||
+			v.Pull != PullAlways || slices.ContainsFunc(v.Services, func(s string) bool { return !ValidService(s) }) {
+			return bad
+		}
+		sorted := slices.Sorted(slices.Values(v.Services))
+		if len(slices.Compact(slices.Clone(sorted))) != len(sorted) {
+			return bad
+		}
+		v.Services = sorted
 	}
 	seen := map[string]bool{}
 	for _, p := range v.Profiles {
@@ -283,6 +326,8 @@ type CheckResult struct {
 	Binds    []CheckBind  `json:"binds"`
 	Takeover *Takeover    `json:"takeover"`
 	Draft    *Draft       `json:"draft"`
+	// Selection is null unless the request named services.
+	Selection *Selection `json:"selection"`
 	// RegistryLogins is informational; only the set of used names is bound to
 	// the confirmation.
 	RegistryLogins RegistryLogins `json:"registryLogins"`

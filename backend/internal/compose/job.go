@@ -393,8 +393,16 @@ func (s *Service) saveDeployed(d *deployment) error {
 	ctx, cancel := context.WithTimeout(context.Background(), engineTimeout)
 	defer cancel()
 	for _, svc := range d.as.services {
-		record.Services = append(record.Services,
-			deployedService{Name: svc.name, Ref: hashHex([]byte(svc.ref)), ImageID: d.images[svc.name]})
+		entry := deployedService{Name: svc.name, Ref: hashHex([]byte(svc.ref)), ImageID: d.images[svc.name]}
+		i := slices.IndexFunc(record.Services, func(s deployedService) bool { return s.Name == svc.name })
+		switch {
+		case i < 0:
+			record.Services = append(record.Services, entry)
+		// A service update keeps the rest of the record; one without a
+		// container keeps its image.
+		case entry.ImageID != "":
+			record.Services[i] = entry
+		}
 	}
 	s.auditImages(ctx, d, d.images)
 	vars := d.as.vars.asMap()
@@ -618,7 +626,8 @@ func (s *Service) recoverJobs() bool {
 		if err := s.store.remove(name, jobFileName); err != nil {
 			s.log.Warn("compose recovery", "stack", name, "error", err)
 		}
-		ev := AuditEvent{Operation: op, Outcome: outcome, User: m.User, Stack: name, JobID: m.JobID}
+		ev := AuditEvent{Operation: op, Outcome: outcome, User: m.User, Stack: name, JobID: m.JobID,
+			Services: m.Services}
 		if op == OpDeploy {
 			ev.Images = s.runningImages(name)
 		}

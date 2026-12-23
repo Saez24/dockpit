@@ -51,6 +51,8 @@ type checked struct {
 	// Registries are those whose stored login the run gets; the set is
 	// confirmed with the rest (UR-8).
 	Registries []string
+	// The services of a service update, see [Selection].
+	Selected, Added, Stopped []string
 }
 
 // readMounts returns the mounts of the helper; an error refuses the check.
@@ -79,7 +81,7 @@ func (s *Service) Check(ctx context.Context, actor string, grantHash [sha256.Siz
 	if err := in.normalize(); err != nil {
 		return none, err
 	}
-	ev.Source, ev.Pull, ev.Profiles = in.Source, in.Pull, in.Profiles
+	ev.Source, ev.Pull, ev.Profiles, ev.Services = in.Source, in.Pull, in.Profiles, in.Services
 	a, err := s.account(actor, CodeFileUnreadable)
 	if err != nil {
 		return none, err
@@ -261,6 +263,10 @@ type assessment struct {
 	services []expectedService
 	// draftAuthor is set if a foreign draft has to be acknowledged.
 	draftAuthor string
+	// running counts the running containers of the project by service, before
+	// are its containers; both only for a service update.
+	running map[string]int
+	before  map[string]bool
 }
 
 // evaluation is the input of the judgement of a model.
@@ -416,6 +422,15 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		inputs = paths.secretInputs()
 	}
 	docker.containerNames(e.name, m, &f)
+	// A service update concerns part of the model only: what is pulled,
+	// replaced and lost goes by it.
+	part, selection := m, (*Selection)(nil)
+	if e.in.Services != nil && len(f.list) == 0 {
+		if selection = docker.selection(e.name, m, e.in.Services, &f); selection != nil {
+			part = m.restrict(selection.all())
+			ev.Services = selection.all()
+		}
+	}
 	folders, ok := plannedFolders(a, paths)
 	if !ok {
 		f.add(Finding{Code: FindModelLimit, Key: "volumes"})
@@ -454,7 +469,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	// state back pulls nothing (--pull never) and gets none.
 	var auth registryauth.ComposeAuth
 	if e.previous == nil || e.in.Pull != PullMissing {
-		auth = s.composeAuth(ctx, m)
+		auth = s.composeAuth(ctx, part)
 	}
 	ev.Registries = auth.Registries
 	if !auth.IsZero() && usesAPISocket(m, e.answer.Keys) {
@@ -497,13 +512,22 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	// A run with pull "always" may replace any.
 	replaced := docker.project
 	if e.in.Pull == PullAlways {
-		if err := s.originWarnings(ctx, m, docker, w); err != nil {
+		if err := s.originWarnings(ctx, part, docker, w); err != nil {
 			return none, err
 		}
 	} else if p.Deployed != nil {
 		_, replaced = docker.split(p.Dir, nil)
 	}
-	ev.ChangedFiles = s.layerWarnings(ctx, m, replaced, w)
+	ev.ChangedFiles = s.layerWarnings(ctx, part, replaced, w)
+	// A service update keeps the stored hashes, so it asks every time.
+	var secretsChanged map[string][]string
+	if selection != nil {
+		secretsChanged = changedSecrets(part, selection.all(), p.Deployed.Secrets,
+			secretHashes(m, paths.secretFiles, e.vars.asMap()))
+		for _, service := range slices.Sorted(maps.Keys(secretsChanged)) {
+			w.add(WarnInputsChanged, LevelNormal, service, "", object{"names": secretsChanged[service]}, nil)
+		}
+	}
 
 	// Who else can change what is deployed (N-1).
 	mounts, err := s.writeMounts(ctx, docker)
@@ -576,7 +600,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	w.sort()
 	needsAck := []string{}
 	warnings := []Warning{}
-	anyNew, unverified, changedLayer := false, false, false
+	anyNew, unverified, changedLayer, changedInputs := false, false, false, false
 	for _, item := range w.list {
 		isNew := !known[deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()}]
 		// The origin hint has its own confirmation, asked for every time. It
@@ -587,6 +611,8 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 			isNew, unverified = true, true
 		case WarnWritableLayer:
 			isNew, changedLayer = true, true
+		case WarnInputsChanged:
+			isNew, changedInputs = true, true
 		default:
 			anyNew = anyNew || isNew
 		}
@@ -608,17 +634,30 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	if changedLayer {
 		needsAck = append(needsAck, AckWritableLayer)
 	}
+	if changedInputs {
+		needsAck = append(needsAck, AckInputsChanged)
+	}
 
 	var takeoverReport *Takeover
 	takeoverIDs := []string{}
 	if len(foreign) > 0 {
-		if takeoverReport, err = s.takeover(ctx, e.name, m, docker, foreign); err != nil {
-			return none, err
+		// A service update takes over only what it replaces.
+		replacing := foreign
+		if selection != nil {
+			replacing = slices.DeleteFunc(slices.Clone(foreign), func(c dockeredit.StackContainer) bool {
+				_, ok := part.services[c.Labels[labelService]]
+				return !ok
+			})
 		}
-		for _, c := range foreign {
-			takeoverIDs = append(takeoverIDs, c.ID)
+		if len(replacing) > 0 {
+			if takeoverReport, err = s.takeover(ctx, e.name, part, docker, replacing); err != nil {
+				return none, err
+			}
+			for _, c := range replacing {
+				takeoverIDs = append(takeoverIDs, c.ID)
+			}
+			needsAck = append(needsAck, AckTakeover)
 		}
-		needsAck = append(needsAck, AckTakeover)
 	}
 
 	changed := last == nil || last.ModelHash != modelHash || last.VarsRevision != e.vars.VarsRevision ||
@@ -645,7 +684,10 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		Findings: append([]Finding{}, blocking.list...), Warnings: warnings, NeedsAck: needsAck,
 		Plan: checkPlan(m, docker, paths, gone, last, set), ParentInterfaces: []string{},
 		Inputs: []CheckInput{}, Binds: []CheckBind{},
-		Takeover: takeoverReport, Draft: draft, RegistryLogins: registryLogins(auth)}
+		Takeover: takeoverReport, Draft: draft, Selection: selection, RegistryLogins: registryLogins(auth)}
+	if selection != nil {
+		result.Plan.ForceRecreate = len(secretsChanged) > 0
+	}
 	for _, v := range e.answer.Variables {
 		_, isSet := set[v.Name]
 		result.Variables = append(result.Variables, CheckVariable{v.Name, v.Required, v.HasDefault, isSet})
@@ -670,7 +712,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	}
 
 	// Pinning comes last: warnings, takeover and record go by the references.
-	services, names := expectedServices(m), envNames(m)
+	services, names := expectedServices(part), envNames(m)
 	upModel, pins := encoded, map[string]string{}
 	if e.previous != nil && e.in.Pull == PullMissing {
 		if pins, err = s.pin(ctx, m, e.previous.record); err != nil {
@@ -688,6 +730,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		Pull: e.in.Pull, Profiles: e.in.Profiles, WaitSeconds: e.in.WaitSeconds, ModelHash: modelHash,
 		WarningsHash: w.hash(), InputsHash: inputsHash(inputs), NeedsAck: needsAck, TakeoverIDs: takeoverIDs,
 		StateDigest: stateDigest(docker, paths, mounts, inputs, r), Registries: auth.Registries}
+	if selection != nil {
+		bound.Selected, bound.Added, bound.Stopped = selection.Selected, selection.Added, selection.Stopped
+	}
 	for _, finding := range blocking.list {
 		if finding.Code == FindNetworkMissing {
 			bound.MissingNetworks = append(bound.MissingNetworks, finding.Name)
@@ -730,6 +775,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	}
 	if draft != nil {
 		as.draftAuthor = draft.Owner
+	}
+	if selection != nil {
+		as.keepState(e.previous, docker)
 	}
 	return as, nil
 }

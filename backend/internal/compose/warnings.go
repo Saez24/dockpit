@@ -41,6 +41,7 @@ const (
 	WarnPolicyUnreadable  = "policy_unreadable"
 	WarnOriginUnverified  = "origin_unverified"
 	WarnWritableLayer     = dockeredit.WarnWritableLayer
+	WarnInputsChanged     = "inputs_changed"
 )
 
 // harmlessKeys and reviewedKeys are the service keys that need no

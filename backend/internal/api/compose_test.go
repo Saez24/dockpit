@@ -552,3 +552,55 @@ func TestComposeRegistryLoginsProjection(t *testing.T) {
 		})
 	}
 }
+
+// Service update (registry spec §6.3): the selection is forwarded, typed and
+// held to the request.
+func TestComposeSelectionProjection(t *testing.T) {
+	list := func(v ...any) []any { return append([]any{}, v...) }
+	sel := func(selected, added, stopped []any) map[string]any {
+		return map[string]any{"selected": selected, "added": added, "stopped": stopped}
+	}
+	const whole = `{"source":"deployed","pull":"always"}`
+	const some = `{"source":"deployed","pull":"always","services":["web","db"]}`
+	good := sel(list("db", "web"), list("api"), list("api"))
+	for _, c := range []struct {
+		name, body string
+		value      any
+		want       int
+	}{
+		{name: "good", body: some, value: good, want: 200},
+		{name: "none for the whole stack", body: whole, value: nil, want: 200},
+		{name: "missing", body: some, value: nil},
+		{name: "unasked", body: whole, value: good},
+		{name: "other selected", body: some, value: sel(list("db"), list(), list())},
+		{name: "added twice", body: some, value: sel(list("db", "web"), list("db"), list())},
+		{name: "unsorted", body: some, value: sel(list("db", "web"), list("b", "a"), list())},
+		{name: "null list", body: some, value: sel(list("db", "web"), nil, list())},
+		{name: "stranger stopped", body: some, value: sel(list("db", "web"), list(), list("x"))},
+		{name: "not a name", body: some, value: sel(list("db", "web"), list("RAW text"), list())},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newStackEnv(t)
+			answer := validComposeCheck()
+			answer["source"], answer["pull"], answer["revision"] = "deployed", "always", composeRev
+			answer["selection"] = c.value
+			answer["needsAck"] = list("inputs_changed")
+			if c.body == some {
+				answer["warnings"] = list(map[string]any{"code": "inputs_changed", "level": "normal",
+					"service": "db", "key": "", "value": "{}", "new": true})
+			}
+			e.fake.set("POST "+composeHlp+"/web/check", stackJSON(200, answer))
+			w := e.do("POST", composeBase+"/web/check", c.body, nil, e.s)
+			want := cmp.Or(c.want, 502)
+			if w.Code != want || strings.Contains(w.Body.String(), "RAW") {
+				t.Fatalf("check = %d %s, want %d", w.Code, w.Body, want)
+			}
+		})
+	}
+	// An empty list must not turn into an update of everything.
+	e := newStackEnv(t)
+	w := e.do("POST", composeBase+"/web/check", `{"source":"deployed","pull":"always","services":[]}`, nil, e.s)
+	if w.Code != 400 {
+		t.Errorf("empty list = %d %s", w.Code, w.Body)
+	}
+}

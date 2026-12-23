@@ -341,7 +341,7 @@ func (s *Server) composeCheck(c *composeRequest) error {
 	if err != nil {
 		return err
 	}
-	c.ev.Source, c.ev.Pull, c.ev.Profiles = req.Source, req.Pull, req.Profiles
+	c.ev.Source, c.ev.Pull, c.ev.Profiles, c.ev.Services = req.Source, req.Pull, req.Profiles, req.Services
 	// The check outlasts the server's WriteTimeout; an unsupported writer keeps
 	// the server deadline.
 	_ = http.NewResponseController(c.w).SetWriteDeadline(time.Now().Add(helperapi.ComposeCheckTimeout + 5*time.Second))

@@ -124,7 +124,8 @@ func (s *Service) look(ctx context.Context, d *deployment, seen map[string]obser
 	if err != nil {
 		return nil, nil, pending, err
 	}
-	own := (&dockerState{project: all}).projectOf(d.job.stack, d.plan.Dir, d.confirmed)
+	project := &dockerState{project: all}
+	own := project.projectOf(d.job.stack, d.plan.Dir, d.confirmed)
 	images = map[string]string{}
 	now := s.now()
 	pending = pendingState{settling: true, hopeless: true}
@@ -135,7 +136,14 @@ func (s *Service) look(ctx context.Context, d *deployment, seen map[string]obser
 			out.State = ServiceDisabled
 		}
 		settling, terminal := true, false
-		completed := 0
+		completed, last := 0, ""
+		stopped := d.as.stopped(svc.name)
+		wanted := ""
+		if stopped {
+			if wanted, err = s.imageID(ctx, svc.ref); err != nil {
+				return nil, nil, pending, err
+			}
+		}
 		for _, c := range own {
 			if c.Labels[labelService] != svc.name {
 				continue
@@ -154,7 +162,11 @@ func (s *Service) look(ctx context.Context, d *deployment, seen map[string]obser
 			out.Containers++
 			images[svc.name] = c.ImageID
 			got := judge(state, c.ID, seen, now)
+			if stopped {
+				got = judgeStopped(state, !d.as.before[c.ID] || wanted != "" && c.ImageID == wanted)
+			}
 			out.Restarts = max(out.Restarts, state.RestartCount)
+			last = got.state
 			if got.state == ServiceCompleted {
 				completed++
 			}
@@ -173,6 +185,8 @@ func (s *Service) look(ctx context.Context, d *deployment, seen map[string]obser
 				out.OK, out.State = false, ServiceMissing
 			}
 			settling = false
+		case out.OK && stopped:
+			out.State = last
 		case out.OK && completed == out.Containers:
 			out.State = ServiceCompleted
 		}
@@ -182,6 +196,17 @@ func (s *Service) look(ctx context.Context, d *deployment, seen map[string]obser
 			pending.hopeless = pending.hopeless && terminal
 		}
 		status = append(status, out)
+	}
+	for _, out := range d.as.lost(d.job.stack, all) {
+		if i := slices.IndexFunc(status, func(s ServiceStatus) bool { return s.Name == out.Name }); i >= 0 {
+			if !status[i].OK {
+				continue
+			}
+			status[i] = out
+		} else if len(status) < maxModelServices {
+			status = append(status, out)
+		}
+		pending.open, pending.settling, pending.hopeless = true, false, false
 	}
 	return status, images, pending, nil
 }
