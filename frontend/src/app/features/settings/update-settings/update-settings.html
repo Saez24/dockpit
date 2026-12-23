@@ -36,6 +36,7 @@
             {{ sourceText(s.source) }}
             @if (!elevated()) { {{ locale.t('settings.updates.readOnly') }} }
           </p>
+          @if (model().hours === '6') { <p class="hint" data-quota>{{ locale.t('settings.updates.quotaHint') }}</p> }
           <div role="status">@if (saved()) { <p data-saved>{{ locale.t('settings.updates.saved') }}</p> }</div>
         </div>
       </div>

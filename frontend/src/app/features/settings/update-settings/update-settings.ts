@@ -41,7 +41,7 @@ export class UpdateSettings {
 
   /** Nur die Zahl: Nachladen verwirft eine noch nicht gespeicherte Auswahl nicht. */
   private readonly current = computed(() => this.settings()?.updateIntervalHours ?? 0);
-  private readonly model = linkedSignal(() => ({ hours: String(this.current()) }));
+  protected readonly model = linkedSignal(() => ({ hours: String(this.current()) }));
   protected readonly f = form(this.model);
   /** Ein Wert aus der Richtlinie außerhalb der Auswahl steht mit in der Liste. */
   protected readonly choices = computed(() =>

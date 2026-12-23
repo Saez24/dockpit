@@ -110,6 +110,13 @@ describe('Einstellungen: Update-Prüfung', () => {
     expect(el.textContent).toContain(de['settings.updates.source.ui']);
   });
 
+  it('warnt bei 6 Stunden vor dem Kontingent', async () => {
+    await open();
+    expect(el.querySelector('[data-quota]')).toBeNull();
+    await choose('6');
+    expect(q('[data-quota]').textContent).toContain(de['settings.updates.quotaHint']);
+  });
+
   it('nennt den Fehler beim Speichern', async () => {
     await open();
     await choose('48');

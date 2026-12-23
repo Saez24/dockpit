@@ -1245,7 +1245,7 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `unreviewed_key` | `{path}` |
 | `policy_registry`, `policy_host_network`, `policy_cap_add`, `policy_device` | Image, `host`, Capability bzw. Gerätepfad |
 | `policy_unreadable` | `null` |
-| `origin_unverified` | `{"image"}`: nichts belegt, dass das vorhandene Image aus dieser Registry stammt (nur bei `pull: "always"`, mit Image-Referenz mit Tag; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
+| `origin_unverified` | `{"image"}`: nichts belegt, dass das vorhandene Image aus dieser Registry stammt (nur bei `pull: "always"`, nicht bei Digest- oder ID-Referenzen; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
 
 ### Update-Check
 
