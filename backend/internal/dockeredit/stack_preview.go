@@ -22,6 +22,8 @@ type StackPreviewRequest struct {
 	WaitSeconds int      `json:"waitSeconds"`
 	KeepBackup  bool     `json:"keepBackup"`
 	Profiles    []string `json:"profiles,omitempty"`
+	// skipSizes leaves writableLayerBytes unread.
+	skipSizes bool
 }
 
 // DecodeStackPreview reads and validates the bounded preview options.
@@ -231,6 +233,8 @@ type StackServiceImpact struct {
 	WritableLayerLost        bool              `json:"writableLayerLost"`
 	AnonymousVolumesKept     []AnonymousVolume `json:"anonymousVolumesKept"`
 	AnonymousVolumesDetached []AnonymousVolume `json:"anonymousVolumesDetached"`
+	// Changes comes with the warning writable_layer only; update preview.
+	Changes *LayerChanges `json:"changes,omitempty"`
 }
 
 // StackNetworkCreated is a network that apply creates. External marks a
@@ -541,7 +545,10 @@ func (s *Service) stackPreviewResult(ctx context.Context, user string, def *Stac
 		}
 		if sp.Action == StackActionReplace {
 			sv.Adjustments = append(markSensitive(slices.Clone(sp.old.adjustments)), sv.Adjustments...)
-			impact := &StackServiceImpact{Downtime: sp.old.running, WritableLayerBytes: s.stackWritableLayer(ctx, sp.OldID)}
+			impact := &StackServiceImpact{Downtime: sp.old.running}
+			if !req.skipSizes {
+				impact.WritableLayerBytes = s.stackWritableLayer(ctx, sp.OldID)
+			}
 			impact.WritableLayerLost = impact.WritableLayerBytes == nil || *impact.WritableLayerBytes > 0
 			impact.AnonymousVolumesKept, impact.AnonymousVolumesDetached = splitAnon(sp.old.anon, sp.Spec)
 			sv.Impact = impact

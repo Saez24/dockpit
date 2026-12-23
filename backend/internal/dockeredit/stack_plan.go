@@ -634,6 +634,9 @@ type stackPlan struct {
 
 	// images is the §7.4 outcome per replaced service, for the audit only.
 	images map[string]imageCheck
+	// Warnings are the warnings of a stack update as "service:code", ":code"
+	// for those of the stack, sorted. Only codes are hashed.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // update reports whether the plan is a stack update.

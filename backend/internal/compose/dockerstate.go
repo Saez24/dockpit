@@ -20,6 +20,7 @@ type Engine interface {
 	NetworkInspect(ctx context.Context, name string) ([]byte, error)
 	VolumeInspect(ctx context.Context, name string) ([]byte, error)
 	ImageInspect(ctx context.Context, ref string) ([]byte, error)
+	ContainerChanges(ctx context.Context, id string) ([]byte, error)
 	NetworkList(ctx context.Context) ([]dockeredit.StackNetworkInfo, error)
 	// ExternalNetworkCreate and VolumeCreate make what a model misses (§9);
 	// nothing else is changed through the engine.

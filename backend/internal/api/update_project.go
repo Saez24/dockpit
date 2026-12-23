@@ -25,7 +25,7 @@ func updateBad(field string) error { return fmt.Errorf("%w: field %s", errUpdate
 // edit plus the update warnings (§7.3).
 var updateWarnings = setOf(
 	dockeredit.WarnHostNetwork, dockeredit.WarnWritableHome, dockeredit.WarnWritableBind, dockeredit.WarnEntrypointCmd,
-	dockeredit.WarnRollbackDataCompat, dockeredit.WarnSharedTag, dockeredit.WarnTagPointsElsewhere,
+	dockeredit.WarnRollbackDataCompat, dockeredit.WarnSharedTag, dockeredit.WarnTagPointsElsewhere, dockeredit.WarnWritableLayer,
 	dockeredit.WarnImageUserRoot, dockeredit.WarnImageNewPorts, dockeredit.WarnOriginUnverified,
 )
 
@@ -79,6 +79,16 @@ func checkImageChanges(c *dockeredit.ImageChanges) error {
 	return nil
 }
 
+// checkLayerChanges holds changes to the warning writable_layer: present with
+// it, absent without, in the form the helper produces.
+func checkLayerChanges(warnings []string, c *dockeredit.LayerChanges) error {
+	warned := slices.Contains(warnings, dockeredit.WarnWritableLayer)
+	if warned != (c != nil) || warned && !dockeredit.ValidLayerChanges(c) {
+		return updateBad("changes")
+	}
+	return nil
+}
+
 // checkUpdatePreview checks every list and string of the helper's update
 // preview and replaces missing lists by empty ones.
 func checkUpdatePreview(p *dockeredit.UpdatePreviewResult) error {
@@ -117,6 +127,9 @@ func checkUpdatePreview(p *dockeredit.UpdatePreviewResult) error {
 		if !updateWarnings[w] {
 			return updateBad("warnings")
 		}
+	}
+	if err := checkLayerChanges(p.Warnings, imp.Changes); err != nil {
+		return updateBad("impact.changes")
 	}
 	for _, c := range p.Calls {
 		if c == "" || !safeText(c, maxStackCallLine) {

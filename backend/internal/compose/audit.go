@@ -73,8 +73,10 @@ type AuditEvent struct {
 	Source, Pull, ModelHash      string
 	Profiles, Warnings, NeedsAck []string
 	Findings, Containers         []string
-	ForceRecreate                bool
-	DurationMS                   int64
+	// ChangedFiles counts the files replaced containers lose; never paths.
+	ChangedFiles  int
+	ForceRecreate bool
+	DurationMS    int64
 	// The fields of a deployment. DraftAuthor is the owner of a foreign
 	// draft that was acknowledged.
 	JobID, DraftAuthor string

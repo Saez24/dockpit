@@ -564,6 +564,9 @@ type AuditEvent struct {
 	ImageFields       []string `json:",omitempty"`
 	LabelKeys         []string `json:",omitempty"`
 	EnvNames          []string `json:",omitempty"`
+	// ChangedFiles counts the files a replaced container loses (warning
+	// writable_layer); never their paths.
+	ChangedFiles int `json:",omitempty"`
 }
 
 // Preview validates a new spec against the existing container, computes

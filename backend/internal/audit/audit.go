@@ -195,6 +195,9 @@ func editTail(ev dockeredit.AuditEvent) []any {
 		attrs = append(attrs, "tag_write_attempted", ev.TagWriteAttempted, "tag_restored", ev.TagRestored,
 			"warnings", ev.Warnings, "hints", ev.Hints)
 	}
+	if ev.ChangedFiles > 0 {
+		attrs = append(attrs, "changed_files", ev.ChangedFiles)
+	}
 	if ev.Kind == dockeredit.KindStackRemove && len(ev.Warnings) > 0 {
 		attrs = append(attrs, "warnings", ev.Warnings)
 	}
@@ -448,6 +451,7 @@ func composeAttrs(ev compose.AuditEvent) []any {
 	add("findings", ev.Findings, len(ev.Findings) > 0)
 	add("containers", ev.Containers, len(ev.Containers) > 0)
 	add("force_recreate", ev.ForceRecreate, ev.ForceRecreate)
+	add("changed_files", ev.ChangedFiles, ev.ChangedFiles > 0)
 	add("duration_ms", ev.DurationMS, ev.DurationMS > 0)
 	add("job", ev.JobID, ev.JobID != "")
 	add("draft_author", ev.DraftAuthor, ev.DraftAuthor != "")

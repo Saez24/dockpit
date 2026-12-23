@@ -93,6 +93,7 @@ type Engine interface {
 	Info(ctx context.Context) (EngineInfo, error)
 	ContainerInspect(ctx context.Context, id string, size bool) ([]byte, error)
 	ImageInspect(ctx context.Context, ref string) ([]byte, error)
+	ContainerChanges(ctx context.Context, id string) ([]byte, error)
 	NetworkInspect(ctx context.Context, name string) ([]byte, error)
 	VolumeInspect(ctx context.Context, name string) ([]byte, error)
 	ContainerList(ctx context.Context) ([]ContainerSummary, error)

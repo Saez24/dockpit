@@ -123,6 +123,8 @@ type UpdateImpact struct {
 	// ImageVolumesCreated are the VOLUME targets of the new image without a
 	// matching mount; Docker creates empty anonymous volumes for them.
 	ImageVolumesCreated []string `json:"imageVolumesCreated"`
+	// Changes comes with the warning writable_layer only.
+	Changes *LayerChanges `json:"changes,omitempty"`
 }
 
 // UpdatePreviewResult is the update preview response: the edit preview
@@ -147,8 +149,9 @@ type updatePlan struct {
 	OldImageID   string // C
 	TagOldID     string // T
 	RemoteDigest string
-	// Warnings are only audited; they are not part of the plan hash.
-	Warnings []string `json:"-"`
+	// Warnings are the codes the apply must acknowledge, sorted. Only the
+	// codes are hashed, no size, count or path.
+	Warnings []string
 }
 
 // updateChecked is the outcome of the checks shared by preview and apply.
@@ -330,21 +333,12 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 		return fail(editErr(ErrCodeUnsupported, err))
 	}
 
-	warns := []string{}
-	if slices.ContainsFunc(spec.Mounts, func(m Mount) bool { return m.Type == "volume" || m.Type == "bind" }) {
-		warns = append(warns, WarnRollbackDataCompat)
+	warns := updateWarnings(cur, uc, chk, len(containers)+len(stacks) > 0, cand.OriginUnverified)
+	layer := MeasureLayer(ctx, s.Engine, id)
+	if layer.Warns() {
+		warns = append(warns, WarnWritableLayer)
+		ev.ChangedFiles = layer.Total
 	}
-	if len(containers)+len(stacks) > 0 {
-		warns = append(warns, WarnSharedTag)
-	}
-	if uc.tagOld != uc.oldID && uc.tagOld != uc.newID {
-		warns = append(warns, WarnTagPointsElsewhere)
-	}
-	if cand.OriginUnverified {
-		warns = append(warns, WarnOriginUnverified)
-	}
-	warns = append(warns, uc.image.warnings...)
-	warns = append(warns, warnings(spec, chk.env)...)
 
 	running := cur.in.State.Running
 	backup := backupName(old.Name)
@@ -356,6 +350,9 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 		ImageVolumesCreated: imageVolumes(chk.image, spec),
 	}
 	impact.WritableLayerLost = impact.WritableLayerBytes == nil || *impact.WritableLayerBytes > 0
+	if layer.Warns() {
+		impact.Changes = layer
+	}
 	impact.AnonymousVolumesKept, impact.AnonymousVolumesDetached = splitAnon(cur.norm.AnonymousVolumes, spec)
 
 	plan := &Plan{
@@ -364,7 +361,7 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 		Request: spec, Spec: chk.built, ImageID: chk.imageID, NetworkIDs: chk.netIDs, Volumes: chk.vols, Binds: chk.binds,
 		CreateBody: bodyRaw,
 		Update: &updatePlan{Canonical: cand.Canonical, OldImageID: uc.oldID, TagOldID: uc.tagOld, RemoteDigest: digest,
-			Warnings: warns},
+			Warnings: slices.Sorted(slices.Values(warns))},
 	}
 	if plan.PlanHash, err = planDigest(plan); err != nil {
 		return fail(editErr(ErrCodeUnsupported, err))
@@ -392,6 +389,48 @@ func (s *Service) UpdatePreview(ctx context.Context, user string, grantHash [sha
 	}, ev, nil
 }
 
+// updateWarnings are the warnings of a container update except
+// writable_layer. Preview and apply judge with the same rules.
+func updateWarnings(cur *current, uc *updateChecked, chk *checked, shared, originUnverified bool) []string {
+	spec := cur.norm.Spec
+	warns := []string{}
+	if slices.ContainsFunc(spec.Mounts, func(m Mount) bool { return m.Type == "volume" || m.Type == "bind" }) {
+		warns = append(warns, WarnRollbackDataCompat)
+	}
+	if shared {
+		warns = append(warns, WarnSharedTag)
+	}
+	if uc.tagOld != uc.oldID && uc.tagOld != uc.newID {
+		warns = append(warns, WarnTagPointsElsewhere)
+	}
+	if originUnverified {
+		warns = append(warns, WarnOriginUnverified)
+	}
+	warns = append(warns, uc.image.warnings...)
+	return append(warns, warnings(spec, chk.env)...)
+}
+
+// measureWarnings judges the warnings of a planned update again (R-4).
+func (s *Service) measureWarnings(ctx context.Context, id string, cur *current, uc *updateChecked, canonical string, ev *AuditEvent) ([]string, *Error) {
+	if s.Updates == nil {
+		return nil, editErr(ErrCodeCheckDisabled, errors.New("no update check"))
+	}
+	cand, err := s.Updates.UpdateCandidate(ctx, id)
+	if err != nil {
+		return nil, engineErr(err)
+	}
+	containers, stacks, err := s.Updates.SharedRef(ctx, canonical, id)
+	if err != nil {
+		return nil, engineErr(err)
+	}
+	warns := updateWarnings(cur, uc, uc.chk, len(containers)+len(stacks) > 0, cand.OriginUnverified)
+	if layer := MeasureLayer(ctx, s.Engine, id); layer.Warns() {
+		warns = append(warns, WarnWritableLayer)
+		ev.ChangedFiles = layer.Total
+	}
+	return warns, nil
+}
+
 // updateCalls is the call list of an edit with the tag call before create.
 func updateCalls(id, backup string, in *Inspect, spec *EditSpec, running bool, req *UpdatePreviewRequest, newID, canonical string) []string {
 	out := calls(id, backup, in, spec, running, &PreviewRequest{WaitSeconds: req.WaitSeconds, KeepBackup: req.KeepBackup})
@@ -405,7 +444,7 @@ func updateCalls(id, backup string, in *Inspect, spec *EditSpec, running bool, r
 // UpdateApply starts the update prepared by [Service.UpdatePreview]. The
 // nonce is consumed first; then the local checks run again and the plan must
 // hash to the previewed one (spec §7.1). No registry is asked.
-func (s *Service) UpdateApply(ctx context.Context, user string, grantHash [sha256.Size]byte, id string, req *ApplyRequest) (string, *AuditEvent, error) {
+func (s *Service) UpdateApply(ctx context.Context, user string, grantHash [sha256.Size]byte, id string, req *UpdateApplyRequest) (string, *AuditEvent, error) {
 	ev := &AuditEvent{Operation: "apply_start", Kind: KindUpdate, User: user, ContainerID: id}
 	defer ev.Bound()
 	fail := func(outcome string, e *Error) (string, *AuditEvent, error) {
@@ -424,8 +463,9 @@ func (s *Service) UpdateApply(ctx context.Context, user string, grantHash [sha25
 	}
 	ev.Name, ev.JobID = plan.Name, plan.JobID
 	ev.Ref, ev.RemoteDigest, ev.Warnings = plan.Update.Canonical, plan.Update.RemoteDigest, plan.Update.Warnings
-	if req.ConfirmName != plan.Name {
-		return fail("denied", editErr(ErrCodeDenied, errors.New("confirm name mismatch")))
+	// Before any Docker call.
+	if e := requireAck(plan.Update.Warnings, req.Acknowledged); e != nil {
+		return fail("denied", e)
 	}
 	if s.store() == nil {
 		return fail("invalid", editErr(ErrCodeUnsupported, errors.New("edit state directory not open")))
@@ -480,6 +520,13 @@ func (s *Service) prepareUpdate(ctx context.Context, user, id string, plan *Plan
 	}
 	if uc.tagOld != plan.Update.TagOldID || uc.newID != plan.ImageID {
 		return nil, editErr(ErrCodeConflict, errors.New("tag or image changed since preview"))
+	}
+	warns, e := s.measureWarnings(ctx, id, cur, uc, plan.Update.Canonical, ev)
+	if e != nil {
+		return nil, e
+	}
+	if newWarning(plan.Update.Warnings, warns) {
+		return nil, editErr(ErrCodeConflict, errors.New("new warning since preview"))
 	}
 	chk := uc.chk
 	body, err := Build(chk.built, plan.JobID, chk.netIDs)

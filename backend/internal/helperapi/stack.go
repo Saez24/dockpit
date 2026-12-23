@@ -148,7 +148,7 @@ func (s *Server) handleStackUpdateApply(w http.ResponseWriter, r *http.Request, 
 	if !stackJSONRequest(w, r, audit) {
 		return
 	}
-	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody))
+	req, err := dockeredit.DecodeUpdateApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxUpdateApplyBody+1))
 	if err != nil {
 		stackError(w, audit, &dockeredit.Error{Code: dockeredit.ErrCodeInvalid})
 		return
@@ -615,6 +615,7 @@ var stackFailures = map[string]stackFailure{
 	dockeredit.ErrCodeUpdateUnsupported: {http.StatusUnprocessableEntity, "invalid"},
 	dockeredit.ErrCodeNoUpdate:          {http.StatusUnprocessableEntity, "invalid"},
 	dockeredit.ErrCodeCheckStale:        {http.StatusConflict, "conflict"},
+	dockeredit.ErrCodeAckRequired:       {http.StatusConflict, "denied"},
 	dockeredit.ErrCodeStackOutOfSync:    {http.StatusConflict, "conflict"},
 	dockeredit.ErrCodeNotFound:          {http.StatusNotFound, "invalid"},
 }

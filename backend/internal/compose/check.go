@@ -495,6 +495,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		if err := s.originWarnings(ctx, m, docker, w); err != nil {
 			return none, err
 		}
+		ev.ChangedFiles = s.layerWarnings(ctx, m, docker, w)
 	}
 
 	// Who else can change what is deployed (N-1).
@@ -568,14 +569,18 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	w.sort()
 	needsAck := []string{}
 	warnings := []Warning{}
-	anyNew, unverified := false, false
+	anyNew, unverified, changedLayer := false, false, false
 	for _, item := range w.list {
 		isNew := !known[deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()}]
 		// The origin hint has its own confirmation, asked for every time. It
 		// is always shown as new, never folded away with the confirmed ones.
-		if item.code == WarnOriginUnverified {
+		// So is a writable layer: it is lost on this run.
+		switch item.code {
+		case WarnOriginUnverified:
 			isNew, unverified = true, true
-		} else {
+		case WarnWritableLayer:
+			isNew, changedLayer = true, true
+		default:
 			anyNew = anyNew || isNew
 		}
 		line := 0
@@ -584,7 +589,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 			line = e.answer.Lines["services/"+item.service+"/"+key]
 		}
 		warnings = append(warnings, Warning{Code: item.code, Level: item.level, Service: item.service, Key: item.key,
-			Line: line, Value: item.shown, New: isNew})
+			Line: line, Value: item.shown, New: isNew, Changes: item.changes})
 		ev.addWarning(item.code, item.service)
 	}
 	if anyNew {
@@ -592,6 +597,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	}
 	if unverified {
 		needsAck = append(needsAck, AckOriginUnverified)
+	}
+	if changedLayer {
+		needsAck = append(needsAck, AckWritableLayer)
 	}
 
 	var takeoverReport *Takeover

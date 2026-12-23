@@ -22,7 +22,7 @@ var stackAllowed = map[int][]string{
 	http.StatusNotFound:   {"stack_not_found", "not_found"},
 	http.StatusConflict: {"stack_exists", "stack_revision_conflict", "stack_name_foreign", "stack_state_ambiguous",
 		"stack_service_state", "stack_storage_invalid", "stack_deployed", "busy", "conflict", "port_in_use", "edit_in_progress",
-		dockeredit.ErrCodeCheckStale, dockeredit.ErrCodeStackOutOfSync},
+		dockeredit.ErrCodeCheckStale, dockeredit.ErrCodeStackOutOfSync, dockeredit.ErrCodeAckRequired},
 	http.StatusUnprocessableEntity: {"yaml_invalid", "stack_invalid", "stack_limit", "stack_unsupported",
 		"stack_budget_exceeded", "policy_violation", "invalid_input", "image_missing", "no_changes",
 		dockeredit.ErrCodeCheckDisabled, dockeredit.ErrCodeUpdateUnsupported, dockeredit.ErrCodeNoUpdate},
@@ -35,7 +35,7 @@ var stackAllowed = map[int][]string{
 var stackOutcomes = map[string]string{
 	"invalid_input": "invalid", "bad_request": "invalid", "yaml_invalid": "invalid", "stack_invalid": "invalid",
 	"stack_limit": "invalid", "image_missing": "invalid", "no_changes": "invalid", "stack_not_found": "invalid",
-	"not_found": "invalid", "elevation_required": "denied", "denied": "denied", "policy_violation": "policy_violation",
+	"not_found": "invalid", "elevation_required": "denied", "denied": "denied", dockeredit.ErrCodeAckRequired: "denied", "policy_violation": "policy_violation",
 	"stack_exists": "conflict", "stack_revision_conflict": "conflict", "stack_name_foreign": "conflict",
 	"stack_state_ambiguous": "conflict", "stack_service_state": "conflict", "stack_storage_invalid": "conflict",
 	"stack_deployed": "conflict", "conflict": "conflict", "port_in_use": "conflict", "edit_in_progress": "conflict",
@@ -102,6 +102,7 @@ var stackUpdateServiceWarnings = setOf(
 	dockeredit.WarnSharedVolume, dockeredit.WarnBindsUnchecked, dockeredit.WarnDiffUnavailable,
 	dockeredit.WarnRollbackDataCompat, dockeredit.WarnHealthStartPeriod,
 	dockeredit.WarnImageUserRoot, dockeredit.WarnImageNewPorts, dockeredit.WarnOriginUnverified,
+	dockeredit.WarnWritableLayer,
 )
 
 // stackUpdateWarnings are the stack-wide warnings of the update preview.

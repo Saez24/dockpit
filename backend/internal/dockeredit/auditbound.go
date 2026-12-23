@@ -128,6 +128,7 @@ func (ev *AuditEvent) Bound() {
 	ev.PathsDropped = addDropped(ev.PathsDropped, dropped)
 	ev.EnvFilesRejected = addDropped(ev.EnvFilesRejected, 0)
 	ev.EnvFilesSecret = addDropped(ev.EnvFilesSecret, 0)
+	ev.ChangedFiles = addDropped(ev.ChangedFiles, 0)
 
 	// Both lists hold fixed-size values and at most one entry per stored
 	// release (16).
