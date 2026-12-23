@@ -9,7 +9,7 @@ import { Router, RouterLink } from '@angular/router';
 import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../../core/api/api.service';
 import { REMOVABLE_STATES } from '../../core/api/container-remove';
 import { composeListResource, containersResource, reloadEvery } from '../../core/api/resources';
-import { isComposeName } from '../../core/api/compose';
+import { isComposeName, isServiceName } from '../../core/api/compose';
 import { ContainerUpdate } from '../../core/api/updates';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -288,7 +288,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                 <div class="image">{{ imageVersion(c.image) }}</div>
                 @if (update) {
                   <app-update-status [update]="update"
-                    [canUpdate]="canElevate() && !c.composeProject" [busy]="busy()" (updateRequested)="updateContainer(update)" />
+                    [canUpdate]="canElevate() && (!c.composeProject || !!update.compose)" [busy]="busy()" (updateRequested)="updateContainer(update)" />
                 }
               </td>
               <td class="stack">
@@ -446,6 +446,7 @@ export class Containers {
   /** „Aktualisieren“ (container-update.md §8.1): Erhöhung, dann Dialog (lazy). */
   protected async updateContainer(update: ContainerUpdate) {
     if (this.busy() || !update.managed || update.status !== 'update_available') return;
+    if (update.compose) return this.updateService(update);
     this.busy.set(true);
     let sent = false;
     try {
@@ -465,6 +466,23 @@ export class Containers {
     this.updates.reload();
     // Zeile und Knopf werden ersetzt: Fokus nicht im Dokument verlieren.
     if (sent) this.focusTitle();
+  }
+
+  /**
+   * Dienst eines Compose-Stacks: Prüfen, ggf. Hinweise und Job laufen auf der Stack-Seite
+   * (updates-registry-settings.md §6.1). Erhöhung zuerst, sonst ginge der Auftrag beim Laden verloren.
+   */
+  private async updateService(update: ContainerUpdate) {
+    if (!isComposeName(update.stack) || !isServiceName(update.service)) return;
+    this.busy.set(true);
+    try {
+      if (!(await this.auth.requestElevation()) || this.destroyRef.destroyed) return;
+      await this.router.navigate(['/stacks', update.stack], { state: { composeUpdate: [update.service] } });
+    } catch (error) {
+      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected managedStack(c: ContainerInfo): string | null {

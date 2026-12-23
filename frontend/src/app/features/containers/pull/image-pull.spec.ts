@@ -227,7 +227,14 @@ describe('ImagePull', () => {
   it('enabled=false: Hinweis statt Button', async () => {
     await render('nginx:1.27', true, { enabled: false, registries: [], reason: 'registries_not_set' });
     expect(button('pull')).toBeNull();
+    expect(el.querySelector('[data-pull-disabled]')!.textContent).toBe(dict['pull.disabled.notConfigured']);
+    expect(el.querySelector('a[data-settings]')!.getAttribute('href')).toBe('/settings');
+  });
+
+  it('gesperrte Registry-Liste (registries_empty): kein Link, eine Anmeldung hilft nicht', async () => {
+    await render('nginx:1.27', true, { enabled: false, registries: [], reason: 'registries_empty' });
     expect(el.querySelector('[data-pull-disabled]')!.textContent).toBe(dict['pull.disabled.policy']);
+    expect(el.querySelector('a[data-settings]')).toBeNull();
   });
 
   it('ohne image_missing keine Konfigurationsabfrage; laufender Pull der Sitzung wird wieder angezeigt', async () => {

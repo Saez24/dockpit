@@ -544,4 +544,187 @@ describe('ComposeStackPage', () => {
     expect(el.querySelector('#compose-heading')?.textContent).not.toContain('Bad');
   });
 
+  describe('Dienst aktualisieren', () => {
+    const entry = (service: string, patch: object = {}) => ({
+      id: service.padEnd(64, '0'), name: `web-${service}-1`, stack: 'web', service, compose: true, managed: true,
+      ref: 'docker.io/library/nginx:1', status: 'update_available', code: '', hints: [], remoteDigest: '', ...patch,
+    });
+    const flushUpdates = async (containers: object[]) => {
+      http.match('/api/docker/updates').forEach((r) => r.flush({ enabled: true, reason: '', running: false, containers }));
+      await settle();
+    };
+    const deployed = () => composeDetail({ deployed: DEPLOYED });
+    const checkFor = (patch: object = {}) => composeCheck({
+      source: 'deployed', pull: 'always', selection: { selected: ['app'], added: [], stopped: [] }, ...patch,
+    });
+    const navigated = (state: object, trigger = 'imperative') => vi.spyOn(TestBed.inject(Router), 'currentNavigation')
+      .mockReturnValue({ trigger, previousNavigation: {}, extras: { state } } as never);
+
+    it('je Dienst ein Knopf, nur bei verfügbarem Update eines verwalteten Compose-Dienstes', async () => {
+      await open(deployed());
+      await flushUpdates([
+        entry('app'), entry('app', { id: '1'.repeat(64) }), entry('db', { status: 'pinned' }), entry('x', { managed: false }),
+        entry('y', { stack: 'other' }), entry('z', { status: 'local' }),
+      ]);
+      const buttons = el.querySelectorAll('[data-action="service-update"]');
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0].getAttribute('aria-label')).toBe('Dienst app im Stack web aktualisieren');
+    });
+
+    it('ein Klick ohne Warnung: check mit services, deploy, mitgewählte und gestoppte Dienste werden genannt', async () => {
+      await open(deployed());
+      await flushUpdates([entry('app')]);
+      await click('[data-action="service-update"]');
+      const check = await reply(`${BASE}/check`, 'POST',
+        checkFor({ selection: { selected: ['app'], added: ['proxy'], stopped: ['proxy'] } }));
+      expect(check.request.body).toEqual({ source: 'deployed', pull: 'always', waitSeconds: 60, services: ['app'] });
+      const deploy = await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+      expect(deploy.request.body).toEqual({ confirmNonce: 'n'.repeat(22), acknowledged: [] });
+      expect(document.querySelector('app-compose-check-dialog')).toBeNull();
+      expect(el.querySelector('[data-selection="added"]')!.textContent).toContain('proxy');
+      expect(el.querySelector('[data-selection="stopped"]')!.textContent).toContain('proxy');
+      http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+    });
+
+    it('Warnungen: „Trotzdem aktualisieren“ ohne Namenseingabe, alle needsAck gehen zurück', async () => {
+      const needsAck = ['warnings', 'foreign_draft', 'origin_unverified', 'writable_layer', 'inputs_changed', 'container_reference_external'];
+      await open(deployed());
+      await flushUpdates([entry('app')]);
+      await click('[data-action="service-update"]');
+      await reply(`${BASE}/check`, 'POST', checkFor({
+        needsAck,
+        warnings: [
+          { code: 'inputs_changed', level: 'normal', service: 'app', value: '{"names":["secrets/token"]}', new: true },
+          {
+            code: 'container_reference_external', level: 'high',
+            value: '{"complete":false,"containers":["<img src=x>"],"total":3}', new: true,
+          },
+        ],
+      }));
+      const dialog = await vi.waitFor(() => {
+        const found = document.querySelector('app-compose-check-dialog');
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      const text = dialog.textContent!;
+      expect(text).toContain('Dienste in Stack web aktualisieren?');
+      expect(text).toContain('secrets/token');
+      expect(text).toContain('<img src=x>');
+      expect(dialog.querySelector('img')).toBeNull();
+      expect(text).toContain('Dockpit zeigt 1 von 3 Containern.');
+      expect(text).toContain(de['compose.references.incomplete']);
+      expect(dialog.querySelector('input')).toBeNull();
+      expect(dialog.querySelector('[data-action="deploy"]')!.textContent).toContain(de['update.submitAnyway']);
+      http.expectNone(`${BASE}/deploy`);
+      await click('app-compose-check-dialog [data-action="deploy"]');
+      const deploy = await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+      expect(deploy.request.body).toEqual({ confirmNonce: 'n'.repeat(22), acknowledged: needsAck });
+      http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+    });
+
+    it('nach ungültiger Bestätigung prüft die Seite dieselben Dienste neu', async () => {
+      await open(deployed());
+      await flushUpdates([entry('app')]);
+      await click('[data-action="service-update"]');
+      await reply(`${BASE}/check`, 'POST', checkFor());
+      await reply(`${BASE}/deploy`, 'POST', { error: 'conflict' }, 409);
+      const again = await reply(`${BASE}/check`, 'POST', checkFor());
+      expect(again.request.body.services).toEqual(['app']);
+      await vi.waitFor(() => expect(document.querySelector('app-compose-check-dialog')).not.toBeNull());
+      await click('app-compose-check-dialog [data-action="cancel"]');
+      http.expectNone(`${BASE}/deploy`);
+    });
+
+    it.each(['service_unknown', 'service_container_reference', 'service_dependency_unavailable'])(
+      'Befund %s: eigener Text, nichts wird bereitgestellt', async (code) => {
+        await open(deployed());
+        await flushUpdates([entry('app')]);
+        await click('[data-action="service-update"]');
+        await reply(`${BASE}/check`, 'POST', { error: 'compose_invalid', findings: [{ code, service: 'app', name: 'db' }] }, 422);
+        const text = el.querySelector('[data-findings]')!.textContent!;
+        expect(text).toContain(de['compose.services.findingsIntro']);
+        expect(text).toContain(de[`composeFindings.${code}` as keyof typeof de].replace('{name}', 'db'));
+        http.expectNone(`${BASE}/deploy`);
+      });
+
+    it('Auftrag aus der Containerliste: prüft die genannten Dienste ohne weiteren Klick', async () => {
+      navigated({ composeUpdate: ['app'] });
+      await open(deployed());
+      const check = await reply(`${BASE}/check`, 'POST', checkFor());
+      expect(check.request.body.services).toEqual(['app']);
+      await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+      http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+    });
+
+    /** Wie `settle`, aber ohne `detectChanges` auf der zerstörten Seite. */
+    const drain = async () => {
+      for (let i = 0; i < 4; i++) {
+        TestBed.tick();
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    };
+
+    it('Seite während der Job-Abfrage verlassen: keine Prüfung', async () => {
+      navigated({ composeUpdate: ['app'] });
+      await open(composeDetail({ deployed: DEPLOYED, lastJobId: JOB }));
+      const job = await vi.waitFor(() => http.expectOne((r) => r.url.includes('compose-jobs')));
+      fixture.destroy();
+      job.flush(composeJob({ outcome: 'applied', phase: 'done' }));
+      await drain();
+      http.expectNone(`${BASE}/check`);
+    });
+
+    it('Seite während der Prüfung verlassen: nichts wird bereitgestellt', async () => {
+      await open(deployed());
+      await flushUpdates([entry('app')]);
+      await click('[data-action="service-update"]');
+      const check = await request(`${BASE}/check`, 'POST');
+      fixture.destroy();
+      check.flush(checkFor());
+      await drain();
+      http.expectNone(`${BASE}/deploy`);
+    });
+
+    it.each([
+      ['fehlt', null],
+      ['nennt den Dienst nicht', { selected: ['db'], added: ['app'], stopped: [] }],
+    ])('selection %s: nichts wird bereitgestellt', async (_, selection) => {
+      await open(deployed());
+      await flushUpdates([entry('app')]);
+      await click('[data-action="service-update"]');
+      await reply(`${BASE}/check`, 'POST', checkFor({ selection }));
+      http.expectNone(`${BASE}/deploy`);
+      expect(document.querySelector('app-compose-check-dialog')).toBeNull();
+      expect(el.querySelector('[data-error]')).not.toBeNull();
+    });
+
+    it('Auftrag bei laufendem Job: Job-Ansicht und Hinweis, keine Prüfung', async () => {
+      navigated({ composeUpdate: ['app'] });
+      await open(composeDetail({ deployed: DEPLOYED, lastJobId: JOB }));
+      http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+      await settle();
+      expect(el.querySelector('[data-update-skipped]')!.textContent).toContain(de['compose.services.skipped.job']);
+      http.expectNone(`${BASE}/check`);
+      http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+    });
+
+    it.each([
+      ['unreadable', { error: 'compose_file_unreadable', reason: 'account' }, 403],
+      ['elevation', { error: 'elevation_required' }, 403],
+      ['other', { error: 'internal' }, 500],
+    ] as const)('Auftrag nicht ausführbar (%s): Hinweis, keine Prüfung', async (reason, body, status) => {
+      navigated({ composeUpdate: ['app'] });
+      await open(body, status);
+      expect(el.querySelector('[data-update-skipped]')!.textContent).toContain(de[`compose.services.skipped.${reason}`]);
+      http.expectNone(`${BASE}/check`);
+    });
+
+    it.each([
+      ['popstate', ['app']], ['imperative', []], ['imperative', ['a b']], ['imperative', 'app'], ['imperative', Array(65).fill('a')],
+    ])('State bei %s mit %j löst nichts aus', async (trigger, value) => {
+      navigated({ composeUpdate: value }, trigger);
+      await open(deployed());
+      http.expectNone(`${BASE}/check`);
+    });
+  });
 });

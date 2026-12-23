@@ -97,8 +97,39 @@ const field = (v: unknown, name: string): string => {
   return typeof item === 'string' || typeof item === 'number' ? String(item) : '…';
 };
 
+const texts = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string');
+
+/** `container_reference_external`: `{containers, total, complete}` (backend/internal/compose/external.go). */
+function references(value: string): { containers: string[]; total: number; complete: boolean } | null {
+  const v = parseValue(value) as Record<string, unknown> | null | undefined;
+  return v && texts(v['containers']) && typeof v['total'] === 'number' && typeof v['complete'] === 'boolean'
+    ? { containers: v['containers'], total: v['total'], complete: v['complete'] } : null;
+}
+
+/** Werte, die als Namensliste statt als JSON gezeigt werden; `null`: wie alle anderen. */
+export function warningList(locale: LocaleService, w: Warning): { items: string[]; notes: string[] } | null {
+  if (w.code === 'inputs_changed') {
+    const names = (parseValue(w.value) as { names?: unknown } | null | undefined)?.names;
+    return texts(names) ? { items: names, notes: [] } : null;
+  }
+  const refs = w.code === 'container_reference_external' ? references(w.value) : null;
+  if (!refs) return null;
+  return {
+    items: refs.containers,
+    notes: [
+      ...(refs.total > refs.containers.length
+        ? [locale.format('compose.references.shown', { shown: refs.containers.length, total: refs.total })] : []),
+      // Ohne Namen sagt das schon der Warntext.
+      ...(!refs.complete && refs.total > 0 ? [locale.t('compose.references.incomplete')] : []),
+    ],
+  };
+}
+
 export function warningText(locale: LocaleService, w: Warning): string {
-  const key = `composeWarnings.${w.code}`;
+  const refs = w.code === 'container_reference_external' ? references(w.value) : null;
+  // Ohne Treffer ist nichts belegt: nur „nicht vollständig prüfbar“ sagen.
+  const key = refs && !refs.complete && refs.total === 0
+    ? 'compose.references.unknown' : `composeWarnings.${w.code}`;
   if (!CODE.test(w.code) || !locale.has(key)) return locale.t('compose.warning.unknown');
   const v = parseValue(w.value);
   return locale.format(key, {

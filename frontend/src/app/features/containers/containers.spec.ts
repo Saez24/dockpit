@@ -6,6 +6,7 @@ import { provideRouter, Router } from '@angular/router';
 import de from '../../../i18n/de.json';
 import { ContainerInfo } from '../../core/api/api.service';
 import { composeList } from '../../core/api/compose.fixtures';
+import { AuthService } from '../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../core/i18n/locale-messages';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { ConfirmService } from '../../shared/confirm-dialog/confirm.service';
@@ -249,6 +250,27 @@ describe('Containers', () => {
     await settle();
     expect(el.querySelector('app-update-status')).toBeNull();
     expect(el.querySelector('[data-updates-off]')?.textContent).toContain(de['updates.off.registries_not_set']);
+  });
+
+  it('Compose-Dienst: „Aktualisieren“ fordert Verwaltungszugriff an und übergibt den Dienst an die Stack-Seite', async () => {
+    const view = fixture.componentInstance as unknown as { updates: { reload(): void }; canElevate: () => boolean };
+    view.canElevate = () => true;
+    const elevate = vi.spyOn(TestBed.inject(AuthService), 'requestElevation').mockResolvedValue(true);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    view.updates.reload();
+    await settle();
+    ctrl.expectOne('/api/docker/updates').flush({
+      enabled: true, reason: '', running: false,
+      containers: [{
+        id: 'abc123', name: 'web', stack: 'media', service: 'app', compose: true, ref: 'docker.io/library/nginx:1.27',
+        status: 'update_available', code: '', managed: true, hints: [], remoteDigest: '',
+      }],
+    });
+    await settle();
+    el.querySelector<HTMLButtonElement>('[data-action="update"]')!.click();
+    await settle();
+    expect(elevate).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledWith(['/stacks', 'media'], { state: { composeUpdate: ['app'] } });
   });
 
   it('zeigt einen laufenden Container mit null für Namen und Ports und verwendet seine ID für Aktionen', async () => {

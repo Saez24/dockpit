@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, input, output, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { UpdateService } from '../../../core/api/update.service';
 import { availableUpdates, UpdateList } from '../../../core/api/updates';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -12,11 +13,12 @@ import { checkErrorText } from './update-state';
  */
 @Component({
   selector: 'app-update-bar',
-  imports: [DatePipe],
+  imports: [DatePipe, RouterLink],
   styles: `
     :host { display: block; }
     .row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .75rem; }
     p { margin: 0; }
+    a { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--accent); }
     button { min-block-size: 44px; border-radius: 12px; }
     button[aria-disabled='true'] { opacity: .5; cursor: default; }
     @media (pointer: fine) and (not (any-pointer: coarse)) { button { min-block-size: 32px; } }
@@ -26,7 +28,9 @@ import { checkErrorText } from './update-state';
     <div role="status">@if (failed() && data()) { <p class="muted row" data-load-failed>{{ locale.t('updates.loadFailed') }}</p> }</div>
     @if (data(); as list) {
       @if (!list.enabled) {
-        <p class="muted row" data-updates-off>{{ locale.t(offKey()) }}</p>
+        <p class="muted row" data-updates-off>{{ locale.t(offKey()) }}
+          @if (list.reason === 'registries_not_set') { <a routerLink="/settings">{{ locale.t('common.openSettings') }}</a> }
+        </p>
       } @else {
         <div class="row">
           <p role="status" data-updates-summary>

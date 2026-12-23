@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import de from '../../../../i18n/de.json';
 import { availableUpdates, ContainerUpdate, parseUpdateList, UpdateList } from '../../../core/api/updates';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -28,6 +29,7 @@ describe('Update-Check', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        provideRouter([]),
         { provide: AuthService, useValue: { canElevate } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
@@ -124,7 +126,40 @@ describe('Update-Check', () => {
     const f = bar(list({ enabled: false, reason: 'registries_not_set' }));
     expect(text(f)).toContain(de['updates.off.registries_not_set']);
     expect((f.nativeElement as HTMLElement).querySelector('button')).toBeNull();
+    expect((f.nativeElement as HTMLElement).querySelector('a')!.getAttribute('href')).toBe('/settings');
   });
+
+  it('Zeile: Knopf für Einzelcontainer und Compose-Dienst, sonst keiner', () => {
+    const f = TestBed.createComponent(UpdateStatusView);
+    f.componentRef.setInput('canUpdate', true);
+    const compose = { compose: true, stack: 'media', service: 'web', status: 'update_available' as const };
+    const cases: [Partial<ContainerUpdate>, boolean][] = [
+      [{ status: 'update_available' }, true],
+      [compose, true],
+      [{ ...compose, service: '' }, false],
+      [{ ...compose, managed: false }, false],
+      [{ ...compose, status: 'pinned' }, false],
+      [{ status: 'local' }, false],
+      [{ status: 'update_available', stack: 'alt', service: 'web' }, false],
+      [{ status: 'unmanaged_compose', managed: false }, false],
+    ];
+    for (const [patch, shown] of cases) {
+      f.componentRef.setInput('update', entry(patch));
+      f.detectChanges();
+      expect(!!button(f, 'update'), JSON.stringify(patch)).toBe(shown);
+    }
+    f.componentRef.setInput('update', entry(compose));
+    f.detectChanges();
+    expect(button(f, 'update')!.getAttribute('aria-label')).toBe('Dienst web im Stack media aktualisieren');
+  });
+
+  it.each([['image_not_found', true], ['registry_auth_failed', true], ['registry_unreachable', false]])(
+    'Fehler %s: Link zu den Einstellungen %s', (code, linked) => {
+      const f = TestBed.createComponent(UpdateStatusView);
+      f.componentRef.setInput('update', entry({ status: 'error', code }));
+      f.detectChanges();
+      expect((f.nativeElement as HTMLElement).querySelector('a[href="/settings"]') !== null).toBe(linked);
+    });
 
   it('ohne Verwaltungsrecht gibt es kein „Jetzt prüfen“', () => {
     canElevate.set(false);

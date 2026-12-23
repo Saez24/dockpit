@@ -384,7 +384,7 @@ Backend-Vertrag: `API.md` „Update-Check“ und „Einstellungen“. Die Prüfu
 
 Backend-Vertrag: `API.md` „Einzelcontainer aktualisieren“.
 
-- **Einstieg:** „Aktualisieren …“ unter dem Status, nur bei `update_available`, mit Recht auf Verwaltungszugriff und nicht für Compose- oder Stack-Container.
+- **Einstieg:** „Aktualisieren …“ unter dem Status, nur bei `update_available`, mit Recht auf Verwaltungszugriff und nicht für Compose- oder Stack-Container. Dienste eines Compose-Stacks: §19.
 - **Ablauf** (`features/containers/update/update-dialog.ts`, lazy): Vorschau. Bei `image_missing` mit `pullRef` lädt die Pull-Komponente das Image (`image_present` zählt als Erfolg), danach erneut Vorschau. Ohne Warnung folgt `apply` direkt nach der Vorschau, ohne Klick. Mit Warnungen bestätigt „Trotzdem aktualisieren“. Keine Namenseingabe. Danach Job-Status.
 - **Bestätigung:** `acknowledged` sind die angezeigten Warncodes der Vorschau (auch `diff_unavailable`). Reihenfolge der Anzeige: `rollback_data_compat`, `origin_unverified`, dann der Rest.
 - **Nur per Klick:** Nach `ack_required` holt der Dialog eine neue Vorschau (die Nonce ist verbraucht) und wendet erst auf Klick an, auch ohne Warnung. „Vorschau neu erstellen“ wendet nie ohne Klick an.
@@ -424,7 +424,8 @@ Verträge: `API.md` „Stacks mit Docker Compose“, `specs/stack-compose-ui.md`
 - **Variablen:** `VarsDraft` je Seite. Anzeigen holt genau einen Wert und verwirft ihn bei Tabwechsel, Ende des Verwaltungszugriffs, Benutzerwechsel und Verlassen. Löschen nur nach Eintippen des Stack-Namens (`confirm-name-dialog`).
 - **Job:** `job-poller` fragt `?from=<next>` ohne Passwortdialog ab; das Ende wird an `outcome` erkannt. Laufende Jobs werden über `lastJobId` wieder aufgenommen.
 - **Fremde Zeichenketten (B2-5):** `shared/safe-text` ersetzt Steuer- und Formatzeichen durch sichtbare Marken (`U+202E`). Abgeschnittene Warnwerte (`…`, kein gültiges JSON) sind als gekürzt markiert, mit Sprung zur Zeile. Kein `innerHTML`.
-- **Container-Oberfläche:** Links zeigen auf registrierte Projekte aus `GET /api/docker/compose` (ohne `?service=`). Einträge des Update-Checks mit `compose: true` bieten keine der alten Update-Aktionen an.
+- **Container-Oberfläche:** Links zeigen auf registrierte Projekte aus `GET /api/docker/compose` (ohne `?service=`). Einträge des Update-Checks mit `compose: true` bieten keine der alten Update-Aktionen an; „Aktualisieren“ führt von der Container-Liste auf die Stack-Seite und übergibt den Auftrag im Router-State `composeUpdate`.
+- **Dienst aktualisieren** (updates-registry-settings.md §6.3, §9): `page/service-updates.ts` listet auf der Stack-Seite je verwaltetem Dienst mit `update_available` einen Knopf „Aktualisieren“ (mehrere Replikate nur einmal). `check` läuft mit `services`; `shared/selection.ts` zeigt aus der Antwort `selection` die gewählten, mitgewählten und gestoppten Dienste. Dialog nur bei `needsAck` oder nach `conflict`.
 - **Vorheriger Stand und Aktualisieren:** `check {source: "deployed"}` (`pull: missing` bzw. `always`) und `deploy`, ohne zu speichern. Der Rückweg steht in der Hinweisbox und am Job-Ergebnis, wenn `lastOutcome` bzw. der Ausgang `failed`, `cancelled` oder `interrupted` ist und `deployed` existiert. Nach einem Job bleiben ungespeicherte Eingaben stehen.
 - **Stoppen und Starten:** ein Klick, in der Liste (eine Aktion je Zeile) und auf der Stack-Seite (bei `partial` beide). Die Liste übergibt die Job-ID im Router-State. Abgelehntes Starten (`422 findings`) zeigt die Befunde; bei `failed`/`start` wird „Erneut starten“ angeboten.
 - **Entfernen** (`remove-dialog`, lazy): Vorschau mit Docker-Aufrufen, Volumes-Häkchen (neue Vorschau), Namenseingabe. Ohne Volumes warnt der Dialog, dass der gespeicherte Stand verworfen wird.

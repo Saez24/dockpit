@@ -3,7 +3,7 @@ import { Service, inject } from '@angular/core';
 import { firstValueFrom, map, Observable } from 'rxjs';
 import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import { ContainerEditService } from './container-edit.service';
-import { UpdateApplyRequest, UpdatePreview, UpdatePreviewRequest } from './container-update';
+import { parseUpdatePreview, UpdateApplyRequest, UpdatePreview, UpdatePreviewRequest } from './container-update';
 import { EditApplyResponse, EditJobStatus } from './edit-spec';
 import { UPDATES_URL } from './update.service';
 import { parseUpdateList } from './updates';
@@ -15,7 +15,7 @@ export class ContainerUpdateService {
   private readonly jobs = inject(ContainerEditService);
 
   preview(id: string, request: UpdatePreviewRequest): Observable<UpdatePreview> {
-    return this.http.post<UpdatePreview>(`${this.path(id)}/preview`, request);
+    return this.http.post<unknown>(`${this.path(id)}/preview`, request).pipe(map(parseUpdatePreview));
   }
 
   /**

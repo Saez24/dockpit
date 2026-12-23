@@ -4,7 +4,7 @@ import { Warning } from '../../../../core/api/compose';
 import { LocaleService } from '../../../../core/i18n/locale.service';
 import { LayerChangesList } from '../../../containers/update/layer-changes';
 import { SafeText } from '../../../../shared/safe-text/safe-text';
-import { isTruncated, sortWarnings, warningText, warningValue } from './compose-texts';
+import { isTruncated, sortWarnings, warningList, warningText, warningValue } from './compose-texts';
 
 /** Warnungen: hoch vor normal, neu vor alt; gekürzte Werte werden als gekürzt markiert (B2-5). */
 @Component({
@@ -15,6 +15,8 @@ import { isTruncated, sortWarnings, warningText, warningValue } from './compose-
     ul { margin: 0; padding: 0; list-style: none; }
     li { padding-block: var(--space-2); }
     li + li { border-top: 1px solid var(--border); }
+    .items { max-block-size: 10rem; overflow: auto; font-family: var(--font-mono); }
+    .items li { padding-block: 0; border-top: 0; }
     p { margin: 0 0 var(--space-1); font-size: inherit; }
     .level { font-weight: 600; margin-inline-end: var(--space-2); }
     .high { color: var(--warn); }
@@ -41,6 +43,13 @@ import { isTruncated, sortWarnings, warningText, warningValue } from './compose-
           @if (w.where) { <p class="where"><app-safe-text [text]="w.where" /></p> }
           @if (w.warning.changes; as changes) {
             <app-layer-changes [changes]="changes" />
+          } @else if (w.list; as list) {
+            @if (list.items.length) {
+              <ul class="items" data-items>
+                @for (item of list.items; track $index) { <li><app-safe-text [text]="item" [note]="false" /></li> }
+              </ul>
+            }
+            @for (note of list.notes; track $index) { <p data-note>{{ note }}</p> }
           } @else {
             <pre><app-safe-text [text]="w.value" /></pre>
           }
@@ -67,6 +76,7 @@ export class ComposeWarnings {
     warning,
     text: warningText(this.locale, warning),
     value: warningValue(this.locale, warning),
+    list: warningList(this.locale, warning),
     cut: isTruncated(warning.value),
     where: [warning.service, warning.key].filter(Boolean).join(' · '),
   })));

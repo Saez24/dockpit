@@ -1,8 +1,9 @@
-<h2 mat-dialog-title tabindex="-1">{{ locale.format('compose.deploy.title', { name: data.name }) }}</h2>
+<h2 mat-dialog-title tabindex="-1">{{ locale.format(titleKey, { name: data.name }) }}</h2>
 <mat-dialog-content>
   @if (data.changed) { <p class="warn" role="status" data-changed>{{ locale.t('compose.deploy.changed') }}</p> }
   @for (key of summary; track key) { <p>{{ locale.t(key) }}</p> }
   <p class="hint">{{ locale.t('compose.list.warning') }}</p>
+  @if (result.selection; as selection) { <app-compose-selection [selection]="selection" /> }
 
   @if (takeover; as t) {
     <section data-takeover>
@@ -71,7 +72,9 @@
 
   <app-compose-registry-logins [logins]="result.registryLogins" [showLink]="false" />
 
-  @if (result.plan.forceRecreate) { <p>{{ locale.t('compose.deploy.forceRecreate') }}</p> }
+  @if (result.plan.forceRecreate) {
+    <p>{{ locale.t(result.selection ? 'compose.services.forceRecreate' : 'compose.deploy.forceRecreate') }}</p>
+  }
   @if (result.plan.folders.length) {
     <p>{{ locale.t('compose.plan.created') }}:</p>
     <ul class="mono">@for (f of result.plan.folders; track f) { <li><app-safe-text [text]="f" /></li> }</ul>
@@ -114,7 +117,7 @@
     <button matButton="filled" type="button" data-action="recheck" (click)="ref.close({ action: 'recheck' })">{{ locale.t('compose.deploy.recheck') }}</button>
   } @else {
     <button matButton="filled" type="button" data-action="deploy" [disabled]="!canDeploy()" (click)="deploy()">
-      {{ locale.t(result.warnings.length ? 'compose.deploy.submitAnyway' : 'compose.deploy.submit') }}
+      {{ locale.t(submitKey) }}
     </button>
   }
 </mat-dialog-actions>

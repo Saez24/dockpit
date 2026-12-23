@@ -20,6 +20,11 @@ const BACKUP_NAME = /-dockpit-bak-[0-9a-f]{8}/;
 export const JOB_ID = /^[A-Za-z0-9_-]{22}$/;
 export const isComposeName = (v: unknown): v is string => typeof v === 'string' && NAME.test(v) && !BACKUP_NAME.test(v);
 
+/** Dienstname im Modell (backend/internal/compose `ValidService`); höchstens {@link MAX_UPDATE_SERVICES} je Prüfung. */
+const SERVICE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+export const MAX_UPDATE_SERVICES = 64;
+export const isServiceName = (v: unknown): v is string => typeof v === 'string' && SERVICE_NAME.test(v);
+
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const RESERVED = new Set(['PATH', 'HOME', 'LANG', 'DOCKER_HOST', 'DOCKER_CONFIG']);
 export type VarNameIssue = '' | 'name' | 'reserved';
@@ -101,6 +106,10 @@ const takeover = obj({
 });
 export type Takeover = Infer<typeof takeover>;
 
+/** Was ein Dienst-Update betrifft; nur, wenn die Anfrage `services` nannte. */
+const selection = obj({ selected: strings, added: strings, stopped: strings });
+export type Selection = Infer<typeof selection>;
+
 const check = obj({
   source: str, revision: str, varsRevision: str, modelHash: str, profiles: strings, availableProfiles: strings,
   pull: str, waitSeconds: num,
@@ -113,6 +122,7 @@ const check = obj({
   inputs: arr(obj({ path: str, missing: bool, writableByOthers: bool })),
   binds: arr(obj({ service: str, source: str, target: str, readOnly: bool, exists: bool })),
   takeover: nullable(takeover),
+  selection: nullable(selection),
   draft: nullable(obj({ owner: str, reasons: strings, containers: strings })),
   parentInterfaces: strings, confirmNonce: str, expiresAt: str,
   /** Nur Anzeige: Registry-Namen und Gründe. Leere Listen heißen nicht „keine Anmeldung nötig“. */
@@ -163,6 +173,8 @@ export interface CheckRequest {
   profiles?: string[];
   pull: 'missing' | 'always';
   waitSeconds: number;
+  /** Nur diese Dienste aktualisieren (nur `deployed` mit `always`); fehlt das Feld, gilt der ganze Stack. */
+  services?: string[];
 }
 export interface DeployRequest {
   confirmNonce: string;

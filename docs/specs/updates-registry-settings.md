@@ -193,7 +193,7 @@ Sie werden geprüft und zeigen den Status mit Zusatz „außerhalb von Dockpit v
 | Container | Weg | Rückweg |
 |---|---|---|
 | einzeln (ohne Compose) | Pull `repo@D` → `update/preview` → `update/apply` (CU §8) | automatisch im Job |
-| alter Dockpit-Stack | CU §9, je Referenz (alle Dienste mit ihr) | automatisch im Job |
+| alter Dockpit-Stack | CU §9, je Referenz (alle Dienste mit ihr). **Ohne Knopf** (Entscheidung zu R8, 2026-12-23): Die alte Stack-Seite ist nicht mehr geroutet, Schritt 5 entfernt den Weg | automatisch im Job |
 | registrierter Compose-Stack | `check {source:"deployed", pull:"always", services:[…]}` → `deploy` | wie SC §8, kein automatischer |
 | fremdes Compose, Swarm, `local`, `pinned` | keiner | – |
 
@@ -202,7 +202,7 @@ Sie werden geprüft und zeigen den Status mit Zusatz „außerhalb von Dockpit v
 - `apply` verlangt `{confirmNonce, acknowledged[]}`. **Der Helper verlangt jede Warnung des Plans in `acknowledged`**, sonst `ack_required`, ohne Docker-Schreibaufruf. `ack_required` verbraucht die Nonce; vor dem nächsten Versuch ist eine neue Vorschau nötig. Gilt für Einzelcontainer und alte Stacks; Compose behält `compose_ack_required`. `confirmName` wird nur übergangsweise angenommen und ignoriert und entfällt mit dem Frontend-Schritt R6b.
 - **`apply` misst neu (R-4).** Eine Warnung, die nicht im Plan stand, ergibt `conflict`, nichts wird geändert. In den Plan-Hash geht nur der Warncode ein, nicht Größe, Anzahl oder Pfadliste.
 - **Compose (R-3):** `writable_layer`, `origin_unverified` und `inputs_changed` sind bei **jedem** Lauf zu bestätigen, auch wenn sie schon beim letzten Mal auftraten.
-- Ohne Warnung wendet die Oberfläche nach der Vorschau sofort an; beim alten Dockpit-Stack nur, wenn genau ein Image-Ziel angeboten wird und der Entwurf nicht vom bereitgestellten Stand abweicht (sonst Dialog mit „Aktualisieren“; Nutzerentscheidung N-12). „Vorschau neu erstellen“ wendet nie ohne Klick an. Mit Warnungen (`image_user_root`, `image_new_published_ports`, `shared_tag`, `tag_points_elsewhere`, `rollback_data_compat`, `origin_unverified`, `writable_layer`, `inputs_changed`) zeigt sie diese mit „Trotzdem aktualisieren“, ohne Namenseingabe.
+- Ohne Warnung wendet die Oberfläche nach der Vorschau sofort an; beim alten Dockpit-Stack nur, wenn genau ein Image-Ziel angeboten wird und der Entwurf nicht vom bereitgestellten Stand abweicht (sonst Dialog mit „Aktualisieren“; Nutzerentscheidung N-12). „Vorschau neu erstellen“ wendet nie ohne Klick an. Mit Warnungen (`image_user_root`, `image_new_published_ports`, `shared_tag`, `tag_points_elsewhere`, `rollback_data_compat`, `origin_unverified`, `writable_layer`, `inputs_changed`) zeigt sie diese mit „Trotzdem aktualisieren“, ohne Namenseingabe. Bei Compose-Stacks öffnet der Dialog nur, wenn `needsAck` nicht leer ist (oder nach `conflict`); Warnungen, die schon aus einem früheren Bereitstellen bekannt sind (`new: false`), halten den Ein-Klick-Weg nicht auf und stehen in der Job-Ansicht.
 - **Keine Sicherung:** `keepBackup: false`; der alte Container wird nach Erfolg gelöscht. Die bestehende Option im Warnungsdialog bleibt, Standard aus (O-9). Die Sicherung zur Laufzeit des Jobs (Rollback) ist davon nicht betroffen.
 
 **`writable_layer` (N-9 „Dateiliste prüfen“):** Grundlage ist `GET /containers/{id}/changes`, nicht `SizeRw`. Einzige neue Endpunkte gegenüber CU §4.1, PL §3 und SC (abschließend):

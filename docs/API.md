@@ -982,7 +982,7 @@ Neuer Weg neben den bisherigen [Stacks](#stacks). Spec: [stack-compose.md](specs
 | `PUT /api/docker/compose/{name}/vars` | `{set:{K:V}, delete:[K], baseVarsRevision}` (512 KiB) | `{varsRevision, variables[]}` |
 | `POST /api/docker/compose/{name}/vars/reveal` | `{key}` (1 KiB) | `{value}` |
 | `POST /api/docker/compose/{name}/vars/import` | `{overwrite}` (1 KiB) | `{imported[], skipped[{line,reason}], varsRevision}` |
-| `POST /api/docker/compose/{name}/check` | `{source, revision, profiles[], pull, waitSeconds}` (4 KiB) | [Objekt unten](#prüfen-check) |
+| `POST /api/docker/compose/{name}/check` | `{source, revision, profiles[], pull, waitSeconds, services[]?}` (16 KiB) | [Objekt unten](#prüfen-check) |
 | `POST /api/docker/compose/{name}/deploy` | `{confirmNonce, acknowledged[], confirmName?}` (2 KiB) | **`202`** `{jobId}` ([unten](#bereitstellen-und-job)) |
 | `POST /api/docker/compose/{name}/networks` | `{network, driver, parent?, subnet?, gateway?, ipRange?, confirmNonce}` (2 KiB) | `{network}` ([unten](#netzwerke-und-volumes-anlegen)) |
 | `POST /api/docker/compose/{name}/volumes` | `{volume, confirmNonce}` (1 KiB) | `{volume}` |
@@ -1060,7 +1060,7 @@ Dazu `busy` (ein Job läuft), `rate_limited`, `docker_unavailable`, `compose_una
 
 #### Bereitstellen und Job
 
-`deploy` wiederholt die Prüfung, die `confirmNonce` bestätigt hat, und startet den Job nur, wenn sich nichts geändert hat (`409 conflict`, auch bei geänderter Datei). Vom Client kommt kein Modell. Die Nonce gilt genau einmal, auch bei einer Ablehnung. `acknowledged` muss alle Einträge aus `needsAck` enthalten (`warnings`, `takeover`, `foreign_draft`, `origin_unverified`, `writable_layer`); bei `takeover` ist `confirmName` der getippte Stack-Name. Die Anfrage kann bis zu 60 s dauern. Weitere Fehler wie bei `check`, dazu `503 compose_unavailable` mit `reason: "docker_socket_unusable"`.
+`deploy` wiederholt die Prüfung, die `confirmNonce` bestätigt hat, und startet den Job nur, wenn sich nichts geändert hat (`409 conflict`, auch bei geänderter Datei). Vom Client kommt kein Modell. Die Nonce gilt genau einmal, auch bei einer Ablehnung. `acknowledged` muss alle Einträge aus `needsAck` enthalten (höchstens 7 Werte: `warnings`, `takeover`, `foreign_draft`, `origin_unverified`, `writable_layer`, `inputs_changed`, `container_reference_external`); bei `takeover` ist `confirmName` der getippte Stack-Name. Die Anfrage kann bis zu 60 s dauern. Weitere Fehler wie bei `check`, dazu `503 compose_unavailable` mit `reason: "docker_socket_unusable"`.
 
 **Job-Objekt:**
 
@@ -1130,6 +1130,8 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
 
 **Request:** `source` ist `file` oder `deployed`; bei `file` ist `revision` (aus `GET /{name}`) Pflicht, bei `deployed` sind `revision` und `profiles` verboten. `profiles`: höchstens 16, `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, ohne Doppelte. `pull`: `missing` (Vorgabe) oder `always`. `waitSeconds`: 10 bis 600 (Vorgabe 60).
 
+**`services` (Dienst-Update, Spec [updates-registry-settings.md](specs/updates-registry-settings.md) §6.3):** 1 bis 64 Dienstnamen ohne Doppelte, `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`, nur mit `source: "deployed"` und `pull: "always"`, sonst `400`. Fehlt das Feld (oder `null`), gilt der ganze Stack; eine leere Liste ist ein Fehler. Aktualisiert werden die genannten Dienste und transitiv alle, die über `network_mode`, `ipc`, `pid` (`service:`), `volumes_from` oder `depends_on.restart: true` an ihnen hängen. Die Antwort nennt das in `selection`.
+
 **Quelle `deployed`** (ohne `config`, ohne Dateiinhalt): Grundlage sind Modell, Variablenwerte, Profile und Image-IDs des letzten erfolgreichen Bereitstellens. Seither geänderte Dateien und Variablen wirken **nicht**. Die Datei muss für den Handelnden weiter lesbar sein; fehlt sie oder ist sie unbrauchbar, handelt nur der Eigentümer. Secret- und Config-Dateien werden mit ihrem heutigen Inhalt verwendet (`inputs` nennt nur diese). Die Antwort trägt `revision` und `profiles` des Standes, `variables` ist leer.
 
 - `pull: "missing"` ist **„Vorherigen Stand bereitstellen“**: `up` läuft mit `--pull never`. Zeigt ein Image-Tag inzwischen auf ein anderes Image, verwendet der Lauf die gespeicherte ID und nennt sie in `plan.services[].previousImage`. Fehlt das Image: `409 compose_previous_unavailable`. Neuere Dienste bleiben laufen (`plan.orphans`); Daten in Volumes und Binds werden nicht zurückgesetzt. Die Oberfläche bietet das an, wenn `lastOutcome` `failed`, `cancelled` oder `interrupted` ist und `deployed` nicht `null`.
@@ -1145,7 +1147,8 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
   "variables": [{ "name", "required", "hasDefault", "set" }],
   "findings":  [{ "code", "service"?, "key"?, "line"?, "name"?, "path"?, "command"? }],
   "warnings":  [{ "code", "level", "service"?, "key"?, "line"?, "value", "new", "changes"?: { "paths", "total", "complete" } }],
-  "needsAck":  ["warnings" | "takeover" | "foreign_draft" | "origin_unverified" | "writable_layer"],
+  "needsAck":  ["warnings" | "takeover" | "foreign_draft" | "origin_unverified" | "writable_layer" | "inputs_changed" | "container_reference_external"],
+  "selection": null | { "selected": [], "added": [], "stopped": [] },
   "plan": {
     "services": [{ "name", "image", "previousImage"?: "sha256:<64 hex>" }],
     "networks": [{ "key", "name", "external", "exists", "driver" }],
@@ -1171,6 +1174,7 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
 - `parentInterfaces` ist nur bei `network_missing` gefüllt: die Schnittstellen, die ein macvlan-Netz nutzen kann (physisch, Bond, Bridge, VLAN; ohne die Bridges von Docker).
 - `warnings[].level`: `normal`, `high`. `value` ist kanonisches JSON als Zeichenkette, höchstens 2 KiB; ein längerer Wert ist mit `…` abgeschnitten und dann kein gültiges JSON. `new`: beim letzten erfolgreichen Bereitstellen nicht vorhanden.
 - `needsAck`: welche Bestätigungen das Bereitstellen verlangen wird.
+- `selection`: nur bei `services` gesetzt, sonst `null`; Listen sortiert und nie `null`. `selected`: die angefragten Dienste. `added`: die mitgewählten Abhängigen. `stopped`: Dienste aus beiden ohne laufenden Container; sie bekommen einen neuen Container, der nicht gestartet wird.
 - `registryLogins`: welche gespeicherten [Anmeldungen](#registry-anmeldungen) das Bereitstellen für die Images der gewählten Dienste benutzen würde, nur Registry-Namen und feste Gründe, beide Listen sortiert und nie `null`. `used`: wird mitgegeben. `skipped`: gespeichert, aber nicht mitgegeben, `reason` ist `mirror`, `insecure`, `paused` oder `unavailable` (Docker nennt seine Registry-Konfiguration nicht). `storeUnreadable: true`: die Datei war nicht lesbar; dann sind beide Listen leer, obwohl es Anmeldungen geben kann. **Leere Listen heißen deshalb nicht „keine Anmeldung nötig“.** Bei `source: "deployed"` mit `pull: "missing"` wird nichts geladen und nichts mitgegeben. `skipped` und `storeUnreadable` sind nur Anzeige; ändert sich `used` zwischen `check` und `deploy`, folgt `409 conflict`.
 - `draft.reasons`: `others_writable`, `not_owner`, `owner_changed`, `container_writable`, `bind_contains_project`.
 - `confirmNonce` gilt 2 Minuten, für diesen Benutzer und Verwaltungszugriff; eine neue Prüfung desselben Stacks ersetzt die ältere.
@@ -1219,6 +1223,9 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `secret_file_unreadable` | `key`, `path` | Datei eines Secrets oder Configs fehlt oder ist nicht lesbar |
 | `volume_type_unsupported` | `service`, `key`, `name` | Mount-Typ oder Volume-Optionen nicht unterstützt |
 | `network_missing`, `volume_missing` | `service`, `key`, `name` | Externes Netzwerk oder Volume fehlt (nur in einer `200`) |
+| `service_unknown` | `name` | Nur bei `services`: der Dienst kommt im bereitgestellten Stand nicht vor |
+| `service_container_reference` | `service`, `key`, `name` | Nur bei `services`: ein Dienst des Stacks verweist mit `container:` auf einen Container der Auswahl; kein Einzel-Update, nur der ganze Stack |
+| `service_dependency_unavailable` | `service`, `key`, `name` | Nur bei `services`: Ein laufender Dienst der Auswahl braucht ein Namespace-Ziel, das fehlt oder nicht läuft, oder eine `volumes_from`-Quelle, die fehlt |
 
 **Warncodes** (`warnings[].code`; in Klammern der Inhalt von `value`):
 
@@ -1242,6 +1249,8 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `name_ignored` | Name aus der Datei |
 | `override_ignored`, `dotenv_differs`, `orphaned_services` | Liste der Dateinamen, Variablennamen bzw. Dienste |
 | `dotenv_included` | `{path}` |
+| `inputs_changed` | `{"names"}` (`secrets/<name>`, `configs/<name>`): nur bei `services`; Inhalt weicht vom bereitgestellten Stand ab, die Auswahl wird neu erstellt. `service` ist gesetzt, `new: true`, eigene Angabe in `needsAck` |
+| `container_reference_external` (hoch) | `{containers[], total, complete}`: Container außerhalb des Laufs, die per `container:` an einem ersetzten hängen (höchstens 20 Namen, `total` alle). `complete: false`: nicht vollständig prüfbar, dann auch ohne Namen möglich. `new: true`, eigene Angabe in `needsAck` |
 | `unreviewed_key` | `{path}` |
 | `policy_registry`, `policy_host_network`, `policy_cap_add`, `policy_device` | Image, `host`, Capability bzw. Gerätepfad |
 | `policy_unreadable` | `null` |

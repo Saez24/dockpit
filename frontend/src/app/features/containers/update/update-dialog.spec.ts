@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { provideRouter } from '@angular/router';
 import de from '../../../../i18n/de.json';
 import { UpdatePreview } from '../../../core/api/container-update';
 import { authInterceptor } from '../../../core/auth/auth.interceptor';
@@ -51,6 +52,7 @@ describe('Update-Dialog', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(withInterceptors([authInterceptor])),
         provideHttpClientTesting(),
+        provideRouter([{ path: 'settings', children: [] }]),
         { provide: AuthService, useValue: auth },
         { provide: MAT_DIALOG_DATA, useValue: { id: ID, name: 'web', remoteDigest: DIGEST } },
         { provide: MatDialogRef, useValue: { close, disableClose: false } },
@@ -125,6 +127,46 @@ describe('Update-Dialog', () => {
     expect((await confirm(f)).request.body.acknowledged).toEqual([]);
   });
 
+  it.each([[[]], [['shared_tag']]])(
+    '„Vorschau neu erstellen“ nach geänderter Option (erst %j) wendet nie ohne Klick an', async (first) => {
+      const f = await open(plan({ warnings: first.length ? first : ['shared_tag'] }));
+      q(f, '[data-keep-backup]')!.click();
+      await settle(f);
+      q(f, '[data-action="reload"]')!.click();
+      ctrl.expectOne(PREVIEW_URL).flush(plan({ warnings: [] }));
+      await settle(f);
+      ctrl.expectNone(APPLY_URL);
+      expect(q(f, '[data-action="apply"]')!.textContent).toContain(de['update.submit']);
+      expect((await confirm(f)).request.body).toEqual({ confirmNonce: 'n', acknowledged: [] });
+    });
+
+  it.each([
+    [{ paths: 'x', total: 1, complete: true }],
+    [{ paths: [1], total: 1, complete: true }],
+    [{ paths: Array(51).fill('a'), total: 51, complete: true }],
+    [{ paths: [], total: '1', complete: true }],
+    [null],
+  ])('impact.changes in falscher Form: keine Vorschau, nichts wird angewendet (%#)', async (changes) => {
+    const base = plan({ warnings: [] });
+    const f = await open({ ...base, impact: { ...base.impact, changes: changes as never } });
+    ctrl.expectNone(APPLY_URL);
+    expect(q(f, '[data-action="apply"]')).toBeNull();
+    expect(q(f, '[data-error]')!.textContent).toContain(de['errors.unknown']);
+    expect(q(f, '[data-action="reload"]')).not.toBeNull();
+  });
+
+  it.each([['registry_auth_failed', true], ['registry_unreachable', false]])(
+    'check_stale mit %s: Link zu den Einstellungen %s, er schließt den Dialog', async (code, linked) => {
+      const f = TestBed.createComponent(UpdateDialog);
+      f.detectChanges();
+      ctrl.expectOne(PREVIEW_URL).flush({ error: 'check_stale', code }, { status: 409, statusText: 'Conflict' });
+      await settle(f);
+      const link = q<HTMLAnchorElement>(f, 'a[href="/settings"]');
+      expect(!!link).toBe(linked);
+      link?.click();
+      expect(close).toHaveBeenCalledTimes(linked ? 1 : 0);
+    });
+
   it('rollback_data_compat steht zuerst, origin_unverified direkt dahinter', async () => {
     const f = await open(plan({ warnings: ['shared_tag', 'origin_unverified', 'rollback_data_compat'] }));
     const items = [...el(f).querySelectorAll('[data-warnings] > li')].map((li) => li.textContent!.trim());
@@ -181,7 +223,7 @@ describe('Update-Dialog', () => {
       jobId: JOB, outcome: 'rolled_back', message: 'Der alte Container läuft wieder.', hints: ['tag_restore_failed'], steps: [],
     });
     await settle(f);
-    expect(text(f)).toContain('Der alte Container wurde wiederhergestellt.');
+    expect(text(f)).toContain('Dockpit hat den alten Container wiederhergestellt.');
     expect(text(f)).toContain('Der Tag zeigt noch auf das neue Image');
     expect(notices()).toContain('web:');
   });
@@ -248,7 +290,7 @@ describe('Update-Dialog', () => {
     expect(auth.requestElevation).toHaveBeenCalledOnce();
     ctrl.expectOne(`/api/docker/edit-jobs/${JOB}`).flush({ jobId: JOB, outcome: 'applied', message: '', steps: [] });
     await settle(f);
-    expect(text(f)).toContain('Container wurde aktualisiert.');
+    expect(text(f)).toContain('Dockpit hat den Container aktualisiert.');
     expect(notices()).toBe('');
   });
 

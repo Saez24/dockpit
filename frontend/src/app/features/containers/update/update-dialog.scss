@@ -31,3 +31,10 @@ mat-dialog-actions button { min-block-size: 44px; border-radius: var(--r-md); }
   summary { min-block-size: 32px; padding-block: .35rem; }
   .check, input:not([type='checkbox']), mat-dialog-actions button { min-block-size: 32px; }
 }
+
+.settings-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  color: var(--accent);
+}

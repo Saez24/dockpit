@@ -3,6 +3,7 @@
  * Die Vorschau ist die der Bearbeitung plus `update`.
  */
 import { EditPreview } from './edit-spec';
+import { StackResponseError } from './stack';
 
 /** Wert bzw. Liste vor und nach dem Update. */
 export interface ImageValueChange { old: string; new: string }
@@ -38,6 +39,22 @@ export interface UpdateInfo {
  * `paths` höchstens 50; bei `complete: false` sagen `total` und `paths` nichts aus.
  */
 export interface LayerChanges { paths: string[]; total: number; complete: boolean }
+
+/** Laufzeitprüfung: fehlt die Liste, ist nichts zu prüfen; sonst höchstens 50 Pfade, Anzahl und `complete`. */
+export function isLayerChanges(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (typeof v !== 'object' || v === null) return false;
+  const { paths, total, complete } = v as Record<string, unknown>;
+  return typeof complete === 'boolean' && Number.isSafeInteger(total)
+    && Array.isArray(paths) && paths.length <= 50 && paths.every((p) => typeof p === 'string');
+}
+
+/** Vorschau des Einzelcontainers; `impact.changes` in falscher Form → `StackResponseError` (wie beim Stack). */
+export function parseUpdatePreview(v: unknown): UpdatePreview {
+  const preview = v as UpdatePreview | null;
+  if (!preview?.impact || !isLayerChanges(preview.impact.changes)) throw new StackResponseError();
+  return preview;
+}
 
 export interface UpdatePreview extends EditPreview {
   impact: EditPreview['impact'] & { changes?: LayerChanges };
