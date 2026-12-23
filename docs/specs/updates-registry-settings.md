@@ -249,6 +249,7 @@ Offen: klassischer Store, `docker.io` 26.1, Stack `network`. Im containerd-Store
 - `writable_layer`, `origin_unverified` und `inputs_changed` verlangt `deploy` bei jedem Lauf in `acknowledged` (R-3).
 - Compose-Pfad ohne `imageChanges` und `shared_tag` (SC F-5); die Prüfung CU §7.4 gibt es hier nicht.
 - Der Knopf „Images aktualisieren“ für den ganzen Stack bleibt; für ihn gelten `origin_unverified`, `writable_layer` und UR-8 ebenso.
+- **Verweise von außen (N-15):** Nutzt ein Container, der **nicht** mit ersetzt wird (einzeln, anderer Stack, verwaist, inaktives Profil), über `network_mode`, `ipc` oder `pid` `container:<id|name>` einen Container, den der Lauf ersetzt, warnt `check` und nennt ihn; `deploy` verlangt die Warnung in `acknowledged`, bei jedem Lauf. Gilt beim Dienst-Update und beim Knopf für den ganzen Stack. Das Ergebnis bleibt Erfolg: Dockpit verändert diese Container nicht.
 
 **Messung UR-V-5 (2026-12-23, CE 29.10, Compose 2.30.2 und 5.8.0, ohne die Sandbox der Unit):** `--no-deps` beschränkt Pull und Neuerstellung auf die genannten Dienste. Ist nur das Ziel genannt, meldet Compose Exit 0, während Abhängige ohne Netz (`network_mode`), beendet (`pid`) oder nicht neu startbar sind. Ziel und Abhängige in einem Lauf sind für die `service:`-Formen korrekt, für `container:` nicht (Exit 1 bzw. mit 5.8.0 Exit 0 ohne Netz). Ein fehlendes oder gestopptes Namespace-Ziel lässt den laufenden Abhängigen auf `created` zurück. `--no-start` lässt gestoppte Dienste gestoppt, hält aber auch laufende an, deshalb die Trennung je Dienst. Bei Replikaten werden alle neu erstellt. Nicht gemessen: `docker.io` 26.1, klassischer Store, `links`, anonyme Volumes, Lauf innerhalb der Unit.
 
@@ -451,6 +452,7 @@ UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne
 | N-12 | Alter Stack ohne Warnung: auch bei mehreren Images oder abweichendem Entwurf sofort anwenden? | **Nein, dort anhalten** |
 | N-13 | Stack von der Konsole aus demselben Ordner gestartet, dann erstmals mit Dockpit bereitgestellt: keine Übernahme, Compose kann die Container aber ersetzen. Auch warnen? | **Ja, auch beim ersten Bereitstellen warnen** (Nutzerentscheidung, R6c) |
 | N-14 | Dienst-Update: Was geschieht mit Abhängigen (UR-V-5)? | **Mitwählen, ein Lauf** (mit eigenem neuem Image); bei `container:`-Verweisen kein Einzel-Update |
+| N-15 | Container außerhalb des Laufs hängt per `container:` an einem ersetzten? | **Warnen und nennen** (§6.3), nicht ablehnen |
 
 ## 15. Elenas Auflagen
 
