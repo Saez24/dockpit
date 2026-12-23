@@ -45,6 +45,23 @@ Vorgaben aus Spec §2.1 und §2.3: DNS-Name mit Punkt, kein Port, kein IP-Litera
 - Für UR-V-3 zusätzlich eine Antwort mit `http://`-Realm.
 - Alle Test-Container, -Images und -Stacks tragen das Label `dockpit-test=1`.
 
+### Stand Block B (2026-12-23)
+
+Eigene Registry aufgebaut; das ghcr.io-Testpaket steht noch aus (braucht `docker login` durch den Nutzer).
+
+| Baustein | Inhalt |
+|---|---|
+| Netz `dockpit-test-net` | `172.31.250.0/24` |
+| `dockpit-test-registry` | `registry:3`, `172.31.250.10:443`, `htpasswd`, Benutzer `r12`; Name `registry.dockpit.test`. Geprüft: ohne Anmeldung 401, mit 200 |
+| `dockpit-test-edge` | nginx, `172.31.250.11`: `realm.dockpit.test` (`http://`-Realm, Token-Ziel auf Port 80), `redirect.dockpit.test` (Blobs per 307 auf `cdn.dockpit.test`). Protokolliert nur, **ob** `Authorization` ankam. Geprüft: Realm-Antwort und Manifest über die Weiterleitung; der Weg durch `dockerd` ist Block C |
+| Container | `dockpit-test-u1` (`app`), `-u2` (`broken`), `-u3` (`app2`), `-writer`, `-slow` (Version 2 erst nach 45 s gesund), `-local` (UR-V-11: lokal gebaut, gleicher Name in der Registry) |
+| Compose-Ordner | `~/compose/dockpit-test-r12` (`web`, `worker`) und `~/compose/dockpit-test-r7` (`main`, `side` mit `network_mode: service:main`, `other` mit Volume) |
+| Skripte | `~/dockpit-vmtest/r12` auf der VM: `setup.sh`, `images.sh`, `publish-next.sh`; dort auch Kennwort und CA |
+
+- `dockerd` 29.10 nimmt die CA unter `/etc/docker/certs.d` ohne Neustart an.
+- `:latest` ist Version 1, Version 2 liegt unter `:next`. `publish-next.sh` läuft erst nach Dockpits erstem Prüflauf, sonst gäbe es für alle Images `origin_unverified` (Spec §6.4). `r7-side` und `r7-other` haben keine Version 2.
+- Aufräumen nach Block D zusätzlich: `/etc/hosts`-Zeilen mit `# dockpit-test`, `/etc/docker/certs.d/*.dockpit.test`, Netz, Volume `dockpit-test-registry-data`, die beiden Compose-Ordner, `~/dockpit-vmtest/r12`.
+
 ## 5. Schutz der Maschine
 
 - `network` und `~/volumes/network` bleiben unberührt, ebenso die übrigen vorhandenen Stacks.
