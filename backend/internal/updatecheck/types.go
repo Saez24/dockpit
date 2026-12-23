@@ -64,10 +64,7 @@ type Container struct {
 	Compose bool `json:"compose,omitempty"`
 	// Managed is false for Swarm containers and foreign Compose projects:
 	// they are never updated by Dockpit.
-	Managed bool `json:"managed"`
-	// Origin is always empty: the consents are gone. It stays until the web
-	// UI no longer requires the field (registry spec §13, R5).
-	Origin       string    `json:"origin"`
+	Managed      bool      `json:"managed"`
 	Ref          string    `json:"ref"`
 	Status       string    `json:"status"`
 	Code         string    `json:"code"`
