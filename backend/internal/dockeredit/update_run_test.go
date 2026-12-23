@@ -58,3 +58,40 @@ func TestPlanUpdateRefusesID(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// Two plans of an unchanged container use the same objects; a path, volume or
+// network that points elsewhere does not.
+func TestSameObjects(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _, _, _ := newUpdateService(t, nil)
+		plan := func() *PlannedUpdate {
+			p, _, err := s.PlanUpdate(t.Context(), "anna", jfID, updateReq(false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		first := plan()
+		if len(first.Objects.Binds) == 0 || len(first.Objects.Volumes) == 0 {
+			t.Fatalf("fixture without binds or volumes: %+v", first.Objects)
+		}
+		if !first.SameObjects(plan()) {
+			t.Error("unchanged container differs")
+		}
+		for name, change := range map[string]func(o *PlannedObjects){
+			"bind": func(o *PlannedObjects) {
+				for path := range o.Binds {
+					o.Binds[path] = Identity{Root: "/other"}
+				}
+			},
+			"volume":  func(o *PlannedObjects) { o.Volumes = append(o.Volumes, PlannedVolume{Name: "new"}) },
+			"network": func(o *PlannedObjects) { o.NetworkIDs = map[string]string{"lan": "new"} },
+		} {
+			other := plan()
+			change(&other.Objects)
+			if first.SameObjects(other) {
+				t.Errorf("%s: change not seen", name)
+			}
+		}
+	})
+}

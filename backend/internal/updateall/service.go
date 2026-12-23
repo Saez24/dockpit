@@ -308,11 +308,16 @@ func (s *Service) Cancel(user, id string) error {
 		s.audit(ev)
 		return notFound()
 	}
+	defer s.mu.Unlock()
 	ev.Starter, ev.Outcome = r.status.StartedBy, "success"
+	if r.status.Phase == PhaseDone {
+		ev.Outcome = "not_running"
+	}
+	s.audit(ev) // before the end record the cancel leads to
 	switch r.status.Phase {
 	case PhaseDone:
-		ev.Outcome = "not_running"
 	case PhaseReady:
+		s.auditEnd(r, RunCancelled, ReasonCancelled)
 		s.end(r, RunCancelled, ReasonCancelled)
 	default:
 		r.cancel = true
@@ -320,8 +325,6 @@ func (s *Service) Cancel(user, id string) error {
 			r.stop()
 		}
 	}
-	s.mu.Unlock()
-	s.audit(ev)
 	return nil
 }
 

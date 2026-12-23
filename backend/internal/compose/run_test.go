@@ -103,3 +103,17 @@ func TestSameRun(t *testing.T) {
 		t.Error("new confirmation accepted")
 	}
 }
+
+// A container of a service that is no longer in the deployed model refuses the
+// stack as a whole; a run never updates a part it has to guess.
+func TestCheckRunServiceNotInModel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := runStack(t)
+		d.set(runs("vpn"), runs("other"), runs("gone"))
+		_, err := d.s.CheckRun(t.Context(), "alice", "web", []string{"gone", "vpn"}, &AuditEvent{})
+		wantCode(t, err, CodeInvalid)
+		if got := findingCodes(t, err); !slices.Equal(got, []string{FindServiceUnknown}) {
+			t.Errorf("findings = %v", got)
+		}
+	})
+}

@@ -1,6 +1,7 @@
 package updateall
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -48,4 +49,20 @@ func FuzzDecodeApply(f *testing.F) {
 			}
 		}
 	})
+}
+
+// L-3: 64 units with every warning of a container fit into the body.
+func TestDecodeApplyFullPlan(t *testing.T) {
+	codes := `["rollback_data_compat","shared_tag","tag_points_elsewhere","origin_unverified","image_user_root",` +
+		`"image_new_ports","writable_layer","host_network","writable_home","writable_bind","entrypoint_cmd"]`
+	var units, acks []string
+	for i := 1; i <= MaxUnits; i++ {
+		units = append(units, fmt.Sprintf(`"u%d"`, i))
+		acks = append(acks, fmt.Sprintf(`{"unit":"u%d","codes":%s}`, i, codes))
+	}
+	body := `{"confirmNonce":"` + nonce + `","units":[` + strings.Join(units, ",") + `],"acknowledged":[` +
+		strings.Join(acks, ",") + `]}`
+	if _, err := DecodeApply(strings.NewReader(body)); err != nil {
+		t.Errorf("%d bytes: %v", len(body), err)
+	}
 }

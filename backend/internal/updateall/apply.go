@@ -142,9 +142,36 @@ func (s *Service) apply(r *run, release func()) {
 	release()
 
 	s.mu.Lock()
-	ev := AuditEvent{Operation: OpEnd, User: user, JobID: r.status.JobID}
+	defer s.mu.Unlock()
+	outcome, reason := RunCompleted, ""
+	switch {
+	case halt != "":
+		outcome, reason = RunFailed, halt
+	case s.stopping:
+		outcome, reason = RunInterrupted, ReasonShutdown
+	case r.cancel:
+		outcome, reason = RunCancelled, ReasonCancelled
+	}
+	s.auditEnd(r, outcome, reason) // before the run counts as done
+	s.end(r, outcome, reason)
+}
+
+// maxUnitRecords bounds the unit records of one audit event in bytes, so that
+// its line stays below the 32 KiB of the other audit lines.
+const maxUnitRecords = 24 << 10
+
+// auditEnd records the end of a run with every unit as
+// kind:name=outcome/reason. A unit that never got an outcome was not run for
+// the reason of the run. s.mu is held.
+func (s *Service) auditEnd(r *run, outcome, reason string) {
+	ev := AuditEvent{Operation: OpEnd, User: r.status.StartedBy, JobID: r.status.JobID, Outcome: outcome, Reason: reason}
+	size := 0
 	for _, u := range r.status.Units {
-		switch u.Outcome {
+		result, why := u.Outcome, u.Reason
+		if result == "" {
+			result, why = UnitNotRun, reason
+		}
+		switch result {
 		case UnitUpdated:
 			ev.Updated++
 		case UnitRolledBack:
@@ -156,20 +183,17 @@ func (s *Service) apply(r *run, release func()) {
 		case UnitNotRun:
 			ev.NotRun++
 		}
+		if why != "" && !ValidCode(why) {
+			why = ReasonError
+		}
+		record := u.Kind + ":" + u.Name + "=" + result + "/" + why
+		if size += len(record); size > maxUnitRecords {
+			ev.UnitsDropped++
+			continue
+		}
+		ev.Units = append(ev.Units, record)
 	}
-	outcome, reason := RunCompleted, ""
-	switch {
-	case halt != "":
-		outcome, reason = RunFailed, halt
-	case s.stopping:
-		outcome, reason = RunInterrupted, ReasonShutdown
-	case r.cancel:
-		outcome, reason = RunCancelled, ReasonCancelled
-	}
-	ev.Outcome, ev.Reason = outcome, reason
 	s.audit(ev)
-	s.end(r, outcome, reason)
-	s.mu.Unlock()
 }
 
 // done publishes the end of unit i.
@@ -227,10 +251,19 @@ func (s *Service) applyContainer(r *run, i int, user string, acknowledged []stri
 	if !res.Impact.WillStart {
 		return s.refused(ctx, ReasonStopped)
 	}
-	if now.Revision() != p.container.Revision() || res.Update.OldImageID != prev.Update.OldImageID ||
+	if now.Revision() != p.container.Revision() || !now.SameObjects(p.container) ||
+		res.Update.OldImageID != prev.Update.OldImageID ||
 		res.Update.NewImageID != prev.Update.NewImageID ||
 		slices.ContainsFunc(res.Warnings, func(w string) bool { return !slices.Contains(prev.Warnings, w) }) {
 		return s.refused(ctx, CodeConflict)
+	}
+	// The check can take long: a helper that started to stop meanwhile
+	// replaces no container. A cancel by an admin lets this unit end.
+	s.mu.Lock()
+	stopping := s.stopping
+	s.mu.Unlock()
+	if stopping {
+		return unitResult{outcome: UnitNotRun, reason: ReasonShutdown}
 	}
 	job, start, err := s.Containers.StartUpdate(ctx, user, now, acknowledged)
 	s.editAudit(start)

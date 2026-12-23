@@ -365,6 +365,9 @@ func updateAllAttrs(ev updateall.AuditEvent) []any {
 	if len(ev.Units) > 0 {
 		attrs = append(attrs, "units", ev.Units)
 	}
+	if ev.UnitsDropped > 0 {
+		attrs = append(attrs, "units_dropped", ev.UnitsDropped)
+	}
 	if ev.Operation == updateall.OpEnd {
 		attrs = append(attrs, "updated", ev.Updated, "rolled_back", ev.RolledBack, "failed", ev.Failed,
 			"skipped", ev.Skipped, "not_run", ev.NotRun)

@@ -383,8 +383,12 @@ func TestCancelPreparation(t *testing.T) {
 		}
 		wantList(t, "cancelled pulls", f.cancelled, "a")
 		wantList(t, "pulls", f.calls("pull"), "a")
-		if ev := f.events[len(f.events)-1]; ev.User != "bob" || ev.Starter != "ann" {
-			t.Errorf("cancel record %+v", ev)
+		cancel, end := f.events[len(f.events)-2], f.events[len(f.events)-1]
+		if cancel.User != "bob" || cancel.Starter != "ann" {
+			t.Errorf("cancel record %+v", cancel)
+		}
+		if end.Operation != OpEnd || end.Outcome != RunCancelled {
+			t.Errorf("end record %+v", end)
 		}
 	})
 }
@@ -478,5 +482,145 @@ func TestWithoutContainers(t *testing.T) {
 		if !slices.ContainsFunc(got.Skipped, func(k Skipped) bool { return k.Reason == ReasonUnsupported }) {
 			t.Errorf("skipped %+v", got.Skipped)
 		}
+	})
+}
+
+// M-1: a helper that starts to stop during the repeated check replaces no
+// container; a cancel by an admin lets the current unit end.
+func TestStopDuringCheck(t *testing.T) {
+	tests := []struct {
+		name    string
+		during  func(s *Service, id string)
+		want    []string
+		updates []string
+		outcome string
+	}{
+		{"helper stops", func(s *Service, _ string) { s.Interrupt() },
+			[]string{"a=not_run/shutdown", "b=not_run/shutdown"}, nil, RunInterrupted},
+		{"admin cancels", func(s *Service, id string) { _ = s.Cancel("bob", id) },
+			[]string{"a=updated/", "b=not_run/cancelled"}, []string{"a"}, RunCancelled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFake()
+				f.single("a", "b")
+				s := f.service()
+				st := prepared(t, s)
+				f.onPlan = func() { tt.during(s, st.JobID) }
+				got := applied(t, s, st, all(st))
+				wantList(t, "units", states(got), tt.want...)
+				wantList(t, "updates", f.calls("update"), tt.updates...)
+				if got.Outcome != tt.outcome || f.locked {
+					t.Errorf("outcome %q, locked %v", got.Outcome, f.locked)
+				}
+			})
+		})
+	}
+}
+
+// L-1: a bind, volume or network that points elsewhere skips the unit.
+func TestChangedObjects(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		f.single("bind", "network", "same", "volume")
+		s := f.service()
+		st := prepared(t, s)
+		f.objects["bind"] = dockeredit.PlannedObjects{Binds: map[string]dockeredit.Identity{"/srv": {Root: "/other"}}}
+		f.objects["network"] = dockeredit.PlannedObjects{NetworkIDs: map[string]string{"lan": "new"}}
+		f.objects["volume"] = dockeredit.PlannedObjects{Volumes: []dockeredit.PlannedVolume{{Name: "data"}}}
+		got := applied(t, s, st, all(st))
+		wantList(t, "units", states(got), "bind=skipped/conflict", "network=skipped/conflict", "same=updated/",
+			"volume=skipped/conflict")
+	})
+}
+
+// L-2: the end of a run records every unit, also when the preparation ends it.
+func TestEndRecords(t *testing.T) {
+	end := func(f *fake) AuditEvent {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.events[len(f.events)-1]
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		f.single("a", "b")
+		f.outcome["a"] = dockeredit.OutcomeRolledBack
+		s := f.service()
+		st := prepared(t, s)
+		req := all(st)
+		req.Units = req.Units[:1]
+		applied(t, s, st, req)
+		ev := end(f)
+		wantList(t, "apply end", ev.Units, "container:a=rolled_back/", "container:b=skipped/not_selected")
+
+		// A plan that is cancelled ends too.
+		st = prepared(t, s)
+		if err := s.Cancel("bob", st.JobID); err != nil {
+			t.Fatal(err)
+		}
+		ev = end(f)
+		if ev.Operation != OpEnd || ev.Outcome != RunCancelled || ev.NotRun != 2 {
+			t.Errorf("cancelled plan: %+v", ev)
+		}
+
+		f.authorized = false
+		prepared(t, s)
+		ev = end(f)
+		if ev.Operation != OpEnd || ev.Outcome != RunFailed || ev.Reason != ReasonNotAuthorized || ev.User != "ann" {
+			t.Errorf("not authorized: %+v", ev)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		f.single("a", "b")
+		f.planErr["b"] = &dockeredit.Error{Code: CodeInsufficientSpace}
+		prepared(t, f.service())
+		ev := end(f)
+		if ev.Operation != OpEnd || ev.Outcome != RunFailed || ev.Reason != CodeInsufficientSpace {
+			t.Errorf("failed preparation: %+v", ev)
+		}
+		wantList(t, "prepare end", ev.Units, "container:a=not_run/insufficient_space")
+	})
+}
+
+func TestEndRecordBound(t *testing.T) {
+	var got AuditEvent
+	s := &Service{Audit: func(ev AuditEvent) { got = ev }}
+	r := &run{}
+	for range MaxUnits {
+		r.status.Units = append(r.status.Units, Unit{Kind: KindContainer, Name: strings.Repeat("n", 1000)})
+	}
+	s.auditEnd(r, RunCompleted, "")
+	size := 0
+	for _, u := range got.Units {
+		size += len(u)
+	}
+	if size > maxUnitRecords || got.UnitsDropped == 0 || len(got.Units)+got.UnitsDropped != MaxUnits {
+		t.Errorf("%d bytes, %d units, %d dropped", size, len(got.Units), got.UnitsDropped)
+	}
+}
+
+// L-4: a unit whose lists cannot be shown in full is left out alone.
+func TestTooLongLists(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		many := make([]string, maxListed+1)
+		for i := range many {
+			many[i] = fmt.Sprintf("n%d", i)
+		}
+		f := newFake()
+		f.single("containers", "fine", "stacks")
+		f.shared["containers"] = dockeredit.SharedTag{Containers: many}
+		f.shared["fine"] = dockeredit.SharedTag{Containers: many[:maxListed], Stacks: many[:maxListed]}
+		f.shared["stacks"] = dockeredit.SharedTag{Stacks: many}
+		f.member("web", "app", "example.org")
+		f.results["web"] = compose.CheckResult{Selection: &compose.Selection{Selected: many[:1], Added: many[1:]}}
+		st := prepared(t, f.service())
+		var skipped []string
+		for _, k := range st.Skipped {
+			skipped = append(skipped, k.Name+":"+k.Reason)
+		}
+		wantList(t, "skipped", skipped, "web:too_many_services", "containers:too_many_shared", "stacks:too_many_shared")
+		wantList(t, "units", states(st), "fine=/")
 	})
 }

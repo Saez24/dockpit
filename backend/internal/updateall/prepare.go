@@ -16,6 +16,7 @@ import (
 
 // Bounds of what a plan shows.
 const (
+	maxListed      = 64       // services of a unit, names of a shared tag
 	maxWarningText = 64 << 10 // values of the warnings of one stack unit
 	maxPathBytes   = 64 << 10 // changed paths of the whole plan (§6.2)
 )
@@ -193,23 +194,25 @@ func (s *Service) prepare(ctx context.Context, r *run, list *updatecheck.List) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	outcome, reason := RunCompleted, ""
 	switch {
 	case s.stopping:
-		s.end(r, RunInterrupted, ReasonShutdown)
+		outcome, reason = RunInterrupted, ReasonShutdown
 	case r.cancel:
-		s.end(r, RunCancelled, ReasonCancelled)
+		outcome, reason = RunCancelled, ReasonCancelled
 	case halt != "":
-		s.end(r, RunFailed, halt)
+		outcome, reason = RunFailed, halt
 	case !authorized:
-		s.end(r, RunFailed, ReasonNotAuthorized)
-	case units == 0:
-		s.end(r, RunCompleted, "")
-	default:
+		outcome, reason = RunFailed, ReasonNotAuthorized
+	case units > 0:
 		r.status.Phase, r.expires = PhaseReady, s.now().Add(nonceTTL)
 		if !r.dropped {
 			r.nonce = randomID()
 		}
+		return
 	}
+	s.auditEnd(r, outcome, reason)
+	s.end(r, outcome, reason)
 }
 
 // contextReason is why the context of the preparation ended.
@@ -320,6 +323,9 @@ func (s *Service) prepareStack(ctx context.Context, user string, c candidate, un
 		return nil, &refusal{reason: ReasonTooManyWarns}
 	}
 	unit.Services = slices.Concat(res.Selection.Selected, res.Selection.Added)
+	if len(unit.Services) > maxListed {
+		return nil, &refusal{reason: ReasonTooManyServices}
+	}
 	slices.Sort(unit.Services)
 	unit.StoppedServices = append(unit.StoppedServices, res.Selection.Stopped...)
 	unit.Acknowledge = append(unit.Acknowledge, res.NeedsAck...)
@@ -426,6 +432,9 @@ func (s *Service) prepareContainer(ctx context.Context, user string, c candidate
 	res := p.Preview
 	if !res.Impact.WillStart {
 		return nil, &refusal{reason: ReasonStopped}
+	}
+	if len(res.Update.SharedTag.Containers) > maxListed || len(res.Update.SharedTag.Stacks) > maxListed {
+		return nil, &refusal{reason: ReasonTooManyShared}
 	}
 	unit.Ref = res.Update.Ref
 	unit.Acknowledge = append(unit.Acknowledge, res.Warnings...)

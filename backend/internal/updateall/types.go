@@ -54,22 +54,26 @@ const (
 // Reasons of a skipped or not run entry, and of a failed run, besides the
 // codes of the single operations. Clients branch on them.
 const (
-	ReasonUnmanaged     = "unmanaged"
-	ReasonLocal         = "local"
-	ReasonPinned        = "pinned"
-	ReasonError         = "error"
-	ReasonDockpitStack  = "dockpit_stack"
-	ReasonStopped       = "stopped"
-	ReasonUnitLimit     = "unit_limit"
-	ReasonTakeover      = "takeover"
-	ReasonForeignDraft  = "foreign_draft"
-	ReasonTooManyWarns  = "too_many_warnings"
-	ReasonNoService     = "no_service"
-	ReasonNotSelected   = "not_selected"
-	ReasonCancelled     = "cancelled"
-	ReasonTimeout       = "timeout"
-	ReasonShutdown      = "shutdown"
-	ReasonNotAuthorized = "not_authorized"
+	ReasonUnmanaged    = "unmanaged"
+	ReasonLocal        = "local"
+	ReasonPinned       = "pinned"
+	ReasonError        = "error"
+	ReasonDockpitStack = "dockpit_stack"
+	ReasonStopped      = "stopped"
+	ReasonUnitLimit    = "unit_limit"
+	ReasonTakeover     = "takeover"
+	ReasonForeignDraft = "foreign_draft"
+	ReasonTooManyWarns = "too_many_warnings"
+	// ReasonTooManyShared and ReasonTooManyServices: a list too long to show;
+	// nothing is confirmed that is not shown.
+	ReasonTooManyShared   = "too_many_shared"
+	ReasonTooManyServices = "too_many_services"
+	ReasonNoService       = "no_service"
+	ReasonNotSelected     = "not_selected"
+	ReasonCancelled       = "cancelled"
+	ReasonTimeout         = "timeout"
+	ReasonShutdown        = "shutdown"
+	ReasonNotAuthorized   = "not_authorized"
 	// ReasonVerify: a compose unit failed its verification; no further
 	// compose unit runs.
 	ReasonVerify      = "verify"
@@ -177,8 +181,9 @@ const (
 	MaxUnits = 64
 	// MaxSkipped bounds the skipped list of an answer.
 	MaxSkipped = 1024
-	// MaxApplyBody bounds the body of apply.
-	MaxApplyBody = 8 << 10
+	// MaxApplyBody bounds the body of apply: 64 units with every warning of a
+	// container acknowledged.
+	MaxApplyBody = 16 << 10
 	maxCodes     = 16
 )
 
@@ -210,7 +215,7 @@ type ApplyRequest struct {
 	Acknowledged []Acknowledgement `json:"acknowledged"`
 }
 
-// DecodeApply reads an apply body strictly (8 KiB, unknown fields, duplicate
+// DecodeApply reads an apply body strictly (16 KiB, unknown fields, duplicate
 // keys and trailing data rejected) and checks the form of every value.
 func DecodeApply(r io.Reader) (*ApplyRequest, error) {
 	var a ApplyRequest
@@ -253,8 +258,10 @@ type AuditEvent struct {
 	Operation, Outcome string
 	// User acts; Starter prepared the run, set where it can be another admin.
 	User, Starter, JobID, Reason string
-	// Units are the chosen units as kind:name.
-	Units []string
+	// Units are the chosen units as kind:name; at the end of a run all units
+	// as kind:name=outcome/reason, UnitsDropped counts those cut for size.
+	Units        []string
+	UnitsDropped int
 	// The counts of update_all_end.
 	Updated, RolledBack, Failed, Skipped, NotRun int
 }

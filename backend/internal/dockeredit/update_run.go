@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
+	"slices"
 )
 
 // Container updates of a helper run ("Alle aktualisieren", registry spec §7):
@@ -15,8 +17,26 @@ import (
 type PlannedUpdate struct {
 	// Preview is the preview response without a confirmation.
 	Preview *UpdatePreviewResult
+	// Objects are the host objects the new container would use.
+	Objects PlannedObjects
 
 	plan *Plan
+}
+
+// PlannedObjects identify what a plan binds beyond the revision and the
+// images: the host files behind its bind mounts, its named volumes and its
+// networks.
+type PlannedObjects struct {
+	Binds      map[string]Identity
+	Volumes    []PlannedVolume
+	NetworkIDs map[string]string
+}
+
+// SameObjects reports whether p and other would use the same host objects. A
+// path, volume or network name can point at something else between two plans.
+func (p *PlannedUpdate) SameObjects(other *PlannedUpdate) bool {
+	a, b := p.Objects, other.Objects
+	return maps.Equal(a.Binds, b.Binds) && slices.Equal(a.Volumes, b.Volumes) && maps.Equal(a.NetworkIDs, b.NetworkIDs)
 }
 
 // Revision is the revision of the container the plan was made for.
@@ -50,7 +70,8 @@ func (s *Service) PlanUpdate(ctx context.Context, user, id string, req *UpdatePr
 		return fail(e)
 	}
 	ev.Outcome = "success"
-	return &PlannedUpdate{Preview: res, plan: plan}, ev, nil
+	return &PlannedUpdate{Preview: res, plan: plan,
+		Objects: PlannedObjects{Binds: plan.Binds, Volumes: plan.Volumes, NetworkIDs: plan.NetworkIDs}}, ev, nil
 }
 
 // StartUpdate is [Service.UpdateApply] for a helper run that holds the job

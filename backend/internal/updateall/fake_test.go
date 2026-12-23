@@ -47,8 +47,12 @@ type fake struct {
 	deploy   map[string]error
 	planned  map[*compose.PlannedRun]string
 
-	// onRun is called while a unit is changed.
-	onRun func(name string)
+	objects map[string]dockeredit.PlannedObjects
+	shared  map[string]dockeredit.SharedTag
+
+	// onRun is called while a unit is changed, onPlan during a preview.
+	onRun  func(name string)
+	onPlan func()
 
 	authorized bool
 	locked     bool
@@ -64,6 +68,7 @@ func newFake() *fake {
 		pullCode: map[string]string{}, results: map[string]compose.CheckResult{}, checkErr: map[string]error{},
 		jobs: map[string]compose.JobStatus{}, deploy: map[string]error{}, authorized: true,
 		planned: map[*compose.PlannedRun]string{},
+		objects: map[string]dockeredit.PlannedObjects{}, shared: map[string]dockeredit.SharedTag{},
 	}
 }
 
@@ -149,6 +154,9 @@ func (f *fake) RegistryPause(domain string) string {
 }
 
 func (f *fake) PlanUpdate(_ context.Context, _, id string, _ *dockeredit.UpdatePreviewRequest) (*dockeredit.PlannedUpdate, *dockeredit.AuditEvent, error) {
+	if f.onPlan != nil {
+		f.onPlan()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ev := &dockeredit.AuditEvent{ContainerID: id}
@@ -158,7 +166,8 @@ func (f *fake) PlanUpdate(_ context.Context, _, id string, _ *dockeredit.UpdateP
 	res := &dockeredit.UpdatePreviewResult{Warnings: slices.Clone(f.warnings[id])}
 	res.Impact.WillStart = !f.stopped[id]
 	res.Update.Ref = "example.org/" + id + ":latest"
-	return &dockeredit.PlannedUpdate{Preview: res}, ev, nil
+	res.Update.SharedTag = f.shared[id]
+	return &dockeredit.PlannedUpdate{Preview: res, Objects: f.objects[id]}, ev, nil
 }
 
 func (f *fake) StartUpdate(_ context.Context, _ string, p *dockeredit.PlannedUpdate,

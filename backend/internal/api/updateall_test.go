@@ -3,6 +3,8 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"github.com/Saez24/dockpit/internal/updateall"
 )
 
 const (
@@ -55,7 +57,7 @@ func TestUpdateAllRouteGates(t *testing.T) {
 	check("POST", runPath+"/x/cancel", "", nil, s, 404, "not_found")
 	check("POST", posts[1], runApply, map[string]string{"Content-Type": "text/plain"}, s, 415, "unsupported_media_type")
 	for _, body := range []string{`{}`, strings.Replace(runApply, `"units"`, `"x":1,"units"`, 1), runApply + `{}`,
-		runApply + strings.Repeat(" ", 8<<10)} {
+		runApply + strings.Repeat(" ", updateall.MaxApplyBody)} {
 		check("POST", posts[1], body, nil, s, 400, "invalid_input")
 	}
 	if got := h.got(); len(got) != 0 {
