@@ -107,8 +107,9 @@ func DecodeDeploy(r io.Reader) (DeployRequest, error) {
 		return v, err
 	}
 	bad := v.ConfirmNonce == "" || len(v.ConfirmNonce) > maxConfirm || len(v.ConfirmName) > maxConfirm ||
-		len(v.Acknowledged) > 4 || slices.ContainsFunc(v.Acknowledged, func(a string) bool {
-		return a != AckWarnings && a != AckTakeover && a != AckForeignDraft && a != AckOriginUnverified
+		len(v.Acknowledged) > 5 || slices.ContainsFunc(v.Acknowledged, func(a string) bool {
+		return a != AckWarnings && a != AckTakeover && a != AckForeignDraft && a != AckOriginUnverified &&
+			a != AckWritableLayer
 	})
 	if bad {
 		return v, &Error{Code: CodeBadRequest}

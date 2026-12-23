@@ -464,6 +464,13 @@ func checkStackServicePreview(sv *dockeredit.StackServicePreview, warnings map[s
 	case (sv.Impact != nil) != (sv.Action == dockeredit.StackActionReplace):
 		return stackBad("services.impact")
 	}
+	if sv.Impact != nil {
+		if err := checkLayerChanges(sv.Warnings, sv.Impact.Changes); err != nil {
+			return stackBad("services.impact.changes")
+		}
+	} else if slices.Contains(sv.Warnings, dockeredit.WarnWritableLayer) {
+		return stackBad("services.warnings")
+	}
 	for _, c := range sv.Changes {
 		if c.Path == "" || !safeText(c.Path, maxStackChangePath) {
 			return stackBad("services.changes.path")

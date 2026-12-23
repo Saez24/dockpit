@@ -78,7 +78,7 @@ func (f *stackUpdateFixture) updateApply(t *testing.T, nonce string) (string, *A
 	t.Helper()
 	ev := &AuditEvent{Operation: "stack_update_apply_start", Kind: KindStackUpdate, Name: testStackName, User: f.user}
 	id, err := f.s.ApplyStackUpdate(t.Context(), f.user, testGrant, testStackName,
-		&ApplyRequest{ConfirmNonce: nonce, ConfirmName: testStackName}, ev)
+		&UpdateApplyRequest{ConfirmNonce: nonce, Acknowledged: allWarnings}, ev)
 	return id, ev, err
 }
 
@@ -768,13 +768,6 @@ func TestStackUpdateApplyRecheckAndNonce(t *testing.T) {
 				t.Errorf("update nonce accepted as %s", kind)
 			}
 		}
-		n = f.updateNonce(t)
-		ev := &AuditEvent{}
-		if _, err := f.s.ApplyStackUpdate(t.Context(), f.user, testGrant, testStackName,
-			&ApplyRequest{ConfirmNonce: n, ConfirmName: "Media"}, ev); !isCode(err, ErrCodeDenied) {
-			t.Errorf("wrong name: %v", err)
-		}
-
 		n = f.updateNonce(t)
 		moveTag(f.e.fakeEngine, updImgOther)
 		if _, _, err := f.updateApply(t, n); !isCode(err, ErrCodeConflict) {

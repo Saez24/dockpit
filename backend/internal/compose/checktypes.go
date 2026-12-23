@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
@@ -43,6 +44,9 @@ const (
 	// AckOriginUnverified is asked for on every run that may replace an image
 	// without a proof of origin (registry spec §6.2, R-3).
 	AckOriginUnverified = "origin_unverified"
+	// AckWritableLayer is asked for on every run that may replace a container
+	// with changes of its own (§6.2, R-3).
+	AckWritableLayer = "writable_layer"
 )
 
 // Levels of a warning.
@@ -140,6 +144,8 @@ type Warning struct {
 	Value   string `json:"value"`
 	// New reports a warning the last successful deployment did not have.
 	New bool `json:"new"`
+	// Changes comes with the warning writable_layer only.
+	Changes *dockeredit.LayerChanges `json:"changes,omitempty"`
 }
 
 // CheckVariable is a variable the file uses.

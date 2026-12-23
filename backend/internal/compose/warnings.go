@@ -40,6 +40,7 @@ const (
 	WarnPolicyDevice      = "policy_device"
 	WarnPolicyUnreadable  = "policy_unreadable"
 	WarnOriginUnverified  = "origin_unverified"
+	WarnWritableLayer     = dockeredit.WarnWritableLayer
 )
 
 // harmlessKeys and reviewedKeys are the service keys that need no
@@ -95,6 +96,7 @@ type warning struct {
 	code, level, service, key string
 	full                      string
 	shown                     string
+	changes                   *dockeredit.LayerChanges // writable_layer only
 }
 
 // valueHash identifies a warning across deployments (code, service, value).
@@ -105,6 +107,15 @@ type warningList struct {
 	list      []warning
 	seen      map[[4]string]bool
 	truncated bool
+}
+
+// addLayer records that replacing the containers of service loses files.
+func (l *warningList) addLayer(service string, changes *dockeredit.LayerChanges) {
+	before := len(l.list)
+	l.add(dockeredit.WarnWritableLayer, LevelHigh, service, "", object{"service": service}, nil)
+	if len(l.list) > before {
+		l.list[before].changes = changes
+	}
 }
 
 // add records a warning; shown nil means the full value may be displayed.

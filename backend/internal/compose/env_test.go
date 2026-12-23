@@ -65,6 +65,8 @@ type env struct {
 	mounted     []dockeredit.MountEntry
 	// images are image inspects by reference.
 	images map[string]string
+	// changes are the answers of /changes by container ID, "[]" without one.
+	changes map[string]string
 	// The changes asked of Docker.
 	netList     []dockeredit.StackNetworkInfo
 	madeNets    []dockeredit.ExternalNetworkBody
@@ -112,6 +114,13 @@ func inspect(objects map[string]string, name string) ([]byte, error) {
 
 func (e *env) ContainerInspect(_ context.Context, id string, _ bool) ([]byte, error) {
 	return inspect(e.inspects, id)
+}
+
+func (e *env) ContainerChanges(_ context.Context, id string) ([]byte, error) {
+	if raw, ok := e.changes[id]; ok {
+		return []byte(raw), nil
+	}
+	return []byte("[]"), nil
 }
 
 func (e *env) NetworkInspect(_ context.Context, name string) ([]byte, error) {

@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Saez24/dockpit/internal/compose"
+	"github.com/Saez24/dockpit/internal/dockeredit"
 	"github.com/Saez24/dockpit/internal/registryauth"
 )
 
@@ -39,7 +40,7 @@ var (
 		compose.WarnBindProject, compose.WarnBindOwnerManual, compose.WarnParentWritable, compose.WarnVolumeOpts,
 		compose.WarnVolumeDriver, compose.WarnVolumeDiverged, compose.WarnNetworkDiverged, compose.WarnNetworkDriver,
 		compose.WarnForeignResource, compose.WarnLoggingRemote, compose.WarnReservedPort, compose.WarnNameIgnored,
-		compose.WarnOverrideIgnored, compose.WarnDotenvDiffers, compose.WarnDotenvIncluded, compose.WarnOrphaned,
+		compose.WarnOverrideIgnored, compose.WarnWritableLayer, compose.WarnDotenvDiffers, compose.WarnDotenvIncluded, compose.WarnOrphaned,
 		compose.WarnUnreviewed, compose.WarnPolicyBindRoot, compose.WarnPolicyRegistry,
 		compose.WarnPolicyHostNetwork, compose.WarnPolicyCapAdd, compose.WarnPolicyDevice,
 		compose.WarnPolicyUnreadable, compose.WarnOriginUnverified)
@@ -47,7 +48,7 @@ var (
 		registryauth.SkipUnavailable)
 	composeLevels = setOf(compose.LevelNormal, compose.LevelHigh)
 	composeAcks   = setOf(compose.AckWarnings, compose.AckTakeover, compose.AckForeignDraft,
-		compose.AckOriginUnverified)
+		compose.AckOriginUnverified, compose.AckWritableLayer)
 	composeReasonsDraft = setOf(compose.DraftOthersWritable, compose.DraftNotOwner, compose.DraftOwnerChanged,
 		compose.DraftContainerWrites, compose.DraftBindProject)
 
@@ -154,7 +155,9 @@ func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error
 	})
 	ok = ok && !slices.ContainsFunc(out.Warnings, func(w compose.Warning) bool {
 		return !composeWarningCodes[w.Code] || !composeLevels[w.Level] || w.Line < 0 ||
-			!shortText(w.Service, w.Key, w.Value)
+			!shortText(w.Service, w.Key, w.Value) ||
+			(w.Code == compose.WarnWritableLayer) != (w.Changes != nil) ||
+			w.Changes != nil && !dockeredit.ValidLayerChanges(w.Changes)
 	})
 	ok = ok && !slices.ContainsFunc(out.Plan.Services, func(s compose.PlanService) bool {
 		return !shortText(s.Name, s.Image) ||
@@ -181,6 +184,11 @@ func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error
 func auditCheck(ev *compose.AuditEvent, out *compose.CheckResult) {
 	ev.Revision, ev.ModelHash, ev.NeedsAck = out.Revision, out.ModelHash, out.NeedsAck
 	ev.ForceRecreate = out.Plan.ForceRecreate
+	for _, w := range out.Warnings {
+		if w.Changes != nil {
+			ev.ChangedFiles += w.Changes.Total
+		}
+	}
 	for _, w := range out.Warnings[:min(len(out.Warnings), maxAuditedWarnings)] {
 		// A service name is the only text of the model that is logged.
 		service := w.Service

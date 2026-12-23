@@ -34,6 +34,8 @@ type StackUpdatePreviewRequest struct {
 	Updates     []StackUpdateRef `json:"updates"`
 	WaitSeconds int              `json:"waitSeconds"`
 	KeepBackup  bool             `json:"keepBackup"`
+	// skipSizes: an apply judges warnings only and leaves the time to them.
+	skipSizes bool
 }
 
 // StackUpdateInfo is one moved tag of the preview response.
@@ -411,20 +413,9 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 	if err != nil {
 		return nil, err
 	}
-	shared := map[string]SharedTag{}
-	for _, tag := range t.plan.Tags {
-		containers, stacks, err := s.Updates.SharedRef(ctx, tag.Ref, "")
-		if err != nil {
-			return nil, editErr(ErrCodeDockerUnavailable, err)
-		}
-		stacks = slices.DeleteFunc(slices.Clone(stacks), func(n string) bool { return n == name })
-		shared[tag.Ref] = SharedTag{Containers: append([]string{}, containers...), Stacks: append([]string{}, stacks...)}
-	}
-	result := s.stackUpdateResult(ctx, user, b, t, shared, req)
-	for i := range result.Services {
-		if sv := &result.Services[i]; unverified[sv.Service] {
-			sv.Warnings = append(sv.Warnings, WarnOriginUnverified)
-		}
+	result, err := s.judgeStackUpdate(ctx, user, name, b, t, unverified, req, ev)
+	if err != nil {
+		return nil, err
 	}
 	resolved.addTo(result)
 	hidden.redact(result)
@@ -433,6 +424,7 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 	if forward > StackJobBudgetSeconds || rollback > StackRollbackBudgetSeconds {
 		return nil, stackErr(ErrCodeStackBudget, nil, &StackFailure{EstimatedSeconds: forward, BudgetSeconds: StackJobBudgetSeconds})
 	}
+	t.plan.Warnings = stackWarningKeys(result)
 	digest, err := t.plan.digest()
 	if err != nil {
 		return nil, editErr(ErrCodeInternal, err)
@@ -444,7 +436,7 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 		Kind: KindStackUpdate, User: user, GrantHash: grant, ContainerID: name, Name: name, Revision: b.rev,
 		// The stored plan carries no env values: apply rebuilds it.
 		PlanHash: digest, KeepBackup: req.KeepBackup, WaitSeconds: req.WaitSeconds,
-		Stack: &stackPlan{Stack: t.plan.Stack, Revision: t.plan.Revision, Tags: t.plan.Tags},
+		Stack: &stackPlan{Stack: t.plan.Stack, Revision: t.plan.Revision, Tags: t.plan.Tags, Warnings: t.plan.Warnings},
 	}, s.now())
 	if err != nil {
 		return nil, editErr(ErrCodeTooManyNonces, err)
@@ -498,11 +490,33 @@ func (s *Service) stackCandidates(ctx context.Context, b *stackUpdateBase, updat
 	return unverified, nil
 }
 
+// stackOrigins returns the services of updates whose running image has no
+// proof of origin. Unlike [Service.stackCandidates] it judges nothing else: an
+// apply does not depend on the latest check.
+func (s *Service) stackOrigins(ctx context.Context, b *stackUpdateBase, updates []StackUpdateRef) (map[string]bool, error) {
+	if s.Updates == nil {
+		return nil, editErr(ErrCodeCheckDisabled, nil)
+	}
+	unverified := map[string]bool{}
+	for _, u := range updates {
+		for _, sp := range b.servicesOf(u.Ref) {
+			c, err := s.Updates.UpdateCandidate(ctx, sp.OldID)
+			if err != nil {
+				return nil, editErr(ErrCodeDockerUnavailable, err)
+			}
+			if c.OriginUnverified {
+				unverified[sp.Service] = true
+			}
+		}
+	}
+	return unverified, nil
+}
+
 // stackUpdateResult is the preview response: that of a deployment plus the
 // moved tags, the image changes and the update warnings.
 func (s *Service) stackUpdateResult(ctx context.Context, user string, b *stackUpdateBase, t *stackUpdateTarget, shared map[string]SharedTag, req *StackUpdatePreviewRequest) *StackPreviewResult {
 	r := s.stackPreviewResult(ctx, user, b.def, t.plan, t.checked, &StackPreviewRequest{
-		Revision: b.rev, WaitSeconds: req.WaitSeconds, KeepBackup: req.KeepBackup,
+		Revision: b.rev, WaitSeconds: req.WaitSeconds, KeepBackup: req.KeepBackup, skipSizes: req.skipSizes,
 	})
 	for i := range r.Services {
 		sv := &r.Services[i]
@@ -531,12 +545,94 @@ func (s *Service) stackUpdateResult(ctx context.Context, user string, b *stackUp
 	return r
 }
 
+// judgeStackUpdate builds the preview of a stack update with every warning.
+// Preview and apply judge with it.
+func (s *Service) judgeStackUpdate(ctx context.Context, user, name string, b *stackUpdateBase, t *stackUpdateTarget,
+	unverified map[string]bool, req *StackUpdatePreviewRequest, ev *AuditEvent) (*StackPreviewResult, error) {
+	shared := map[string]SharedTag{}
+	for _, tag := range t.plan.Tags {
+		containers, stacks, err := s.Updates.SharedRef(ctx, tag.Ref, "")
+		if err != nil {
+			return nil, editErr(ErrCodeDockerUnavailable, err)
+		}
+		stacks = slices.DeleteFunc(slices.Clone(stacks), func(n string) bool { return n == name })
+		shared[tag.Ref] = SharedTag{Containers: append([]string{}, containers...), Stacks: append([]string{}, stacks...)}
+	}
+	result := s.stackUpdateResult(ctx, user, b, t, shared, req)
+	for i := range result.Services {
+		if sv := &result.Services[i]; unverified[sv.Service] {
+			sv.Warnings = append(sv.Warnings, WarnOriginUnverified)
+		}
+	}
+	s.stackLayerWarnings(ctx, result, ev)
+	return result, nil
+}
+
+// stackLayerWarnings warns for every replaced service whose container has
+// changes of its own.
+func (s *Service) stackLayerWarnings(ctx context.Context, result *StackPreviewResult, ev *AuditEvent) {
+	var replaced []*StackServicePreview
+	var ids []string
+	for i := range result.Services {
+		if sv := &result.Services[i]; sv.Action == StackActionReplace && sv.Impact != nil {
+			replaced, ids = append(replaced, sv), append(ids, sv.OldID)
+		}
+	}
+	var warned []*LayerChanges
+	total := 0
+	for i, layer := range MeasureLayers(ctx, s.Engine, ids) {
+		if !layer.Warns() {
+			continue
+		}
+		replaced[i].Warnings = append(replaced[i].Warnings, WarnWritableLayer)
+		replaced[i].Impact.Changes = layer
+		warned, total = append(warned, layer), total+layer.Total
+	}
+	CapLayerPaths(warned)
+	if ev != nil {
+		ev.ChangedFiles = total
+	}
+}
+
+// stackWarningKeys lists the warnings of a preview as "service:code".
+func stackWarningKeys(r *StackPreviewResult) []string {
+	keys := []string{}
+	for _, w := range r.Warnings {
+		keys = append(keys, ":"+w)
+	}
+	for _, sv := range r.Services {
+		for _, w := range sv.Warnings {
+			keys = append(keys, sv.Service+":"+w)
+		}
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// warningCodes are the codes of the keys of [stackWarningKeys].
+func warningCodes(keys []string) []string {
+	var out []string
+	for _, k := range keys {
+		out = append(out, k[strings.LastIndexByte(k, ':')+1:])
+	}
+	return out
+}
+
 // ApplyStackUpdate starts the update prepared by
 // [Service.PreviewStackUpdate]. The plan is rebuilt from deployed.yaml and
 // fresh Docker state and must hash to the previewed one. No registry is
 // asked. ev is the apply_start audit event of the caller.
-func (s *Service) ApplyStackUpdate(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *ApplyRequest, ev *AuditEvent) (string, error) {
-	jobID, err := s.applyStackJob(ctx, user, grant, name, req, ev, KindStackUpdate, s.prepareStackUpdate)
+func (s *Service) ApplyStackUpdate(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *UpdateApplyRequest, ev *AuditEvent) (string, error) {
+	if req == nil {
+		return "", editErr(ErrCodeInvalid, nil)
+	}
+	confirm := func(plan *Plan) error {
+		if e := requireAck(warningCodes(plan.Stack.Warnings), req.Acknowledged); e != nil {
+			return e
+		}
+		return nil
+	}
+	jobID, err := s.applyStackJob(ctx, user, grant, name, req.ConfirmNonce, confirm, ev, KindStackUpdate, s.prepareStackUpdate)
 	return jobID, stackEditErr(err)
 }
 
@@ -598,6 +694,21 @@ func (s *Service) prepareStackUpdate(ctx context.Context, user, name string, non
 	if err != nil {
 		return nil, err
 	}
+	// R-4: measure again; a warning the preview did not show is a change.
+	unverified, err := s.stackOrigins(ctx, b, updates)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.judgeStackUpdate(ctx, user, name, b, t, unverified, &StackUpdatePreviewRequest{
+		WaitSeconds: nonce.WaitSeconds, KeepBackup: nonce.KeepBackup, skipSizes: true,
+	}, ev)
+	if err != nil {
+		return nil, err
+	}
+	if newWarning(nonce.Stack.Warnings, stackWarningKeys(result)) {
+		return nil, editErr(ErrCodeConflict, errors.New("new warning since preview"))
+	}
+	t.plan.Warnings = nonce.Stack.Warnings
 	digest, err := t.plan.digest()
 	if err != nil {
 		return nil, editErr(ErrCodeInternal, err)

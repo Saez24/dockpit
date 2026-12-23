@@ -1,6 +1,7 @@
 package helperapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -32,6 +33,12 @@ type editEngine struct {
 	gate             chan struct{}
 	// others holds further inspect documents by full ID (string -> []byte).
 	others sync.Map
+	// changes is the answer of /changes, "[]" if empty.
+	changes string
+}
+
+func (e *editEngine) ContainerChanges(context.Context, string) ([]byte, error) {
+	return []byte(cmp.Or(e.changes, "[]")), nil
 }
 
 func (e *editEngine) ImageTag(ctx context.Context, _, _ string) error { return e.write(ctx) }
@@ -373,7 +380,7 @@ func TestContainerUpdateRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview := &dockeredit.UpdatePreviewRequest{RemoteDigest: "sha256:" + strings.Repeat("d", 64), WaitSeconds: 30}
-	apply := &dockeredit.ApplyRequest{ConfirmNonce: "abcdefghijklmnopqrstuv", ConfirmName: "jellyfin"}
+	apply := &dockeredit.UpdateApplyRequest{ConfirmNonce: "abcdefghijklmnopqrstuv", ConfirmName: "jellyfin"}
 	failure := func(err error, status int, code string) {
 		t.Helper()
 		var f *EditFailure

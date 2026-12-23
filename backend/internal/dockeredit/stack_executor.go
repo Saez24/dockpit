@@ -218,15 +218,26 @@ func (s *Service) ApplyStack(ctx context.Context, user string, grant [sha256.Siz
 type stackPrepare func(ctx context.Context, user, name string, nonce *Plan, parse func([]byte, string) (*StackDefinition, []StackFinding), release func(), ev *AuditEvent) (*stackJob, error)
 
 func (s *Service) applyStack(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *ApplyRequest, ev *AuditEvent) (string, error) {
-	return s.applyStackJob(ctx, user, grant, name, req, ev, KindStack, s.prepareStackJob)
+	if req == nil {
+		return "", editErr(ErrCodeInvalid, nil)
+	}
+	confirm := func(*Plan) error {
+		if req.ConfirmName != name {
+			return editErr(ErrCodeDenied, errors.New("stack confirmation invalid"))
+		}
+		return nil
+	}
+	return s.applyStackJob(ctx, user, grant, name, req.ConfirmNonce, confirm, ev, KindStack, s.prepareStackJob)
 }
 
-// applyStackJob consumes a nonce of kind and starts the job prepare builds.
-func (s *Service) applyStackJob(ctx context.Context, user string, grant [sha256.Size]byte, name string, req *ApplyRequest, ev *AuditEvent, kind string, prepare stackPrepare) (string, error) {
+// applyStackJob consumes a nonce of kind, asks confirm whether the request
+// confirms its plan and starts the job prepare builds.
+func (s *Service) applyStackJob(ctx context.Context, user string, grant [sha256.Size]byte, name, nonce string, confirm func(*Plan) error,
+	ev *AuditEvent, kind string, prepare stackPrepare) (string, error) {
 	if !s.StackAvailable() || s.StackAcquire == nil || s.store() == nil {
 		return "", editErr(ErrCodeStackUnavailable, nil)
 	}
-	if req == nil || ev == nil || !ValidStackName(name) || !reActor.MatchString(user) {
+	if ev == nil || !ValidStackName(name) || !reActor.MatchString(user) {
 		return "", editErr(ErrCodeInvalid, nil)
 	}
 	ctx, cancel := context.WithTimeout(ctx, StackPreviewBudget)
@@ -254,12 +265,15 @@ func (s *Service) applyStackJob(ctx context.Context, user string, grant [sha256.
 			s.jobs.stackWG.Done()
 		}
 	}()
-	// 1: nonce first, then the byte-exact name.
-	plan, err := s.Nonces.Take(req.ConfirmNonce, user, grant, kind, name, s.now())
-	if err != nil || plan.Stack == nil || plan.Name != name || req.ConfirmName != name {
+	// 1: nonce first, then its confirmation.
+	plan, err := s.Nonces.Take(nonce, user, grant, kind, name, s.now())
+	if err != nil || plan.Stack == nil || plan.Name != name {
 		return "", editErr(ErrCodeDenied, errors.Join(errors.New("stack confirmation invalid"), err))
 	}
 	ev.Revision = plan.Revision
+	if err := confirm(plan); err != nil {
+		return "", err
+	}
 	// 2
 	if s.stateBroken() || !s.jobs.run.TryLock() {
 		return "", editErr(ErrCodeBusy, nil)

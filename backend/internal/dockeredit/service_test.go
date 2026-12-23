@@ -60,6 +60,24 @@ type fakeEngine struct {
 	listErr    error
 	// onTag runs before ImageTag changes anything (update test seam).
 	onTag func(imageID, ref string) error
+	// changes are the answers of /changes by container ID, "[]" without
+	// one; onChanges replaces them.
+	changes   map[string]string
+	onChanges func(ctx context.Context, id string) ([]byte, error)
+}
+
+func (e *fakeEngine) ContainerChanges(ctx context.Context, id string) ([]byte, error) {
+	e.mu.Lock()
+	hook, raw, ok := e.onChanges, e.changes[id], false
+	_, ok = e.changes[id]
+	e.mu.Unlock()
+	switch {
+	case hook != nil:
+		return hook(ctx, id)
+	case ok:
+		return []byte(raw), nil
+	}
+	return []byte("[]"), nil
 }
 
 func (e *fakeEngine) Version(context.Context) (VersionInfo, error) {

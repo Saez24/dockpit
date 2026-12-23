@@ -219,7 +219,7 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "content type", http.StatusUnsupportedMediaType)
 		return
 	}
-	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	req, err := dockeredit.DecodeUpdateApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxUpdateApplyBody+1))
 	if err != nil {
 		s.editAudit(dockeredit.AuditEvent{Operation: op, Kind: dockeredit.KindUpdate, Outcome: "invalid", User: user, ContainerID: id})
 		writeEdit(w, http.StatusBadRequest, editErrorBody{Error: dockeredit.ErrCodeInvalid})
@@ -328,7 +328,8 @@ func (s *Server) editError(w http.ResponseWriter, r *http.Request, err error, ev
 	switch e.Code {
 	case dockeredit.ErrCodeNotFound:
 		status = http.StatusNotFound
-	case dockeredit.ErrCodeConflict, dockeredit.ErrCodePortInUse, dockeredit.ErrCodeBusy, dockeredit.ErrCodeCheckStale:
+	case dockeredit.ErrCodeConflict, dockeredit.ErrCodePortInUse, dockeredit.ErrCodeBusy, dockeredit.ErrCodeCheckStale,
+		dockeredit.ErrCodeAckRequired:
 		status = http.StatusConflict
 	case dockeredit.ErrCodeDenied:
 		status = http.StatusForbidden

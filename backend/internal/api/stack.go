@@ -473,6 +473,11 @@ func (s *Server) stackUpdatePreview(w http.ResponseWriter, r *http.Request, ev *
 	if err := checkStackUpdatePreview(&out, ev.Name, req); err != nil {
 		return err
 	}
+	for _, sv := range out.Services {
+		if sv.Impact != nil && sv.Impact.Changes != nil {
+			ev.ChangedFiles += sv.Impact.Changes.Total
+		}
+	}
 	ev.Revision = out.Revision
 	helperapi.AuditStackPreview(ev, &out)
 	httpjson.Write(w, http.StatusOK, out)
@@ -484,7 +489,7 @@ func (s *Server) stackUpdateApply(w http.ResponseWriter, r *http.Request, ev *do
 	if !editMediaType(w, r, ev) {
 		return nil
 	}
-	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	req, err := dockeredit.DecodeUpdateApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxUpdateApplyBody+1))
 	if err != nil {
 		stackInvalidBody(w, ev)
 		return nil

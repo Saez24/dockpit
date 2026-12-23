@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 var (
@@ -33,6 +34,8 @@ type fakeSource struct {
 	queries    int
 	containers []string
 	stacks     []string
+	// sharedDelay is how long SharedRef takes.
+	sharedDelay time.Duration
 }
 
 func (f *fakeSource) UpdateCandidate(context.Context, string) (UpdateCandidate, error) {
@@ -45,6 +48,7 @@ func (f *fakeSource) QueryDigest(context.Context, string) (string, string) {
 }
 
 func (f *fakeSource) SharedRef(context.Context, string, string) ([]string, []string, error) {
+	time.Sleep(f.sharedDelay)
 	return f.containers, f.stacks, nil
 }
 
@@ -109,9 +113,14 @@ func updatePreview(t *testing.T, s *Service, keep bool) *UpdatePreviewResult {
 	return res
 }
 
+// allWarnings acknowledges every warning an update of the fixtures can have.
+var allWarnings = []string{WarnRollbackDataCompat, WarnSharedTag, WarnTagPointsElsewhere, WarnOriginUnverified,
+	WarnImageUserRoot, WarnImageNewPorts, WarnWritableLayer, WarnHostNetwork, WarnWritableHome, WarnWritableBind,
+	WarnEntrypointCmd}
+
 func updateApply(t *testing.T, s *Service, nonce string) (string, *AuditEvent, error) {
 	t.Helper()
-	return s.UpdateApply(t.Context(), "anna", testGrant, jfID, &ApplyRequest{ConfirmNonce: nonce, ConfirmName: "jellyfin"})
+	return s.UpdateApply(t.Context(), "anna", testGrant, jfID, &UpdateApplyRequest{ConfirmNonce: nonce, Acknowledged: allWarnings})
 }
 
 // runUpdate previews, lets seam change things, applies and waits.
@@ -847,10 +856,6 @@ func TestUpdateNonceKinds(t *testing.T) {
 		if _, err := s.Nonces.Take(n, "anna", testGrant, kind, jfID, s.now()); err == nil {
 			t.Errorf("update nonce accepted as %s", kind)
 		}
-	}
-	n := updatePreview(t, s, false).ConfirmNonce
-	if _, _, err := s.UpdateApply(t.Context(), "anna", testGrant, jfID, &ApplyRequest{ConfirmNonce: n, ConfirmName: "Jellyfin"}); !isCode(err, ErrCodeDenied) {
-		t.Errorf("wrong name: %v", err)
 	}
 	if len(e.callLog()) != 0 {
 		t.Errorf("docker writes: %q", e.callLog())

@@ -139,7 +139,7 @@ func (c *Client) StackUpdatePreview(ctx context.Context, name, token string, in 
 }
 
 // StackUpdateApply starts an update job (docker.stack.update.apply).
-func (c *Client) StackUpdateApply(ctx context.Context, name, token string, in *dockeredit.ApplyRequest, out *StackJob) error {
+func (c *Client) StackUpdateApply(ctx context.Context, name, token string, in *dockeredit.UpdateApplyRequest, out *StackJob) error {
 	return c.stackNamed(ctx, http.MethodPost, name, "/update/apply", token, in, http.StatusAccepted, maxStackSmallResponse, out)
 }
 

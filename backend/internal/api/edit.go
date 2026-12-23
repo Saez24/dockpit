@@ -135,6 +135,7 @@ func setEditAudit(ev, details *dockeredit.AuditEvent) {
 	ev.Ref, ev.RemoteDigest, ev.ImageIDTag = details.Ref, details.RemoteDigest, details.ImageIDTag
 	ev.Warnings, ev.ImageFields = details.Warnings, details.ImageFields
 	ev.LabelKeys, ev.EnvNames = details.LabelKeys, details.EnvNames
+	ev.ChangedFiles = details.ChangedFiles
 	if ev.Kind == dockeredit.KindRemove {
 		// Remove events carry structured mounts and a fixed note (RM-17).
 		ev.Mounts, ev.MountsDropped, ev.Note = details.Mounts, details.MountsDropped, details.Note
@@ -230,6 +231,7 @@ var updateErrors = map[string]struct {
 	dockeredit.ErrCodeUpdateUnsupported: {http.StatusUnprocessableEntity, "Dieser Container kann nicht aktualisiert werden."},
 	dockeredit.ErrCodeNoUpdate:          {http.StatusUnprocessableEntity, "Der Container ist bereits aktuell."},
 	dockeredit.ErrCodeCheckStale:        {http.StatusConflict, "Die Registry konnte nicht neu abgefragt werden."},
+	dockeredit.ErrCodeAckRequired:       {http.StatusConflict, "Nicht alle Warnungen wurden bestätigt."},
 }
 
 func publicUpdateError(e *helperapi.EditFailure) (int, string, bool) {
@@ -272,6 +274,9 @@ func (s *Server) updatePreview(w http.ResponseWriter, r *http.Request, ev *docke
 			ev.Name, ev.Ref, ev.RemoteDigest = out.ConfirmName, out.Update.Ref, out.Update.RemoteDigest
 			ev.ImageIDOld, ev.ImageIDTag, ev.ImageIDNew = out.Update.OldImageID, out.Update.TagImageID, out.Update.NewImageID
 			ev.Warnings = out.Warnings
+			if c := out.Impact.Changes; c != nil {
+				ev.ChangedFiles = c.Total
+			}
 		}
 		httpjson.Write(w, http.StatusOK, out)
 	}
@@ -282,7 +287,7 @@ func (s *Server) updateApply(w http.ResponseWriter, r *http.Request, ev *dockere
 	if !editMediaType(w, r, ev) {
 		return nil
 	}
-	req, err := dockeredit.DecodeApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxApplyBody+1))
+	req, err := dockeredit.DecodeUpdateApply(http.MaxBytesReader(w, r.Body, dockeredit.MaxUpdateApplyBody+1))
 	if err != nil {
 		invalidEditBody(w, ev)
 		return nil
