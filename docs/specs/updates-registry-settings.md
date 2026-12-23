@@ -234,7 +234,16 @@ Bleibt ein Eintrag übrig, warnt `writable_layer`; in „Alle“ ist die Einheit
 | Paperless | 20 323 Einträge, 2,0 MB, 2,1–4,9 s; 18 475 übrig. Über der Grenze von 10 000, also Warnung ohne verlässliche Anzahl (N-10) |
 | unberührt (nie gestartet) | 0 Einträge |
 
-Offen: klassischer Store, `docker.io` 26.1, Stack `network`. Im containerd-Store vergleicht `moby` das ganze Dateisystem des Containers mit dem Image (`daemon/containerd/image_changes.go`, v26.1.0).
+Offen: klassischer Store, `docker.io` 26.1.
+
+Stack `network` (2026-12-23, R12 Block A, nur `docker diff` und Mount-Ziele gelesen, ausgewertet mit `judgeChanges`):
+
+| Container | Einträge / übrig | Dauer `docker diff`, Größe als JSON | Ergebnis |
+|---|---|---|---|
+| Nginx Proxy Manager | 271 / 38 | 1,4 s, 18 KB | Warnung (beim Start erzeugte Konfiguration unter `/etc`) |
+| Pi-hole | 20 / 7 | 0,2 s, 0,7 KB | Warnung (u. a. `/usr/bin/pihole-FTL`, Logs unter `/var/log/pihole`) |
+
+Beide bleiben weit unter den Grenzen, die Anzahl ist verlässlich. Im containerd-Store vergleicht `moby` das ganze Dateisystem des Containers mit dem Image (`daemon/containerd/image_changes.go`, v26.1.0).
 
 ### 6.3 Dienst in einem Compose-Stack
 
