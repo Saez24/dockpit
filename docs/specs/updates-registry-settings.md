@@ -268,13 +268,13 @@ Ein **Job im Helper**, damit Schließen des Browsers, Ablauf des Verwaltungszugr
 
 **Ablauf**
 
-1. `prepare` (Body leer): wählt alle `update_available` mit `managed`, gruppiert zu **Einheiten** (ein Einzelcontainer; alle betroffenen Dienste eines Stacks). Je Einheit Pull (nicht-Compose) und Vorschau bzw. `check`. Additiv: kein Tag, kein Container wird verändert. Ergebnis: Plan mit Einheiten, Warnungen, Übersprungenen samt Grund und `confirmNonce` (15 min, an Benutzer, Erhöhung und Plan-Hash gebunden).
+1. `prepare` (Body leer): wählt alle `update_available` mit `managed`, gruppiert zu **Einheiten** (ein Einzelcontainer; alle betroffenen Dienste eines Stacks). Je Einheit Pull (nicht-Compose) und Vorschau bzw. `check`. Additiv: kein Tag, kein Container wird verändert. Die Antwort ist `202 {jobId}`; der Plan entsteht im Hintergrund (Phase `preparing` → `ready`) und steht im Status. Ergebnis: Plan mit Einheiten, Warnungen, Übersprungenen samt Grund und `confirmNonce` (15 min, an Benutzer und Erhöhung gebunden; der unveränderliche Plan bleibt im Speicher des Helpers). Die Nonce sieht nur, wer `prepare` gestartet hat, mit derselben Erhöhung.
 2. **Die Oberfläche zeigt immer erst die Liste** (N-4, S-11), auch ohne Warnung. Compose-Einheiten tragen „ohne automatischen Rückweg“; bei `writable_layer` bis zu 50 Pfade und die Gesamtzahl. Abgewählt: Einheiten mit `origin_unverified` oder `writable_layer`. Keine Namenseingabe.
-3. `apply {confirmNonce, units[], acknowledged[]}`: nur Einheiten aus dem Plan; jede Warnung jeder gewählten Einheit muss bestätigt sein, sonst `ack_required`, nichts startet.
+3. `apply {confirmNonce, units[], acknowledged[{unit, codes[]}]}`: nur Einheiten aus dem Plan; jede Warnung jeder gewählten Einheit muss **für diese Einheit** bestätigt sein, sonst `ack_required`, nichts startet. Der erste Versuch mit gültiger Nonce verbraucht sie, außer bei `busy`.
 
-**Reihenfolge:** seriell, erst Compose-Stacks (nach Name), dann alte Stacks, dann Einzelcontainer (nach Name). Keine geratenen Abhängigkeiten.
+**Reihenfolge:** seriell, erst Compose-Stacks (nach Name), dann Einzelcontainer (nach Name). Keine geratenen Abhängigkeiten.
 
-**Übersprungen** (mit Grund): fremd, `local`, `pinned`, `error`; gestoppte Container (N-5); Einheiten, die eine Namenseingabe bräuchten (`takeover`, `foreign_draft`), deren Datei fehlt und nicht dem Admin gehört, oder mit Ablehnung (`policy_violation`, UR-8). Sie bleiben einzeln aktualisierbar.
+**Übersprungen** (mit Grund): fremd, `local`, `pinned`, `error`; alte Dockpit-Stacks (`dockpit_stack`; Entscheidung 2026-12-23: sie laufen nicht mit, wie beim Knopf je Zeile, §6.1); gestoppte Container (N-5); Einheiten, die eine Namenseingabe bräuchten (`takeover`, `foreign_draft`), deren Datei fehlt und nicht dem Admin gehört, oder mit Ablehnung (`policy_violation`, UR-8). Sie bleiben einzeln aktualisierbar.
 
 **Teilfehler:** Jede Einheit endet `updated`, `rolled_back`, `failed`, `skipped` oder `not_run`. Nach einem Fehler läuft die nächste, mit zwei Ausnahmen:
 
@@ -302,7 +302,7 @@ Neue Warnungen oder abweichender Zustand bei der erneuten Prüfung → `skipped`
 | `registry.credential.set` | `PUT /v1/registries/{registry}` `{username, token, addresses[]}` | `use` + `ElevateAuthorize` | `registry_credential_set` (Registry, Benutzername, `created`/`replaced`, `registry_allowed`) |
 | `registry.credential.delete` | `DELETE /v1/registries/{registry}` `{confirmName}` | ebenso | `registry_credential_delete` |
 | `update.all.prepare` / `apply` | `POST /v1/docker/updates/all/{prepare,apply}` | ebenso | `update_all_prepare`, `update_all_start`, je Einheit die bestehenden Ereignisse, `update_all_end` |
-| Status / Abbruch | `GET …/all/{jobId}`, `POST …/all/{jobId}/cancel` | `peek` bzw. `use`, je + `ElevateAuthorize`, jeder Admin | Abbruch |
+| Status / Abbruch | `GET …/all` (aktueller Lauf), `GET …/all/{jobId}`, `POST …/all/{jobId}/cancel` | `peek` bzw. `use`, je + `ElevateAuthorize`, jeder Admin | Abbruch |
 | entfällt | `POST /v1/docker/updates/origins` | – | – |
 
 - **`set` und `delete` schreiben ihr Audit synchron vor der Änderung** (scheitert das, ändert sich nichts) und danach das Ergebnis. Audit von Prüflauf, Pull und Deploy nennt die benutzten Registries (nur Namen) (S-12).
