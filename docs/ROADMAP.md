@@ -265,7 +265,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Nicht geprüft: echtes `make deb`, `lintian`, UR-V-7, Installation und Upgrade auf der VM.
   - ⏳ **R12 (Abnahme, Spec §13) begonnen** (2026-12-23):
     - `make test` und `gofmt` sauber, `ng test` 1334 grün, `make deb` sauber. `govulncheck` nicht gelaufen (nicht installiert).
-    - `lintian` meldete 5 Fehler `aliased-location`; behoben mit `f74517f` (Units nach `/usr/lib/systemd/system`), Elena: freigegeben (Auflage: vor dem Upgrade muss `dpkg -S /lib` außer `dockpit` ein weiteres Paket nennen; auf `debian-server` geprüft: `base-files`, `containerd.io`). Danach laut Lars ohne Fehler, geprüft an einer Paketkopie mit Platzhalter-Frontend (Ubuntu-`lintian` 2.129), nicht am echten `dist/`-Paket.
+    - `lintian` meldete 5 Fehler `aliased-location`; behoben mit `f74517f` (Units nach `/usr/lib/systemd/system`), Elena: freigegeben (Auflage: vor dem Upgrade muss `dpkg -S /lib` außer `dockpit` ein weiteres Paket nennen; auf `debian-server` geprüft: `base-files`, `containerd.io`). Danach am echten Paket `0.0.0+git.dc39435` ohne Befund (Ubuntu-`lintian` 2.129, nicht die Debian-Version).
     - Upgrade auf `debian-server` steht aus; danach prüfen: `test -L /lib`, `dpkg -V dockpit`, `systemctl is-enabled` und `systemctl status` beider Units, `systemctl show -p FragmentPath dockpit-helper`.
     - Nutzerentscheidung: Die offenen R12-Nachweise laufen auf `debian-server`, keine zweite VM.
     - ⏳ **Offen, vor Reboot, Docker-Versionswechsel und Store-Wechsel zu klären:** Diese Schritte halten auch die Container des Stacks `network` an, der nicht angefasst werden soll (E-3).
