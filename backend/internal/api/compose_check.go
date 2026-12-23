@@ -42,11 +42,12 @@ var (
 		compose.WarnOverrideIgnored, compose.WarnDotenvDiffers, compose.WarnDotenvIncluded, compose.WarnOrphaned,
 		compose.WarnUnreviewed, compose.WarnPolicyBindRoot, compose.WarnPolicyRegistry,
 		compose.WarnPolicyHostNetwork, compose.WarnPolicyCapAdd, compose.WarnPolicyDevice,
-		compose.WarnPolicyUnreadable)
+		compose.WarnPolicyUnreadable, compose.WarnOriginUnverified)
 	composeSkipReasons = setOf(registryauth.SkipMirror, registryauth.SkipInsecure, registryauth.SkipPaused,
 		registryauth.SkipUnavailable)
-	composeLevels       = setOf(compose.LevelNormal, compose.LevelHigh)
-	composeAcks         = setOf(compose.AckWarnings, compose.AckTakeover, compose.AckForeignDraft)
+	composeLevels = setOf(compose.LevelNormal, compose.LevelHigh)
+	composeAcks   = setOf(compose.AckWarnings, compose.AckTakeover, compose.AckForeignDraft,
+		compose.AckOriginUnverified)
 	composeReasonsDraft = setOf(compose.DraftOthersWritable, compose.DraftNotOwner, compose.DraftOwnerChanged,
 		compose.DraftContainerWrites, compose.DraftBindProject)
 

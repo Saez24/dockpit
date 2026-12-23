@@ -26,7 +26,7 @@ func updateBad(field string) error { return fmt.Errorf("%w: field %s", errUpdate
 var updateWarnings = setOf(
 	dockeredit.WarnHostNetwork, dockeredit.WarnWritableHome, dockeredit.WarnWritableBind, dockeredit.WarnEntrypointCmd,
 	dockeredit.WarnRollbackDataCompat, dockeredit.WarnSharedTag, dockeredit.WarnTagPointsElsewhere,
-	dockeredit.WarnImageUserRoot, dockeredit.WarnImageNewPorts,
+	dockeredit.WarnImageUserRoot, dockeredit.WarnImageNewPorts, dockeredit.WarnOriginUnverified,
 )
 
 // boundedStrings reports whether l has at most maxUpdateImageList entries of

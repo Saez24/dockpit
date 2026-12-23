@@ -391,7 +391,8 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 	if err != nil {
 		return nil, err
 	}
-	if err := s.stackCandidates(ctx, b, req.Updates); err != nil {
+	unverified, err := s.stackCandidates(ctx, b, req.Updates)
+	if err != nil {
 		return nil, err
 	}
 	// CU-6: always a fresh query; the request is only an expectation.
@@ -420,6 +421,11 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 		shared[tag.Ref] = SharedTag{Containers: append([]string{}, containers...), Stacks: append([]string{}, stacks...)}
 	}
 	result := s.stackUpdateResult(ctx, user, b, t, shared, req)
+	for i := range result.Services {
+		if sv := &result.Services[i]; unverified[sv.Service] {
+			sv.Warnings = append(sv.Warnings, WarnOriginUnverified)
+		}
+	}
 	resolved.addTo(result)
 	hidden.redact(result)
 	forward, rollback := stackBudget(t.plan, req.WaitSeconds)
@@ -448,22 +454,27 @@ func (s *Service) previewStackUpdate(ctx context.Context, user string, grant [sh
 }
 
 // stackCandidates requires per reference one service with status
-// update_available (spec §9). No registry is asked.
-func (s *Service) stackCandidates(ctx context.Context, b *stackUpdateBase, updates []StackUpdateRef) error {
+// update_available (spec §9). No registry is asked. It returns the services
+// whose running image has no proof of origin.
+func (s *Service) stackCandidates(ctx context.Context, b *stackUpdateBase, updates []StackUpdateRef) (map[string]bool, error) {
+	unverified := map[string]bool{}
 	for _, u := range updates {
 		services := b.servicesOf(u.Ref)
 		if len(services) == 0 {
-			return editErr(ErrCodeInvalid, errors.New("no service uses the reference"))
+			return nil, editErr(ErrCodeInvalid, errors.New("no service uses the reference"))
 		}
 		available, current, status := false, false, ""
 		for _, sp := range services {
 			c, err := s.Updates.UpdateCandidate(ctx, sp.OldID)
 			if err != nil {
-				return editErr(ErrCodeDockerUnavailable, err)
+				return nil, editErr(ErrCodeDockerUnavailable, err)
+			}
+			if c.OriginUnverified {
+				unverified[sp.Service] = true
 			}
 			switch {
 			case !c.Enabled:
-				return editErr(ErrCodeCheckDisabled, nil)
+				return nil, editErr(ErrCodeCheckDisabled, nil)
 			case c.Canonical != u.Ref:
 				// The container runs another reference than the YAML names.
 			case c.Status == UpdateStatusAvailable:
@@ -477,14 +488,14 @@ func (s *Service) stackCandidates(ctx context.Context, b *stackUpdateBase, updat
 		switch {
 		case available:
 		case current:
-			return editErr(ErrCodeNoUpdate, nil)
+			return nil, editErr(ErrCodeNoUpdate, nil)
 		case status == "":
-			return outOfSync(errors.New("containers run other references than deployed"))
+			return nil, outOfSync(errors.New("containers run other references than deployed"))
 		default:
-			return stackErr(ErrCodeUpdateUnsupported, nil, &StackFailure{Status: status})
+			return nil, stackErr(ErrCodeUpdateUnsupported, nil, &StackFailure{Status: status})
 		}
 	}
-	return nil
+	return unverified, nil
 }
 
 // stackUpdateResult is the preview response: that of a deployment plus the

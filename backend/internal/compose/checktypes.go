@@ -40,6 +40,9 @@ const (
 	AckWarnings     = "warnings"
 	AckTakeover     = "takeover"
 	AckForeignDraft = "foreign_draft"
+	// AckOriginUnverified is asked for on every run that may replace an image
+	// without a proof of origin (registry spec §6.2, R-3).
+	AckOriginUnverified = "origin_unverified"
 )
 
 // Levels of a warning.

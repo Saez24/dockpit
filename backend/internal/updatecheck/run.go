@@ -17,7 +17,10 @@ import (
 
 // Schedule and limits of a run (spec §6.2, CU-5).
 const (
+	// firstRunDelay applies with a cache, emptyRunDelay without one, so a
+	// fresh installation shows results soon (registry spec §5.1).
 	firstRunDelay  = 10 * time.Minute
+	emptyRunDelay  = 2 * time.Minute
 	jitter         = time.Hour
 	manualInterval = 10 * time.Minute
 	manualFresh    = time.Hour
@@ -26,12 +29,12 @@ const (
 	maxRefsPerRun  = 256
 	// runObserveBudget bounds the local Docker reads at the start of a run.
 	runObserveBudget = time.Minute
-	// defaultInterval paces the runner while the check is not configured.
+	// defaultInterval applies without a setting and a policy key.
 	defaultInterval = 24 * time.Hour
 )
 
-// Start starts the runner: the first run 10 minutes later, then every
-// intervalHours ±1 h. Whether the check is on is decided per run, so a first
+// Start starts the runner: the first run 10 minutes later, 2 minutes with an
+// empty cache, then every interval ±1 h. Whether the check is on is decided per run, so a first
 // credential gets it going without a restart (R-5); only an unusable state
 // directory keeps the runner away. It ends with ctx, also in the middle of a
 // run; it takes no job lock.
@@ -42,11 +45,15 @@ func (s *Service) Start(ctx context.Context) {
 	if s.files == nil {
 		return
 	}
+	delay := firstRunDelay
+	if len(s.attempts()) == 0 {
+		delay = emptyRunDelay
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.started = true
-	timer := time.NewTimer(firstRunDelay)
-	s.nextRun = time.Now().Add(firstRunDelay)
+	timer := time.NewTimer(delay)
+	s.nextRun = time.Now().Add(delay)
 	s.wg.Go(func() { s.loop(ctx, timer) })
 }
 
@@ -55,6 +62,7 @@ func (s *Service) Wait() { s.wg.Wait() }
 
 func (s *Service) loop(ctx context.Context, timer *time.Timer) {
 	defer timer.Stop()
+	ranScheduled := false
 	for {
 		scheduled := false
 		select {
@@ -63,6 +71,14 @@ func (s *Service) loop(ctx context.Context, timer *time.Timer) {
 		case <-timer.C:
 			scheduled = true
 		case <-s.manual:
+		case <-s.reschedule:
+			// A changed interval counts from now; a pending first run stays.
+			if ranScheduled {
+				s.mu.Lock()
+				s.schedule(timer)
+				s.mu.Unlock()
+			}
+			continue
 		}
 		if ctx.Err() != nil {
 			return
@@ -88,12 +104,18 @@ func (s *Service) loop(ctx context.Context, timer *time.Timer) {
 		if scheduled {
 			// Counted from the end of the run, so no reference of this run
 			// is still "fresh" at the next one.
-			d := s.interval - jitter + rand.N(2*jitter) // spread only, not security relevant
-			timer.Reset(d)
-			s.nextRun = time.Now().Add(d)
+			ranScheduled = true
+			s.schedule(timer)
 		}
 		s.mu.Unlock()
 	}
+}
+
+// schedule sets the timer for the next scheduled run; mu is held.
+func (s *Service) schedule(timer *time.Timer) {
+	d := s.interval - jitter + rand.N(2*jitter) // spread only, not security relevant
+	timer.Reset(d)
+	s.nextRun = time.Now().Add(d)
 }
 
 // Check starts a run on request (docker.update.check). A run in progress is
@@ -122,16 +144,15 @@ func (s *Service) Check(user string) error {
 }
 
 // candidates returns the references that may be asked: at least one container
-// passes rules 1 to 5 of spec §5.3.
-func candidates(containers []observed, origins map[string]originEntry) map[string]string {
+// that is no Swarm one has a reference of an allowed registry and an image
+// that is not local. Foreign Compose containers count (registry spec §5.2).
+func candidates(containers []observed) map[string]string {
 	out := map[string]string{} // canonical -> domain
 	for _, o := range containers {
-		if o.unmanaged || o.ref.status != "" || o.isLocal() {
+		if o.swarm || o.ref.status != "" || o.isLocal() {
 			continue
 		}
-		if _, ok := origins[o.ref.canonical]; ok {
-			out[o.ref.canonical] = o.ref.domain
-		}
+		out[o.ref.canonical] = o.ref.domain
 	}
 	return out
 }
@@ -164,16 +185,11 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 		fail("observe", err)
 		return
 	}
-	origins, err := s.origins.load()
-	if err != nil {
-		fail("origins", err)
-		return
-	}
 	s.mu.Lock()
-	stale := s.stale
+	stale, interval := s.stale, s.interval
 	s.stale = map[string]bool{}
 	s.mu.Unlock()
-	refs := candidates(snap.containers, origins)
+	refs := candidates(snap.containers)
 	if snap.complete && !s.prune(refs) {
 		ev.Outcome = "failed"
 		return
@@ -189,7 +205,7 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 	})
 	fresh := manualFresh
 	if scheduled {
-		fresh = s.interval - jitter
+		fresh = interval - jitter
 	}
 	overLimit := 0
 	for _, ref := range order {
@@ -211,16 +227,6 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 				return
 			case <-time.After(queryPause):
 			}
-		}
-		// A consent withdrawn during the run stops the query (CU-3).
-		now, err := s.origins.load()
-		if err != nil {
-			fail("origins", err)
-			return
-		}
-		if _, ok := now[ref]; !ok {
-			ev.Skipped++
-			continue
 		}
 		if s.creds.Paused(domain) { // no call, but the status says why
 			ev.Skipped++
@@ -254,11 +260,17 @@ func (s *Service) runOnce(ctx context.Context, scheduled bool) {
 		s.log.Warn("update check: reference limit reached", "left_out", overLimit)
 	}
 	available := map[string]bool{}
+	var seen []string
 	for i, c := range s.statuses(snap) {
-		if c.Status == StatusUpdateAvailable {
+		switch c.Status {
+		case StatusUpdateAvailable:
 			available[snap.containers[i].ref.canonical] = true
+		case StatusCurrent:
+			// The registry named a digest the running image carries.
+			seen = append(seen, snap.containers[i].ref.repo+"@"+c.RemoteDigest)
 		}
 	}
+	s.record(proofSeen, seen)
 	ev.Available = len(available)
 }
 

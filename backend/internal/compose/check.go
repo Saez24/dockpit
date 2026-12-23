@@ -491,6 +491,12 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		}
 	}
 
+	if e.in.Pull == PullAlways {
+		if err := s.originWarnings(ctx, m, docker, w); err != nil {
+			return none, err
+		}
+	}
+
 	// Who else can change what is deployed (N-1).
 	mounts, err := s.writeMounts(ctx, docker)
 	if err != nil {
@@ -562,10 +568,16 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	w.sort()
 	needsAck := []string{}
 	warnings := []Warning{}
-	anyNew := false
+	anyNew, unverified := false, false
 	for _, item := range w.list {
 		isNew := !known[deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()}]
-		anyNew = anyNew || isNew
+		// The origin hint has its own confirmation, asked for every time. It
+		// is always shown as new, never folded away with the confirmed ones.
+		if item.code == WarnOriginUnverified {
+			isNew, unverified = true, true
+		} else {
+			anyNew = anyNew || isNew
+		}
 		line := 0
 		if item.service != "" {
 			key, _, _ := strings.Cut(item.key, ".")
@@ -577,6 +589,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	}
 	if anyNew {
 		needsAck = append(needsAck, AckWarnings)
+	}
+	if unverified {
+		needsAck = append(needsAck, AckOriginUnverified)
 	}
 
 	var takeoverReport *Takeover

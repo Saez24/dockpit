@@ -315,8 +315,13 @@ func (a *Logger) Update(r *http.Request, ev updatecheck.AuditEvent) {
 func updateAttrs(ev updatecheck.AuditEvent) []any {
 	attrs := []any{"outcome", ev.Outcome}
 	switch ev.Operation {
-	case updatecheck.OpOriginSet:
-		attrs = append(attrs, "refs", ev.Refs, "allowed", ev.Allowed)
+	case updatecheck.OpSettingsUpdate:
+		if ev.OldHours != 0 {
+			attrs = append(attrs, "old_interval_hours", ev.OldHours)
+		}
+		if ev.NewHours != 0 {
+			attrs = append(attrs, "new_interval_hours", ev.NewHours)
+		}
 	case updatecheck.OpCheckRun:
 		attrs = append(attrs, "checked", ev.Checked, "available", ev.Available, "errors", ev.Errors,
 			"skipped", ev.Skipped, "duration_ms", ev.DurationMS)

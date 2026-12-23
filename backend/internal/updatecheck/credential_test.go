@@ -45,7 +45,6 @@ func TestFirstCredentialStartsRun(t *testing.T) {
 		e := newFakeEngine()
 		e.add("a", "ghcr.io/a/b:1", imgOld, "ghcr.io/a/b@"+digestOld)
 		v, store, _ := loginEnv(t, e, &dockeredit.Policy{UpdateCheck: &dockeredit.UpdateCheckPolicy{IntervalHours: 24}}, "")
-		v.RecordPull("ghcr.io/a/b:1", "admin")
 		start(t, v)
 		time.Sleep(time.Hour)
 		synctest.Wait()
@@ -94,9 +93,6 @@ func TestCredentialRefused(t *testing.T) {
 		}
 		v, store, logs := loginEnv(t, e, defaultPolicy(), "")
 		login(t, store, "ghcr.io")
-		for _, r := range refs {
-			v.RecordPull(r, "admin")
-		}
 		start(t, v)
 		time.Sleep(11 * time.Minute)
 		synctest.Wait()
@@ -146,8 +142,6 @@ func TestRunMirrorAndInsecure(t *testing.T) {
 		v, store, logs := loginEnv(t, e, defaultPolicy(), "")
 		login(t, store, "docker.io")
 		login(t, store, "ghcr.io")
-		v.RecordPull(nginx, "admin")
-		v.RecordPull("ghcr.io/a/b:1", "admin")
 		start(t, v)
 		time.Sleep(11 * time.Minute)
 		synctest.Wait()
@@ -211,9 +205,6 @@ func TestRefusedImageWithValidLogin(t *testing.T) {
 		asked := 0
 		store.Login = func(context.Context, registryauth.Credential) error { asked++; return nil }
 		login(t, store, "ghcr.io")
-		for _, r := range refs {
-			v.RecordPull(r, "admin")
-		}
 		start(t, v)
 		time.Sleep(11 * time.Minute)
 		synctest.Wait()
@@ -238,9 +229,8 @@ func TestPreviewQueryAudit(t *testing.T) {
 	e := newFakeEngine()
 	e.add("a", "ghcr.io/a/b:1", imgOld, "ghcr.io/a/b@"+digestOld)
 	v, store, _ := loginEnv(t, e, defaultPolicy(), "")
-	v.RecordPull("ghcr.io/a/b:1", "admin")
-	v.RecordPull(nginx, "admin")
 	login(t, store, "ghcr.io")
+	v.seed(nginx, "ghcr.io/a/b:1")
 	if _, code := v.QueryDigest(t.Context(), nginx); code != "" || v.audit.last(OpPreviewQuery).Operation != "" {
 		t.Errorf("anonymous query: %q, audited %+v", code, v.audit.last(OpPreviewQuery))
 	}

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,43 +30,61 @@ func runNow(t *testing.T, v env) {
 	if err := v.Check("admin"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Minute / 2)
+	time.Sleep(time.Minute) // before the first scheduled run
 	synctest.Wait()
 }
 
-// CU-T-3 (CU-3): without a positive proof of origin the registry is never
-// asked.
-func TestNoProofNoRegistryCall(t *testing.T) {
+// UR-T-8: local, pinned, foreign registry and Swarm are never asked; a foreign
+// Compose container is, and is shown as not managed. In the containerd store a
+// never pushed image with RepoDigests is asked too (accepted, U-1).
+func TestWhoIsAsked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newFakeEngine()
 		e.add("built", "myapp", imgOld)
 		e.add("rebuilt", "other:1", imgOld)
 		e.images["docker.io/library/other:1"] = fakeImage{ID: imgNew} // classic store, rebuilt
-		// containerd store: RepoDigests on a never pushed image.
 		e.add("containerd", "secret-app", "sha256:"+hex64("3"), "secret-app@"+digestOld)
-		e.add("compose", "nginx", imgNew, "nginx@"+digestOld)
+		e.add("compose", "nginx", "sha256:"+hex64("7"), "nginx@"+digestOld)
 		e.containers[3].labels = map[string]string{composeProjectLabel: "foreign"}
 		e.add("swarm", "redis", "sha256:"+hex64("4"), "redis@"+digestOld)
 		e.containers[4].labels = map[string]string{"com.docker.swarm.service.id": "x"}
 		e.add("pinned", "alpine@"+digestOld, imgNew, "alpine@"+digestOld)
 		e.add("foreignreg", "quay.io/a/b:1", "sha256:"+hex64("5"), "quay.io/a/b@"+digestOld)
+		e.add("builtcompose", "stack-app", "sha256:"+hex64("6"))
+		e.containers[7].labels = map[string]string{composeProjectLabel: "foreign"}
 		v := newEnv(t, e, defaultPolicy(), "")
 		start(t, v)
 		time.Sleep(48 * time.Hour)
-		runNow(t, v)
-		if got := e.asked(); len(got) != 0 {
-			t.Errorf("registry asked for %v", got)
+		synctest.Wait()
+		asked := map[string]bool{}
+		for _, ref := range e.asked() {
+			asked[ref] = true
 		}
-		want := map[string][2]string{
-			"built": {StatusLocal, ""}, "rebuilt": {StatusLocal, ""},
-			"containerd": {StatusUnknown, CodeOriginUnconfirmed},
-			"compose":    {StatusUnmanagedCompose, ""}, "swarm": {StatusUnmanagedCompose, ""},
-			"pinned": {StatusPinned, ""}, "foreignreg": {StatusNotAllowed, ""},
+		if len(asked) != 2 || !asked[nginx] || !asked["docker.io/library/secret-app:latest"] {
+			t.Errorf("registry asked for %v", asked)
+		}
+		want := map[string]struct {
+			status  string
+			managed bool
+		}{
+			"built": {StatusLocal, true}, "rebuilt": {StatusLocal, true},
+			"containerd": {StatusUpdateAvailable, true},
+			"compose":    {StatusUpdateAvailable, false}, "swarm": {StatusUnmanagedCompose, false},
+			"pinned": {StatusPinned, true}, "foreignreg": {StatusNotAllowed, true},
+			"builtcompose": {StatusLocal, false},
 		}
 		for name, w := range want {
-			if c := v.one(t, name); c.Status != w[0] || c.Code != w[1] {
-				t.Errorf("%s = %q %q, want %q %q", name, c.Status, c.Code, w[0], w[1])
+			if c := v.one(t, name); c.Status != w.status || c.Managed != w.managed || c.Code != "" {
+				t.Errorf("%s = %q %q managed %t, want %q %t", name, c.Status, c.Code, c.Managed, w.status, w.managed)
 			}
+		}
+		// A foreign container is listed with its status but is no candidate.
+		c, err := v.UpdateCandidate(t.Context(), e.containers[3].id)
+		if err != nil || c.Status != StatusUnmanagedCompose {
+			t.Errorf("foreign candidate = %+v, %v", c, err)
+		}
+		if l := v.list(t); !l.Valid() {
+			t.Error("list outside the schema")
 		}
 	})
 }
@@ -82,11 +99,11 @@ func TestDockpitStackIsManaged(t *testing.T) {
 	e.containers[2].labels = map[string]string{composeProjectLabel: "old", dockpitStackLabel: "old"}
 	v := newEnv(t, e, defaultPolicy(), "")
 	v.Stacks = func() map[string]bool { return map[string]bool{"media": true} }
-	if c := v.one(t, "ours"); c.Stack != "media" || c.Service != "web" || c.Code != CodeOriginUnconfirmed {
+	if c := v.one(t, "ours"); c.Stack != "media" || c.Service != "web" || !c.Managed {
 		t.Errorf("ours = %+v", c)
 	}
 	for _, n := range []string{"nolabel", "gone"} {
-		if c := v.one(t, n); c.Status != StatusUnmanagedCompose || c.Stack != "" {
+		if c := v.one(t, n); c.Managed || c.Stack != "" {
 			t.Errorf("%s = %+v", n, c)
 		}
 	}
@@ -104,9 +121,6 @@ func proven(t *testing.T, refs ...string) env {
 		e.add(fmt.Sprintf("c%03d", i), r, fmt.Sprintf("sha256:%064x", i+1), p.FromImage+"@"+digestOld)
 	}
 	v := newEnv(t, e, defaultPolicy(), "")
-	for _, r := range refs {
-		v.RecordPull(r, "admin")
-	}
 	return v
 }
 
@@ -157,7 +171,7 @@ func TestQueryFailures(t *testing.T) {
 				if !tt.keeps && (c.Status != StatusError || c.Code != tt.code || c.RemoteDigest != "") {
 					t.Errorf("container = %+v", c)
 				}
-				if ev := v.audit.last(OpCheckRun); ev.Errors != 1 || ev.Checked != 1 || len(ev.Refs) != 0 {
+				if ev := v.audit.last(OpCheckRun); ev.Errors != 1 || ev.Checked != 1 {
 					t.Errorf("run audit = %+v", ev)
 				}
 			})
@@ -205,11 +219,9 @@ func TestSchedule(t *testing.T) {
 		e.add("c", "docker.io/library/nginx:latest", imgOld, "nginx@"+digestOld)
 		e.add("d", "redis:7", imgNew, "redis@"+digestOld)
 		v := newEnv(t, e, defaultPolicy(), "")
-		v.RecordPull(nginx, "admin")
-		v.RecordPull("docker.io/library/redis:7", "admin")
 		t0 := time.Now()
 		cancel := start(t, v)
-		time.Sleep(10*time.Minute - time.Second)
+		time.Sleep(2*time.Minute - time.Second)
 		synctest.Wait()
 		if got := e.asked(); len(got) != 0 {
 			t.Fatalf("asked before the first run: %v", got)
@@ -223,7 +235,7 @@ func TestSchedule(t *testing.T) {
 			t.Errorf("pause between queries = %v", d)
 		}
 		next := v.list(t).NextRunAt.Sub(t0)
-		if next < 23*time.Hour+10*time.Minute || next > 25*time.Hour+10*time.Minute+time.Minute {
+		if next < 23*time.Hour+2*time.Minute || next > 25*time.Hour+3*time.Minute {
 			t.Errorf("next run after %v", next)
 		}
 		time.Sleep(26 * time.Hour)
@@ -289,7 +301,9 @@ func TestReferenceLimit(t *testing.T) {
 		}
 		v := proven(t, refs...)
 		start(t, v)
-		runNow(t, v) // 256 queries with one second pause each
+		// The first scheduled run: 256 queries with one second pause each.
+		time.Sleep(7 * time.Minute)
+		synctest.Wait()
 		if got := len(v.engine.asked()); got != 256 {
 			t.Errorf("queries = %d, want 256", got)
 		}
@@ -297,7 +311,9 @@ func TestReferenceLimit(t *testing.T) {
 			t.Errorf("reference above the limit = %+v", c)
 		}
 		// The next run takes the one left out first, the others are fresh.
-		time.Sleep(10 * time.Minute)
+		if err := v.Check("admin"); err != nil {
+			t.Fatal(err)
+		}
 		synctest.Wait()
 		if got := v.engine.asked(); len(got) != 257 || got[256] != refs[256] || len(v.cache) != 256 {
 			t.Errorf("queries = %d, cache %d", len(got), len(v.cache))
@@ -305,15 +321,15 @@ func TestReferenceLimit(t *testing.T) {
 	})
 }
 
-// CU-T-6: without the key the check is off, including on request.
+// The check is only off if it cannot work (registry spec §5.1).
 func TestDisabled(t *testing.T) {
 	tests := []struct {
 		name   string
 		policy *dockeredit.Policy
 		reason string
 	}{
-		{"no key", testPolicy(0, "docker.io"), ReasonNotConfigured},
-		{"no registries", testPolicy(24), ReasonNoRegistries},
+		{"no registries", testPolicy(0), ReasonNoRegistries},
+		{"policy without registries key", &dockeredit.Policy{}, ReasonNoRegistries},
 		{"policy rejected", nil, ReasonUnavailable},
 	}
 	for _, tt := range tests {
@@ -322,7 +338,6 @@ func TestDisabled(t *testing.T) {
 				e := newFakeEngine()
 				e.add("a", "nginx", imgOld, "nginx@"+digestOld)
 				v := newEnv(t, e, tt.policy, "")
-				v.RecordPull(nginx, "admin")
 				start(t, v)
 				if c := errCode(v.Check("admin")); c != CodeCheckDisabled {
 					t.Errorf("Check = %q", c)
@@ -331,13 +346,6 @@ func TestDisabled(t *testing.T) {
 				l := v.list(t)
 				if l.Enabled || l.Reason != tt.reason || len(e.asked()) != 0 {
 					t.Errorf("list = %+v, asked %v", l, e.asked())
-				}
-				if c := errCode(v.SetOrigins(t.Context(), "admin", consent(true, nginx))); c != CodeCheckDisabled {
-					t.Errorf("consent = %q", c)
-				}
-				// Withdrawing stays possible.
-				if err := v.SetOrigins(t.Context(), "admin", consent(false, nginx)); err != nil {
-					t.Errorf("withdraw: %v", err)
 				}
 			})
 		})
@@ -381,7 +389,6 @@ func TestCacheDiscarded(t *testing.T) {
 	v := newEnv(t, e, defaultPolicy(), "")
 	v.write(t, cacheFile, valid)
 	v = newEnv(t, e, defaultPolicy(), v.dir)
-	v.RecordPull(nginx, "admin")
 	if c := v.one(t, "a"); c.Status != StatusCurrent {
 		t.Fatalf("with a valid cache: %+v", c)
 	}
@@ -406,12 +413,11 @@ func TestStateUnusable(t *testing.T) {
 	e := newFakeEngine()
 	e.add("a", "nginx", imgOld, "nginx@"+digestOld)
 	v := newEnv(t, e, defaultPolicy(), dir)
-	v.RecordPull(nginx, "admin") // no panic, nothing to write
 	if l := v.list(t); l.Enabled || l.Reason != ReasonUnavailable {
 		t.Errorf("list = %+v", l)
 	}
-	if c := errCode(v.SetOrigins(t.Context(), "admin", consent(false, nginx))); c != CodeCheckDisabled {
-		t.Errorf("SetOrigins = %q", c)
+	if c := errCode(v.SetInterval("admin", 12)); c != CodeCheckDisabled {
+		t.Errorf("SetInterval = %q", c)
 	}
 }
 
@@ -435,150 +441,6 @@ func TestShutdownDuringRun(t *testing.T) {
 			t.Errorf("run audit = %+v", ev)
 		}
 	})
-}
-
-// CU-T-19: consent and its withdrawal.
-func TestSetOrigins(t *testing.T) {
-	e := newFakeEngine()
-	e.add("a", "nginx", imgOld, "nginx@"+digestOld)
-	e.add("b", "redis:7", imgNew, "redis@"+digestOld)
-	e.add("local", "myapp", "sha256:"+hex64("3"))
-	v := newEnv(t, e, defaultPolicy(), "")
-	ctx := t.Context()
-	const redis = "docker.io/library/redis:7"
-	var many []string
-	for i := range 33 {
-		many = append(many, fmt.Sprintf("docker.io/library/x:%d", i))
-	}
-	for name, req := range map[string]OriginsRequest{
-		"free name":        consent(true, "docker.io/library/evil:1"),
-		"not canonical":    consent(true, "nginx"),
-		"local image":      consent(true, "docker.io/library/myapp:latest"),
-		"partly unknown":   consent(true, nginx, "docker.io/library/evil:1"),
-		"33 entries":       consent(true, many...),
-		"empty":            consent(true),
-		"duplicate":        consent(true, nginx, nginx),
-		"allowed missing":  {Refs: []string{nginx}},
-		"withdraw unknown": consent(false, nginx),
-	} {
-		if c := errCode(v.SetOrigins(ctx, "admin", req)); c != CodeInvalidInput {
-			t.Errorf("%s: %q, want invalid_input", name, c)
-		}
-		if got := v.originRefs(t); len(got) != 0 {
-			t.Fatalf("%s wrote %v", name, got)
-		}
-	}
-	if err := v.SetOrigins(ctx, "admin", consent(true, nginx, redis)); err != nil {
-		t.Fatal(err)
-	}
-	if ev := v.audit.last(OpOriginSet); ev.Outcome != "success" || !ev.Allowed || len(ev.Refs) != 2 {
-		t.Errorf("audit = %+v", ev)
-	}
-	// Visible at once, without a new observation.
-	if c := v.one(t, "a"); c.Origin != OriginConsent || c.Code != "" {
-		t.Errorf("after consent: %+v", c)
-	}
-	if err := v.SetOrigins(ctx, "admin", consent(false, nginx)); err != nil {
-		t.Fatal(err)
-	}
-	if got := v.originRefs(t); !slices.Equal(got, []string{redis}) {
-		t.Errorf("origins = %v", got)
-	}
-	if c := v.one(t, "a"); c.Code != CodeOriginUnconfirmed {
-		t.Errorf("after withdrawal: %+v", c)
-	}
-	// A registry removed from the policy: entry stays, no query possible.
-	r := newEnv(t, e, testPolicy(24, "ghcr.io"), v.dir)
-	if got := r.originRefs(t); !slices.Equal(got, []string{redis}) {
-		t.Errorf("origins after policy change = %v", got)
-	}
-	if c := r.one(t, "b"); c.Status != StatusNotAllowed {
-		t.Errorf("removed registry: %+v", c)
-	}
-}
-
-// CU-T-19: a broken or full list fails closed and keeps what is there.
-func TestOriginsBrokenOrFull(t *testing.T) {
-	e := newFakeEngine()
-	e.add("a", "nginx", imgOld, "nginx@"+digestOld)
-	v := newEnv(t, e, defaultPolicy(), "")
-	v.write(t, originsFile, "broken")
-	v.RecordPull(nginx, "admin")
-	if b, err := os.ReadFile(filepath.Join(v.dir, originsFile)); err != nil || string(b) != "broken" {
-		t.Errorf("broken file overwritten: %q %v", b, err)
-	}
-	if c := v.one(t, "a"); c.Code != CodeOriginUnconfirmed {
-		t.Errorf("broken list: %+v", c)
-	}
-	for _, req := range []OriginsRequest{consent(true, nginx), consent(false, nginx)} {
-		if c := errCode(v.SetOrigins(t.Context(), "admin", req)); c != CodeOriginListUnavailable {
-			t.Errorf("broken list: %q", c)
-		}
-	}
-
-	v = newEnv(t, e, defaultPolicy(), "")
-	err := v.origins.update(func(list map[string]originEntry) error {
-		for i := range maxOrigins {
-			ref := fmt.Sprintf("docker.io/a/b:%d", i)
-			list[ref] = originEntry{Canonical: ref, Source: OriginPulled, User: "u", At: time.Unix(1, 0).UTC()}
-		}
-		return nil
-	})
-	// Depending on the entry size the byte limit is hit before 512.
-	if errors.Is(err, errOriginsFull) {
-		err = v.origins.update(func(list map[string]originEntry) error {
-			for i := range 400 {
-				ref := fmt.Sprintf("docker.io/a/b:%d", i)
-				list[ref] = originEntry{Canonical: ref, Source: OriginPulled, User: "u", At: time.Unix(1, 0).UTC()}
-			}
-			return nil
-		})
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := len(v.originRefs(t))
-	for i := range 200 {
-		v.RecordPull(fmt.Sprintf("docker.io/a/c:%d", i), "admin")
-	}
-	if c := errCode(v.SetOrigins(t.Context(), "admin", consent(true, nginx))); c != CodeOriginListFull {
-		t.Errorf("consent with a full list: %q", c)
-	}
-	got := v.originRefs(t)
-	info, err := os.Stat(filepath.Join(v.dir, originsFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) < n || len(got) > maxOrigins || info.Size() > maxOriginsSize || info.Mode().Perm() != 0o600 {
-		t.Errorf("entries %d -> %d, size %d, mode %v", n, len(got), info.Size(), info.Mode())
-	}
-	if err := v.SetOrigins(t.Context(), "admin", consent(false, "docker.io/a/b:0")); err != nil {
-		t.Errorf("withdraw from a full list: %v", err)
-	}
-}
-
-// CU-T-19: the pull job and origins.set write concurrently; no entry is lost.
-func TestOriginsConcurrent(t *testing.T) {
-	e := newFakeEngine()
-	var refs []string
-	for i := range 20 {
-		e.add(fmt.Sprintf("c%d", i), fmt.Sprintf("app%d", i), fmt.Sprintf("sha256:%064x", i+1), fmt.Sprintf("app%d@%s", i, digestOld))
-		refs = append(refs, fmt.Sprintf("docker.io/library/app%d:latest", i))
-	}
-	v := newEnv(t, e, defaultPolicy(), "")
-	var wg sync.WaitGroup
-	for i := range 20 {
-		wg.Go(func() { v.RecordPull(fmt.Sprintf("docker.io/library/pulled:%d", i), "admin") })
-		wg.Go(func() {
-			if err := v.SetOrigins(t.Context(), "admin", consent(true, refs[i])); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	wg.Wait()
-	if got := len(v.originRefs(t)); got != 40 {
-		t.Errorf("entries = %d, want 40", got)
-	}
 }
 
 func TestBackupContainersLeftOut(t *testing.T) {
@@ -625,18 +487,28 @@ func FuzzParseCache(f *testing.F) {
 	})
 }
 
-func FuzzParseOrigins(f *testing.F) {
-	f.Add([]byte(`{"version":1,"origins":[]}`))
-	f.Add([]byte(`{"version":1,"origins":[{"canonical":"docker.io/library/a:1","source":"consent","user":"a","at":"2020-01-01T00:00:00Z"}]}`))
+func FuzzParseProofs(f *testing.F) {
+	f.Add([]byte(`{"version":1,"entries":[]}`))
+	f.Add([]byte(`{"version":1,"entries":[{"canonical":"docker.io/library/a","digest":"sha256:` + hex64("a") + `","source":"seen","at":"2020-01-01T00:00:00Z"}]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		m, err := parseOrigins(data)
+		m, err := parseProofs(data)
 		if err != nil {
 			return
 		}
 		for k, e := range m {
-			if k != e.Canonical || e.validate() != nil {
+			if k != e.key() || !e.valid() || len(m) > maxProofs {
 				t.Fatalf("invalid entry %q %+v", k, e)
 			}
+		}
+	})
+}
+
+func FuzzParseSettings(f *testing.F) {
+	f.Add([]byte(`{"version":1,"updateIntervalHours":24}`))
+	f.Add([]byte(`{"version":1,"updateIntervalHours":5}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if h, err := parseSettings(data); err == nil && !validInterval(h) {
+			t.Fatalf("interval %d accepted", h)
 		}
 	})
 }

@@ -57,10 +57,28 @@ func (c *Client) UpdateCheck(ctx context.Context, token string) error {
 	return c.updateRequest(ctx, http.MethodPost, "/v1/docker/updates/check", token, nil, &out, http.StatusAccepted)
 }
 
-// UpdateOrigins gives or withdraws the consent for references.
-func (c *Client) UpdateOrigins(ctx context.Context, token string, req updatecheck.OriginsRequest) error {
-	var out struct{}
-	return c.updateRequest(ctx, http.MethodPost, "/v1/docker/updates/origins", token, req, &out, http.StatusOK)
+// Settings reads the settings. It needs no grant, like the update list.
+func (c *Client) Settings(ctx context.Context) (*updatecheck.Settings, error) {
+	return c.settingsRequest(ctx, http.MethodGet, "/v1/settings", "", nil)
+}
+
+// SetUpdateInterval stores the check interval and returns the new settings.
+func (c *Client) SetUpdateInterval(ctx context.Context, token string, req updatecheck.IntervalRequest) (*updatecheck.Settings, error) {
+	return c.settingsRequest(ctx, http.MethodPut, "/v1/settings/updates", token, req)
+}
+
+func (c *Client) settingsRequest(ctx context.Context, method, path, token string, in any) (*updatecheck.Settings, error) {
+	var out updatecheck.Settings
+	if err := c.updateRequest(ctx, method, path, token, in, &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	if !out.Valid() {
+		return nil, errBadUpdateResponse
+	}
+	if out.Registries == nil {
+		out.Registries = []updatecheck.SettingsRegistry{}
+	}
+	return &out, nil
 }
 
 // updateRequest sends one update request and decodes a bounded JSON answer.

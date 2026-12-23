@@ -13,7 +13,7 @@ import (
 
 const updateList = `{"enabled":true,"reason":"","running":false,"lastRunAt":"2026-12-18T03:10:00Z","secret":"x",
 "containers":[{"id":"` + updateID + `","name":"web","stack":"","service":"","ref":"docker.io/library/nginx:latest",
-"status":"update_available","code":"","origin":"consent","hints":["tag_moved"],
+"status":"update_available","code":"","managed":true,"origin":"","hints":["tag_moved"],
 "remoteDigest":"sha256:` + updateID + `","checkedAt":"2026-12-18T03:10:00Z","extra":"<script>"}]}`
 
 const updateID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -51,10 +51,13 @@ func (h *updateHelper) got() []string {
 }
 
 const (
-	updatesPath = "/api/docker/updates"
-	checkPath   = updatesPath + "/check"
-	originsPath = updatesPath + "/origins"
-	consentBody = `{"refs":["docker.io/library/nginx:latest"],"allowed":true}`
+	updatesPath  = "/api/docker/updates"
+	checkPath    = updatesPath + "/check"
+	settingsPath = "/api/settings"
+	intervalPath = settingsPath + "/updates"
+	intervalBody = `{"intervalHours":12}`
+	settingsBody = `{"updateIntervalHours":12,"source":"ui","registries":[{"name":"docker.io","source":"policy","x":1}],
+"enabled":true,"reason":"","secret":"x","nextRunAt":"2026-12-19T03:10:00Z"}`
 )
 
 // CU-T-18: gates of the update routes (session, elevation, CSRF, origin),
@@ -74,7 +77,9 @@ func TestUpdateRouteGates(t *testing.T) {
 	check("GET", updatesPath, "", nil, plain, 200, "")
 	check("POST", checkPath, "", nil, nil, 401, "unauthorized")
 	check("POST", checkPath, "", nil, plain, 403, "elevation_required")
-	check("POST", originsPath, consentBody, nil, plain, 403, "elevation_required")
+	check("PUT", intervalPath, intervalBody, nil, plain, 403, "elevation_required")
+	check("GET", settingsPath, "", nil, nil, 401, "unauthorized")
+	check("POST", updatesPath+"/origins", `{}`, nil, plain, 404, "")
 	if !strings.Contains(e.logs.String(), `"audit":"docker_update_check_start","user":"alex"`) ||
 		!strings.Contains(e.logs.String(), `"outcome":"denied"`) {
 		t.Errorf("denied not audited: %s", e.logs)
@@ -82,37 +87,56 @@ func TestUpdateRouteGates(t *testing.T) {
 
 	s := e.loginAs(t, "alex")
 	h.set(202, `{"running":true}`)
-	for _, path := range []string{checkPath, originsPath} {
+	for _, path := range []string{checkPath} {
 		check("POST", path, "", map[string]string{"X-CSRF-Token": ""}, s, 403, "forbidden")
 		check("POST", path, "", map[string]string{"Origin": "https://evil.example"}, s, 403, "forbidden")
 		check("POST", path, "", map[string]string{"Sec-Fetch-Site": "cross-site"}, s, 403, "forbidden")
 	}
 	check("POST", checkPath, "{}", nil, s, 400, "invalid_input")
-	check("POST", originsPath, consentBody, map[string]string{"Content-Type": "text/plain"}, s, 415, "unsupported_media_type")
-	for _, body := range []string{`{"refs":["a:1"],"allowed":true,"x":1}`, `{"refs":["a:1"],"allowed":true}{}`,
-		`{"refs":["` + strings.Repeat("a", 5000) + `"],"allowed":true}`} {
-		check("POST", originsPath, body, nil, s, 400, "invalid_input")
+	check("PUT", intervalPath, intervalBody, map[string]string{"Content-Type": "text/plain"}, s, 415, "unsupported_media_type")
+	check("PUT", intervalPath, intervalBody, map[string]string{"X-CSRF-Token": ""}, s, 403, "forbidden")
+	check("PUT", intervalPath, intervalBody, map[string]string{"Origin": "https://evil.example"}, s, 403, "forbidden")
+	check("PUT", intervalPath, intervalBody, map[string]string{"Sec-Fetch-Site": "cross-site"}, s, 403, "forbidden")
+	for _, body := range []string{`{"intervalHours":12,"x":1}`, intervalBody + `{}`, `{"intervalHours":"12"}`,
+		intervalBody + strings.Repeat(" ", 2000)} {
+		check("PUT", intervalPath, body, nil, s, 400, "invalid_input")
 	}
-	many := `"a:0"`
-	for i := range 32 {
-		many += `,"b:` + strings.Repeat("1", i+1) + `"`
-	}
-	for _, body := range []string{`{"refs":[],"allowed":true}`, `{"refs":["a:1"]}`, `{"refs":["a:1","a:1"],"allowed":true}`,
-		`{"refs":["Evil Name"],"allowed":true}`, `{"refs":[` + many + `],"allowed":true}`} {
-		check("POST", originsPath, body, nil, s, 422, "invalid_input")
+	for _, body := range []string{`{}`, `{"intervalHours":5}`, `{"intervalHours":169}`} {
+		check("PUT", intervalPath, body, nil, s, 422, "invalid_input")
 	}
 	if got := h.got(); len(got) != 0 {
 		t.Fatalf("rejected requests reached the helper: %v", got)
 	}
 
 	check("POST", checkPath, "", nil, s, 202, "")
-	h.set(200, `{}`)
-	check("POST", originsPath, consentBody, nil, s, 200, "")
-	if got := h.got(); len(got) != 1 || got[0] != "POST /v1/docker/updates/origins Bearer grant-alex "+consentBody {
+	h.set(200, settingsBody)
+	check("PUT", intervalPath, intervalBody, nil, s, 200, "")
+	if got := h.got(); len(got) != 1 || got[0] != "PUT /v1/settings/updates Bearer grant-alex "+intervalBody {
 		t.Errorf("helper calls = %v", got)
 	}
-	if !strings.Contains(e.logs.String(), `"refs":["docker.io/library/nginx:latest"],"allowed":true`) {
-		t.Errorf("consent not audited: %s", e.logs)
+	if !strings.Contains(e.logs.String(), `"audit":"docker_settings_update"`) ||
+		!strings.Contains(e.logs.String(), `"new_interval_hours":12`) {
+		t.Errorf("change not audited: %s", e.logs)
+	}
+	w := e.do("GET", settingsPath, "", nil, s)
+	if b := w.Body.String(); w.Code != 200 || strings.Contains(b, "secret") || strings.Contains(b, `"x"`) ||
+		!strings.Contains(b, `"updateIntervalHours":12`) {
+		t.Errorf("settings: %d %s", w.Code, b)
+	}
+	for name, body := range map[string]string{
+		"interval": strings.Replace(settingsBody, `:12`, `:1`, 1),
+		"source":   strings.Replace(settingsBody, `"ui"`, `"x"`, 1),
+		"registry": strings.Replace(settingsBody, `"docker.io"`, `"<b>"`, 1),
+		"reason":   strings.Replace(settingsBody, `"reason":""`, `"reason":"boom"`, 1),
+	} {
+		h.set(200, body)
+		if w := e.do("GET", settingsPath, "", nil, s); w.Code != 500 || errCode(t, w) != "internal" {
+			t.Errorf("%s: %d %.200s", name, w.Code, w.Body)
+		}
+	}
+	h.set(404, "404 page not found")
+	if w := e.do("GET", settingsPath, "", nil, s); w.Code != 200 || !strings.Contains(w.Body.String(), `"reason":"unavailable"`) {
+		t.Errorf("settings from a helper without the route: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -148,7 +172,8 @@ func TestUpdateProjection(t *testing.T) {
 	for name, body := range map[string]string{
 		"status":   replace(`"update_available"`, `"<b>"`),
 		"code":     replace(`"code":""`, `"code":"raw registry text"`),
-		"origin":   replace(`"consent"`, `"x"`),
+		"managed":  replace(`"managed":true`, `"managed":"x"`),
+		"origin":   replace(`"origin":""`, `"origin":"consent"`),
 		"hint":     replace(`"tag_moved"`, `"x"`),
 		"id":       replace(`"id":"`+updateID, `"id":"abc`),
 		"name":     replace(`"web"`, `"<img>"`),
@@ -182,21 +207,19 @@ func TestUpdateHelperErrors(t *testing.T) {
 		{checkPath, 422, `{"error":"update_check_disabled"}`, 422, "update_check_disabled"},
 		{checkPath, 404, "404 page not found", 422, "update_check_disabled"},
 		{checkPath, 429, `{"error":"rate_limited"}`, 429, "rate_limited"},
-		{originsPath, 422, `{"error":"invalid_input"}`, 422, "invalid_input"},
-		{originsPath, 409, `{"error":"origin_list_full"}`, 409, "origin_list_full"},
-		{originsPath, 503, `{"error":"origin_list_unavailable"}`, 503, "origin_list_unavailable"},
-		{originsPath, 503, `{"error":"docker_unavailable"}`, 503, "docker_unavailable"},
-		{originsPath, 500, `{"error":"internal"}`, 500, "internal"},
-		{originsPath, 418, `{"error":"<script>"}`, 500, "internal"},
-		{originsPath, 200, `{"error":"origin_list_full"}`, 200, ""},
+		{intervalPath, 422, `{"error":"invalid_input"}`, 422, "invalid_input"},
+		{intervalPath, 409, `{"error":"origin_list_full"}`, 500, "internal"},
+		{intervalPath, 503, `{"error":"docker_unavailable"}`, 503, "docker_unavailable"},
+		{intervalPath, 500, `{"error":"internal"}`, 500, "internal"},
+		{intervalPath, 418, `{"error":"<script>"}`, 500, "internal"},
 	}
 	for _, tt := range tests {
 		h.set(tt.status, tt.body)
-		body := ""
-		if tt.path == originsPath {
-			body = consentBody
+		method, body := "POST", ""
+		if tt.path == intervalPath {
+			method, body = "PUT", intervalBody
 		}
-		w := e.do("POST", tt.path, body, nil, s)
+		w := e.do(method, tt.path, body, nil, s)
 		if w.Code != tt.want || (tt.code != "" && errCode(t, w) != tt.code) {
 			t.Errorf("%s helper %d %s: %d %s", tt.path, tt.status, tt.body, w.Code, w.Body)
 		}

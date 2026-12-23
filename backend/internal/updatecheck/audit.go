@@ -2,9 +2,9 @@ package updatecheck
 
 // Audit operations (spec §11).
 const (
-	OpCheckStart = "update_check_start"
-	OpCheckRun   = "update_check_run"
-	OpOriginSet  = "update_origin_set"
+	OpCheckStart     = "update_check_start"
+	OpCheckRun       = "update_check_run"
+	OpSettingsUpdate = "settings_update"
 	// OpPreviewQuery records the query of an update preview that sent a stored
 	// credential; the user is on the preview's own record.
 	OpPreviewQuery = "update_preview_query"
@@ -19,9 +19,8 @@ type AuditEvent struct {
 	Operation string
 	Outcome   string
 	User      string
-	// Refs and Allowed belong to update_origin_set.
-	Refs    []string
-	Allowed bool
+	// OldHours and NewHours belong to settings_update.
+	OldHours, NewHours int
 	// Run numbers of update_check_run.
 	Checked, Available, Errors, Skipped int
 	DurationMS                          int64

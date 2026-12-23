@@ -101,7 +101,7 @@ var stackUpdateServiceWarnings = setOf(
 	dockeredit.WarnHostNetwork, dockeredit.WarnWritableHome, dockeredit.WarnWritableBind, dockeredit.WarnEntrypointCmd,
 	dockeredit.WarnSharedVolume, dockeredit.WarnBindsUnchecked, dockeredit.WarnDiffUnavailable,
 	dockeredit.WarnRollbackDataCompat, dockeredit.WarnHealthStartPeriod,
-	dockeredit.WarnImageUserRoot, dockeredit.WarnImageNewPorts,
+	dockeredit.WarnImageUserRoot, dockeredit.WarnImageNewPorts, dockeredit.WarnOriginUnverified,
 )
 
 // stackUpdateWarnings are the stack-wide warnings of the update preview.

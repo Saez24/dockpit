@@ -25,13 +25,21 @@ func (s *Service) UpdateCandidate(ctx context.Context, containerID string) (dock
 		return dockeredit.UpdateCandidate{}, err
 	}
 	c := s.statuses(&snapshot{containers: []observed{o}})[0]
-	return dockeredit.UpdateCandidate{Enabled: true, Status: c.Status, Canonical: o.ref.canonical}, nil
+	out := dockeredit.UpdateCandidate{Enabled: true, Status: c.Status, Canonical: o.ref.canonical}
+	switch {
+	case !c.Managed:
+		// Shown in the list, never changed by the update operations.
+		out.Status = StatusUnmanagedCompose
+	case o.ref.status == "" && !o.isLocal():
+		out.OriginUnverified = s.judge(ctx)(o.ref.repo, o.digestsC)
+	}
+	return out, nil
 }
 
 // QueryDigest asks the registry for canonical now and stores the outcome in
-// the cache. It keeps every guard of a run: a reference without a proof of
-// origin is never sent out (CU-3) and a registry paused by a rate limit is
-// not asked.
+// the cache. It keeps every guard of a run: only a reference a run has asked
+// before is sent out, never a free or local name (CU-3), and a registry paused
+// by a rate limit is not asked.
 func (s *Service) QueryDigest(ctx context.Context, canonical string) (digest, code string) {
 	if !s.enabled() {
 		return "", CodeCheckFailed
@@ -40,12 +48,7 @@ func (s *Service) QueryDigest(ctx context.Context, canonical string) (digest, co
 	if len(vs) > 0 {
 		return "", CodeCheckFailed
 	}
-	origins, err := s.origins.load()
-	if err != nil {
-		s.log.Warn("update preview: origins unusable", "error", err)
-		return "", CodeCheckFailed
-	}
-	if _, ok := origins[canonical]; !ok {
+	if _, ok := s.attempts()[canonical]; !ok {
 		return "", CodeCheckFailed
 	}
 	if s.isPaused(p.Domain) {

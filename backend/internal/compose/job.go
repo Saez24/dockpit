@@ -275,6 +275,7 @@ func (s *Service) phases(ctx context.Context, d *deployment) string {
 	if !ok {
 		return JobReasonVerify
 	}
+	s.recordLoaded(d)
 	j.set(func() { j.phase = PhaseDone })
 	if err := s.saveDeployed(d); err != nil {
 		s.log.Error("compose deploy: state", "stack", j.stack, "error", err)

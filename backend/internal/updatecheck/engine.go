@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/Saez24/dockpit/internal/dockeredit"
@@ -26,6 +27,9 @@ type Engine interface {
 	// missing image.
 	ImageInspect(ctx context.Context, ref string) ([]byte, error)
 	RegistryInfo(ctx context.Context) (RegistryConfig, error)
+	// ContainerdStore reports whether dockerd uses the containerd image
+	// store; an error means that it is unclear.
+	ContainerdStore(ctx context.Context) (bool, error)
 	// DistributionInspect returns the digest of canonical in its registry. A
 	// status other than 200 is an *HTTPError. auth is the X-Registry-Auth
 	// value, empty for an anonymous query.
@@ -135,6 +139,25 @@ func (e *HTTPEngine) RegistryInfo(ctx context.Context) (RegistryConfig, error) {
 		return RegistryConfig{}, fmt.Errorf("%w: /info without RegistryConfig", errBadResponse)
 	}
 	return *info.RegistryConfig, nil
+}
+
+// ContainerdStore implements Engine as the image pull does (image-pull spec
+// §6.3). An /info without a storage driver is an error.
+func (e *HTTPEngine) ContainerdStore(ctx context.Context) (bool, error) {
+	body, err := e.get(ctx, url.URL{Scheme: "http", Host: "docker", Path: dockeredit.APIPrefix + "/info"}, 1<<20, registryauth.Secret{})
+	if err != nil {
+		return false, err
+	}
+	var info struct {
+		Driver       string     `json:"Driver"`
+		DriverStatus [][]string `json:"DriverStatus"`
+	}
+	if err := json.Unmarshal(body, &info); err != nil || info.Driver == "" {
+		return false, fmt.Errorf("%w: /info without storage driver", errBadResponse)
+	}
+	return slices.ContainsFunc(info.DriverStatus, func(kv []string) bool {
+		return len(kv) == 2 && kv[0] == "driver-type" && kv[1] == "io.containerd.snapshotter.v1"
+	}), nil
 }
 
 // distributionURL builds GET /distribution/{canonical}/json with the name as
