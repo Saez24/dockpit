@@ -1494,9 +1494,9 @@ Spezifikation `specs/updates-registry-settings.md` §7 und §8. Ein Lauf im Help
 
 - `phase`: `preparing`, `ready`, `applying`, `done`. `outcome` (erst bei `done`): `completed`, `failed`, `cancelled`, `interrupted`; `reason` nennt, warum der Lauf nicht vollständig war.
 - `confirmNonce` und `expiresAt` (15 min) erhält nur, wer `prepare` gestartet hat, mit demselben Verwaltungszugriff, solange bestätigt werden kann.
-- Einheit: `kind` `stack` (alle betroffenen Dienste eines Compose-Stacks, ohne automatischen Rückweg) oder `container`. `selected` ist die Vorauswahl. `acknowledge` sind die Codes, die `apply` für diese Einheit verlangt. Stack: `warnings` wie bei [Prüfen](#prüfen-check). Container: `ref`, `changes`, `imageChanges`, `sharedTag` wie in der [Vorschau](#einzelcontainer-aktualisieren).
+- Einheit: `kind` `stack` (alle betroffenen Dienste eines Compose-Stacks, ohne automatischen Rückweg) oder `container`. `selected` ist die Vorauswahl. `acknowledge` sind die Codes, die `apply` für diese Einheit verlangt. Stack: `warnings` in der Form von [Prüfen](#prüfen-check), aber nur die neuen und die bei jedem Lauf zu bestätigenden (früher bereitgestellte fehlen). Container: `ref`, `changes`, `imageChanges`, `sharedTag` wie in der [Vorschau](#einzelcontainer-aktualisieren).
 - `step`: `""`, `pull`, `check`, `update`. `outcome` je Einheit: `""`, `updated`, `rolled_back`, `failed`, `skipped`, `not_run`.
-- Höchstens 64 Einheiten und 1024 Einträge in `skipped`. Ein beendeter Lauf bleibt eine Stunde abrufbar, ein Helper-Neustart verwirft ihn.
+- Höchstens 64 Einheiten und 1024 Einträge in `skipped`. Die geänderten Pfade (`changes.paths`) aller Einheiten zusammen sind auf 64 KiB begrenzt: Danach bleibt die Liste kürzer oder leer, `total` gilt weiter. Ein beendeter Lauf bleibt eine Stunde abrufbar, ein Helper-Neustart verwirft ihn.
 
 `reason`-Codes des Laufs, der Einheiten und der Übersprungenen: `unmanaged`, `local`, `pinned`, `error`, `dockpit_stack`, `stopped`, `unit_limit`, `takeover`, `foreign_draft`, `too_many_warnings`, `too_many_shared`, `too_many_services`, `no_service`, `not_selected`, `cancelled`, `timeout`, `shutdown`, `not_authorized`, `verify`, `update_unsupported`. Dazu kommen die Fehlercodes der Einzelvorgänge (Laden, Vorschau, `check`, Job) und deren Job-Gründe. Clients brauchen einen Ersatztext für unbekannte Codes.
 

@@ -2409,6 +2409,7 @@
   "updateAll.kind.stack": "Stack",
   "updateAll.unit.services": "Dienste: {names}",
   "updateAll.noRollback": "Ohne automatischen Rückweg.",
+  "updateAll.notPreselectedChosen": "War nicht vorausgewählt. Du hast sie selbst ausgewählt.",
   "updateAll.notPreselected": "Nicht vorausgewählt. Wähle sie nur bewusst aus.",
   "updateAll.ack": "Ich bestätige die Hinweise für {name}.",
   "updateAll.skipped.title": "Übersprungen",

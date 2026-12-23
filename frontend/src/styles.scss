@@ -34,6 +34,10 @@
 * {
   box-sizing: border-box;
 }
+// „Alle aktualisieren“: die unten klebende Leiste darf den Tastaturfokus nicht verdecken (WCAG 2.4.11).
+html:has(app-update-all [data-bar]) {
+  scroll-padding-block-end: 8rem;
+}
 body {
   margin: 0;
   background: var(--bg);

@@ -14,21 +14,47 @@ article + article { border-top: 1px solid var(--border); }
   li { overflow-wrap: anywhere; }
 }
 .name { font-family: var(--font-mono); }
-summary { cursor: pointer; min-block-size: 44px; padding-block: var(--space-3); box-sizing: border-box; scroll-margin-block-end: 9rem; }
+summary { cursor: pointer; min-block-size: 44px; padding-block: var(--space-3); box-sizing: border-box; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .actions button { min-block-size: 44px; border-radius: var(--r-md); }
+// Höhe der klebenden Teile: `scroll-padding` in styles.scss hält den Tastaturfokus darüber.
 .bar {
   position: sticky;
   bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   margin-block-start: var(--space-3);
-  padding-block: var(--space-3);
+  padding: var(--space-3);
   background: var(--panel);
   border-top: 1px solid var(--border);
-  padding-inline: var(--space-3);
+}
+.primary {
+  display: contents;
+
+  p { flex-basis: 100%; margin: 0; }
+  button { min-block-size: 44px; border-radius: var(--r-md); }
+}
+// Schmale oder niedrige Geräte: nur Hauptknopf und Statuszeile kleben, der Rest steht im Fluss.
+@media (max-width: 599px), (max-height: 500px) {
+  .bar { display: contents; }
+  .primary {
+    position: sticky;
+    bottom: 0;
+    display: block;
+    margin-block-start: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+
+    p { margin-block-end: var(--space-1); }
+  }
+  .actions { margin-block: var(--space-3); }
 }
 .link { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--accent); }
 
 @media (pointer: fine) and (not (any-pointer: coarse)) {
-  .actions button, .link { min-block-size: 32px; }
+  .primary button, .actions button, .link { min-block-size: 32px; }
   summary { min-block-size: 32px; padding-block: var(--space-2); }
 }

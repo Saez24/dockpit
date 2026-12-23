@@ -190,6 +190,8 @@ describe('Update-Dialog', () => {
   it.each([
     [{ paths: ['/etc/<img src=x>'], total: 3, complete: true }, 'Betroffene Einträge: 3'],
     [{ paths: [], total: 0, complete: false }, de['update.layer.incomplete']],
+    // Pfadgrenze des Plans erschöpft: leere Liste, Anzahl gilt.
+    [{ paths: [], total: 7, complete: true }, de['update.layer.total'].replace('{total}', '7')],
   ])('writable_layer: Dateiliste nur als Text (%j)', async (changes, summary) => {
     const base = plan({ warnings: ['writable_layer'] });
     const f = await open({ ...base, impact: { ...base.impact, changes } });

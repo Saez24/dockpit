@@ -136,6 +136,23 @@ describe('Alle aktualisieren', () => {
     expect(skipped).toContain(`${dict['updateAll.reason.unknown']} (brand_new_code)`);
   });
 
+  it('der Hinweis zur Abwahl passt sich der Auswahl an und nennt weiter den Grund', async () => {
+    await open(run());
+    const note = () => q<HTMLElement>('[data-unit="u2"] [data-not-preselected]')!.textContent!;
+    expect(note()).toContain(dict['updateAll.notPreselected']);
+    await click(box('u2', 'select'));
+    expect(note()).not.toContain(dict['updateAll.notPreselected']);
+    expect(note()).toContain(dict['updateAll.notPreselectedChosen']);
+    expect(note()).toContain(dict['updateAll.notPreselectedReason.writable_layer']);
+  });
+
+  it('gekürzte Stack-Werte verlinken auf den Stack; „Übersprungen“ trennt Name und Art', async () => {
+    const warning = { code: 'bind', level: 'normal' as const, service: 'web', key: 'volumes', value: '{"source":"/srv…', line: 1, new: true };
+    await open(run({ units: [unit('u1', { kind: 'stack', name: 'media', acknowledge: ['warnings'], warnings: [warning] })] }));
+    expect(q<HTMLElement>('[data-truncated-link]')!.getAttribute('href')).toBe('/stacks/media');
+    expect(q<HTMLElement>('[data-skipped] li')!.textContent).toMatch(/alt\s+Container/);
+  });
+
   it('verlangt jede Bestätigung; Abwählen setzt sie zurück; `apply` sendet Einheiten und Codes', async () => {
     await open(run());
     const apply = () => q('[data-action="apply"]')!;
@@ -218,6 +235,7 @@ describe('Alle aktualisieren', () => {
     expect([...el.querySelectorAll('[data-unit]')].map((a) => a.getAttribute('data-unit'))).toEqual(['u2', 'u3', 'u1']);
     expect(q<HTMLElement>('[data-summary]')!.textContent).toContain('2 fehlgeschlagen');
     expect(q<HTMLElement>('[role="alert"] [data-rollback-failed]')).not.toBeNull();
+    expect(q<HTMLElement>('[data-run-outcome]')!.textContent).not.toContain(dict['updateAll.reason.rollback_failed']);
     expect(q<HTMLElement>('[data-unit="u2"] [data-reason]')!.textContent).toContain(dict['compose.job.reason.verify']);
     expect(q<HTMLElement>('[data-unit="u2"] a')!.getAttribute('href')).toBe('/stacks/media');
   });

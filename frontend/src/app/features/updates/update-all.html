@@ -85,7 +85,7 @@
       <ul>
         @for (s of run.skipped; track $index) {
           <li>
-            <span class="name"><app-safe-text [text]="s.name" [note]="false" /></span>
+            <span class="name"><app-safe-text [text]="s.name" [note]="false" /></span>&ngsp;
             <span class="muted">{{ locale.t(`updateAll.kind.${s.kind}`) }}</span> · {{ reason(s.reason) }}
           </li>
         }
@@ -93,25 +93,26 @@
     </details>
   }
 
+  @if (selectable()) { <p class="muted">{{ locale.t('confirm.audit') }}</p> }
+  @if ((run.phase === 'preparing' || run.phase === 'applying') && !locked() && !lost()) {
+    <p class="muted" id="ua-cancel-help">{{ locale.t(run.phase === 'preparing' ? 'updateAll.cancelPreparing' : 'updateAll.cancelHelp') }}</p>
+  }
+  <!-- Breit klebt die ganze Leiste unten, schmal nur `.primary` (update-all.scss). -->
   <div class="bar" data-bar>
     @if (selectable()) {
-      @if (unconfirmed().length) {
-        <p class="warn" id="ua-blocked">{{ countText('updateAll.unconfirmed', unconfirmed().length) }}</p>
-      } @else if (!chosen().length) {
-        <p class="warn" id="ua-blocked">{{ locale.t('updateAll.noneSelected') }}</p>
-      }
-      <p class="muted">{{ locale.t('confirm.audit') }}</p>
-    }
-    @if ((run.phase === 'preparing' || run.phase === 'applying') && !locked() && !lost()) {
-      <p class="muted" id="ua-cancel-help">{{ locale.t(run.phase === 'preparing' ? 'updateAll.cancelPreparing' : 'updateAll.cancelHelp') }}</p>
-    }
-    <div class="actions">
-      @if (selectable()) {
+      <div class="primary">
+        @if (unconfirmed().length) {
+          <p class="warn" id="ua-blocked">{{ countText('updateAll.unconfirmed', unconfirmed().length) }}</p>
+        } @else if (!chosen().length) {
+          <p class="warn" id="ua-blocked">{{ locale.t('updateAll.noneSelected') }}</p>
+        }
         <button matButton="filled" type="button" data-action="apply" [disabled]="!canApply()" disabledInteractive
           [attr.aria-describedby]="unconfirmed().length || !chosen().length ? 'ua-blocked' : null" (click)="apply()">
           {{ locale.t('update.submit') }} ({{ chosen().length }})
         </button>
-      }
+      </div>
+    }
+    <div class="actions">
       @if (run.phase !== 'done' && !locked() && !lost()) {
         <button matButton="outlined" type="button" data-action="cancel" [disabled]="sending() || cancelling()" disabledInteractive
           [attr.aria-describedby]="run.phase === 'ready' ? null : 'ua-cancel-help'" (click)="cancel()">
@@ -126,8 +127,8 @@
       }
       <a class="link" routerLink="/containers">{{ locale.t('updateAll.toContainers') }}</a>
     </div>
-    @if (foreign() && run.phase === 'ready') { <p class="muted" id="ua-replace">{{ locale.t('updateAll.replaceNote') }}</p> }
   </div>
+  @if (foreign() && run.phase === 'ready') { <p class="muted" id="ua-replace">{{ locale.t('updateAll.replaceNote') }}</p> }
 } @else if (!locked() && !pollError()) {
   <p data-no-run>{{ locale.t('updateAll.noRun') }}</p>
   <div class="actions">

@@ -120,7 +120,9 @@ export class UpdateAll {
   });
   protected readonly runReason = computed(() => {
     const run = this.run();
-    return run?.phase === 'done' && run.outcome === 'failed' && run.reason ? reasonText(this.locale, run.reason) : '';
+    // `rollback_failed` steht schon im Hinweis oben.
+    return run?.phase === 'done' && run.outcome === 'failed' && run.reason && run.reason !== 'rollback_failed'
+      ? reasonText(this.locale, run.reason) : '';
   });
   /** Ansage: nur Phase und fertige Einheiten. */
   protected readonly announcement = computed(() => {

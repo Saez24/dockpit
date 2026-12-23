@@ -8,7 +8,6 @@ p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
   align-items: center;
   gap: var(--space-3);
   min-block-size: 44px;
-  scroll-margin-block-end: 9rem;
 
   input { flex: none; inline-size: 1.15rem; block-size: 1.15rem; margin: 0; }
   > span { min-inline-size: 0; }
@@ -19,7 +18,6 @@ p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
 .link, summary {
   min-block-size: 44px;
   box-sizing: border-box;
-  scroll-margin-block-end: 9rem;
 }
 .link { display: inline-flex; align-items: center; color: var(--accent); }
 summary { cursor: pointer; padding-block: var(--space-3); font-size: small; }

@@ -6,6 +6,7 @@ import { SafeText } from '../../shared/safe-text/safe-text';
 import { imageChangeRows } from '../containers/update/image-change-rows';
 import { LayerChangesList } from '../containers/update/layer-changes';
 import { sortWarningCodes, updateWarningText } from '../containers/update/update-warnings';
+import { isTruncated } from '../stacks/compose/shared/compose-texts';
 import { ComposeWarnings } from '../stacks/compose/shared/warnings';
 import { reasonText } from './reason-text';
 
@@ -24,10 +25,10 @@ const PRESELECT_REASONS = ['origin_unverified', 'writable_layer'];
       @if (selectable()) {
         <label class="check">
           <input type="checkbox" data-select [checked]="selected()" (change)="selectedChange.emit($any($event.target).checked)" />
-          <span><span class="kind">{{ locale.t(kindKey()) }}</span> <span class="name"><app-safe-text [text]="u.name" [note]="false" /></span></span>
+          <span><span class="kind">{{ locale.t(kindKey()) }}</span>&ngsp;<span class="name"><app-safe-text [text]="u.name" [note]="false" /></span></span>
         </label>
       } @else {
-        <span class="kind">{{ locale.t(kindKey()) }}</span> <span class="name"><app-safe-text [text]="u.name" [note]="false" /></span>
+        <span class="kind">{{ locale.t(kindKey()) }}</span>&ngsp;<span class="name"><app-safe-text [text]="u.name" [note]="false" /></span>
       }
     </h3>
     @if (u.kind === 'stack') {
@@ -51,7 +52,7 @@ const PRESELECT_REASONS = ['origin_unverified', 'writable_layer'];
 
     @if (preselectReasons().length) {
       <p class="warn" data-not-preselected>
-        {{ locale.t('updateAll.notPreselected') }}
+        {{ locale.t(selected() ? 'updateAll.notPreselectedChosen' : 'updateAll.notPreselected') }}
         @for (code of preselectReasons(); track code.key) { {{ locale.t(code.key) }} }
       </p>
     }
@@ -62,6 +63,9 @@ const PRESELECT_REASONS = ['origin_unverified', 'writable_layer'];
         <div class="warnings-block" [id]="'ua-warnings-' + u.id">
           @if (u.kind === 'stack') {
             @if (u.warnings.length) { <app-compose-warnings [warnings]="u.warnings" [lineLinks]="false" /> }
+            @if (truncated()) {
+              <a class="link" data-truncated-link [routerLink]="['/stacks', u.name]">{{ locale.format('updateAll.checkStack', { name: u.name }) }}</a>
+            }
             @if (unlisted().length) {
               <ul data-unlisted>@for (text of unlisted(); track $index) { <li>{{ text }}</li> }</ul>
             }
@@ -157,6 +161,9 @@ export class UpdateUnitItem {
       return this.locale.has(key) ? this.locale.t(key) : `${this.locale.t('compose.warning.unknown')} (${c})`;
     });
   });
+
+  /** Gekürzte Werte: vollständig nur auf der Stack-Seite. */
+  protected readonly truncated = computed(() => this.unit().warnings.some((w) => isTruncated(w.value)));
 
   protected readonly imageRows = computed(() => {
     const changes = this.unit().imageChanges;
