@@ -243,7 +243,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - Offen für R12 (VM): Dienst-Update innerhalb der Unit; gestoppter Abhängiger (`network_mode: service:`) mit unverändertem Image im `--no-start`-Lauf neu angebunden; Teil-`up` bei abweichender Netz- oder Volume-Konfiguration berührt keine anderen Container.
   - ✅ R8 (Frontend, Branch `feature/updates-ui-per-container`, `b6fd493`, 2026-12-23): „Aktualisieren“ je Container und Compose-Dienst ([FRONTEND.md §19](FRONTEND.md#19-compose-stacks-stack-composemd-14-schritt-4-teil-1)). `ng build` ok, `ng test` 1312 grün; Elena: M-1, N-1 und N-3 behoben. Nicht im Browser und nicht gegen ein echtes Backend geprüft.
     - ⏳ Offen aus R8:
-      - **Entscheidung des Nutzers ausstehend:** Alte Dockpit-Stacks haben keinen „Aktualisieren“-Knopf, weil ihre Stack-Seite nicht mehr geroutet ist (Spec §6.1 erwartet dort CU §9).
+      - Alte Dockpit-Stacks bleiben ohne „Aktualisieren“-Knopf (Nutzerentscheidung 2026-12-23, Spec §6.1): Die Stack-Seite ist nicht mehr geroutet, Schritt 5 entfernt den Weg.
       - Elena N-2: Ein unbekannter Wert in `needsAck` würde ungesehen bestätigt; mit dem heutigen Backend nicht erreichbar.
       - Wird die Seite verlassen, während ein Bereitstellen mit `conflict` scheitert, kann noch eine Prüfung (ohne Bereitstellen) gesendet werden.
       - Backend: Der Helper nimmt `confirmName` weiter an und ignoriert es (siehe „Offen aus R6b“).

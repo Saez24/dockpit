@@ -193,7 +193,7 @@ Sie werden geprüft und zeigen den Status mit Zusatz „außerhalb von Dockpit v
 | Container | Weg | Rückweg |
 |---|---|---|
 | einzeln (ohne Compose) | Pull `repo@D` → `update/preview` → `update/apply` (CU §8) | automatisch im Job |
-| alter Dockpit-Stack | CU §9, je Referenz (alle Dienste mit ihr) | automatisch im Job |
+| alter Dockpit-Stack | CU §9, je Referenz (alle Dienste mit ihr). **Ohne Knopf** (Entscheidung zu R8, 2026-12-23): Die alte Stack-Seite ist nicht mehr geroutet, Schritt 5 entfernt den Weg | automatisch im Job |
 | registrierter Compose-Stack | `check {source:"deployed", pull:"always", services:[…]}` → `deploy` | wie SC §8, kein automatischer |
 | fremdes Compose, Swarm, `local`, `pinned` | keiner | – |
 
