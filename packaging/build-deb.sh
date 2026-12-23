@@ -30,12 +30,12 @@ DOC="$ROOT/usr/share/doc/dockpit"
 MAN="$ROOT/usr/share/man/man8"
 MAINTAINER='Dockpit Contributors <noreply@example.invalid>'
 rm -rf "$ROOT" && mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/bin" "$ROOT/usr/share/dockpit" \
-    "$ROOT/lib/systemd/system" "$ROOT/etc/pam.d" "$ROOT/etc/default" "$ROOT/etc/dockpit" \
+    "$ROOT/usr/lib/systemd/system" "$ROOT/etc/pam.d" "$ROOT/etc/default" "$ROOT/etc/dockpit" \
     "$DOC/examples" "$MAN" "$ROOT/usr/share/lintian/overrides"
 install -m 0755 bin/dockpitd bin/dockpit-helper "$ROOT/usr/bin/"
 cp -r frontend/dist/frontend/browser "$ROOT/usr/share/dockpit/web"
-# Keep the installed paths stable for upgrades on merged-/usr Debian systems.
-install -m 0644 packaging/*.service "$ROOT/lib/systemd/system/"
+# Canonical path (DEP17). Debian 12/13 are merged-/usr, /lib is a link to usr/lib.
+install -m 0644 packaging/*.service "$ROOT/usr/lib/systemd/system/"
 install -m 0644 packaging/pam-dockpit "$ROOT/etc/pam.d/dockpit"
 install -m 0644 packaging/default-dockpit "$ROOT/etc/default/dockpit"
 install -m 0644 packaging/container-policy.json "$ROOT/etc/dockpit/container-policy.json"
@@ -112,6 +112,8 @@ dockpit ($VERSION) unstable; urgency=medium
     only.
   * The root helper no longer writes core dumps (LimitCORE=0), so that
     passwords in its memory do not end up on disk.
+  * The systemd units are installed in /usr/lib/systemd/system instead of
+    /lib/systemd/system, the same place on merged-/usr systems.
 
  -- $MAINTAINER  $changelog_date
 CHANGELOG
