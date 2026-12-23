@@ -40,7 +40,7 @@ func (c Container) valid() bool {
 	default:
 		return false
 	}
-	if c.Origin != "" || len(c.Hints) > 2 || slices.ContainsFunc(c.Hints, func(h string) bool { return h != HintTagMoved && h != HintTagIgnored }) {
+	if len(c.Hints) > 2 || slices.ContainsFunc(c.Hints, func(h string) bool { return h != HintTagMoved && h != HintTagIgnored }) {
 		return false
 	}
 	return reContainerID.MatchString(c.ID) && reContainerName.MatchString(c.Name) &&

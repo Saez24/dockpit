@@ -13,7 +13,7 @@ import (
 
 const updateList = `{"enabled":true,"reason":"","running":false,"lastRunAt":"2026-12-18T03:10:00Z","secret":"x",
 "containers":[{"id":"` + updateID + `","name":"web","stack":"","service":"","ref":"docker.io/library/nginx:latest",
-"status":"update_available","code":"","managed":true,"origin":"","hints":["tag_moved"],
+"status":"update_available","code":"","managed":true,"origin":"consent","hints":["tag_moved"],
 "remoteDigest":"sha256:` + updateID + `","checkedAt":"2026-12-18T03:10:00Z","extra":"<script>"}]}`
 
 const updateID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -164,6 +164,7 @@ func TestUpdateProjection(t *testing.T) {
 	w := e.do("GET", updatesPath, "", nil, s)
 	b := w.Body.String()
 	if w.Code != 200 || strings.Contains(b, "secret") || strings.Contains(b, "extra") || strings.Contains(b, "script") ||
+		strings.Contains(b, `"origin"`) ||
 		!strings.Contains(b, `"status":"update_available"`) || strings.Contains(b, "nextRunAt") {
 		t.Errorf("list: %d %s", w.Code, b)
 	}
@@ -173,7 +174,6 @@ func TestUpdateProjection(t *testing.T) {
 		"status":   replace(`"update_available"`, `"<b>"`),
 		"code":     replace(`"code":""`, `"code":"raw registry text"`),
 		"managed":  replace(`"managed":true`, `"managed":"x"`),
-		"origin":   replace(`"origin":""`, `"origin":"consent"`),
 		"hint":     replace(`"tag_moved"`, `"x"`),
 		"id":       replace(`"id":"`+updateID, `"id":"abc`),
 		"name":     replace(`"web"`, `"<img>"`),
