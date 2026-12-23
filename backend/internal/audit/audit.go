@@ -425,6 +425,7 @@ func composeAttrs(ev compose.AuditEvent) []any {
 		}
 	}
 	add("services", ev.Services, len(ev.Services) > 0)
+	add("services_lost", ev.Lost, len(ev.Lost) > 0)
 	add("registries", ev.Registries, len(ev.Registries) > 0)
 	add("networks", ev.Networks, len(ev.Networks) > 0)
 	add("volumes", ev.Volumes, len(ev.Volumes) > 0)

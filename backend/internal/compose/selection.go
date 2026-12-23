@@ -32,14 +32,14 @@ func references(service object) []reference {
 		if name, ok := strings.CutPrefix(v, "service:"); ok {
 			out = append(out, reference{key: key, service: name})
 		} else if name, ok := strings.CutPrefix(v, "container:"); ok {
-			out = append(out, reference{key: key, container: name})
+			out = append(out, reference{key: key, container: strings.TrimPrefix(name, "/")})
 		}
 	}
 	for _, v := range list(service["volumes_from"]) {
 		from := unescape(text(v))
 		if name, ok := strings.CutPrefix(from, "container:"); ok {
 			name, _, _ = strings.Cut(name, ":")
-			out = append(out, reference{key: "volumes_from", container: name})
+			out = append(out, reference{key: "volumes_from", container: strings.TrimPrefix(name, "/")})
 			continue
 		}
 		name, _, _ := strings.Cut(strings.TrimPrefix(from, "service:"), ":")

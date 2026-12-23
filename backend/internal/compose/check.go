@@ -529,6 +529,17 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		}
 	}
 
+	// Whoever uses a replaced container by container: loses it (N-15). The run
+	// recreates every service if a secret or config changed.
+	recreated := selection != nil && len(secretsChanged) > 0 ||
+		selection == nil && p.Deployed != nil &&
+			!containsAll(p.Deployed.Secrets, secretHashes(m, paths.secretFiles, e.vars.asMap()))
+	targets, err := s.replacedContainers(ctx, m, part, docker, e, p, modelHash, recreated)
+	if err != nil {
+		return none, err
+	}
+	s.referenceWarnings(ctx, part, docker, targets, w)
+
 	// Who else can change what is deployed (N-1).
 	mounts, err := s.writeMounts(ctx, docker)
 	if err != nil {
@@ -601,6 +612,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	needsAck := []string{}
 	warnings := []Warning{}
 	anyNew, unverified, changedLayer, changedInputs := false, false, false, false
+	referenced := false
 	for _, item := range w.list {
 		isNew := !known[deployedWarning{Code: item.code, Service: item.service, Value: item.valueHash()}]
 		// The origin hint has its own confirmation, asked for every time. It
@@ -613,6 +625,8 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 			isNew, changedLayer = true, true
 		case WarnInputsChanged:
 			isNew, changedInputs = true, true
+		case WarnContainerReference:
+			isNew, referenced = true, true
 		default:
 			anyNew = anyNew || isNew
 		}
@@ -637,6 +651,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 	if changedInputs {
 		needsAck = append(needsAck, AckInputsChanged)
 	}
+	if referenced {
+		needsAck = append(needsAck, AckContainerReference)
+	}
 
 	var takeoverReport *Takeover
 	takeoverIDs := []string{}
@@ -650,7 +667,7 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 			})
 		}
 		if len(replacing) > 0 {
-			if takeoverReport, err = s.takeover(ctx, e.name, part, docker, replacing); err != nil {
+			if takeoverReport, err = s.takeover(ctx, e.name, part, docker, foreign); err != nil {
 				return none, err
 			}
 			for _, c := range replacing {

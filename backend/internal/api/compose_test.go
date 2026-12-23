@@ -597,6 +597,19 @@ func TestComposeSelectionProjection(t *testing.T) {
 			}
 		})
 	}
+	// N-15: warning and confirmation also pass for the whole stack.
+	t.Run("external reference", func(t *testing.T) {
+		e := newStackEnv(t)
+		answer := validComposeCheck()
+		answer["source"], answer["pull"], answer["selection"] = "deployed", "always", nil
+		answer["needsAck"] = list("container_reference_external")
+		answer["warnings"] = list(map[string]any{"code": "container_reference_external", "level": "high",
+			"service": "", "key": "", "value": `{"containers":["lone"],"total":1,"complete":true}`, "new": true})
+		e.fake.set("POST "+composeHlp+"/web/check", stackJSON(200, answer))
+		if w := e.do("POST", composeBase+"/web/check", whole, nil, e.s); w.Code != 200 {
+			t.Fatalf("check = %d %s", w.Code, w.Body)
+		}
+	})
 	// An empty list must not turn into an update of everything.
 	e := newStackEnv(t)
 	w := e.do("POST", composeBase+"/web/check", `{"source":"deployed","pull":"always","services":[]}`, nil, e.s)

@@ -95,6 +95,15 @@ func (s *Service) Deploy(ctx context.Context, actor string, grantHash [sha256.Si
 		return none, fail(CodeInternal, "", errors.New("nonce without check"))
 	}
 	ev.NeedsAck = bound.NeedsAck
+	if bound.Selected != nil {
+		ev.Services = (&Selection{Selected: bound.Selected, Added: bound.Added}).all()
+	}
+	// A refusal of the repeated check names what had been asked for.
+	defer func() {
+		if ev.NeedsAck == nil {
+			ev.NeedsAck = bound.NeedsAck
+		}
+	}()
 	if err := bound.confirmed(in); err != nil {
 		return none, err
 	}

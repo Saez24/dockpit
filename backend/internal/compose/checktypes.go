@@ -52,6 +52,9 @@ const (
 	// AckInputsChanged is asked for on every service update whose secrets or
 	// configs differ from the deployed ones (§6.3).
 	AckInputsChanged = "inputs_changed"
+	// AckContainerReference is asked for on every run that replaces a
+	// container another one uses by container: (N-15).
+	AckContainerReference = "container_reference_external"
 )
 
 // Levels of a warning.

@@ -197,7 +197,9 @@ func (s *Service) look(ctx context.Context, d *deployment, seen map[string]obser
 		}
 		status = append(status, out)
 	}
+	d.lost = nil
 	for _, out := range d.as.lost(d.job.stack, all) {
+		d.lost = append(d.lost, out.Name)
 		if i := slices.IndexFunc(status, func(s ServiceStatus) bool { return s.Name == out.Name }); i >= 0 {
 			if !status[i].OK {
 				continue

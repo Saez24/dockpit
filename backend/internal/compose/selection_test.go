@@ -83,6 +83,17 @@ func TestExpandSelection(t *testing.T) {
 	}
 }
 
+func TestReferencesSlash(t *testing.T) {
+	m := modelOf(t, `"a":{"image":"a","network_mode":"container:/x","volumes_from":["container:/y:ro"]}`)
+	var got []string
+	for _, r := range references(m.services["a"]) {
+		got = append(got, r.container)
+	}
+	if !slices.Equal(got, []string{"x", "y"}) {
+		t.Errorf("references = %v", got)
+	}
+}
+
 // ctr is one container of the fake stack.
 type ctr struct{ service, state, image, gen string }
 

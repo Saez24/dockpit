@@ -168,6 +168,8 @@ type deployment struct {
 	// upStarted: from then on containers may use the folders.
 	upStarted bool
 	images    map[string]string // service → image ID
+	// lost is what the last look found, see [assessment.lost].
+	lost []string
 }
 
 // runJob runs the phases of spec §8 and records how they ended.
@@ -493,6 +495,9 @@ func (s *Service) finish(d *deployment, outcome, reason string) {
 		s.log.Error("compose job file not removed", "stack", j.stack, "error", err)
 	}
 	ev := d.ev
+	if outcome != JobApplied {
+		ev.Lost = d.lost
+	}
 	ev.Operation, ev.Outcome, ev.Reason = OpDeploy, auditOutcome(outcome), reason
 	ev.DurationMS = s.now().Sub(j.started).Milliseconds()
 	s.audit(ev)
