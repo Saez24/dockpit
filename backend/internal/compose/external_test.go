@@ -99,22 +99,15 @@ func TestExternalReferencesOwn(t *testing.T) {
 		if names, _, _, _ := external(t, res); !slices.Equal(names, []string{"web-orphan-1", "web-ref-1"}) {
 			t.Errorf("names = %v", names)
 		}
-		// Bringing the unchanged state back replaces nothing.
+		// Compose may recreate without a change Dockpit can see (a failed run,
+		// another configuration from the console, a new network), so bringing
+		// the unchanged state back warns too.
 		res, err = d.checkDeployed("alice", PullMissing)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, found := external(t, res); found {
-			t.Error("warned without a replacement")
-		}
-		// Another image behind a running container is a replacement.
-		d.containers[slices.IndexFunc(d.containers, func(c dockeredit.StackContainer) bool { return c.ID == vpn })].ImageID = newImage
-		res, err = d.checkDeployed("alice", PullMissing)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, _, found := external(t, res); !found {
-			t.Error("image change not seen")
+		if names, _, _, _ := external(t, res); !slices.Equal(names, []string{"web-orphan-1", "web-ref-1"}) {
+			t.Errorf("unchanged state: names = %v", names)
 		}
 	})
 }

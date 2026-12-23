@@ -529,16 +529,9 @@ func (s *Service) evaluate(ctx context.Context, e evaluation, ev *AuditEvent) (*
 		}
 	}
 
-	// Whoever uses a replaced container by container: loses it (N-15). The run
-	// recreates every service if a secret or config changed.
-	recreated := selection != nil && len(secretsChanged) > 0 ||
-		selection == nil && p.Deployed != nil &&
-			!containsAll(p.Deployed.Secrets, secretHashes(m, paths.secretFiles, e.vars.asMap()))
-	targets, err := s.replacedContainers(ctx, m, part, docker, e, p, modelHash, recreated)
-	if err != nil {
-		return none, err
-	}
-	s.referenceWarnings(ctx, part, docker, targets, w)
+	// Whoever uses a replaced container by container: loses it (N-15). Compose
+	// may recreate any of them, also for reasons the check cannot see.
+	s.referenceWarnings(ctx, part, docker, w)
 
 	// Who else can change what is deployed (N-1).
 	mounts, err := s.writeMounts(ctx, docker)
