@@ -112,6 +112,7 @@ export function warningValue(locale: LocaleService, w: Warning): string {
   const v = parseValue(w.value);
   if (v === undefined) return w.value;
   if (typeof v === 'string') return v;
+  if (w.code === 'origin_unverified') return field(v, 'image');
   if (w.code.startsWith('bind') && typeof v === 'object' && v !== null && 'target' in v) {
     const mode = locale.t(field(v, 'mode') === 'ro' ? 'compose.bind.ro' : 'compose.bind.rw');
     return `${field(v, 'source')} → ${field(v, 'target')} (${mode})`;

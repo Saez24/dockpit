@@ -2,41 +2,33 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import de from '../../../../i18n/de.json';
 import { availableUpdates, ContainerUpdate, parseUpdateList, UpdateList } from '../../../core/api/updates';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LOCALE_LOADER } from '../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../core/i18n/locale.service';
-import { OriginsDialog, OriginsDialogData } from './origins-dialog';
 import { UpdateBar } from './update-bar';
 import { injectUpdates, UPDATES_RUNNING_MS } from './update-state';
 import { UpdateStatusView } from './update-status';
 
 const entry = (patch: Partial<ContainerUpdate> = {}): ContainerUpdate => ({
   id: 'a'.repeat(64), name: 'web', stack: '', service: '', ref: 'docker.io/library/nginx:latest', status: 'current',
-  code: '', origin: '', hints: [], remoteDigest: '', ...patch,
+  code: '', managed: true, hints: [], remoteDigest: '', ...patch,
 });
 const list = (patch: Partial<UpdateList> = {}): UpdateList => ({ enabled: true, reason: '', running: false, containers: [], ...patch });
 
 describe('Update-Check', () => {
   const canElevate = signal(true);
-  const close = vi.fn();
-  let data: OriginsDialogData;
   let ctrl: HttpTestingController;
 
   beforeEach(async () => {
     canElevate.set(true);
-    close.mockClear();
-    data = { allowed: true, refs: ['docker.io/library/nginx:latest', 'ghcr.io/a/b:1'] };
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: AuthService, useValue: { canElevate } },
-        { provide: MAT_DIALOG_DATA, useFactory: () => data },
-        { provide: MatDialogRef, useValue: { close } },
         { provide: LOCALE_LOADER, useValue: async () => de },
       ],
     });
@@ -93,7 +85,6 @@ describe('Update-Check', () => {
   it.each([
     [{ status: 'update_available' as const }, de['updates.status.update_available']],
     [{ status: 'unknown' as const }, de['updates.status.unknown']],
-    [{ status: 'unknown' as const, code: 'origin_unconfirmed' }, de['updates.code.origin_unconfirmed']],
     [{ status: 'error' as const, code: 'timeout' }, de['updates.code.timeout']],
     [{ status: 'error' as const, code: 'neu' }, de['updates.code.check_failed']],
     [{ status: 'pinned' as const, hints: ['tag_ignored'] }, de['updates.hint.tag_ignored']],
@@ -104,19 +95,34 @@ describe('Update-Check', () => {
     expect(text(f)).toContain(expected);
   });
 
-  it('bietet „Prüfen erlauben“ nur bei unbestätigter Herkunft mit Verwaltungszugriff an', () => {
+  it('fremde Container: Status mit Zusatz, kein Knopf und nicht im Zähler', () => {
+    const foreign = entry({ status: 'update_available', managed: false });
     const f = TestBed.createComponent(UpdateStatusView);
-    f.componentRef.setInput('update', entry({ status: 'unknown', code: 'origin_unconfirmed' }));
+    f.componentRef.setInput('update', foreign);
+    f.componentRef.setInput('canUpdate', true);
     f.detectChanges();
-    expect(button(f, 'allow')).toBeNull();
-    f.componentRef.setInput('canAllow', true);
+    expect(text(f)).toContain(de['updates.status.update_available']);
+    expect(text(f)).toContain(de['updates.unmanaged']);
+    expect(button(f, 'update')).toBeNull();
+    expect(availableUpdates(list({ containers: [foreign] }))).toEqual([]);
+  });
+
+  it('Swarm: der Status nennt die fremde Verwaltung nur einmal', () => {
+    const f = TestBed.createComponent(UpdateStatusView);
+    f.componentRef.setInput('update', entry({ status: 'unmanaged_compose', managed: false }));
     f.detectChanges();
-    expect(button(f, 'allow')).not.toBeNull();
+    expect(text(f).trim()).toBe(de['updates.status.unmanaged_compose']);
+  });
+
+  it('verlangt `managed`, aber kein `origin`', () => {
+    const { managed: _, ...rest } = entry();
+    expect(() => parseUpdateList({ ...list(), containers: [rest] })).toThrow();
+    expect(parseUpdateList(list({ containers: [entry()] })).containers).toHaveLength(1);
   });
 
   it('ausgeschaltet: nur ein Hinweis, keine Knöpfe', () => {
-    const f = bar(list({ enabled: false, reason: 'not_configured' }));
-    expect(text(f)).toContain(de['updates.off.not_configured']);
+    const f = bar(list({ enabled: false, reason: 'registries_not_set' }));
+    expect(text(f)).toContain(de['updates.off.registries_not_set']);
     expect((f.nativeElement as HTMLElement).querySelector('button')).toBeNull();
   });
 
@@ -146,34 +152,4 @@ describe('Update-Check', () => {
     expect(text(f)).toContain(de['updates.tooSoon'].replace('{minutes}', '10'));
   });
 
-  it('Zustimmung: Name und Registry, nichts vorausgewählt, nur Angehaktes wird gesendet', async () => {
-    const f = TestBed.createComponent(OriginsDialog);
-    f.detectChanges();
-    const boxes = (f.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect([...boxes].map((b) => b.checked)).toEqual([false, false]);
-    expect(text(f)).toContain('ghcr.io/a/b:1');
-    expect(text(f)).toContain(de['updates.dialog.registry'].replace('{registry}', 'ghcr.io'));
-    expect(button(f, 'submit')!.disabled).toBe(true);
-    boxes[1].click();
-    f.detectChanges();
-    button(f, 'submit')!.click();
-    const req = ctrl.expectOne({ method: 'POST', url: '/api/docker/updates/origins' });
-    expect(req.request.body).toEqual({ refs: ['ghcr.io/a/b:1'], allowed: true });
-    req.flush({});
-    await settle(f);
-    expect(close).toHaveBeenCalledWith(true);
-  });
-
-  it('Zurücknehmen: sendet allowed=false und zeigt den Fehlertext', async () => {
-    data = { allowed: false, refs: ['ghcr.io/a/b:1'] };
-    const f = TestBed.createComponent(OriginsDialog);
-    f.detectChanges();
-    button(f, 'submit')!.click();
-    const req = ctrl.expectOne('/api/docker/updates/origins');
-    expect(req.request.body).toEqual({ refs: ['ghcr.io/a/b:1'], allowed: false });
-    req.flush({ error: 'origin_list_unavailable' }, { status: 503, statusText: 'x' });
-    await settle(f);
-    expect(text(f)).toContain(de['errors.origin_list_unavailable']);
-    expect(close).not.toHaveBeenCalled();
-  });
 });

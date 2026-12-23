@@ -57,7 +57,7 @@ describe('Containers', () => {
     ctrl.expectOne('/api/docker/containers').flush([running, stopped]);
     ctrl.expectOne('/api/docker/compose').flush(composeList());
     // Offene Anfragen zählen für `whenStable()`; ohne Stand keine Update-Zeilen.
-    ctrl.expectOne('/api/docker/updates').flush({ enabled: false, reason: 'not_configured', running: false, containers: [] });
+    ctrl.expectOne('/api/docker/updates').flush({ enabled: false, reason: 'registries_not_set', running: false, containers: [] });
     await settle();
     ctrl.expectOne('/api/docker/containers/abc123/stats').flush({ cpuPercent: 1, memUsageBytes: 1048576, memLimitBytes: 0 });
     await settle();
@@ -229,10 +229,10 @@ describe('Containers', () => {
 
   it('zeigt den Update-Status je Zeile, bei ausgeschaltetem Check nur den Hinweis', async () => {
     const updates = (enabled: boolean) => ({
-      enabled, reason: enabled ? '' : 'not_configured', running: false,
+      enabled, reason: enabled ? '' : 'registries_not_set', running: false,
       containers: [{
         id: 'abc123', name: 'web', stack: '', service: '', ref: 'docker.io/library/nginx:1.27', status: 'update_available',
-        code: '', origin: 'consent', hints: [], remoteDigest: '',
+        code: '', managed: true, hints: [], remoteDigest: '',
       }],
     });
     const view = fixture.componentInstance as unknown as { updates: { reload(): void }; canElevate: () => boolean };
@@ -243,16 +243,12 @@ describe('Containers', () => {
     await settle();
     expect(el.querySelectorAll('app-update-status')).toHaveLength(1);
     expect(el.querySelector('tbody td:nth-child(2)')?.textContent).toContain(de['updates.status.update_available']);
-    menuTrigger('web').click();
-    fixture.detectChanges();
-    expect(document.querySelector('[data-action="revoke"]')?.textContent).toContain(de['updates.revoke']);
-
     view.updates.reload();
     await settle();
     ctrl.expectOne('/api/docker/updates').flush(updates(false));
     await settle();
     expect(el.querySelector('app-update-status')).toBeNull();
-    expect(el.querySelector('[data-updates-off]')?.textContent).toContain(de['updates.off.not_configured']);
+    expect(el.querySelector('[data-updates-off]')?.textContent).toContain(de['updates.off.registries_not_set']);
   });
 
   it('zeigt einen laufenden Container mit null für Namen und Ports und verwendet seine ID für Aktionen', async () => {

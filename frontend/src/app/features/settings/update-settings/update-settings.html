@@ -1,0 +1,77 @@
+<section class="card stack-card" aria-labelledby="updates-title">
+  <h3 id="updates-title">{{ locale.t('settings.updates.title') }}</h3>
+  <p class="hint intro">{{ locale.t('settings.updates.intro') }}</p>
+
+  <div role="alert">
+    @if (loadFailed()) { <p class="err" data-load-error>{{ locale.t('updates.loadFailed') }}</p> }
+    @if (error()) { <p class="err" data-error>{{ error() }}</p> }
+  </div>
+  @if (loadFailed()) {
+    <button matButton="outlined" type="button" data-action="retry" (click)="retry()">{{ locale.t('common.retry') }}</button>
+  }
+
+  @if (settings(); as s) {
+    @if (!s.enabled) { <p class="warn" data-off><span aria-hidden="true">▲ </span>{{ offText(s.reason) }}</p> }
+
+    <form novalidate (submit)="save($event)">
+      <div class="field-row">
+        @if (elevated()) {
+          <label for="update-interval">{{ locale.t('settings.updates.interval') }}</label>
+        } @else {
+          <span class="row-label">{{ locale.t('settings.updates.interval') }}</span>
+        }
+        <div>
+          @if (elevated()) {
+            <div class="inline-actions">
+              <select id="update-interval" class="text-input short" [formField]="f.hours" aria-describedby="update-interval-help">
+                @for (h of choices(); track h) { <option [value]="'' + h">{{ hoursText(h) }}</option> }
+              </select>
+              <button matButton="filled" type="submit" data-action="save" disabledInteractive
+                [disabled]="saving() || !changed() || s.reason === 'unavailable'">{{ locale.t('common.save') }}</button>
+            </div>
+          } @else {
+            <p class="value" data-interval>{{ hoursText(s.updateIntervalHours) }}</p>
+          }
+          <p class="hint" id="update-interval-help">
+            {{ sourceText(s.source) }}
+            @if (!elevated()) { {{ locale.t('settings.updates.readOnly') }} }
+          </p>
+          @if (model().hours === '6') { <p class="hint" data-quota>{{ locale.t('settings.updates.quotaHint') }}</p> }
+          <div role="status">@if (saved()) { <p data-saved>{{ locale.t('settings.updates.saved') }}</p> }</div>
+        </div>
+      </div>
+    </form>
+
+    <div class="field-row">
+      <span class="row-label">{{ locale.t('settings.updates.lastRun') }}</span>
+      <p class="value" data-last-run>{{ s.lastRunAt ? (s.lastRunAt | date: 'dd.MM.yyyy, HH:mm') : locale.t('settings.updates.never') }}</p>
+    </div>
+    <div class="field-row">
+      <span class="row-label">{{ locale.t('settings.updates.nextRun') }}</span>
+      <div>
+        <p class="value" data-next-run>{{ s.nextRunAt ? (s.nextRunAt | date: 'dd.MM.yyyy, HH:mm') : locale.t('common.noValue') }}</p>
+        @if (elevated() && s.enabled) {
+          <button matButton="outlined" type="button" data-action="check" disabledInteractive [disabled]="running() || checking()"
+            (click)="check()">{{ locale.t('updates.checkNow') }}</button>
+        }
+        <div role="status">@if (running()) { <p class="muted" data-running>{{ locale.t('updates.running') }}</p> }</div>
+      </div>
+    </div>
+
+    <div class="field-row">
+      <span class="row-label" id="update-registries">{{ locale.t('settings.updates.registries.title') }}</span>
+      @if (s.registries.length) {
+        <ul class="value" aria-labelledby="update-registries" data-registries>
+          @for (r of s.registries; track r.name) {
+            <li><span class="mono"><app-safe-text [text]="r.name" [note]="false" /></span>
+              <span class="muted"> · {{ registrySourceText(r.source) }}</span></li>
+          }
+        </ul>
+      } @else {
+        <p class="value" data-registries>{{ locale.t('settings.updates.registries.none') }}</p>
+      }
+    </div>
+  } @else if (!loadFailed()) {
+    <p class="muted" role="status">{{ locale.t('common.loading') }}</p>
+  }
+</section>

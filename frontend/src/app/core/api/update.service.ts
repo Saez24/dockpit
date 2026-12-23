@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Service, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { SETTINGS_URL, Settings, parseSettings } from './settings';
 
 export const UPDATES_URL = '/api/docker/updates';
 
@@ -14,7 +15,8 @@ export class UpdateService {
     await firstValueFrom(this.http.post<unknown>(`${UPDATES_URL}/check`, null));
   }
 
-  async setOrigins(refs: readonly string[], allowed: boolean): Promise<void> {
-    await firstValueFrom(this.http.post<unknown>(`${UPDATES_URL}/origins`, { refs, allowed }));
+  /** Antwort: die neuen Einstellungen. */
+  async setInterval(intervalHours: number): Promise<Settings> {
+    return parseSettings(await firstValueFrom(this.http.put<unknown>(`${SETTINGS_URL}/updates`, { intervalHours })));
   }
 }

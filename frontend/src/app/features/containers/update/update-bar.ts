@@ -1,15 +1,14 @@
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, input, output, signal } from '@angular/core';
-import { retryAfterSeconds } from '../../../core/api/retry-after';
 import { UpdateService } from '../../../core/api/update.service';
 import { availableUpdates, UpdateList } from '../../../core/api/updates';
 import { AuthService } from '../../../core/auth/auth.service';
 import { LocaleService } from '../../../core/i18n/locale.service';
+import { checkErrorText } from './update-state';
 
 /**
  * Leiste über der Container-Liste: Zusammenfassung, „Jetzt prüfen“ (O-4, nur mit
- * Verwaltungszugriff) und Zustimmung. Ist der Check aus, nur ein dezenter Hinweis.
+ * Verwaltungszugriff). Ist der Check aus, nur ein dezenter Hinweis.
  */
 @Component({
   selector: 'app-update-bar',
@@ -41,9 +40,6 @@ import { LocaleService } from '../../../core/i18n/locale.service';
             <button type="button" data-action="check" [attr.aria-disabled]="list.running || busy()" (click)="check()">
               {{ locale.t('updates.checkNow') }}
             </button>
-            @if (unconfirmed()) {
-              <button type="button" data-action="allow-all" (click)="consent.emit()">{{ locale.t('updates.allow') }}</button>
-            }
           }
         </div>
       }
@@ -62,12 +58,10 @@ export class UpdateBar {
   readonly failed = input(false);
   /** Lauf angenommen (`202`). */
   readonly started = output<void>();
-  readonly consent = output<void>();
 
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly available = computed(() => availableUpdates(this.data()).length);
-  protected readonly unconfirmed = computed(() => !!this.data()?.containers.some((c) => c.code === 'origin_unconfirmed' && c.ref));
   protected readonly offKey = computed(() => {
     const key = `updates.off.${this.data()?.reason}`;
     return this.locale.has(key) ? key : 'updates.off.unavailable';
@@ -82,17 +76,10 @@ export class UpdateBar {
       await this.api.check();
       this.started.emit();
     } catch (e) {
-      this.error.set(this.errorText(e));
+      this.error.set(checkErrorText(this.locale, e));
     } finally {
       this.busy.set(false);
     }
   }
 
-  private errorText(e: unknown): string {
-    const seconds = retryAfterSeconds(e);
-    if (seconds !== null && (e as HttpErrorResponse).error?.error === 'rate_limited') {
-      return this.locale.format('updates.tooSoon', { minutes: Math.ceil(seconds / 60) });
-    }
-    return this.locale.errorText(e);
-  }
 }

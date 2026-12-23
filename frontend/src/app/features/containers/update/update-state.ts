@@ -1,6 +1,9 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { computed, effect, linkedSignal } from '@angular/core';
 import { reloadEvery, updatesResource } from '../../../core/api/resources';
+import { retryAfterSeconds } from '../../../core/api/retry-after';
 import { UpdateList } from '../../../core/api/updates';
+import { LocaleService } from '../../../core/i18n/locale.service';
 
 /** Stand der Updates alle 30 s, während eines Laufs alle 2 s. */
 export const UPDATES_REFRESH_MS = 30000;
@@ -35,4 +38,13 @@ export function injectUpdates() {
       if (value) list.set({ ...value, running: true });
     },
   };
+}
+
+/** Fehlertext zu „Jetzt prüfen“; das Limit nennt die Wartezeit in Minuten. */
+export function checkErrorText(locale: LocaleService, e: unknown): string {
+  const seconds = retryAfterSeconds(e);
+  if (seconds !== null && (e as HttpErrorResponse).error?.error === 'rate_limited') {
+    return locale.format('updates.tooSoon', { minutes: Math.ceil(seconds / 60) });
+  }
+  return locale.errorText(e);
 }

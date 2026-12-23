@@ -435,6 +435,7 @@ export class UpdateDialog {
       case 'rollback_data_compat':
       case 'tag_points_elsewhere':
       case 'image_user_root':
+      case 'origin_unverified':
         return this.locale.t(`update.warning.${code}`);
       case 'shared_tag':
         return this.locale.format('update.warning.shared_tag', {

@@ -159,8 +159,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
           <button type="button" (click)="actionWarning.set('')">{{ locale.t('containers.dismissError') }}</button></p>
       }
     </div>
-    <app-update-bar [data]="updates.data()" [failed]="updates.failed()" (started)="updates.markRunning()"
-      (consent)="allowChecks()" />
+    <app-update-bar [data]="updates.data()" [failed]="updates.failed()" (started)="updates.markRunning()" />
     <div class="card scroll-x" tabindex="0" role="region" [attr.aria-label]="locale.t('containers.title')">
       <table>
         <colgroup>
@@ -273,11 +272,6 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
                       {{ locale.t(c.composeProject ? 'containers.duplicateCompose' : editBlocked(c) ? 'containers.duplicateUnavailable' : 'containers.duplicate') }}
                     </button>
                     <!-- Nur gestoppte Container ohne Stack; Swarm und alles Weitere prüft der Helper (remove_refused). -->
-                    @if (update?.origin && update?.ref && canElevate()) {
-                      <button type="button" mat-menu-item data-action="revoke" (click)="revokeChecks(update!)">
-                        {{ locale.t('updates.revoke') }}
-                      </button>
-                    }
                     <div class="menu-divider" role="separator"></div>
                     <button type="button" mat-menu-item class="remove-item" data-action="remove" disabledInteractive
                       [disabled]="busy() || !!c.composeProject || !removable(c)" (click)="remove(c)">
@@ -293,7 +287,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
               <td>
                 <div class="image">{{ imageVersion(c.image) }}</div>
                 @if (update) {
-                  <app-update-status [update]="update" [canAllow]="canElevate()" (allow)="allowChecks(update.ref)"
+                  <app-update-status [update]="update"
                     [canUpdate]="canElevate() && !c.composeProject" [busy]="busy()" (updateRequested)="updateContainer(update)" />
                 }
               </td>
@@ -449,37 +443,9 @@ export class Containers {
     ).subscribe(([id, sample]) => this.stats.update((current) => ({ ...current, [id]: sample })));
   }
 
-  /** Zustimmung für eine Referenz oder, ohne Angabe, Auswahl aus allen unbestätigten. */
-  protected allowChecks(ref?: string) {
-    const refs = ref ? [ref] : [...new Set((this.updates.data()?.containers ?? [])
-      .filter((u) => u.code === 'origin_unconfirmed' && u.ref).map((u) => u.ref))];
-    return this.openOrigins(true, refs);
-  }
-
-  protected revokeChecks(update: ContainerUpdate) {
-    return this.openOrigins(false, [update.ref]);
-  }
-
-  private async openOrigins(allowed: boolean, refs: string[]) {
-    if (!refs.length) return;
-    try {
-      const { openOriginsDialog } = await import('./update/origins-dialog');
-      if (this.destroyRef.destroyed) return;
-      const saved = await openOriginsDialog(this.injector, { allowed, refs });
-      // Der Auslöser „Prüfen erlauben“ verschwindet danach: Fokus auf die Seitenüberschrift.
-      if (saved && allowed && !this.destroyRef.destroyed) this.focusTitle();
-    } catch (error) {
-      // Dialog-Chunk nicht ladbar (Netz, neue Version).
-      if (!this.destroyRef.destroyed) this.actionError.set(this.locale.errorText(error));
-      return;
-    }
-    // Auch nach Abbruch oder Fehler im Dialog: Der Stand kann veraltet sein.
-    if (!this.destroyRef.destroyed) this.updates.reload();
-  }
-
   /** „Aktualisieren“ (container-update.md §8.1): Erhöhung, dann Dialog (lazy). */
   protected async updateContainer(update: ContainerUpdate) {
-    if (this.busy() || update.status !== 'update_available') return;
+    if (this.busy() || !update.managed || update.status !== 'update_available') return;
     this.busy.set(true);
     let sent = false;
     try {

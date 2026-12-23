@@ -13,6 +13,7 @@ import { SECRET_FOLDERS_URL } from './secret-folder.service';
 import { parseStackList, StackList } from './stack';
 import { UPDATES_URL } from './update.service';
 import { parseUpdateList, UpdateList } from './updates';
+import { SETTINGS_URL, Settings, parseSettings } from './settings';
 
 /*
  * Lesende Abfragen als `httpResource` (Injection-Kontext nötig). Die URLs stehen nur hier,
@@ -55,6 +56,10 @@ export const composeListResource = (enabled: () => boolean = () => true): HttpRe
 /** `GET /api/docker/updates` (Sitzung, verlängert den Verwaltungszugriff nicht). */
 export const updatesResource = (): HttpResourceRef<UpdateList | undefined> =>
   httpResource<UpdateList>(() => UPDATES_URL, { parse: parseUpdateList });
+
+/** `GET /api/settings` (Sitzung, verlängert den Verwaltungszugriff nicht). */
+export const settingsResource = (): HttpResourceRef<Settings | undefined> =>
+  httpResource<Settings>(() => SETTINGS_URL, { parse: parseSettings });
 
 /**
  * `GET /api/docker/stack-folders` (Verwaltungszugriff ohne Verlängerung, stack-folders.md §10). `owner` ist der
