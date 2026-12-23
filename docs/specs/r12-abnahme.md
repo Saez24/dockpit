@@ -25,6 +25,17 @@ Stand: 2026-12-23. Reihenfolge für die offenen VM-Nachweise. Was je Nachweis zu
 
 R7-Prüfungen: Dienst-Update innerhalb der Unit; gestoppter Abhängiger (`network_mode: service:`) mit unverändertem Image wird im `--no-start`-Lauf neu angebunden; Teil-`up` bei abweichender Netz- oder Volume-Konfiguration berührt keine anderen Container.
 
+### Ergebnisse Block A (2026-12-23, Paket `0.0.0+git.b73a5ae`)
+
+| Prüfung | Ergebnis |
+|---|---|
+| UR-V-8, Helper | `systemd-analyze security`: `dockpit-helper` 4,5 (wie Basiswert), `dockpitd` 1,3. `LimitCORE=0` wirkt am Helper-Prozess (Soft und Hard 0). Offen: `up`-Unit (Block D) |
+| CU-VM-8, RSS | Helper 29,8–30,5 MiB (`VmRSS`, davon 15,4 MiB anonym), cgroup 17–18 MiB. Ziel „< 30 MB“ liegt genau an der Grenze, bei Zählung in MB (31–32) knapp darüber |
+| CU-VM-8, CPU | Helper 0,23 % eines Kerns über 5 Minuten, dabei eine offene Verbindung zur Oberfläche. Ziel < 1 % erfüllt |
+| CU-VM-8, offen | RSS und CPU nach einem Update-Lauf (Block D), Upgrade mit Policy (Block F) |
+| UR-V-9, `network` | Beide Container warnen, Werte in [Spec §6.2](updates-registry-settings.md) |
+| `govulncheck` v1.11.0 | keine Funde |
+
 ## 4. Testregistry (Block B)
 
 Vorgaben aus Spec §2.1 und §2.3: DNS-Name mit Punkt, kein Port, kein IP-Literal, keine Adresse in `InsecureRegistryCIDRs`.
