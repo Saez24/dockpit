@@ -60,6 +60,22 @@ type upPlan struct {
 	Model        []byte `json:"model"`
 	// Auth reports that the unit has the credential with registry logins.
 	Auth bool `json:"auth,omitempty"`
+	// Services and Stopped limit a service update: the first are brought up,
+	// the second get a new container that is not started. Both empty means the
+	// whole stack.
+	Services []string `json:"services,omitempty"`
+	Stopped  []string `json:"stopped,omitempty"`
+}
+
+// validServices reports whether a plan names its services correctly.
+func (p upPlan) validServices() bool {
+	all := slices.Concat(p.Services, p.Stopped)
+	if len(all) == 0 {
+		return true
+	}
+	slices.Sort(all)
+	return p.Pull == PullAlways && len(all) <= maxSelection && len(slices.Compact(slices.Clone(all))) == len(all) &&
+		!slices.ContainsFunc(all, func(s string) bool { return !ValidService(s) })
 }
 
 func (p upPlan) validate() error {
@@ -70,6 +86,8 @@ func (p upPlan) validate() error {
 		return errors.New("plan: invalid profile")
 	case p.Pull != PullMissing && p.Pull != PullAlways && p.Pull != PullNever:
 		return errors.New("plan: invalid pull")
+	case !p.validServices():
+		return errors.New("plan: invalid services")
 	case !reSocket.MatchString(p.Socket) || path.Clean(p.Socket) != p.Socket ||
 		!reSocket.MatchString(p.HelperSocket) || path.Clean(p.HelperSocket) != p.HelperSocket:
 		return errors.New("plan: invalid socket")
@@ -89,15 +107,44 @@ type upFrame struct {
 	Code string `json:"code,omitempty"`
 }
 
-// upArgs are the arguments of docker-compose. Nothing that removes or renews
-// (SC-8) is ever among them.
-func upArgs(p upPlan) []string {
+// upCommands are the runs of docker-compose for p: one for the whole stack. A
+// service update starts its running services and only creates its stopped
+// ones; --no-start would stop a running one.
+func upCommands(p upPlan) [][]string {
+	if len(p.Services) == 0 && len(p.Stopped) == 0 {
+		return [][]string{upArgs(p)}
+	}
+	var out [][]string
+	for _, run := range []struct {
+		mode     string
+		services []string
+	}{{"-d", p.Services}, {"--no-start", p.Stopped}} {
+		if len(run.services) == 0 {
+			continue
+		}
+		args := append(composeArgs(p), "up", run.mode, "--no-build", "--no-deps", "--pull", p.Pull)
+		if p.ForceRecreate {
+			args = append(args, "--force-recreate")
+		}
+		out = append(out, append(append(args, "--"), run.services...))
+	}
+	return out
+}
+
+// composeArgs are the arguments before the command.
+func composeArgs(p upPlan) []string {
 	args := []string{"--ansi", "never", "--progress", "plain", "-p", p.Name, "--project-directory", p.Dir,
 		"--env-file", upCredential}
 	for _, profile := range p.Profiles {
 		args = append(args, "--profile", profile)
 	}
-	args = append(args, "-f", "-", "up", "-d", "--no-build", "--pull", p.Pull)
+	return append(args, "-f", "-")
+}
+
+// upArgs are the arguments of docker-compose for the whole stack. Nothing that
+// removes or renews (SC-8) is ever among them.
+func upArgs(p upPlan) []string {
+	args := append(composeArgs(p), "up", "-d", "--no-build", "--pull", p.Pull)
 	if p.ForceRecreate {
 		args = append(args, "--force-recreate")
 	}
@@ -250,11 +297,17 @@ func (w upWorker) up(p upPlan, frames *frameWriter) upFrame {
 		}
 		defer os.RemoveAll(config) // PrivateTmp goes anyway
 	}
-	exit, err := w.run(context.Background(), upArgs(p), upEnvironment(p.Socket, config), p.Model, frames)
-	if err != nil {
-		return upFrame{Code: upFailed}
+	for _, args := range upCommands(p) {
+		exit, err := w.run(context.Background(), args, upEnvironment(p.Socket, config), p.Model, frames)
+		if err != nil {
+			return upFrame{Code: upFailed}
+		}
+		if exit != 0 {
+			return upFrame{Exit: exit}
+		}
+		frames.flush()
 	}
-	return upFrame{Exit: exit}
+	return upFrame{}
 }
 
 // frameWriter turns the output of Compose into one frame per line.

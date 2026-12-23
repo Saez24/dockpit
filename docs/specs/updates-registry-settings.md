@@ -240,12 +240,18 @@ Offen: klassischer Store, `docker.io` 26.1, Stack `network`. Im containerd-Store
 
 - `services`: 1–64 Namen **aus dem bereitgestellten Modell**, `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`, nur mit `source: deployed`; Teil von Nonce, Plan-Hash, `job.json` und Audit. Profile wie im Stand.
 - argv (nur im Worker, nie in der Unit): `… -f - up -d --no-build --no-deps --pull always -- <dienst>…` (Flags in `cmd/compose/up.go`, v2.30.2). Kein `--force-recreate` für den ganzen Stack.
-- **UR-10 Mitziehen:** Dienste, die über `network_mode`, `ipc` oder `pid` `service:<x>`, über `volumes_from`, oder über `container:<name>` bzw. `volumes_from` auf den Container eines Dienstes **desselben Stacks** an einem gewählten hängen (S-16), oder `depends_on.restart: true` darauf haben, kommen transitiv dazu und werden genannt. `--no-deps` mit Verweisen auf nicht gewählte Dienste: **zu testen** (UR-V-5).
-- Sind alle Container der Auswahl gestoppt: `up --no-start` statt `-d` (**zu testen**). Gemischte Auswahl: zwei Aufrufe im selben Job.
-- Erfolg (SC-13) nur für die Auswahl. In `deployed.json` werden nur deren `imageId` und Image-Hash fortgeschrieben. Secret-/Config-Hashes bleiben alt; weichen sie ab, Warnung `inputs_changed` und Neuerstellen nur für die Auswahl.
+- **UR-10 Mitwählen (N-14):** Dienste, die über `network_mode`, `ipc` oder `pid` `service:<x>` oder über `volumes_from` an einem gewählten hängen (S-16) oder `depends_on.restart: true` darauf haben, kommen transitiv in die Auswahl, werden in der Vorschau genannt und **bekommen wie die gewählten ihr neues Image** (ein `up`-Lauf, Compose ordnet). Für sie gilt alles, was für die Auswahl gilt (Pull, Anmeldungen, `writable_layer`, `origin_unverified`, Erfolg).
+- **`container:<name>`:** Zeigt ein `network_mode`, `ipc`, `pid` oder `volumes_from` mit `container:` auf den Container eines Dienstes der erweiterten Auswahl **desselben Stacks** (`container_name` bzw. `<projekt>-<dienst>-<n>`), gibt es kein Einzel-Update (Ablehnung, nichts geändert). Es bleibt der Knopf für den ganzen Stack. Ein Dienst, der selbst so auf einen **nicht** gewählten laufenden verweist, ist einzeln aktualisierbar.
+- **Vorbedingung (`check` und `deploy`):** Ablehnung, wenn ein laufender Dienst der erweiterten Auswahl ein Namespace-Ziel (`network_mode`, `ipc`, `pid`) hat, das fehlt oder nicht läuft, oder ein `volumes_from`-Ziel, das fehlt. Ohne diese Prüfung ersetzt Compose den laufenden Container und lässt ihn auf `created` zurück.
+- **Gestoppt je Dienst:** Läuft kein Container eines Dienstes (auch: keiner vorhanden), `up --no-start` statt `-d`; läuft mindestens ein Replikat, `-d` (startet alle Replikate). Gemischte Auswahl: erst `-d` für die laufenden, dann `--no-start` für die gestoppten, im selben Job; scheitert der erste, entfällt der zweite.
+- Erfolg (SC-13) für die erweiterte Auswahl (gestoppte: neuer Container, nicht gestartet). Zusätzlich darf kein Container des Projekts, der vorher lief, danach nicht laufen. Der Exit-Code zählt nur als 0 oder ungleich 0.
+- In `deployed.json` werden nur `imageId` und Image-Hash der erweiterten Auswahl fortgeschrieben. Secret-/Config-Hashes bleiben alt; weichen sie ab, Warnung `inputs_changed` und Neuerstellen nur für die Auswahl.
 - `writable_layer`, `origin_unverified` und `inputs_changed` verlangt `deploy` bei jedem Lauf in `acknowledged` (R-3).
 - Compose-Pfad ohne `imageChanges` und `shared_tag` (SC F-5); die Prüfung CU §7.4 gibt es hier nicht.
 - Der Knopf „Images aktualisieren“ für den ganzen Stack bleibt; für ihn gelten `origin_unverified`, `writable_layer` und UR-8 ebenso.
+- **Verweise von außen (N-15):** Nutzt ein Container, der **nicht** mit ersetzt wird (einzeln, anderer Stack, verwaist, inaktives Profil), über `network_mode`, `ipc` oder `pid` `container:<id|name>` einen Container, den der Lauf ersetzt, warnt `check` und nennt ihn; `deploy` verlangt die Warnung in `acknowledged`, bei jedem Lauf. Gilt beim Dienst-Update und beim Knopf für den ganzen Stack. Das Ergebnis bleibt Erfolg: Dockpit verändert diese Container nicht.
+
+**Messung UR-V-5 (2026-12-23, CE 29.10, Compose 2.30.2 und 5.8.0, ohne die Sandbox der Unit):** `--no-deps` beschränkt Pull und Neuerstellung auf die genannten Dienste. Ist nur das Ziel genannt, meldet Compose Exit 0, während Abhängige ohne Netz (`network_mode`), beendet (`pid`) oder nicht neu startbar sind. Ziel und Abhängige in einem Lauf sind für die `service:`-Formen korrekt, für `container:` nicht (Exit 1 bzw. mit 5.8.0 Exit 0 ohne Netz). Ein fehlendes oder gestopptes Namespace-Ziel lässt den laufenden Abhängigen auf `created` zurück. `--no-start` lässt gestoppte Dienste gestoppt, hält aber auch laufende an, deshalb die Trennung je Dienst. Bei Replikaten werden alle neu erstellt. Nicht gemessen: `docker.io` 26.1, klassischer Store, `links`, anonyme Volumes, Lauf innerhalb der Unit.
 
 ### 6.4 Herkunftshinweis je Image (N-3, S-10)
 
@@ -445,6 +451,8 @@ UR-V-9 sollte **vor R6** gemessen werden (`docker diff` auf der Wegwerf-VM, ohne
 | N-11 | Compose warnt bisher nur bei `pull: always` (Spec-Lücke): wann zusätzlich? | **Immer bei der Übernahme fremder Container**, unabhängig von `pull`; normales Deploy mit `missing` ohne Warnung (R6c) |
 | N-12 | Alter Stack ohne Warnung: auch bei mehreren Images oder abweichendem Entwurf sofort anwenden? | **Nein, dort anhalten** |
 | N-13 | Stack von der Konsole aus demselben Ordner gestartet, dann erstmals mit Dockpit bereitgestellt: keine Übernahme, Compose kann die Container aber ersetzen. Auch warnen? | **Ja, auch beim ersten Bereitstellen warnen** (Nutzerentscheidung, R6c) |
+| N-14 | Dienst-Update: Was geschieht mit Abhängigen (UR-V-5)? | **Mitwählen, ein Lauf** (mit eigenem neuem Image); bei `container:`-Verweisen kein Einzel-Update |
+| N-15 | Container außerhalb des Laufs hängt per `container:` an einem ersetzten? | **Warnen und nennen** (§6.3), nicht ablehnen |
 
 ## 15. Elenas Auflagen
 

@@ -168,6 +168,8 @@ type deployment struct {
 	// upStarted: from then on containers may use the folders.
 	upStarted bool
 	images    map[string]string // service → image ID
+	// lost is what the last look found, see [assessment.lost].
+	lost []string
 }
 
 // runJob runs the phases of spec §8 and records how they ended.
@@ -393,8 +395,16 @@ func (s *Service) saveDeployed(d *deployment) error {
 	ctx, cancel := context.WithTimeout(context.Background(), engineTimeout)
 	defer cancel()
 	for _, svc := range d.as.services {
-		record.Services = append(record.Services,
-			deployedService{Name: svc.name, Ref: hashHex([]byte(svc.ref)), ImageID: d.images[svc.name]})
+		entry := deployedService{Name: svc.name, Ref: hashHex([]byte(svc.ref)), ImageID: d.images[svc.name]}
+		i := slices.IndexFunc(record.Services, func(s deployedService) bool { return s.Name == svc.name })
+		switch {
+		case i < 0:
+			record.Services = append(record.Services, entry)
+		// A service update keeps the rest of the record; one without a
+		// container keeps its image.
+		case entry.ImageID != "":
+			record.Services[i] = entry
+		}
 	}
 	s.auditImages(ctx, d, d.images)
 	vars := d.as.vars.asMap()
@@ -485,6 +495,9 @@ func (s *Service) finish(d *deployment, outcome, reason string) {
 		s.log.Error("compose job file not removed", "stack", j.stack, "error", err)
 	}
 	ev := d.ev
+	if outcome != JobApplied {
+		ev.Lost = d.lost
+	}
 	ev.Operation, ev.Outcome, ev.Reason = OpDeploy, auditOutcome(outcome), reason
 	ev.DurationMS = s.now().Sub(j.started).Milliseconds()
 	s.audit(ev)
@@ -618,7 +631,8 @@ func (s *Service) recoverJobs() bool {
 		if err := s.store.remove(name, jobFileName); err != nil {
 			s.log.Warn("compose recovery", "stack", name, "error", err)
 		}
-		ev := AuditEvent{Operation: op, Outcome: outcome, User: m.User, Stack: name, JobID: m.JobID}
+		ev := AuditEvent{Operation: op, Outcome: outcome, User: m.User, Stack: name, JobID: m.JobID,
+			Services: m.Services}
 		if op == OpDeploy {
 			ev.Images = s.runningImages(name)
 		}

@@ -31,7 +31,8 @@ var (
 		compose.FindProfileUnknown, compose.FindVariableMissing, compose.FindConfigFailed, compose.FindNetworkMissing,
 		compose.FindVolumeMissing, compose.FindResourceName, compose.FindPathInvalid, compose.FindPathProtected,
 		compose.FindPathUnverifiable, compose.FindBindMissing, compose.FindSecretUnreadable,
-		compose.FindVolumeUnsupported, compose.FindConfigTimeout, compose.FindNoService)
+		compose.FindVolumeUnsupported, compose.FindConfigTimeout, compose.FindNoService,
+		compose.FindServiceUnknown, compose.FindServiceContainerRef, compose.FindServiceDependency)
 	composeWarningCodes = setOf(
 		"privileged", "use_api_socket", compose.WarnDevices, "device_cgroup_rules", "gpus", "cap_add",
 		"volumes_from", "sysctls", "cgroup_parent", "runtime", "group_add", "security_opt", "pid", "ipc", "uts",
@@ -43,12 +44,14 @@ var (
 		compose.WarnOverrideIgnored, compose.WarnWritableLayer, compose.WarnDotenvDiffers, compose.WarnDotenvIncluded, compose.WarnOrphaned,
 		compose.WarnUnreviewed, compose.WarnPolicyBindRoot, compose.WarnPolicyRegistry,
 		compose.WarnPolicyHostNetwork, compose.WarnPolicyCapAdd, compose.WarnPolicyDevice,
-		compose.WarnPolicyUnreadable, compose.WarnOriginUnverified)
+		compose.WarnPolicyUnreadable, compose.WarnOriginUnverified, compose.WarnInputsChanged,
+		compose.WarnContainerReference)
 	composeSkipReasons = setOf(registryauth.SkipMirror, registryauth.SkipInsecure, registryauth.SkipPaused,
 		registryauth.SkipUnavailable)
 	composeLevels = setOf(compose.LevelNormal, compose.LevelHigh)
 	composeAcks   = setOf(compose.AckWarnings, compose.AckTakeover, compose.AckForeignDraft,
-		compose.AckOriginUnverified, compose.AckWritableLayer)
+		compose.AckOriginUnverified, compose.AckWritableLayer, compose.AckInputsChanged,
+		compose.AckContainerReference)
 	composeReasonsDraft = setOf(compose.DraftOthersWritable, compose.DraftNotOwner, compose.DraftOwnerChanged,
 		compose.DraftContainerWrites, compose.DraftBindProject)
 
@@ -129,6 +132,31 @@ func validRegistryLogins(l compose.RegistryLogins, none bool) bool {
 	return true
 }
 
+// validSelection holds the selection to the services of the request: it is
+// there exactly if they are, the lists are sorted, without doubles and apart
+// from each other, and only a selected or added service can be stopped.
+func validSelection(sel *compose.Selection, services []string) bool {
+	if services == nil || sel == nil {
+		return services == nil && sel == nil
+	}
+	sorted := func(list []string) bool {
+		for i, s := range list {
+			if !compose.ValidService(s) || i > 0 && list[i-1] >= s {
+				return false
+			}
+		}
+		return list != nil
+	}
+	if !slices.Equal(sel.Selected, services) || !sorted(sel.Added) || !sorted(sel.Stopped) ||
+		len(sel.Selected)+len(sel.Added) > maxJobServices {
+		return false
+	}
+	return !slices.ContainsFunc(sel.Added, func(s string) bool { return slices.Contains(sel.Selected, s) }) &&
+		!slices.ContainsFunc(sel.Stopped, func(s string) bool {
+			return !slices.Contains(sel.Selected, s) && !slices.Contains(sel.Added, s)
+		})
+}
+
 // checkComposeCheck validates the answer to req.
 func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error {
 	// The source "deployed" brings revision and profiles with it.
@@ -146,7 +174,7 @@ func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error
 		len(out.Inputs) <= compose.MaxInputs+1 && out.Binds != nil && len(out.Binds) <= compose.MaxBinds &&
 		texts(out.Plan.Folders) && texts(out.Plan.Orphans) && out.Plan.Services != nil && len(out.Plan.Services) <= 64 &&
 		out.Plan.Networks != nil && len(out.Plan.Networks) <= 32 && out.Plan.Volumes != nil &&
-		len(out.Plan.Volumes) <= 64 && validTakeover(out.Takeover) &&
+		len(out.Plan.Volumes) <= 64 && validTakeover(out.Takeover) && validSelection(out.Selection, req.Services) &&
 		// Bringing the deployed state back pulls nothing (--pull never).
 		validRegistryLogins(out.RegistryLogins, req.Source == compose.SourceDeployed && req.Pull == compose.PullMissing)
 	ok = ok && !slices.ContainsFunc(out.NeedsAck, func(a string) bool { return !composeAcks[a] })
@@ -157,7 +185,8 @@ func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error
 		return !composeWarningCodes[w.Code] || !composeLevels[w.Level] || w.Line < 0 ||
 			!shortText(w.Service, w.Key, w.Value) ||
 			(w.Code == compose.WarnWritableLayer) != (w.Changes != nil) ||
-			w.Changes != nil && !dockeredit.ValidLayerChanges(w.Changes)
+			w.Changes != nil && !dockeredit.ValidLayerChanges(w.Changes) ||
+			w.Code == compose.WarnInputsChanged && req.Services == nil
 	})
 	ok = ok && !slices.ContainsFunc(out.Plan.Services, func(s compose.PlanService) bool {
 		return !shortText(s.Name, s.Image) ||
@@ -184,6 +213,10 @@ func checkComposeCheck(out *compose.CheckResult, req compose.CheckRequest) error
 func auditCheck(ev *compose.AuditEvent, out *compose.CheckResult) {
 	ev.Revision, ev.ModelHash, ev.NeedsAck = out.Revision, out.ModelHash, out.NeedsAck
 	ev.ForceRecreate = out.Plan.ForceRecreate
+	if sel := out.Selection; sel != nil {
+		ev.Services = slices.Concat(sel.Selected, sel.Added)
+		slices.Sort(ev.Services)
+	}
 	for _, w := range out.Warnings {
 		if w.Changes != nil {
 			ev.ChangedFiles += w.Changes.Total

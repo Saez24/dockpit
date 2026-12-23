@@ -94,6 +94,11 @@ type AuditEvent struct {
 	// OldOwner is named when someone else than the owner unregisters; Reason
 	// says why that was allowed.
 	OldOwner string
+	// Services are those of a service update, added ones included.
+	Services []string
+	// Lost are the services of which fewer containers run after a failed
+	// service update than before.
+	Lost []string
 	// Registries are the registries whose stored login a run gets, names only.
 	Registries []string
 }
