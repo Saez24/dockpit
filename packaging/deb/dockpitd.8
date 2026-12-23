@@ -9,6 +9,11 @@ Serves the web interface, API and live host metrics.
 Privileged operations are forwarded to
 .BR dockpit-helper (8)
 over a Unix socket.
+These include container updates and the stored registry logins;
+.B dockpitd
+stores no registry token.
+When a login is stored it resolves the registry name and passes the addresses
+to the helper.
 The Debian package starts the service via
 .B dockpitd.service
 and reads its settings from

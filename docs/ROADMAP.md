@@ -254,18 +254,22 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
       - Ein verfallener oder ersetzter fertiger Plan bekommt keinen Audit-Eintrag `update_all_end` (nichts geändert).
       - Ein verwaister Container eines Dienstes ohne Modell-Eintrag sperrt seinen Stack für „Alle“ (`compose_invalid`).
   - ✅ R10 (Frontend, Branch `feature/updates-all-ui`, `555252e`, `131f9b3`, 2026-12-23): Seite `/updates` „Alle aktualisieren“ mit Liste und Fortschritt, Knopf in Container- und Stack-Liste, `API.md`, `de.json` ([FRONTEND.md §20](FRONTEND.md)). `ng build` ok, `ng test` 1334 grün; Elena: freigegeben. Sichttest mit simulierter API (Chromium, 1440 und 320 px; es gibt nur das dunkle Theme), Befunde behoben. Gegen echtes Docker nicht geprüft (UR-V-6 offen).
+    - Nutzertest auf dem Zielserver `debian-server` mit Paket `0.0.0+git.479abe3` (2026-12-23): „alles getestet, Updates funktionieren“. Zu den weiteren Fällen von UR-V-6 (Fehler in der zweiten Einheit, Helper-Kill, Reboot, hinter aktualisiertem Proxy) wurde nichts berichtet, UR-V-6 bleibt offen.
     - ⏳ Offen aus R10:
       - Die Zahl am Knopf zählt gestoppte Container mit: `GET /api/docker/updates` liefert `stopped` nicht (Backend).
       - Neue Texte (`updateAll.failedReason.*`, `lost`, `unconfirmable`, `checked.*`, `unconfirmed.*`, `reason.pull_failed` u. a.) noch nicht von Jelena geprüft.
       - Die Ablaufzeit rechnet mit der Client-Uhr (fail closed).
       - Das Pfadbudget von 64 KiB je Plan wird der Reihe nach verteilt (Backend).
-  - ⏳ **Nächster Schritt:** R11 (Packaging, Lars; Spec §13).
+  - ✅ R11 (Doku und Paket, Lars, Branch `feature/updates-r11-packaging`, `0688683`, `9050a1a`, `fcf6d51`, 2026-12-23): `INSTALL.md`, `README.md`, Manpages, `postinst`-Hinweis, Changelog, Beispielpolicy; M-1 erledigt. Elena: freigegeben, merge-fähig, kein Blocker. Noch nicht gemergt.
+    - ⏳ Offen (Low/Info, nicht release-relevant): `"registries": []` hält `compose up` nicht vom Senden gespeicherter Token ab (spec-konform, dokumentiert, Code bleibt; optional später Hinweis auf der Anmeldungsseite, Frontend). Die Warnung `policy_registry` erscheint auch für eine durch Anmeldung freigegebene Registry (Jelena: Text in `de.json` präzisieren).
+    - Nicht geprüft: echtes `make deb`, `lintian`, UR-V-7, Installation und Upgrade auf der VM.
+  - ⏳ **Nächster Schritt:** R12 (Abnahme, Spec §13).
   - UR-V-9 (2026-12-23, nur containerd-Store, CE 29.10) gemessen, Werte in Spec §6.2; Grenze 10 000 Einträge bleibt (N-10). Offen: klassischer Store, `docker.io` 26.1, Stack `network`.
   - ⏳ Später, aus Elenas Review R6: (1) Die Layer-Messung alter Stacks läuft unter `st.mu` (`stack_update.go`): außerhalb messen und den Snapshot neu prüfen. (2) `CapLayerPaths` zählt Rohbytes statt der JSON-escapten Länge.
-  - **Release-Sperre (erweitert):** kein Tag `v*` und kein Paket aus `main` auf den Zielserver, bis vorliegen: UR-V-1 bis 4, UR-V-6, UR-V-9 (offener Teil), UR-V-10, UR-V-11, CU-VM-9 (klassischer Store), CU-VM-3, 6, 7, 8 und 10 (Update-Wege), R6/R6b/R6c (für die Oberflächentexte auch R8), die Korrektur der ausgelieferten Texte „ab Werk aus“ (`INSTALL.md`, `packaging/deb/dockpit-helper.8`, `packaging/build-deb.sh`; R11) und Elenas Abnahme.
+  - **Release-Sperre (erweitert):** kein Tag `v*` und kein Paket aus `main` auf den Zielserver, bis vorliegen: UR-V-1 bis 4, UR-V-6, UR-V-9 (offener Teil), UR-V-10, UR-V-11, CU-VM-9 (klassischer Store), CU-VM-3, 6, 7, 8 und 10 (Update-Wege), R6/R6b/R6c (für die Oberflächentexte auch R8) und Elenas Abnahme (R12).
   - ⏳ Offen aus R4: L-2: zwei Fehlalarme bei `origin_unverified` (fail closed).
   - ⏳ Offene Auflagen aus dem Review R5 (Elena):
-    - M-1: `docs/INSTALL.md` beschreibt die Update-Prüfung sicherheitsrelevant falsch (ab Werk aus, abschaltbar, Zustimmung, `update-origins.json`, Audit `helper_docker_update_origin_set`). In R11 den ganzen Abschnitt neu schreiben; Release-Sperre bis dahin.
+    - ✅ M-1: Abschnitt zur Update-Prüfung in `docs/INSTALL.md` neu geschrieben (R11).
     - ✅ N-4: `origin_unverified` im Einzeldialog direkt hinter `rollback_data_compat` (R6b).
     - ✅ R8: Text `updates.off.registries_not_set` an die Anmeldungen angeglichen.
     - UR-V-11 offen.

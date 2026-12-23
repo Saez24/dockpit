@@ -48,8 +48,8 @@ Ohne Browser: `sudo dockpit-helper add-admin --sudo BENUTZER`.
 - Anmelden dürfen Mitglieder der Gruppen `dockpit-admin` oder `sudo` (mit Linux-Passwort). **root kann sich bewusst nicht anmelden.**
 - Ohne Zusatzrechte ist der Zugriff **eingeschränkt** (ansehen). Für ändernde Aktionen schaltet man oben rechts
   **„Verwaltungszugriff“** per erneuter Passworteingabe frei: Container starten, stoppen, neu starten, bearbeiten, anlegen und
-  entfernen, Images laden sowie Stack-Entwürfe öffnen, speichern, importieren, bereitstellen, entfernen und verwerfen.
-  Benutzer, Freigaben und Updates verwaltest du mit Cockpit.
+  entfernen, Images laden und aktualisieren, Registry-Anmeldungen und Prüfintervall ändern sowie Stack-Entwürfe öffnen, speichern, importieren, bereitstellen, entfernen und verwerfen.
+  Benutzer, Freigaben und System-Updates (apt) verwaltest du mit Cockpit.
   Das dürfen nur Mitglieder der Gruppe `sudo` (oder `wheel`). Der Zugriff endet nach 15 Minuten Inaktivität, spätestens nach
   60 Minuten oder per Klick.
 - Weiteren Benutzer freischalten: `sudo usermod -aG dockpit-admin BENUTZER` (nur ansehen) bzw. zusätzlich `-aG sudo` (Verwaltungszugriff).
@@ -205,15 +205,24 @@ grep -n '"/home"' /etc/dockpit/container-policy.json
 
 ### Images laden: freigegebene Registries
 
-Fehlt beim Anlegen oder Bearbeiten das Image, bietet die Oberfläche „Image laden“ an. Dockpit lädt nur aus Registries, die im Schlüssel `registries` der Policy stehen, ohne Anmeldung und nur für die Plattform des Servers. Die ausgelieferte Policy enthält:
+Fehlt beim Anlegen oder Bearbeiten das Image, bietet die Oberfläche „Image laden“ an. Dockpit lädt nur aus freigegebenen Registries und nur für die Plattform des Servers. Dieselbe Liste gilt für die [Update-Prüfung](#image-updates). Die ausgelieferte Policy enthält:
 
 ```json
 "registries": ["docker.io", "ghcr.io", "lscr.io", "quay.io"]
 ```
 
+Eine [Anmeldung](#registry-anmeldungen) gibt ihre Registry zusätzlich frei:
+
+| Schlüssel `registries` in der Policy | Wirksam |
+|---|---|
+| Liste mit Einträgen | die Liste und alle Registries mit Anmeldung |
+| fehlt | nur Registries mit Anmeldung; ohne Anmeldung sind Laden und Prüfung aus |
+| `[]` | für Laden und Prüfung nichts, auch nicht mit Anmeldung; `compose up` sendet gespeicherte Token weiter |
+| Policy ungültig | nichts |
+
 - Erlaubt sind höchstens 16 Hostnamen mit mindestens einem Punkt, ohne Port, ohne IP-Literal, ohne `localhost`. `index.docker.io` ist kein gültiger Eintrag (nur `docker.io`). Ein ungültiger Wert macht die ganze Policy ungültig, dann ist auch das Bearbeiten aus.
-- **Fehlender Schlüssel = Laden aus (fail closed):** Fehlt `registries` oder ist die Liste leer, ist „Image laden“ abgeschaltet. Bearbeiten und Anlegen funktionieren weiter. Dockpit hat bewusst keinen einkompilierten Standard.
-- **Upgrade mit geänderter Policy:** Hast du `container-policy.json` angepasst, behält dpkg deine Fassung (auch mit `--force-confold`), und der neue Schlüssel fehlt. `postinst` weist darauf hin. Trage `registries` dann selbst ein und starte den Helper neu. Die Policy wird nur beim Start des Helpers gelesen.
+- Bearbeiten und Anlegen funktionieren auch ohne freigegebene Registry.
+- **Upgrade mit geänderter Policy:** Hast du `container-policy.json` angepasst, behält dpkg deine Fassung (auch mit `--force-confold`), und der neue Schlüssel fehlt. `postinst` weist darauf hin, dass Laden und Update-Prüfung ohne Anmeldung aus sind. Trage `registries` dann selbst ein und starte den Helper neu. Die Policy wird nur beim Start des Helpers gelesen.
 
   ```bash
   grep -n '"registries"' /etc/dockpit/container-policy.json
@@ -711,172 +720,196 @@ Meldet der Helper `store_rejected`, stelle die Sicherung wieder her (`sudo cp -a
 - **`apt purge`** löscht mit `/var/lib/dockpit-helper` auch die gespeicherten Freigaben. Ordner und Dateien im Home bleiben.
 - **Widerruf und Abschalten holen nichts zurück:** Werte, die schon in Entwürfe oder Container übernommen wurden, bleiben dort. Nach einem Leck musst du die Geheimnisse wechseln.
 
-## Update-Check für Container-Images: `updateCheck`
+## Registry-Anmeldungen
 
-Der Helper kann prüfen, ob es in der Registry zum **selben Tag** eines Container-Images einen neuen Digest gibt. Der Check ist rein lesend: Er lädt kein Image, verschiebt keinen Tag und verändert keinen Container. Neuere Versions-Tags sucht er nicht. Details: [Spezifikation](specs/container-update.md).
+Für private Images speichert Dockpit unter **Einstellungen → Registry-Anmeldung** je Registry einen Benutzernamen und ein Token (Verwaltungszugriff nötig). Dockpit benutzt sie beim „Image laden“, Prüfen, Aktualisieren und bei Compose-Stacks. Anmeldungen von der Konsole (`docker login`, `~/.docker/config.json`) liest Dockpit **nicht**; trage sie in Dockpit neu ein.
 
-> **Ausgeliefert ist der Check aus.** Die Policy des Pakets hat keinen Schlüssel `updateCheck`. Ein Upgrade ändert daran nichts und löst dafür keine Rückfrage von dpkg aus.
+### Wo das Token liegt, Backup
 
-> **Aktualisieren per Klick:** für Einzelcontainer und Dockpit-Stacks enthalten. Bei Stacks werden alle Dienste eines Images gemeinsam ersetzt; scheitert einer, wird der ganze Stack samt Tags zurückgesetzt. Grundlage ist der bereitgestellte Stand, nicht der Entwurf.
+- Datei `/var/lib/dockpit-helper/registry-auth.json`, `root:root 0600` in einem Ordner mit `0700`. Sie ist **nicht verschlüsselt**: Der Schlüssel läge daneben. Schutz sind nur die Dateirechte; wer root ist, liest das Token.
+- **Jedes Backup des Systems oder dieses Ordners enthält das Token im Klartext.** Behandle Backups entsprechend oder nimm die Datei aus.
+- Die Oberfläche zeigt das Token nie wieder an. Alle Admins mit Verwaltungszugriff können die Anmeldung **benutzen**.
+- Entfernen löscht den Eintrag, überschreibt die alten Daten auf dem Datenträger aber nicht. Widerrufe das Token auch beim Anbieter. `apt remove` behält die Datei, `apt purge` löscht sie.
+- Der Helper und die `compose up`-Unit sind auf `LimitCORE=0` gesetzt (ob das Core-Dumps auch bei einem Pipe-`core_pattern` verhindert, ist offen).
+- **Compose-Stacks können die Datei lesen lassen:** Die Ordner `/var/lib/dockpit-helper` und `/run/credentials` selbst sind als Quelle gesperrt. Ein Bind eines **übergeordneten** Ordners (`/`, `/var`, `/var/lib`, `/run`) ist dagegen nur eine Warnung; ein solcher Container kann die Token lesen.
 
-> **Noch ungeprüft:** Der Check ist bisher nur mit Unit-Tests und Testdoppeln geprüft. Auf einer VM fehlt unter anderem der Nachweis, dass für lokal gebaute Images keine Registry angesprochen wird (CU-VM-9), sowie Ressourcenverbrauch, `systemd-analyze security` und Upgrade (CU-VM-8).
+### Vertrauen in die Registry
+
+Mit einer Anmeldung vertraust du der Registry vollständig, wie bei `docker login`. Dockpit bestimmt nur die Domain. Die Registry nennt dockerd den **Token-Server (Auth-Realm)**, und dockerd schickt Benutzername und Token dorthin, ohne den Host zu prüfen (Quelltext `distribution`; noch nicht per Netzmitschnitt nachgemessen, auch nicht für einen `http://`-Realm). Auch Weiterleitungen und CDN legt die Registry fest.
+
+Dockpit gibt die Anmeldung nur mit, wenn die Domain der Referenz **genau** passt. Zusätzlich gilt:
+
+- **Mirror:** Hat dockerd `registry-mirrors`, sendet Dockpit für `docker.io` **keine** Anmeldung (ein Mirror würde sie erhalten). Die Liste zeigt das an.
+- **Unsichere Registry:** Steht die Domain in `insecure-registries` oder löst sie beim Speichern auf eine Adresse aus `InsecureRegistryCIDRs` auf, speichert Dockpit nichts (`registry_insecure`). Ein späterer DNS-Wechsel wird nicht erkannt.
+- Registries mit Port sind nicht nutzbar. Docker Hub heißt `docker.io`. Höchstens 16 Anmeldungen, eine je Registry.
+
+### Welches Token
+
+- **ghcr.io:** laut GitHub-Dokumentation nur ein **classic** Personal Access Token, zum Laden mit dem Recht `read:packages`. Es liest alle Pakete, die das Konto sehen darf: eigenen Token mit Ablaufdatum und nur diesem Recht anlegen.
+- **Docker Hub:** ein Zugriffstoken, möglichst nur lesend.
+- **Andere Registries:** Token mit Leserecht. Ungeprüft.
+
+Das Token hat 8 bis 2048 druckbare ASCII-Zeichen ohne Leerzeichen.
+
+### Abgelehnte oder abgelaufene Token
+
+- **Beim Speichern** testet Dockpit die Anmeldung. Lehnt die Registry sie ab, wird nichts gespeichert. Ist sie nicht erreichbar, speichert Dockpit und weist darauf hin, dass die Anmeldung ungeprüft ist.
+- **Beim Prüfen, Laden und bei Einzelcontainern:** Lehnt die Registry einen Aufruf ab, fragt Dockpit mit derselben Anmeldung nach. Wird sie abgelehnt oder ist das nicht zu klären, **pausiert** Dockpit diese Registry (`registry_auth_failed`), bis du die Anmeldung neu speicherst oder der Helper neu startet. So soll das Konto beim Anbieter nicht gesperrt werden.
+- **`docker compose up` pausiert nicht.** Dockpit wertet die Ausgabe von Compose nicht aus. **Ein abgelaufenes oder falsches Token wird bei jedem Bereitstellen und jedem Stack-Update erneut gesendet.** Ersetze oder entferne es bald, sonst kann der Anbieter das Konto sperren. Eine bereits bestehende Pause beachtet Compose: Der Lauf ist dann für diese Registry anonym.
+
+### Compose-Stacks
+
+Für `docker compose up` übergibt der Helper der Unit eine kurzlebige `config.json` mit den Anmeldungen der Registries, die in den Images der gewählten Dienste vorkommen, und löscht sie danach. Die Prüfung nennt benutzte und weggelassene Anmeldungen mit Grund; eine weggelassene lehnt den Lauf nicht ab, er ist für diese Registry anonym. **Ein Stack mit `use_api_socket`** bekommt mit Anmeldung eine Ablehnung (`compose_api_socket_credentials`), weil Compose die Anmeldungen sonst in den Container kopiert. Die Freigabeliste der Policy begrenzt Compose nicht; dort gibt es nur eine Warnung.
+
+Ist die Anmeldedatei unlesbar oder beschädigt, benutzt Dockpit keine Anmeldung, öffentliche Images laufen weiter, und die Datei wird nicht überschrieben. Lösche sie dann als root und trage die Anmeldungen neu ein.
+
+## Image-Updates
+
+Dockpit prüft regelmäßig, ob es in der Registry zum **selben Tag** eines Container-Images einen neuen Digest gibt, und aktualisiert Container auf deinen Klick. Automatisch aktualisiert wird nichts. Neuere Versions-Tags (etwa `1.27` nach `1.26`) sucht Dockpit nicht. Details: [Spezifikation](specs/updates-registry-settings.md).
+
+> **Die Prüfung ist immer an.** Nach der Installation und nach einem Upgrade gehen ohne dein Zutun **Image-Namen samt Tag an die Registries**, auch die Namen selbst gebauter Images (siehe unten). Einen Aus-Schalter in der Oberfläche gibt es nicht. Wer keine Namen senden will, setzt **vor** dem Upgrade `"registries": []` in der Server-Richtlinie; danach bleiben nur wenige Minuten bis zum ersten Lauf.
+
+> **Noch ungeprüft:** Anmeldungen, Prüfung und Aktualisieren sind noch nicht vollständig auf Test-VMs abgenommen. Offen sind unter anderem private Registries gegen echtes Docker, das Verhalten beim Token-Realm, die Fehlerfälle beim Aktualisieren, der klassische Image-Store und Debian 12.
 
 ### Was nach außen geht
 
-Vor dem Einschalten solltest du wissen: **Der Helper lässt Image-Namen samt Tag an die Registries senden**, nach dem Einschalten auch ohne weiteres Zutun. Die Verbindung baut dockerd auf, nicht Dockpit.
+Abgefragt wird das Image jedes Containers, auch eines gestoppten und eines aus einem fremden Compose-Projekt, **außer**:
 
-Angefragt wird eine Referenz nur, wenn alle diese Punkte zutreffen:
+- Die Registry ist nicht freigegeben (siehe [Freigegebene Registries](#images-laden-freigegebene-registries)).
+- Der Container gehört zu Swarm.
+- Das Image ist per Digest (`name@sha256:…`) oder ID festgelegt.
+- Das Image ist als lokal erkennbar: Es hat keinen Registry-Digest (`RepoDigests`). Das trifft selbst gebaute Images **nur im klassischen Image-Store**.
 
-- Ihre Registry steht in `registries`.
-- Ihre Herkunft ist nachgewiesen (siehe [Herkunftsliste](#herkunftsliste)).
-- Mindestens ein Container verwendet sie. Container aus fremden Compose-Projekten, Swarm-Container, lokal erkannte und per Digest festgelegte Images fragt Dockpit nicht an.
+**Im [containerd-Image-Store](#containerd-image-store)** (Standard bei Neuinstallationen ab Docker Engine 29) hat auch ein nie veröffentlichtes, selbst gebautes Image `RepoDigests`. Sein Name geht deshalb an die Registry, ohne Domain also an Docker Hub. Gibt es dort ein fremdes Image gleichen Namens, erscheint es als Update; Dockpit warnt dann mit „Herkunft nicht belegt“ (siehe unten).
 
-`registries` begrenzt die **Referenz**, nicht jede Verbindung. dockerd kontaktiert zusätzlich:
+Hast du für eine Registry eine [Anmeldung](#registry-anmeldungen) gespeichert, laufen die Abfragen mit deinem Token. **Die abgefragten Namen, auch die selbst gebauter Images, sind dann deinem Konto zuordenbar.**
+
+Die Verbindung baut dockerd auf, nicht Dockpit. Die Freigabeliste begrenzt die **Referenz**, nicht jede Verbindung. dockerd kontaktiert zusätzlich:
 
 - die `registry-mirrors` aus `/etc/docker/daemon.json` (nur für Docker Hub). Ein Mirror sieht die Namen und bestimmt mit, welcher Digest zu einem Tag gehört. Du vertraust ihm also wie der Registry.
-- den Token-Server der Registry,
+- den Token-Server (Auth-Realm), den die Registry nennt,
 - gegebenenfalls weitere Hosts, etwa ein CDN.
 
-Proxy- und TLS-Einstellungen sind die von dockerd. Zugangsdaten verwendet der Check nicht, auch nicht die aus `docker login`. Private Images erscheinen deshalb als Fehler („nicht gefunden“).
+Proxy- und TLS-Einstellungen sind die von dockerd.
 
 **Unsichere Ziele:** Steht die Registry in `insecure-registries`, fragt Dockpit sie nicht an (`registry_insecure`). Für Docker Hub gilt das auch, wenn ein Mirror `http://` verwendet, als unsicher eingetragen ist oder `localhost` bzw. eine IP-Adresse aus `InsecureRegistryCIDRs` ist.
 
-**Grenze dieser Prüfung:** Dockpit löst Hostnamen nicht auf. Zeigt der **Name** eines `https`-Mirrors oder einer Registry auf eine Adresse in `InsecureRegistryCIDRs`, spricht dockerd sie **ohne Zertifikatsprüfung** an, und Dockpit erkennt das nicht. `127.0.0.0/8` und `::1` gehören immer zu diesen Netzen. Prüfe, was bei dir gilt, und wohin die Namen auflösen:
+**Grenze dieser Prüfung:** Beim Abfragen löst Dockpit Hostnamen nicht auf. Zeigt der **Name** eines `https`-Mirrors oder einer Registry auf eine Adresse in `InsecureRegistryCIDRs`, spricht dockerd sie **ohne Zertifikatsprüfung** an, und Dockpit erkennt das nicht. `127.0.0.0/8` und `::1` gehören immer zu diesen Netzen. Prüfe, was bei dir gilt, und wohin die Namen auflösen:
 
 ```bash
 sudo docker info --format '{{json .RegistryConfig}}'   # Mirrors, InsecureRegistryCIDRs, IndexConfigs
 getent ahosts <hostname-des-mirrors-oder-der-registry>
 ```
 
-### Kontingent der Registry
+### Zeitplan, Intervall, Abschalten
 
-Jede Prüfung ruft das Manifest ab. Bei Docker Hub **zählt das voraussichtlich wie ein Pull** (nach Docker-Dokumentation und Quelltext, noch nicht gemessen). Anonym sind dort 100 Abrufe je 6 Stunden je IPv4-Adresse bzw. IPv6-/64-Netz möglich. Das Kontingent teilen sich alle Geräte hinter derselben Adresse mit deinen eigenen Pulls.
+- Der erste Lauf startet 2 Minuten nach dem Helper, wenn noch keine Ergebnisse gespeichert sind, sonst nach 10 Minuten. Danach alle 24 Stunden mit bis zu einer Stunde Abweichung.
+- Das **Intervall** (6 bis 168 Stunden) stellst du unter **Einstellungen → Updates** ein (mit Verwaltungszugriff). Es liegt in `/var/lib/dockpit-helper/settings.json` und hat Vorrang vor dem Policy-Schlüssel `updateCheck.intervalHours`; ohne beides gelten 24 Stunden.
+- **„Jetzt prüfen“** braucht Verwaltungszugriff und geht höchstens einmal in 10 Minuten für alle Admins zusammen.
+- Das Speichern einer Anmeldung stößt sofort einen Lauf an.
 
-Verbrauch als Faustregel: je geprüfter Referenz ein Abruf pro Intervall, zum Beispiel 20 Referenzen bei `intervalHours: 24` etwa 20 Abrufe am Tag. „Jetzt prüfen“ kommt dazu.
+**Abschalten** lässt sich die Prüfung nur, indem in `/etc/dockpit/container-policy.json` die Registry-Liste **leer** gesetzt wird:
 
-Dockpit begrenzt sich selbst:
-
-- ein Lauf zur Zeit, Referenzen nacheinander mit 1 s Pause, höchstens 30 s je Referenz und 256 Referenzen je Lauf,
-- erster Lauf 10 Minuten nach dem Start des Helpers, danach alle `intervalHours` mit bis zu einer Stunde Abweichung,
-- „Jetzt prüfen“ höchstens einmal in 10 Minuten für alle Admins zusammen; Referenzen, die vor weniger als einer Stunde versucht wurden, werden übersprungen,
-- meldet eine Registry ein Limit, lässt Dockpit sie bis zum nächsten geplanten Lauf aus.
-
-### Einschalten
-
-Voraussetzung ist Docker-API 1.44 wie beim Bearbeiten (nicht mit `docker.io` aus Debian 12). Debian 12 mit Docker CE ab Version 25 ist ungeprüft.
-
-1. In `/etc/dockpit/container-policy.json` den Schlüssel ergänzen (auf die Kommas achten):
-
-   ```json
-   "updateCheck": { "intervalHours": 24 }
-   ```
-
-   `intervalHours` ist eine ganze Zahl von 6 bis 168. `registries` muss gesetzt und darf nicht leer sein. **Ein ungültiger Wert oder ein unbekanntes Feld macht die ganze Policy ungültig**, dann sind auch Container-Bearbeitung, Stacks und „Image laden“ aus. Eine Vorlage steht in `/usr/share/doc/dockpit/examples/container-policy.json`; übernimm daraus nur diesen Eintrag.
-
-2. Syntax prüfen, Helper neu starten (die Policy wird nur beim Start gelesen) und das Log ansehen:
-
-   ```bash
-   python3 -I -m json.tool /etc/dockpit/container-policy.json >/dev/null && echo ok
-   sudo systemctl restart dockpit-helper
-   journalctl -u dockpit-helper -b --since "-1 min" | grep -iE "update check|policy"
-   ```
-
-   Ist der Check an, erscheint keine Zeile. Die Zeile `update check off` nennt mit `reason` die Ursache: `not_configured` (Schlüssel fehlt), `registries_not_set`, `unavailable` (Policy abgelehnt oder Zustandsverzeichnis unbrauchbar).
-
-**Abschalten:** Den ganzen Eintrag `"updateCheck": { … }` entfernen (er kann über mehrere Zeilen gehen) und auf gültiges JSON achten, etwa kein Komma vor `}`. Danach prüfen und den Helper neu starten:
+```json
+"registries": []
+```
 
 ```bash
 python3 -I -m json.tool /etc/dockpit/container-policy.json >/dev/null && echo ok   # erwartet: ok
 sudo systemctl restart dockpit-helper
 journalctl -u dockpit-helper -b --since "-1 min" | grep -iE "update check|policy"
-# erwartet: "update check off" mit reason "not_configured", keine Zeile "policy rejected"
+# erwartet: "update check off" mit reason "registries_not_set", keine Zeile "policy rejected"
 ```
 
-Schon gesendete Namen lassen sich nicht zurückholen.
+Damit ist auch „Image laden“ aus, und gespeicherte Anmeldungen ändern daran nichts. **Compose-Stacks betrifft die leere Liste nicht:** `docker compose` lädt weiter, auch mit gespeicherten Anmeldungen. Schon gesendete Namen lassen sich nicht zurückholen.
 
-Der Helper protokolliert `helper_docker_update_check_start`, `helper_docker_update_check_run` (nur Zahlen) und `helper_docker_update_origin_set` in seinem Journal:
+Die Gründe in der Zeile `update check off`: `registries_not_set` (keine Registry freigegeben), `unavailable` (Policy abgelehnt oder Zustandsverzeichnis unbrauchbar). **Ein ungültiger Wert oder ein unbekanntes Feld macht die ganze Policy ungültig**, dann sind auch Container-Bearbeitung und „Image laden“ aus.
 
-```bash
-journalctl -u dockpit-helper | grep helper_docker_update
-```
+Die Abfrage braucht Docker-API 1.44 (nicht mit `docker.io` aus Debian 12). Debian 12 mit Docker CE ab Version 25 ist ungeprüft.
+
+### Kontingent der Registry
+
+Jede Prüfung ruft das Manifest ab. Bei Docker Hub **zählt das voraussichtlich wie ein Pull** (nach Docker-Dokumentation und Quelltext, nicht gemessen). Laut Docker sind dort anonym 100 Abrufe je 6 Stunden je IPv4-Adresse bzw. IPv6-/64-Netz möglich, mit Anmeldung (kostenloses Konto) 200. Das anonyme Kontingent teilen sich alle Geräte hinter derselben Adresse mit deinen eigenen Pulls.
+
+Faustregel: je geprüfter Referenz ein Abruf pro Intervall. Bei mehr als etwa 25 Images von Docker Hub und 6 Stunden Intervall hilft eine Anmeldung oder ein längeres Intervall.
+
+Dockpit begrenzt sich selbst:
+
+- ein Lauf zur Zeit, Referenzen nacheinander mit 1 s Pause, höchstens 30 s je Referenz und 256 Referenzen je Lauf,
+- ein geplanter Lauf überspringt Referenzen, die kürzlich erst versucht wurden, „Jetzt prüfen“ die der letzten Stunde,
+- meldet eine Registry ein Limit, lässt Dockpit sie bis zum nächsten geplanten Lauf aus.
 
 Ein Ergebnis, dessen letzte erfolgreiche Prüfung älter als 7 Tage ist, zeigt Dockpit als Fehler.
 
-### Herkunftsliste
+### Aktualisieren
 
-`RepoDigests` allein belegt nicht, dass ein Image aus einer Registry stammt. Deshalb führt der Helper je Referenz einen Nachweis in `/var/lib/dockpit-helper/update-origins.json` (`root`, `0600`):
+Alle Wege brauchen den Verwaltungszugriff. Eine Namenseingabe gibt es beim Aktualisieren nicht. Ohne Warnung genügt ein Klick; Warnungen bestätigst du vorher.
 
-- **`pulled`:** Dockpit hat die Referenz selbst per Tag geladen. Das wird auch bei ausgeschaltetem Check vermerkt. Pulls auf der Konsole, Pulls per Digest und Pulls mit älteren Dockpit-Versionen zählen nicht.
-- **`consent`:** Ein Admin hat die Prüfung dieser Referenz ausdrücklich erlaubt („Herkunft nicht bestätigt“ → „Prüfen erlauben“).
+| Was | Weg | Geht etwas schief |
+|---|---|---|
+| Einzelcontainer | „Aktualisieren“ in der Container-Liste: Image laden, Vorschau, Container ersetzen | Dockpit stellt alten Container und Tag automatisch wieder her |
+| Dienst eines Compose-Stacks | „Aktualisieren“ am Dienst: `compose up` für diesen Dienst und die, die an ihm hängen | **kein automatischer Rückweg** |
+| Ganzer Compose-Stack | „Aktualisieren“ → „Images aktualisieren“ (bereitgestellter Stand) | **kein automatischer Rückweg** |
+| Mehreres zusammen | „Alle aktualisieren“ | je Einheit wie oben |
 
-> **Erlaube keine lokal gebauten Images.** Ihr Name ginge an die Registry, und ein fremdes Image gleichen Namens erschiene als Update. Der Nachweis gilt für den Namen: Baust du später unter einem schon nachgewiesenen Namen selbst, entferne den Eintrag. Im klassischen Store erkennt Dockpit den Neubau als „Lokales Image“, sobald der Container ihn verwendet, im containerd-Store nicht.
+- **Kein Knopf** für Container fremder Compose-Projekte und Swarm (sie werden nur angezeigt bzw. gar nicht geprüft), für lokal erkannte und per Digest festgelegte Images und für Stacks der früheren Stack-Funktion.
+- **Beim Dienst-Update** wählt Dockpit Abhängige mit (`network_mode`, `ipc`, `pid` mit `service:`, `volumes_from`, `depends_on` mit `restart: true`). Verweist ein solcher Dienst per `container:` auf den Stack, bleibt nur das Aktualisieren des ganzen Stacks. Ein gestoppter Dienst bekommt den neuen Container, wird aber nicht gestartet.
+- **Keine Sicherung:** Der alte Container wird nach Erfolg gelöscht. Bei Einzelcontainern kannst du ihn im Warnungsdialog behalten (Standard aus). Alte Images bleiben liegen; Dockpit räumt sie nicht auf.
+- **Volumes und Bind-Mounts sichert Dockpit nicht.** Ändert das neue Image Daten darin, macht auch ein Zurücksetzen das nicht rückgängig.
 
-#### Verwaiste Einträge und volle Liste
+#### Dateien im Container gehen verloren
 
-Einträge verfallen **nicht**, auch nicht, wenn kein Container die Referenz mehr verwendet. Ein solcher verwaister `pulled`- oder `consent`-Eintrag sendet nichts, solange kein Container den Namen trägt. Entsteht später wieder einer, wird er erneut angefragt, im containerd-Store auch dann, wenn das Image lokal gebaut ist. Die Oberfläche bietet das Zurücknehmen nur für Referenzen vorhandener Container an.
+Ein neuer Container beginnt mit dem Stand des Images. Was **im Container selbst** geschrieben wurde (nicht in Volumes oder Bind-Mounts), ist danach weg. Dockpit prüft dafür die Änderungsliste des Containers und warnt mit den betroffenen Pfaden (ausgenommen: Mount-Ziele, `/run`, `/var/run`, `/tmp`). Lässt sich die Liste nicht vollständig lesen oder ist sie zu groß, warnt Dockpit ebenfalls. Manche Images warnen schon kurz nach dem Start, etwa nginx.
 
-Die Liste fasst 512 Einträge bzw. 64 KiB. Ist sie voll, entstehen keine neuen Nachweise: Das Journal meldet `update origin list is full`, neue Referenzen bleiben auf „Herkunft nicht bestätigt“, und eine Zustimmung wird abgelehnt. Ist die Datei unlesbar oder ungültig, gilt **keine** Referenz als nachgewiesen (`update origins unusable`).
+Wann Dockpit prüft:
 
-Einträge entfernt root von Hand (dafür wird `python3` gebraucht). Tu das nur, wenn in Dockpit gerade keine Aktion läuft (Image laden, Bearbeiten, Anlegen, Stack, Secrets-Ordner). Der Stopp des Helpers stoppt auch `dockpitd`; die Oberfläche ist bis zum letzten Schritt nicht erreichbar.
+- **Einzelcontainer:** bei jedem Aktualisieren.
+- **Compose-Stack**, für alle Container der betroffenen Dienste:
+  - beim Aktualisieren und beim Bereitstellen mit **„Immer laden“**,
+  - beim **ersten Bereitstellen durch Dockpit**, auch wenn der Stack vorher von der Konsole aus demselben Ordner gestartet wurde.
+- **Compose-Stack, später mit „Nur fehlende laden“:** nur für Container, die aus einem **anderen Ordner** stammen (Übernahme), auch wenn die Übernahme schon bestätigt war und `up` scheiterte.
 
-```bash
-sudo systemctl stop dockpit-helper
-F=/var/lib/dockpit-helper/update-origins.json
-sudo cp -a "$F" "$F.bak"
-sudo python3 -I -c 'import json,sys
-for e in json.load(open(sys.argv[1]))["origins"]:
-    print(e["source"], e["canonical"])' "$F"
-```
+Ein **normales erneutes Bereitstellen** eines schon bereitgestellten Stacks mit „Nur fehlende laden“ warnt **nicht**, auch wenn Compose wegen geänderter Konfiguration Container neu erstellt. Das gilt auch für einen Container, den das erste Bereitstellen unverändert gelassen hat.
 
-Die zu entfernenden Referenzen genau so, wie ausgegeben, anstelle von `REFERENZ` angeben (mehrere mit Leerzeichen getrennt):
+#### „Herkunft nicht belegt“
 
-```bash
-sudo python3 -I -c 'import json,os,sys,tempfile
-p, drop = sys.argv[1], set(sys.argv[2:])
-with open(p) as f:
-    d = json.load(f)
-missing = drop - {e["canonical"] for e in d["origins"]}
-if not drop or missing:
-    sys.exit("Nichts geändert. Nicht in der Liste: " + " ".join(sorted(missing)))
-d["origins"] = [e for e in d["origins"] if e["canonical"] not in drop]
-fd, t = tempfile.mkstemp(prefix=".edit.", dir=os.path.dirname(p))
-with os.fdopen(fd, "w") as f:
-    json.dump(d, f, separators=(",", ":"))
-    f.flush()
-    os.fsync(f.fileno())
-os.replace(t, p)
-os.fsync(os.open(os.path.dirname(p), os.O_RDONLY))
-print("Entfernt:", len(drop))' "$F" REFERENZ
-sudo stat -c '%U:%G %a' "$F"                     # erwartet: root:root 600
-sudo systemctl start dockpit-helper dockpitd
-sleep 5
-systemctl is-active dockpit-helper dockpitd      # erwartet: zweimal active
-```
+Nur im containerd-Store: Dockpit kennt für das laufende Image keinen Digest, den es selbst geladen oder in der Registry gesehen hat. Das Update könnte ein selbst gebautes Image durch ein fremdes gleichen Namens ersetzen. Prüfe das vor dem Bestätigen. In „Alle aktualisieren“ ist die Einheit abgewählt. Nach einem Upgrade kann die Warnung für schon veraltete Images einmal erscheinen, auch wenn sie aus der Registry stammen.
 
-Öffne anschließend in Dockpit die Container-Ansicht und prüfe das Log. Erwartet ist keine Zeile:
+Die Belege liegen in `/var/lib/dockpit-helper/update-proofs.json` (`root`, `0600`, höchstens 512 Einträge bzw. 128 KiB, die ältesten weichen). Die Zustimmungsliste früherer Versionen (`update-origins.json`) liest Dockpit nicht mehr; du kannst sie löschen.
+
+#### „Alle aktualisieren“
+
+- Zuerst zeigt Dockpit immer die Liste. **Schon beim Vorbereiten lädt es die neuen Images der Einzelcontainer**; verändert wird dabei nichts. Einheiten mit Dateiverlust oder „Herkunft nicht belegt“ sind abgewählt.
+- Ausgelassen und mit Grund genannt werden unter anderem: fremde Compose-Projekte, lokale und festgelegte Images, gestoppte Container, Stacks, die eine Übernahme oder Bestätigung eines fremden Entwurfs bräuchten, und Stacks der früheren Stack-Funktion. Höchstens 64 Einheiten je Lauf.
+- Die Bestätigung gilt 15 Minuten. Die Einheiten laufen nacheinander, erst Stacks, dann Einzelcontainer. Abhängigkeiten zwischen Stacks errät Dockpit nicht.
+- Der Lauf läuft im Helper weiter, auch wenn du den Browser schließt oder der Verwaltungszugriff abläuft. Jeder Admin mit Verwaltungszugriff kann ihn abbrechen; das wirkt zwischen den Einheiten.
+- Nach einem Fehler läuft die nächste Einheit. Scheitert die Prüfung nach einem Compose-Lauf, folgt **kein weiterer Stack**. Bei nicht erreichbarem Docker, vollem Speicher oder fehlgeschlagenem Zurücksetzen stoppt der ganze Lauf.
+- Ein Neustart des Helpers setzt den Lauf nicht fort.
+- Während des Laufs melden andere Änderungen „busy“.
+
+### Audit
+
+Der Helper protokolliert in seinem Journal, `dockpitd` in `/var/log/dockpit/audit.log`. Tokens stehen in keinem von beiden.
 
 ```bash
-journalctl -u dockpit-helper --since "-2 min" | grep "update origins unusable"
+journalctl -u dockpit-helper | grep -E 'helper_docker_update|helper_docker_settings_update|helper_registry_credential'
+sudo grep -E 'docker_update|docker_settings_update|registry_credential' /var/log/dockpit/audit.log
 ```
-
-Erscheint sie, stelle die Sicherung wieder her (`sudo cp -a "$F.bak" "$F"`) und führe `sudo systemctl restart dockpit-helper` aus.
-
-Ist die Datei ungültig und nicht zu reparieren, kannst du sie bei gestopptem Helper löschen. Das kostet alle Nachweise, sendet aber nichts zusätzlich.
 
 ### containerd-Image-Store
 
 Er ist bei Neuinstallationen ab Docker Engine 29 Standard.
 
-- Auch nie veröffentlichte, lokal gebaute Images haben dort `RepoDigests`. Sie erscheinen als „Herkunft nicht bestätigt“ statt „Lokales Image“. Erlaube sie nicht (siehe oben).
-- Veröffentlicht eine Registry den Index neu, ohne das Image deiner Plattform zu ändern, meldet der Check ein Update. Ein Aktualisieren würde im containerd-Store den Container durch einen inhaltsgleichen ersetzen. Im klassischen Store (overlay2) wäre nichts zu ersetzen.
+- Auch lokal gebaute Images haben dort `RepoDigests`, ihre Namen gehen an die Registry, und ein Update trägt „Herkunft nicht belegt“ (siehe oben).
+- Veröffentlicht eine Registry den Index neu, ohne das Image deiner Plattform zu ändern, meldet die Prüfung ein Update. Ein Aktualisieren würde den Container durch einen inhaltsgleichen ersetzen. Im klassischen Store (overlay2) wäre nichts zu ersetzen.
 
 ### Downgrade
 
-**Vor einem Downgrade** den ganzen Eintrag `updateCheck` wie unter „Abschalten“ entfernen und die Kontrolle dort ausführen. Eine ältere Version kennt den Schlüssel nicht und verwirft die ganze Policy. Die Dateien `update-origins.json` und `update-check.json` können liegen bleiben. `apt purge` löscht sie mit dem Zustandsverzeichnis.
+Hast du `updateCheck` in der Policy, entferne den Eintrag nur vor einem Downgrade auf eine Version **ohne** Update-Prüfung: Sie kennt den Schlüssel nicht und verwirft die ganze Policy. Ein älterer Helper ignoriert `settings.json`, `registry-auth.json` und `update-proofs.json`; die Token bleiben also auf der Platte, bis du sie entfernst. Versionen mit der früheren Update-Prüfung prüfen nur mit `updateCheck` und erst nach einer Zustimmung je Referenz.
 
 ### Handreparatur nach einem Update: Tag zurücksetzen
 
-Dieser Abschnitt gehört zum Aktualisieren per Klick. Ein Update verschiebt den Tag auf das neue Image. Scheitert auch das Zurücksetzen (`rollback_failed`), bleibt das Journal unter `/var/lib/dockpit-helper/edit-journal/` liegen, und der Helper versucht es nach 6 Stunden oder beim nächsten Neustart erneut. **Pflichtschritt, bevor du ein Journal löschst:** den Tag prüfen, sonst kann er auf dem neuen Image bleiben.
+Dieser Abschnitt gilt für Einzelcontainer und für Stacks der früheren Stack-Funktion, auch wenn „Alle aktualisieren“ das Update gestartet hat. **Compose-Stacks haben keinen automatischen Rückweg** und kein solches Journal. Ein Update verschiebt den Tag auf das neue Image. Scheitert auch das Zurücksetzen (`rollback_failed`), bleibt das Journal unter `/var/lib/dockpit-helper/edit-journal/` liegen, und der Helper versucht es nach 6 Stunden oder beim nächsten Neustart erneut. **Pflichtschritt, bevor du ein Journal löschst:** den Tag prüfen, sonst kann er auf dem neuen Image bleiben.
 
 #### Einzelcontainer (`update-<jobId>.json`)
 
@@ -948,6 +981,7 @@ echten Docker-Daemon, Betrieb als unprivilegierter Benutzer, Unit-Tests mit Race
 Bearbeitung und erzwungener Rollback eines Einzelcontainers funktionieren. Ein Protokoll der Einzelprüfungen fehlt noch: `/home`
 mit Untermount sichtbar, `/root` leer, Schreiben unter `/home` scheitert mit `EROFS`, Laufzeitwert von `systemd-analyze security`.
 Die Standard-Policy mit `/home` ist auf der VM noch nicht geprüft.
+**Image-Updates und Registry-Anmeldungen** sind mit Unit-Tests und Testdoppeln geprüft; einzelne Messungen auf Debian 13 (Docker CE 29.10, containerd-Store) betreffen die Änderungsliste der Container und `compose up --no-deps`. Die VM-Nachweise zu privaten Registries, Token-Realm, „Alle aktualisieren“ mit Fehlerfällen, klassischem Image-Store und Paket-Upgrade stehen aus.
 **Nicht geprüft:** Debian 12, Härtung der `dockpitd`-Unit zur Laufzeit, `systemd-analyze security` auf einem laufenden System
 (bisher nur offline, siehe Meilenstein „Packaging/Helper-Härtung“), arm64 und andere Distributionen. Image laden und geprüfter
 Start (Phase B) sind nur mit Unit-Tests und Testdoppeln geprüft: echte Pulls mit overlay2 und containerd-Store, Upgrade mit
