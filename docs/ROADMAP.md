@@ -164,7 +164,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
 
 ## Packaging/Helper-Härtung ⏳ (nach dem Frontend; Lars, Review Elena)
 - Setup-Code nicht mehr ins Journal/apt-Log – nur `/run/dockpit/setup-code` (0600) + Hinweis auf `dockpit-helper setup-info`
-- Beide Units sind gehärtet. Das Paket installiert sie unter `/usr/lib/systemd/system` (seit `f74517f`, vorher `/lib/systemd/system`; Upgrade noch ungeprüft, siehe R12 in 0.5). Laufzeittest auf Debian steht aus. Für die Helper-Unit liegt nur die Bestätigung der Debian-13-VM-Abnahme vom 2026-11-28 vor, ohne Messprotokoll (R2 in 0.5). Debian 12 und die `dockpitd`-Unit sind zur Laufzeit nicht geprüft.
+- Beide Units sind gehärtet. Das Paket installiert sie unter `/usr/lib/systemd/system` (seit `f74517f`, vorher `/lib/systemd/system`; Upgrade auf Debian 13 geprüft, siehe R12 in 0.5). Laufzeittest auf Debian steht aus. Für die Helper-Unit liegt nur die Bestätigung der Debian-13-VM-Abnahme vom 2026-11-28 vor, ohne Messprotokoll (R2 in 0.5). Debian 12 und die `dockpitd`-Unit sind zur Laufzeit nicht geprüft.
 - Helper-Unit: `/home` schreibgeschützt eingeblendet (`ProtectHome=tmpfs`, `BindReadOnlyPaths=-/home`, `RequiresMountsFor=/home`, seit `2b50020`). Kommentar zu fehlendem `PrivatePIDs=`/`ProtectProc=` und `ProcSubset=pid` (`91315ee`). `/home` steht seit `1ee7fa5` in der Standard-Policy.
 - Helper: PAM-Semaphore, eigenes Rate-Limit und eigenes Audit; RAPL-Werte cachen/runden (PLATYPUS)
 - Maintainer-Skripte: `deb-systemd-helper`, `adduser --system`, `$SUDO_USER` nur bei Erstinstallation; `/usr/bin/passwd` mit `--`; lintian sauber
@@ -266,7 +266,7 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
   - ⏳ **R12 (Abnahme, Spec §13) begonnen** (2026-12-23):
     - `make test` und `gofmt` sauber, `ng test` 1334 grün, `make deb` sauber. `govulncheck` nicht gelaufen (nicht installiert).
     - `lintian` meldete 5 Fehler `aliased-location`; behoben mit `f74517f` (Units nach `/usr/lib/systemd/system`), Elena: freigegeben (Auflage: vor dem Upgrade muss `dpkg -S /lib` außer `dockpit` ein weiteres Paket nennen; auf `debian-server` geprüft: `base-files`, `containerd.io`). Danach am echten Paket `0.0.0+git.dc39435` ohne Befund (Ubuntu-`lintian` 2.129, nicht die Debian-Version).
-    - Upgrade auf `debian-server` steht aus; danach prüfen: `test -L /lib`, `dpkg -V dockpit`, `systemctl is-enabled` und `systemctl status` beider Units, `systemctl show -p FragmentPath dockpit-helper`.
+    - Upgrade auf `debian-server` von `479abe3` auf `0.0.0+git.b73a5ae` (Debian 13) bestanden: beide Units `enabled` und `active`, `FragmentPath` unter `/usr/lib/systemd/system`, `/lib` bleibt Symlink, `dpkg -V` nennt nur die Konfigurationsdatei `container-policy.json`; Nutzer: Container-Liste erscheint. Ungeprüft: Start nach Reboot, Debian 12.
     - Nutzerentscheidung: Die offenen R12-Nachweise laufen auf `debian-server`, keine zweite VM.
     - ⏳ **Offen, vor Reboot, Docker-Versionswechsel und Store-Wechsel zu klären:** Diese Schritte halten auch die Container des Stacks `network` an, der nicht angefasst werden soll (E-3).
   - UR-V-9 (2026-12-23, nur containerd-Store, CE 29.10) gemessen, Werte in Spec §6.2; Grenze 10 000 Einträge bleibt (N-10). Offen: klassischer Store, `docker.io` 26.1, Stack `network`.
