@@ -29,6 +29,11 @@ const (
 	changesWorkers = 4
 )
 
+// LayerReserve is what a measurement leaves of the deadline of its context for
+// the steps after it: running out of time warns (§6.2 rule 4), it does not
+// fail the request.
+const LayerReserve = 3 * time.Second
+
 // Limits of the paths that leave the helper.
 const (
 	MaxChangePaths = 50
@@ -79,9 +84,24 @@ func (e *HTTPEngine) ContainerChanges(ctx context.Context, id string) ([]byte, e
 
 func incompleteChanges() *LayerChanges { return &LayerChanges{Paths: []string{}} }
 
-// MeasureLayer judges the writable layer of the container id within 10 s. It
-// fails closed: whatever cannot be read or understood is incomplete.
+// reserveLayerTime ends ctx [LayerReserve] before its deadline, if it has one.
+func reserveLayerTime(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(ctx, deadline.Add(-LayerReserve))
+	}
+	return context.WithCancel(ctx)
+}
+
+// MeasureLayer judges the writable layer of the container id within 10 s and
+// [LayerReserve] before the deadline of ctx. It fails closed: whatever cannot
+// be read or understood is incomplete.
 func MeasureLayer(ctx context.Context, e LayerEngine, id string) *LayerChanges {
+	ctx, cancel := reserveLayerTime(ctx)
+	defer cancel()
+	return measureLayer(ctx, e, id)
+}
+
+func measureLayer(ctx context.Context, e LayerEngine, id string) *LayerChanges {
 	ctx, cancel := context.WithTimeout(ctx, changesTimeout)
 	defer cancel()
 	mounts, err := mountTargets(ctx, e, id)
@@ -96,8 +116,11 @@ func MeasureLayer(ctx context.Context, e LayerEngine, id string) *LayerChanges {
 }
 
 // MeasureLayers is [MeasureLayer] for several containers, a few at a time; the
-// result is in the order of ids. ctx bounds all of them together.
+// result is in the order of ids. ctx bounds all of them together, less
+// [LayerReserve].
 func MeasureLayers(ctx context.Context, e LayerEngine, ids []string) []*LayerChanges {
+	ctx, cancel := reserveLayerTime(ctx)
+	defer cancel()
 	out := make([]*LayerChanges, len(ids))
 	slots := make(chan struct{}, changesWorkers)
 	var wg sync.WaitGroup
@@ -105,7 +128,7 @@ func MeasureLayers(ctx context.Context, e LayerEngine, ids []string) []*LayerCha
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			out[i] = MeasureLayer(ctx, e, id)
+			out[i] = measureLayer(ctx, e, id)
 		})
 	}
 	wg.Wait()

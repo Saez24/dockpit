@@ -14,7 +14,7 @@ import (
 
 // layerBudget bounds reading the change lists of all containers of a check, so
 // that a deployment, which checks again, stays within its time.
-const layerBudget = 20 * time.Second
+const layerBudget = 20*time.Second + dockeredit.LayerReserve
 
 // layerWarnings warns for every service of the model whose containers have
 // changes of their own, also foreign containers a takeover would replace. What

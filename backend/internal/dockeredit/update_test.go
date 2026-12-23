@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 var (
@@ -33,6 +34,8 @@ type fakeSource struct {
 	queries    int
 	containers []string
 	stacks     []string
+	// sharedDelay is how long SharedRef takes.
+	sharedDelay time.Duration
 }
 
 func (f *fakeSource) UpdateCandidate(context.Context, string) (UpdateCandidate, error) {
@@ -45,6 +48,7 @@ func (f *fakeSource) QueryDigest(context.Context, string) (string, string) {
 }
 
 func (f *fakeSource) SharedRef(context.Context, string, string) ([]string, []string, error) {
+	time.Sleep(f.sharedDelay)
 	return f.containers, f.stacks, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 const ownFile = `[{"Path":"/etc/own.conf","Kind":1}]`
@@ -239,6 +240,36 @@ func TestStackUpdateApplyIgnoresCheckStatus(t *testing.T) {
 		nonce := f.updateNonce(t)
 		f.src.cand.Status = "error"
 		if _, _, err := f.updateApply(t, nonce); err != nil {
+			t.Fatal(errText(err))
+		}
+		f.s.Wait()
+	})
+}
+
+// §6.2 rule 4: a change list that does not arrive before the budget of the
+// preview or the apply ends warns; neither fails for it.
+func TestStackUpdateSlowChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newStackUpdateFixture(t, nil)
+		f.e.mu.Lock()
+		f.e.onChanges = func(ctx context.Context, _ string) ([]byte, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		f.e.mu.Unlock()
+		// Less than the 10 s of one list is left of either budget.
+		f.src.sharedDelay = StackUpdatePreviewBudget - 8*time.Second
+		res, err := f.updatePreview(t, stackUpdateReq())
+		if err != nil {
+			t.Fatal(errText(err))
+		}
+		for _, sv := range res.Services {
+			if !slices.Contains(sv.Warnings, WarnWritableLayer) || sv.Impact.Changes == nil || sv.Impact.Changes.Complete {
+				t.Errorf("%s: %v %+v", sv.Service, sv.Warnings, sv.Impact.Changes)
+			}
+		}
+		f.src.sharedDelay = StackPreviewBudget - 8*time.Second
+		if _, _, err := f.updateApply(t, res.ConfirmNonce); err != nil {
 			t.Fatal(errText(err))
 		}
 		f.s.Wait()

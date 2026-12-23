@@ -201,6 +201,42 @@ func TestMeasureLayer(t *testing.T) {
 	})
 }
 
+// UR-T-10: a measurement leaves the deadline of its context some time, so
+// that running out of it warns and does not fail what follows.
+func TestMeasureLayersLeaveTime(t *testing.T) {
+	hang := layerFake{inspect: `{"HostConfig":{}}`, changes: func(ctx context.Context) ([]byte, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	for _, tc := range []struct{ budget, used time.Duration }{
+		{25 * time.Second, 22 * time.Second}, {5 * time.Second, 2 * time.Second}, {2 * time.Second, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			for name, measure := range map[string]func(context.Context) []*LayerChanges{
+				"several": func(ctx context.Context) []*LayerChanges {
+					return MeasureLayers(ctx, hang, slices.Repeat([]string{jfID}, 3*changesWorkers))
+				},
+				"one": func(ctx context.Context) []*LayerChanges { return []*LayerChanges{MeasureLayer(ctx, hang, jfID)} },
+			} {
+				ctx, cancel := context.WithTimeout(t.Context(), tc.budget)
+				start := time.Now()
+				got := measure(ctx)
+				want := tc.used
+				if name == "one" {
+					want = min(want, changesTimeout)
+				}
+				if ctx.Err() != nil || time.Since(start) != want {
+					t.Errorf("%s of %v: after %v, context %v; want %v", name, tc.budget, time.Since(start), ctx.Err(), want)
+				}
+				if slices.ContainsFunc(got, func(c *LayerChanges) bool { return c.Complete }) {
+					t.Errorf("%s of %v: complete", name, tc.budget)
+				}
+				cancel()
+			}
+		})
+	}
+}
+
 // UR-T-10: the call, its path and the 4 MiB limit of the real engine.
 func TestHTTPEngineContainerChanges(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "docker.sock")
