@@ -1,0 +1,43 @@
+# R12: Ablauf der Abnahme
+
+Stand: 2026-12-23. Reihenfolge für die offenen VM-Nachweise. Was je Nachweis zu zeigen ist, steht unverändert in [updates-registry-settings.md](updates-registry-settings.md) §11–§13 (UR-V-*) und [container-update.md](container-update.md) §13 (CU-VM-*).
+
+## 1. Testmaschine (nur gelesen, 2026-12-23)
+
+`debian-server`: Debian 13, Paket `0.0.0+git.b73a5ae`, Docker CE 29.10 mit containerd-Store, Compose 5.8.0, `LiveRestore=false`, `LimitCORE=0` in der Helper-Unit gesetzt (Wirkung am Prozess noch zu prüfen). `docker-credential-pass` und `tcpdump` fehlen.
+
+## 2. Entscheidungen des Nutzers
+
+- Testregistry: eigene Registry auf `debian-server` **und** ein privates ghcr.io-Testpaket mit Wegwerf-Token.
+- root: befristete Datei `/etc/sudoers.d/99-dockpit-r12` (NOPASSWD), die der Nutzer ab Block B anlegt und nach Block D löscht.
+- Stack `network`: für UR-V-9 ist `docker diff` (nur lesen) erlaubt. Sonst wird er nicht angefasst.
+
+## 3. Blöcke
+
+| Block | Nachweise | Voraussetzung |
+|---|---|---|
+| A | UR-V-8 (Helper), CU-VM-8 (`systemd-analyze`, RSS, CPU), UR-V-9 für `network`, `govulncheck` im Dev-Container | – |
+| B | Testregistry, Test-Images, Test-Stacks, ghcr.io-Testpaket | root, Token |
+| C | UR-V-1 (CE 29), 2, 3, 4, 10 | B; `tcpdump`, Credential-Helper, `dockerd`-Debug per Reload |
+| D | CU-VM-3 (ohne Docker-Neustart), 6, 7 (nur Helper-Kill), UR-V-6 (ohne Reboot), UR-V-11, R7-Prüfungen (unten), UR-V-8 (`up`-Unit während eines Laufs) | B; root für den Kill |
+| E (zurückgestellt) | CU-VM-10, Reboot-Teil von UR-V-6, Docker-Neustart (CU-VM-3) und -Kill (CU-VM-7), CU-VM-9 (klassischer Store), UR-V-1 und 9 mit `docker.io` 26.1 | Klärung, weil diese Schritte auch `network` anhalten (E-3) |
+| F (am Ende) | UR-V-7, CU-VM-8 (Upgrade mit unveränderter und geänderter Policy), Elenas Abnahme | `purge` löscht alle Dockpit-Daten auf dem Server: vorher eigene Bestätigung |
+
+R7-Prüfungen: Dienst-Update innerhalb der Unit; gestoppter Abhängiger (`network_mode: service:`) mit unverändertem Image wird im `--no-start`-Lauf neu angebunden; Teil-`up` bei abweichender Netz- oder Volume-Konfiguration berührt keine anderen Container.
+
+## 4. Testregistry (Block B)
+
+Vorgaben aus Spec §2.1 und §2.3: DNS-Name mit Punkt, kein Port, kein IP-Literal, keine Adresse in `InsecureRegistryCIDRs`.
+
+- Registry-Container mit eigener Adresse in einem eigenen Docker-Netz, TLS auf Port 443, kein veröffentlichter Host-Port.
+- Name per `/etc/hosts`, CA unter `/etc/docker/certs.d/<name>/ca.crt`. Ungeprüft: ob `dockerd` 29 die CA ohne Neustart annimmt. Braucht es einen Neustart, wird vorher gefragt.
+- Für UR-V-3 zusätzlich eine Antwort mit `http://`-Realm.
+- Alle Test-Container, -Images und -Stacks tragen das Label `dockpit-test=1`.
+
+## 5. Schutz der Maschine
+
+- `network` und `~/volumes/network` bleiben unberührt, ebenso die übrigen vorhandenen Stacks.
+- `docker image prune` (CU-VM-7) nur mit `--filter label=dockpit-test=1`.
+- Proxy-Fall in UR-V-6 mit eigenem Test-Proxy.
+- Tokens gibt der Nutzer selbst ein (Dockpit-Oberfläche, `docker login` zum Befüllen des Testpakets). Sie stehen nie im Chat, in Protokollen oder im Repository.
+- Nach Block D: `hosts`-Eintrag, CA, Test-Ressourcen, gespeicherte Anmeldungen und sudo-Datei entfernen.
