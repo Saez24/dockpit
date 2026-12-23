@@ -44,7 +44,10 @@ Die IP-Adresse zeigt `hostname -I` auf dem Server. Zur Zertifikatswarnung und zu
 - Einzelcontainer anlegen, duplizieren, bearbeiten und (gestoppt) entfernen, mit Vorschau und Rückfall
   bei fehlgeschlagenem Ersetzen. Host-Pfade, Geräte und Capabilities begrenzt eine
   [Policy-Datei](docs/INSTALL.md#container-bearbeitung-konfigurieren).
-- Images aus freigegebenen Registries laden (ohne Anmeldung an der Registry).
+- Images aus freigegebenen Registries laden, private über eine in Dockpit gespeicherte
+  [Registry-Anmeldung](docs/INSTALL.md#registry-anmeldungen).
+- Täglich nach neuen Images suchen und per Klick [aktualisieren](docs/INSTALL.md#image-updates), einzeln,
+  je Compose-Dienst oder alle. Dabei gehen Image-Namen an die Registries.
 
 **Compose-Stacks**
 - Entwurf anlegen oder ein vorhandenes Compose-Projekt importieren, Vorschau prüfen, bereitstellen.
