@@ -217,7 +217,7 @@ Eine [Anmeldung](#registry-anmeldungen) gibt ihre Registry zusätzlich frei:
 |---|---|
 | Liste mit Einträgen | die Liste und alle Registries mit Anmeldung |
 | fehlt | nur Registries mit Anmeldung; ohne Anmeldung sind Laden und Prüfung aus |
-| `[]` | nichts, auch nicht mit Anmeldung |
+| `[]` | für Laden und Prüfung nichts, auch nicht mit Anmeldung; `compose up` sendet gespeicherte Token weiter |
 | Policy ungültig | nichts |
 
 - Erlaubt sind höchstens 16 Hostnamen mit mindestens einem Punkt, ohne Port, ohne IP-Literal, ohne `localhost`. `index.docker.io` ist kein gültiger Eintrag (nur `docker.io`). Ein ungültiger Wert macht die ganze Policy ungültig, dann ist auch das Bearbeiten aus.
@@ -730,7 +730,7 @@ Für private Images speichert Dockpit unter **Einstellungen → Registry-Anmeldu
 - **Jedes Backup des Systems oder dieses Ordners enthält das Token im Klartext.** Behandle Backups entsprechend oder nimm die Datei aus.
 - Die Oberfläche zeigt das Token nie wieder an. Alle Admins mit Verwaltungszugriff können die Anmeldung **benutzen**.
 - Entfernen löscht den Eintrag, überschreibt die alten Daten auf dem Datenträger aber nicht. Widerrufe das Token auch beim Anbieter. `apt remove` behält die Datei, `apt purge` löscht sie.
-- Der Helper und die `compose up`-Unit schreiben keine Core-Dumps (`LimitCORE=0`).
+- Der Helper und die `compose up`-Unit sind auf `LimitCORE=0` gesetzt (ob das Core-Dumps auch bei einem Pipe-`core_pattern` verhindert, ist offen).
 - **Compose-Stacks können die Datei lesen lassen:** Die Ordner `/var/lib/dockpit-helper` und `/run/credentials` selbst sind als Quelle gesperrt. Ein Bind eines **übergeordneten** Ordners (`/`, `/var`, `/var/lib`, `/run`) ist dagegen nur eine Warnung; ein solcher Container kann die Token lesen.
 
 ### Vertrauen in die Registry
@@ -767,7 +767,7 @@ Ist die Anmeldedatei unlesbar oder beschädigt, benutzt Dockpit keine Anmeldung,
 
 Dockpit prüft regelmäßig, ob es in der Registry zum **selben Tag** eines Container-Images einen neuen Digest gibt, und aktualisiert Container auf deinen Klick. Automatisch aktualisiert wird nichts. Neuere Versions-Tags (etwa `1.27` nach `1.26`) sucht Dockpit nicht. Details: [Spezifikation](specs/updates-registry-settings.md).
 
-> **Die Prüfung ist immer an.** Nach der Installation und nach einem Upgrade gehen ohne dein Zutun **Image-Namen samt Tag an die Registries**, auch die Namen selbst gebauter Images (siehe unten). Einen Aus-Schalter in der Oberfläche gibt es nicht.
+> **Die Prüfung ist immer an.** Nach der Installation und nach einem Upgrade gehen ohne dein Zutun **Image-Namen samt Tag an die Registries**, auch die Namen selbst gebauter Images (siehe unten). Einen Aus-Schalter in der Oberfläche gibt es nicht. Wer keine Namen senden will, setzt **vor** dem Upgrade `"registries": []` in der Server-Richtlinie; danach bleiben nur wenige Minuten bis zum ersten Lauf.
 
 > **Noch ungeprüft:** Anmeldungen, Prüfung und Aktualisieren sind noch nicht vollständig auf Test-VMs abgenommen. Offen sind unter anderem private Registries gegen echtes Docker, das Verhalten beim Token-Realm, die Fehlerfälle beim Aktualisieren, der klassische Image-Store und Debian 12.
 

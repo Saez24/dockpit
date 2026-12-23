@@ -158,7 +158,8 @@ readable by root only, and are contained in every backup of that file.
 They are sent only for an image of exactly that registry, never for Docker Hub
 while
 .BR dockerd (8)
-has registry mirrors, and never to a registry that is configured insecure.
+has registry mirrors, and never to a registry that is configured insecure
+(insecure address ranges are checked only when the login is stored).
 The registry decides to which token server dockerd sends them.
 .PP
 A login that the registry refuses is paused until it is stored again or the
