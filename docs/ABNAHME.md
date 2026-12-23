@@ -660,7 +660,7 @@ govulncheck ./...                                                          # erw
 ```
 
 Erwartet: Kein YAML im Abhängigkeitsgraphen von `dockpitd`, `govulncheck` ohne erreichbare Befunde, die Helper-Unit im
-Paket ist mit der im Repository identisch (`diff <(dpkg-deb --fsys-tarfile "$PAKET" | tar -xO ./lib/systemd/system/dockpit-helper.service) packaging/dockpit-helper.service`; Pfad im Paket ggf. anpassen).
+Paket ist mit der im Repository identisch (`diff <(dpkg-deb --fsys-tarfile "$PAKET" | tar -xO ./usr/lib/systemd/system/dockpit-helper.service) packaging/dockpit-helper.service`).
 
 - [ ] Build-Rechner – Ergebnis: offen · Messwert: · Bemerkung:
 - [ ] Debian 13 – Unit-Wert siehe 5.1 – Ergebnis: offen
