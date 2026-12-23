@@ -56,7 +56,7 @@ import { isTruncated, sortWarnings, warningList, warningText, warningValue } fro
           @if (w.cut) {
             <p class="cut" data-truncated>
               {{ locale.t('compose.text.truncated') }}
-              @if (w.warning.line) {
+              @if (w.warning.line && lineLinks()) {
                 <button matButton type="button" data-action="goto" (click)="goto.emit(w.warning.line)">
                   {{ locale.format('compose.text.truncatedLine', { line: w.warning.line }) }}
                 </button>
@@ -72,6 +72,8 @@ export class ComposeWarnings {
   protected readonly locale = inject(LocaleService);
   readonly warnings = input.required<Warning[]>();
   readonly goto = output<number>();
+  /** Sprungknopf zur Zeile; aus, wo es keinen Editor gibt. */
+  readonly lineLinks = input(true);
   protected readonly rows = computed(() => sortWarnings(this.warnings()).map((warning) => ({
     warning,
     text: warningText(this.locale, warning),

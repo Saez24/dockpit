@@ -1,0 +1,38 @@
+:host { display: block; }
+h3 { margin: 0; font-size: 1rem; }
+p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.kind { color: var(--muted); font-weight: 400; margin-inline-end: var(--space-1); }
+.name { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 44px;
+
+  input { flex: none; inline-size: 1.15rem; block-size: 1.15rem; margin: 0; }
+  > span { min-inline-size: 0; }
+}
+.ack { font-size: small; }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+.link, summary {
+  min-block-size: 44px;
+  box-sizing: border-box;
+}
+.link { display: inline-flex; align-items: center; color: var(--accent); }
+summary { cursor: pointer; padding-block: var(--space-3); font-size: small; }
+.warnings-block {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-size: small;
+  overflow-wrap: anywhere;
+}
+ul { margin: 0; padding-inline-start: 1.2rem; }
+dl, dd { margin: 0; }
+dt { font-weight: 600; }
+
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .check, .link { min-block-size: 32px; }
+  summary { min-block-size: 32px; padding-block: var(--space-2); }
+}

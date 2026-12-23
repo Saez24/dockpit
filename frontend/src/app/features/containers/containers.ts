@@ -10,6 +10,7 @@ import { ApiService, ContainerAction, ContainerInfo, ContainerStats } from '../.
 import { REMOVABLE_STATES } from '../../core/api/container-remove';
 import { composeListResource, containersResource, reloadEvery } from '../../core/api/resources';
 import { isComposeName, isServiceName } from '../../core/api/compose';
+import { updateUnitCount } from '../../core/api/update-all';
 import { ContainerUpdate } from '../../core/api/updates';
 import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
@@ -19,6 +20,7 @@ import { UpdateBar } from './update/update-bar';
 import { UpdateNotice } from './update/update-notice';
 import { injectUpdates } from './update/update-state';
 import { UpdateStatusView } from './update/update-status';
+import { UpdateAllEntry } from '../updates/update-all-entry';
 import { RemoveLauncher, RemoveOutcome } from './remove/remove-launcher';
 import { Bar } from '../../shared/bar/bar';
 import { ContainerStatus } from '../../shared/container-status/container-status';
@@ -46,7 +48,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
 }
 
 @Component({
-  imports: [Bar, BytesPipe, ContainerStatus, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink, UpdateBar, UpdateStatusView],
+  imports: [Bar, BytesPipe, ContainerStatus, DatePipe, MatButton, MatMenuModule, PctPipe, RouterLink, UpdateAllEntry, UpdateBar, UpdateStatusView],
   styles: `
     .stack a { color: var(--text); text-decoration: underline; }
     .scroll-x { overflow-x: auto; padding: 0; }
@@ -56,6 +58,7 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
     .page-head h2 { margin: 0; }
     .page-head h2:focus { outline: none; }
+    .head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .75rem; }
     .menu-divider { margin: .25rem 0; border-top: 1px solid var(--border); }
     .remove-item:not([aria-disabled='true']) { color: var(--bad); }
     .create-action { display: grid; justify-items: end; gap: .25rem; }
@@ -106,10 +109,12 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
     <header class="page-head">
       <h2 id="containers-title" tabindex="-1">{{ locale.t('containers.title') }}</h2>
       <!-- Nur Container-Aktionen; Stacks werden ein eigener Hauptmenüpunkt, kein Button in dieser Leiste. -->
+      <div class="head-actions">
+      <app-update-all-entry [list]="updates.data()" />
       <div class="create-action">
         @if (availability.unavailable()) {
           <!-- Fokussierbar gesperrt, damit der Grund per Tastatur und Screenreader erreichbar ist. -->
-          <button matButton="filled" type="button" data-action="create" disabled disabledInteractive
+          <button [matButton]="createStyle()" type="button" data-action="create" disabled disabledInteractive
             [attr.aria-label]="locale.t('containers.newAria')" aria-describedby="container-create-hint">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
@@ -118,13 +123,14 @@ export function containerActionPreview(c: ContainerInfo, action: Exclude<Contain
           </button>
           <small id="container-create-hint" class="muted">{{ locale.t('containers.newUnavailable') }}</small>
         } @else {
-          <a matButton="filled" routerLink="/containers/new" data-action="create" [attr.aria-label]="locale.t('containers.newAria')">
+          <a [matButton]="createStyle()" routerLink="/containers/new" data-action="create" [attr.aria-label]="locale.t('containers.newAria')">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
             {{ locale.t('containers.new') }}
           </a>
         }
+      </div>
       </div>
     </header>
     <!-- Region bleibt immer im DOM, damit Screenreader neue Meldungen zuverlässig ansagen. -->
@@ -376,6 +382,9 @@ export class Containers {
   protected readonly updates = injectUpdates();
   private readonly auth = inject(AuthService);
   protected readonly canElevate = this.auth.canElevate;
+  /** Hauptaktion ist „Alle aktualisieren“, sobald es sie gibt. */
+  protected readonly createStyle = computed(() =>
+    (this.canElevate() && updateUnitCount(this.updates.data()) > 0 ? 'outlined' : 'filled'));
   protected readonly updateNotice = inject(UpdateNotice);
 
   /**

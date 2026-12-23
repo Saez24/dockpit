@@ -27,9 +27,9 @@ import { SafeText } from '../../../shared/safe-text/safe-text';
       <ul data-layer-paths tabindex="0" [attr.aria-label]="locale.t('update.layer.paths')">
         @for (path of c.paths; track $index) { <li><app-safe-text [text]="path" [note]="false" /></li> }
       </ul>
-      @if (c.complete && c.total > c.paths.length) {
-        <p class="muted" data-layer-shown>{{ locale.format('update.layer.shown', { shown: c.paths.length }) }}</p>
-      }
+    }
+    @if (c.complete && c.total > c.paths.length) {
+      <p class="muted" data-layer-shown>{{ locale.format('update.layer.shown', { shown: c.paths.length }) }}</p>
     }
   `,
 })
