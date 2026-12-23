@@ -24,7 +24,7 @@ Restart=on-failure
 TimeoutStopSec=70s
 NoNewPrivileges=yes
 UMask=0077
-# Keine Core-Dumps: Der Speicher des Helpers enthält Passwörter und künftig
+# Keine Core-Dumps: Der Speicher des Helpers enthält Passwörter und
 # Registry-Token (docs/specs/updates-registry-settings.md, §2). Bei core_pattern
 # mit Pipe setzt der Kernel die Grenze nicht selbst durch; systemd-coredump
 # beachtet sie (VM-Nachweis UR-V-8).

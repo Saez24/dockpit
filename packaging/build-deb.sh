@@ -68,13 +68,31 @@ dockpit ($VERSION) unstable; urgency=medium
     Debian 13 only.
   * Recommend the system message bus, which creating and correcting secret
     folders needs. Without it these two actions are unavailable.
-  * Image update check: the root helper can ask the registry, through dockerd,
-    whether the tag of a container image has a new digest. It is off. The
-    shipped policy has no "updateCheck" key; see
-    /usr/share/doc/dockpit/examples/container-policy.json. Turning it on sends
-    image names to their registries and uses up their pull limits.
-  * Before downgrading, remove "updateCheck" again if you added it: older
-    versions reject the whole policy.
+  * IMPORTANT: the image update check is now always on. After installing or
+    upgrading, image names and tags are sent to their registries without any
+    further action, also the names of locally built images in the containerd
+    image store (the default of new Docker Engine 29 installations). Checks use
+    up the pull limits of the registries. With a stored login the names can be
+    attributed to that account. The interval (default 24 hours) is set on the
+    new settings page.
+  * The only way to switch the check off is "registries": [] in
+    /etc/dockpit/container-policy.json, then "systemctl restart
+    dockpit-helper". This also switches off loading images, but does not
+    restrict Docker Compose.
+  * The consent per image of the earlier update check is gone;
+    update-origins.json is no longer read. In the containerd store an update of
+    an image without proof of origin has to be confirmed.
+  * Update with one click: single containers (automatic rollback), services and
+    whole Compose stacks (no automatic rollback), and "update all". A warning
+    lists files written inside a container, which are lost on replacement.
+  * Registry logins for private images, stored unencrypted and readable by root
+    only in /var/lib/dockpit-helper/registry-auth.json; backups contain the
+    tokens. Logins of "docker login" are not read. "docker compose up" does not
+    pause a refused login: an expired token is sent again on every deployment.
+  * Before downgrading, remove "updateCheck" if you added it and the target
+    version has no update check: it rejects the whole policy.
+  * The registry logins and the update functions are not yet fully verified on
+    test machines.
   * Compose stacks: the root helper can register, check, deploy, stop, start
     and remove projects with Docker Compose, in transient units. This needs
     Docker Compose 2.30.2 or later at

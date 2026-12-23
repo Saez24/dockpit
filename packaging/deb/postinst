@@ -44,12 +44,19 @@ configure)
         && getent passwd "$SUDO_USER" >/dev/null; then
         usermod -aG dockpit-admin -- "$SUDO_USER"
     fi
-    # Lokal geänderte Policy ohne "registries" (dpkg behält sie): Image-Laden bleibt aus.
-    # Nur ein Hinweis; das Conffile wird nie verändert.
+    # Lokal geänderte Policy ohne "registries" (dpkg behält sie): Image-Laden und
+    # Update-Prüfung bleiben aus, bis eine Registry-Anmeldung angelegt ist. Sonst
+    # ist die Prüfung an (außer bei leerer Liste), ohne Zutun gehen Image-Namen
+    # hinaus. Nur Hinweise; das Conffile wird nie verändert.
     policy=/etc/dockpit/container-policy.json
     if [ -f "$policy" ] && ! grep -q '"registries"' "$policy"; then
-        echo "Hinweis: $policy enthält keinen Schlüssel \"registries\" - Image-Laden bleibt aus." >&2
+        echo "Hinweis: $policy enthält keinen Schlüssel \"registries\" - Image-Laden und Update-Prüfung" >&2
+        echo "  bleiben aus, bis in Dockpit eine Registry-Anmeldung angelegt ist (nur für deren Registry)." >&2
         echo "  Vorlage: /usr/share/doc/dockpit/examples/container-policy.json, danach: systemctl restart dockpit-helper" >&2
+    elif [ -f "$policy" ] && ! tr -d ' \t\r\n' < "$policy" | grep -q '"registries":\[\]'; then
+        echo "Hinweis: Dockpit prüft täglich auf neue Images. Dabei gehen die Image-Namen an ihre Registries," >&2
+        echo "  auch die selbst gebauter Images. Abschalten: \"registries\": [] in $policy" >&2
+        echo "  (dann ist auch \"Image laden\" aus), danach: systemctl restart dockpit-helper" >&2
     fi
     # Ebenso ohne "allowUiSecretRoots": Secrets-Ordner aus der Oberfläche bleiben aus.
     if [ -f "$policy" ] && ! grep -q '"allowUiSecretRoots"' "$policy"; then

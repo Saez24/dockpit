@@ -112,25 +112,63 @@ as a dynamic user in the group of the Docker socket.
 Without a usable Compose or without the D\-Bus system message bus, stacks are
 off and the helper reports the reason; everything else keeps working.
 .SH IMAGE UPDATE CHECK
-The helper can ask, through
+The helper asks, through
 .BR dockerd (8),
 whether the registry has a new digest for the tag of a container image.
 The check only reads: it pulls no image and changes no tag or container.
+Containers are updated only on request of an administrator.
 .PP
-It is off unless
+The check is always on.
+.B Image names and tags are sent to their registries without further action,
+including the names of locally built images in the containerd image store.
+There the name of a locally built image without a domain goes to Docker Hub.
+With a stored registry login the queried names can be attributed to that
+account.
+.PP
+Not asked are Swarm containers, images pinned by digest or ID, images without a
+registry digest (locally built images in the classic store) and registries that
+are not allowed.
+Containers of foreign Compose projects and stopped containers are checked.
+.PP
+The first run starts 2 minutes after the helper if no result is cached,
+otherwise after 10 minutes.
+Later runs follow every 24 hours with up to one hour of random deviation.
+An interval of 6 to 168 hours set in the web interface takes precedence over the
+policy key
+.BR updateCheck.intervalHours .
+.PP
+The allowed registries are those of the key
+.B registries
+in
 .I /etc/dockpit/container\-policy.json
-has the key
-.B updateCheck
-with
-.BR intervalHours " (6 to 168) and a non\-empty " registries
-list.
-The shipped policy does not have the key.
+and those with a stored login.
+An empty list
+.RB ( "\(dqregistries\(dq: []" )
+switches the check and the loading of images off, also for registries with a
+login.
+It does not restrict Docker Compose.
+Without the key only registries with a login are allowed.
+The policy is read when the helper starts.
+.SH REGISTRY LOGINS
+Administrators with administrative access can store one user name and token per
+registry, at most 16.
+The tokens are stored unencrypted in
+.IR /var/lib/dockpit\-helper/registry\-auth.json ,
+readable by root only, and are contained in every backup of that file.
+They are sent only for an image of exactly that registry, never for Docker Hub
+while
+.BR dockerd (8)
+has registry mirrors, and never to a registry that is configured insecure.
+The registry decides to which token server dockerd sends them.
 .PP
-A reference is queried only if its origin is known: the helper pulled it by tag
-itself, or an administrator consented to it.
-The first run starts 10 minutes after the helper, later runs follow every
-.B intervalHours
-with up to one hour of random deviation.
+A login that the registry refuses is paused until it is stored again or the
+helper restarts.
+.B docker compose up
+never pauses a login: an expired token is sent again on every deployment.
+.PP
+Logins of
+.B docker login
+on the console are not read.
 .SH FILES
 .TP
 .I /var/lib/dockpit\-helper/secret\-roots.json
@@ -142,9 +180,17 @@ Plan of a change that is in progress.
 .I /var/lib/dockpit\-helper/secret\-folder\-interrupted.json
 Previous permissions of changes that did not complete.
 .TP
-.I /var/lib/dockpit\-helper/update\-origins.json
-References the update check may query.
-Entries are not removed automatically; at most 512 entries and 64 KiB.
+.I /var/lib/dockpit\-helper/registry\-auth.json
+Registry logins, including the tokens (mode 0600).
+.TP
+.I /var/lib/dockpit\-helper/settings.json
+Check interval set in the web interface.
+.TP
+.I /var/lib/dockpit\-helper/update\-proofs.json
+Digests of images that Dockpit pulled or saw in the registry; at most 512
+entries and 128 KiB, the oldest are dropped.
+.B update\-origins.json
+of earlier versions is no longer read.
 .TP
 .I /var/lib/dockpit\-helper/update\-check.json
 Cached results of the update check.
