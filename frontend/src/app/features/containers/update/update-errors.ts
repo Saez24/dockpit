@@ -21,6 +21,8 @@ export interface UpdateErrorInfo {
   details: string[];
   retryAfter: number;
   pullRef: string;
+  /** Die Ursache ist eine fehlende bzw. abgelehnte Anmeldung: Link auf `/settings`. */
+  settings?: boolean;
 }
 
 const VIOLATION_CODE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -55,7 +57,8 @@ export function updateErrorInfo(
         : info(locale.t('update.error.conflict'), 'conflict');
     }
     case 'check_stale':
-      return info(`${locale.t('errors.check_stale')} ${known(`updates.code.${String(body['code'])}`, 'updates.code.check_failed')}`, 'retry');
+      return info(`${locale.t('errors.check_stale')} ${known(`updates.code.${String(body['code'])}`, 'updates.code.check_failed')}`, 'retry',
+        { settings: needsLogin(String(body['code'])) });
     case 'update_unsupported': {
       const key = `updates.status.${String(body['status'])}`;
       return info(locale.has(key) ? `${locale.t('errors.update_unsupported')} ${locale.t(key)}.` : locale.t('errors.update_unsupported'));
@@ -77,6 +80,10 @@ export function updateErrorInfo(
   }
   return info(locale.errorText(response), RETRY.has(code) ? 'retry' : 'none');
 }
+
+/** Codes, bei denen eine Registry-Anmeldung in den Einstellungen hilft. */
+const LOGIN_CODES: ReadonlySet<string> = new Set(['image_not_found', 'registry_auth_failed', 'credentials_unavailable']);
+export const needsLogin = (code: string): boolean => LOGIN_CODES.has(code);
 
 /** Label-Befunde kommen hier vom neuen Image (§7.4) und brauchen eigene Texte. */
 function violationTexts(raw: unknown, locale: LocaleService): string[] {

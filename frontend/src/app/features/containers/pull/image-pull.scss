@@ -110,3 +110,10 @@ button {
   --mat-button-filled-label-text-color: var(--bg);
   --mat-button-filled-state-layer-color: var(--bg);
 }
+
+.settings-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  color: var(--accent);
+}

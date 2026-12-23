@@ -9,6 +9,7 @@ import { createCountdown } from '../../../../core/api/retry-after';
 import { LocaleService } from '../../../../core/i18n/locale.service';
 import { SafeText } from '../../../../shared/safe-text/safe-text';
 import { ComposeRegistryLogins } from '../shared/registry-logins';
+import { ComposeSelection } from '../shared/selection';
 import { ComposeWarnings } from '../shared/warnings';
 
 export interface CheckDialogData {
@@ -46,7 +47,7 @@ export async function openCheckDialog(injector: Injector, data: CheckDialogData)
 
 @Component({
   selector: 'app-compose-check-dialog',
-  imports: [ComposeRegistryLogins, ComposeWarnings, MatButton, MatDialogActions, MatDialogContent, MatDialogTitle, SafeText],
+  imports: [ComposeRegistryLogins, ComposeSelection, ComposeWarnings, MatButton, MatDialogActions, MatDialogContent, MatDialogTitle, SafeText],
   styleUrl: './check-dialog.scss',
   templateUrl: './check-dialog.html',
 })
@@ -56,8 +57,16 @@ export class CheckDialog {
   protected readonly ref = inject<MatDialogRef<CheckDialog, CheckDialogResult>>(MatDialogRef);
   protected readonly result = this.data.result;
   protected readonly summary = this.data.source === 'previous' ? ['compose.previous.help']
-    : this.data.source === 'update' ? ['compose.update.help', 'compose.update.notEffective']
+    : this.data.source === 'update'
+      ? [this.result.selection ? 'compose.services.help' : 'compose.update.help', 'compose.update.notEffective']
       : ['compose.deploy.summary'];
+  /** Aktualisieren hat eigene Titel und Knöpfe; alles andere ist „Bereitstellen“. */
+  private readonly update = this.data.source === 'update';
+  protected readonly titleKey = this.result.selection ? 'compose.services.dialogTitle'
+    : this.update ? 'compose.update.dialogTitle' : 'compose.deploy.title';
+  protected readonly submitKey = this.update
+    ? (this.result.warnings.length ? 'update.submitAnyway' : 'update.stack.submit')
+    : (this.result.warnings.length ? 'compose.deploy.submitAnyway' : 'compose.deploy.submit');
   protected readonly takeover = this.result.takeover;
   protected readonly draft = this.result.draft;
   protected readonly newWarnings = this.result.warnings.filter((w) => w.new);

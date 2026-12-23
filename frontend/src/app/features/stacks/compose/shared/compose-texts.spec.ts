@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import de from '../../../../../i18n/de.json';
 import { LOCALE_LOADER } from '../../../../core/i18n/locale-messages';
 import { LocaleService } from '../../../../core/i18n/locale.service';
-import { composeErrorText, findingText, isTruncated, mergeNoService, sortWarnings, warningText, warningValue } from './compose-texts';
+import { composeErrorText, findingText, isTruncated, mergeNoService, sortWarnings, warningList, warningText, warningValue } from './compose-texts';
 
 interface FsLike {
   readFileSync(path: string, encoding: 'utf8'): string;
@@ -86,5 +86,19 @@ describe('Compose-Texte', () => {
   it('sortiert hoch vor normal, neu vor alt', () => {
     const rows = [warning('a', '', 'normal', false), warning('b', '', 'high', false), warning('c', '', 'normal', true), warning('d', '', 'high', true)];
     expect(sortWarnings(rows).map((w) => w.code)).toEqual(['d', 'b', 'c', 'a']);
+  });
+
+  it('container_reference_external: Namen, Gesamtzahl, „nicht vollständig prüfbar“; kaputter Wert bleibt roh', () => {
+    const refs = (containers: string[], total: number, complete: boolean) =>
+      warning('container_reference_external', JSON.stringify({ containers, total, complete }), 'high');
+    expect(warningList(locale, refs(['a', 'b'], 2, true))).toEqual({ items: ['a', 'b'], notes: [] });
+    expect(warningList(locale, refs(['a'], 5, false))).toEqual({
+      items: ['a'], notes: ['Dockpit zeigt 1 von 5 Containern.', de['compose.references.incomplete']],
+    });
+    expect(warningText(locale, refs([], 0, false))).toBe(de['compose.references.unknown']);
+    expect(warningText(locale, refs(['a'], 1, true))).toBe(de['composeWarnings.container_reference_external']);
+    expect(warningList(locale, warning('container_reference_external', '{"containers":["abc…'))).toBeNull();
+    expect(warningList(locale, warning('inputs_changed', '{"names":["configs/x"]}'))).toEqual({ items: ['configs/x'], notes: [] });
+    expect(warningList(locale, warning('privileged', 'true'))).toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import { FormField, form, max, min } from '@angular/forms/signals';
 import {
   MAT_DIALOG_DATA, MatDialog, MatDialogActions, MatDialogContent, MatDialogRef, MatDialogTitle,
 } from '@angular/material/dialog';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ContainerUpdateService } from '../../../core/api/container-update.service';
 import { UpdatePreview } from '../../../core/api/container-update';
@@ -60,7 +61,7 @@ const OUTCOME_KEYS = {
  */
 @Component({
   selector: 'app-update-dialog',
-  imports: [DatePipe, JsonPipe, FormField, ImagePull, LayerChangesList, MatDialogTitle, MatDialogContent, MatDialogActions],
+  imports: [DatePipe, JsonPipe, FormField, ImagePull, LayerChangesList, MatDialogTitle, MatDialogContent, MatDialogActions, RouterLink],
   styleUrl: './update-dialog.scss',
   template: `
     <h2 mat-dialog-title id="ud-title" tabindex="-1">{{ locale.format('update.title', { name: data.name }) }}</h2>
@@ -85,6 +86,9 @@ const OUTCOME_KEYS = {
           @if (error(); as e) {
             @if (e.action !== 'pull' && e.action !== 'upToDate') {
               <p data-error [class.err]="e.action !== 'uncertain'" [class.warn]="e.action === 'uncertain'">{{ e.text }}</p>
+              @if (e.settings) {
+                <a class="settings-link" routerLink="/settings" (click)="close()">{{ locale.t('common.openSettings') }}</a>
+              }
               @if (e.details.length) {
                 <ul class="err">@for (text of e.details; track $index) { <li>{{ text }}</li> }</ul>
               }

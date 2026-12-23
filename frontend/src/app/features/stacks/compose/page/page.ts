@@ -9,8 +9,8 @@ import { MatButton } from '@angular/material/button';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
-  COMPOSE_WAIT_DEFAULT, COMPOSE_WAIT_MAX, COMPOSE_WAIT_MIN, COMPOSE_YAML_MAX_BYTES, CheckResult, ComposeDetail,
-  Finding, JOB_ID, RegistryLogins, Warning, isComposeName, parseFindings,
+  COMPOSE_WAIT_DEFAULT, COMPOSE_WAIT_MAX, COMPOSE_WAIT_MIN, COMPOSE_YAML_MAX_BYTES, CheckResult, ComposeDetail, ComposeResponseError,
+  Finding, JOB_ID, MAX_UPDATE_SERVICES, RegistryLogins, Selection, Warning, isComposeName, isServiceName, parseFindings,
 } from '../../../../core/api/compose';
 import { ComposeService } from '../../../../core/api/compose.service';
 import { composeListResource, reloadEvery } from '../../../../core/api/resources';
@@ -25,6 +25,7 @@ import { ComposeMissing } from '../missing/missing';
 import { composeErrorBody, composeErrorText, mergeNoService, retrySeconds } from '../shared/compose-texts';
 import { ComposeFindings } from '../shared/findings';
 import { canStart, canStop } from '../shared/lifecycle';
+import { ComposeSelection } from '../shared/selection';
 import { confirmDiscard } from '../shared/leave';
 import { imperativeState } from '../shared/nav-state';
 import { ComposeRegistryLogins, hasRegistryLogins } from '../shared/registry-logins';
@@ -32,6 +33,7 @@ import { ComposeWarnings } from '../shared/warnings';
 import { YamlEditor } from '../shared/yaml-editor';
 import { ComposeVars } from '../vars/vars';
 import { VarsDraft } from '../vars/vars-draft';
+import { ComposeServiceUpdates } from './service-updates';
 import type { PageStartState } from './start-state';
 
 type Phase = 'loading' | 'ready' | 'job' | 'notFound' | 'elevation' | 'unreadable' | 'loadError';
@@ -50,8 +52,8 @@ const RECHECK_ERRORS: ReadonlySet<string> = new Set(['conflict', 'compose_ack_re
  */
 @Component({
   imports: [
-    ComposeFindings, ComposeJobView, ComposeMissing, ComposeRegistryLogins, ComposeVars, ComposeWarnings, DatePipe, FormField, MatButton,
-    NgTemplateOutlet, RouterLink, SafeText, YamlEditor,
+    ComposeFindings, ComposeJobView, ComposeMissing, ComposeRegistryLogins, ComposeSelection, ComposeServiceUpdates, ComposeVars,
+    ComposeWarnings, DatePipe, FormField, MatButton, NgTemplateOutlet, RouterLink, SafeText, YamlEditor,
   ],
   host: { '(window:beforeunload)': 'onBeforeUnload($event)' },
   styleUrl: './page.scss',
@@ -124,6 +126,12 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected readonly jobNotes = signal<string[]>([]);
   /** Anmeldungen der Prüfung zum Job: ohne Dialog sähe sonst niemand eine weggelassene. */
   protected readonly jobLogins = signal<RegistryLogins | null>(null);
+  /** Auswahl des Dienst-Updates zum Job: ohne Dialog erfährt sonst niemand, was mitgewählt wurde. */
+  protected readonly jobSelection = signal<Selection | null>(null);
+  /** i18n-Key: der Auftrag aus der Containerliste wurde nicht gestartet. */
+  protected readonly updateSkipped = signal('');
+  /** Dienste des laufenden Vorgangs; `null`: ganzer Stack. Gilt auch für „erneut prüfen“. */
+  private services: string[] | null = null;
   protected readonly hasLogins = hasRegistryLogins;
   private origin: Origin = 'file';
   /** i18n-Key zum Befundbereich, wenn das Starten abgelehnt wurde. */
@@ -205,14 +213,21 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       this.phase.set('notFound');
       return;
     }
+    const requested = updateServices(this.navState?.['composeUpdate']);
     await this.load();
+    if (this.destroyRef.destroyed) return;
     const jobFromList = this.jobFromList;
     this.jobFromList = undefined;
     if (typeof jobFromList === 'string' && JOB_ID.test(jobFromList) && (this.phase() === 'ready' || this.phase() === 'unreadable')) {
       this.showJob(jobFromList);
+      if (requested) this.skipUpdate('job');
       return;
     }
-    if (this.phase() !== 'ready') return;
+    if (this.phase() !== 'ready') {
+      const phase = this.phase();
+      if (requested) this.skipUpdate(phase === 'elevation' || phase === 'unreadable' ? phase : 'other');
+      return;
+    }
     const start = this.start;
     this.start = undefined;
     if (start) {
@@ -221,6 +236,15 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       return;
     }
     await this.resumeJob();
+    // Seite inzwischen verlassen: nichts mehr prüfen oder bereitstellen.
+    if (this.destroyRef.destroyed || !requested) return;
+    if (this.phase() === 'job') this.skipUpdate('job');
+    else if (!this.canRedeploy()) this.skipUpdate('other');
+    else await this.redeploy('update', requested);
+  }
+
+  private skipUpdate(reason: 'job' | 'elevation' | 'unreadable' | 'other') {
+    this.updateSkipped.set(`compose.services.skipped.${reason}`);
   }
 
   /** `keepDraft`: nach einem Job bleiben ungespeicherte Eingaben samt Ausgangsrevision stehen. */
@@ -275,6 +299,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
 
   protected async run(action: Action) {
     if (this.blocked()) return;
+    this.updateSkipped.set('');
     this.busy.set(action);
     this.error.set('');
     this.conflict.set(false);
@@ -282,6 +307,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.findingsIntro.set('');
     this.pendingDeploy = false;
     this.origin = 'file';
+    this.services = null;
     try {
       if (!(await this.persist())) return;
       if (action === 'save') {
@@ -307,14 +333,16 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   }
 
   /** Vorherigen Stand bereitstellen bzw. Aktualisieren: aus dem gespeicherten Stand, ohne zu speichern. */
-  protected async redeploy(origin: 'previous' | 'update') {
+  protected async redeploy(origin: 'previous' | 'update', services: string[] | null = null) {
     if (!this.idle() || !this.f.wait().valid()) return;
+    this.updateSkipped.set('');
     this.busy.set('deploy');
     this.error.set('');
     this.status.set('');
     this.resetCheck();
     this.pendingDeploy = false;
     this.origin = origin;
+    this.services = services;
     try {
       const result = await this.runCheck();
       if (!result) return;
@@ -344,6 +372,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   /** Stoppen bzw. Starten: ein Klick, dann die Job-Ansicht. */
   protected async control(action: 'stop' | 'start') {
     if (!this.idle()) return;
+    this.updateSkipped.set('');
     this.busy.set(action);
     this.error.set('');
     this.status.set('');
@@ -465,7 +494,12 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     try {
       const result = await this.api.check(this.name, fromFile
         ? { source: 'file', revision: this.detail()!.revision, profiles: this.selected(), pull: this.options().pull, waitSeconds }
-        : { source: 'deployed', pull: this.origin === 'update' ? 'always' : 'missing', waitSeconds });
+        : {
+          source: 'deployed', pull: this.origin === 'update' ? 'always' : 'missing', waitSeconds,
+          ...(this.services ? { services: this.services } : {}),
+        });
+      // Ohne passende Auswahl gälte der Lauf womöglich dem ganzen Stack: nichts anwenden.
+      if (this.services && !this.services.every((s) => result.selection?.selected.includes(s))) throw new ComposeResponseError();
       this.checkedText.set(this.text());
       this.check.set(result);
       this.findings.set(result.findings);
@@ -482,6 +516,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       this.checkedText.set(this.text());
       this.check.set(null);
       this.findings.set(findings);
+      if (this.services) this.findingsIntro.set('compose.services.findingsIntro');
       this.composeOutput.set(body.composeOutput);
       if (fromFile) this.vars.fromCheck([], findings.flatMap((f) => (f.code === 'variable_missing' && f.name ? [f.name] : [])));
       this.focus('#compose-findings-title');
@@ -491,6 +526,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
 
   /** Dialog nur bei `needsAck` oder nach einer ungültig gewordenen Bestätigung (`changed`). */
   private async confirmAndDeploy(result: CheckResult, changed: boolean): Promise<void> {
+    if (this.destroyRef.destroyed) return;
     let confirmName: string | undefined;
     if (result.needsAck.length || changed) {
       const { openCheckDialog } = await import('../check-dialog/check-dialog');
@@ -511,7 +547,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
       this.hints.set(result.warnings.filter((w) => !w.new));
       this.jobNotes.set(this.notesFor(result));
       this.resetCheck();
-      this.showJob(jobId, this.origin === 'update', result.registryLogins);
+      this.showJob(jobId, this.origin === 'update', result.registryLogins, result.selection);
     } catch (error) {
       if (changed || !RECHECK_ERRORS.has(composeErrorBody(error).error)) throw error;
       await this.recheckAndDeploy();
@@ -569,8 +605,9 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.focus('#compose-error');
   }
 
-  private showJob(jobId: string, update = false, logins: RegistryLogins | null = null) {
+  private showJob(jobId: string, update = false, logins: RegistryLogins | null = null, selection: Selection | null = null) {
     this.jobLogins.set(logins);
+    this.jobSelection.set(selection);
     this.jobUpdate.set(update);
     this.jobId.set(jobId);
     this.phase.set('job');
@@ -584,6 +621,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.jobId.set('');
     this.jobNotes.set([]);
     this.jobLogins.set(null);
+    this.jobSelection.set(null);
     this.list.reload();
     await this.load(this.dirty());
     this.focus('#compose-heading');
@@ -625,6 +663,7 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
     this.resetCheck();
     this.hints.set([]);
     this.jobLogins.set(null);
+    this.jobSelection.set(null);
   }
 
   canLeave(nextUrl: string): boolean | Promise<boolean> {
@@ -635,4 +674,9 @@ export class ComposeStackPage implements OnInit, LeaveGuarded {
   protected onBeforeUnload(event: BeforeUnloadEvent) {
     if (this.dirty()) event.preventDefault();
   }
+}
+
+/** Dienste aus dem Router-State der Containerliste; alles andere wird ignoriert. */
+function updateServices(raw: unknown): string[] | null {
+  return Array.isArray(raw) && raw.length > 0 && raw.length <= MAX_UPDATE_SERVICES && raw.every(isServiceName) ? [...raw] : null;
 }

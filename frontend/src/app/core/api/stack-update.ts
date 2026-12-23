@@ -2,7 +2,7 @@
  * Update eines Dockpit-Stacks (docs/specs/container-update.md §9, backend/internal/dockeredit/stack_update.go).
  * Die Vorschau ist die der Bereitstellung plus `updates[]` und je ersetztem Dienst `imageChanges`.
  */
-import { ImageChanges, LayerChanges } from './container-update';
+import { ImageChanges, isLayerChanges, LayerChanges } from './container-update';
 import { DRAFT_FOREIGN_AUTHOR, parseStackPreview, StackPreview, StackPreviewService, StackResponseError } from './stack';
 import { UpdateList } from './updates';
 
@@ -57,12 +57,6 @@ const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 2
 function isImageChanges(v: unknown): boolean {
   return isObj(v) && Object.values(v).every((change) => isObj(change)
     && Object.values(change).every((x) => x === null || typeof x === 'string' || isTexts(x)));
-}
-
-/** Fehlt die Liste, ist nichts zu prüfen; sonst höchstens 50 Pfade, Anzahl und `complete`. */
-function isLayerChanges(v: unknown): boolean {
-  return v === undefined || (isObj(v) && typeof v['complete'] === 'boolean' && Number.isSafeInteger(v['total'])
-    && isTexts(v['paths']) && v['paths'].length <= 50);
 }
 
 function isInfo(v: unknown): v is StackUpdateInfo {

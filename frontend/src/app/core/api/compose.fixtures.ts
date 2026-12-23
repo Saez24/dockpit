@@ -21,7 +21,7 @@ export const composeCheck = (patch: Partial<CheckResult> = {}): CheckResult => (
   source: 'file', revision: 'r1', varsRevision: '', modelHash: 'h', profiles: [], availableProfiles: [], pull: 'missing',
   waitSeconds: 60, variables: [], findings: [], warnings: [], needsAck: [],
   plan: { services: [{ name: 'app', image: 'nginx:1' }], networks: [], volumes: [], folders: [], orphans: [], forceRecreate: false },
-  inputs: [], binds: [], takeover: null, draft: null, parentInterfaces: [], confirmNonce: 'n'.repeat(22),
+  inputs: [], binds: [], takeover: null, draft: null, selection: null, parentInterfaces: [], confirmNonce: 'n'.repeat(22),
   registryLogins: { used: [], skipped: [], storeUnreadable: false },
   expiresAt: new Date(Date.now() + 120_000).toISOString(), ...patch,
 });

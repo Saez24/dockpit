@@ -24,6 +24,10 @@
   }
 </header>
 
+<div role="status">
+  @if (updateSkipped(); as key) { <p class="hint warn" data-update-skipped>{{ locale.t(key) }}</p> }
+</div>
+
 @switch (phase()) {
   @case ('loading') { <div class="card stack-card" role="status"><p class="muted">{{ locale.t('compose.page.loading') }}</p></div> }
   @case ('notFound') {
@@ -53,6 +57,7 @@
   }
   @case ('job') {
     <div class="card stack-card">
+      @if (jobSelection(); as selection) { <app-compose-selection [selection]="selection" /> }
       @if (jobLogins(); as logins) { <app-compose-registry-logins [logins]="logins" /> }
       <app-compose-job [jobId]="jobId()" [name]="name" [hints]="hints()" [notes]="jobNotes()" [canPrevious]="canRedeploy()" [update]="jobUpdate()"
         (finished)="onJobFinished()" (closed)="closeJob()" (previous)="redeployAfterJob()" (startAgain)="startAfterJob()" />
@@ -188,7 +193,10 @@
             (click)="control('start')">{{ locale.t('compose.action.start') }}</button>
         }
       </div>
-      @if (canRedeploy()) { <p class="hint" id="compose-update-note">{{ locale.t('compose.update.note') }}</p> }
+      @if (canRedeploy()) {
+        <p class="hint" id="compose-update-note">{{ locale.t('compose.update.note') }}</p>
+        <app-compose-service-updates [name]="name" [disabled]="!idle()" (update)="redeploy('update', [$event])" />
+      }
     </div>
   }
 </ng-template>

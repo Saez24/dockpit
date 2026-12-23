@@ -2,6 +2,8 @@ import { DOCUMENT } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { afterNextRender, Component, computed, DestroyRef, effect, inject, Injector, input, LOCALE_ID, output, signal, untracked } from '@angular/core';
 import { MatButton } from '@angular/material/button';
+import { MatDialogRef } from '@angular/material/dialog';
+import { RouterLink } from '@angular/router';
 import { PullConfig, PullStatus } from '../../../core/api/image-pull';
 import { ImagePullService } from '../../../core/api/image-pull.service';
 import { AuthService } from '../../../core/auth/auth.service';
@@ -10,6 +12,7 @@ import { formatBytes, UnitContext } from '../../../shared/format/units';
 import { PullHost } from './pull-host';
 import { isImagePresent, PULL_PHASE_KEYS, PULL_REF_KEYS, pinnedTag, pullResultText, pullStartErrorText } from './pull-messages';
 import { normalizePullRef } from './pull-ref';
+import { needsLogin } from '../update/update-errors';
 
 /**
  * Ausgang eines hier gestarteten Pulls (für Abfolgen wie die Stack-Pull-Kette, stack-ui.md §6).
@@ -20,7 +23,7 @@ export type PullSettled =
   | { kind: 'error'; text: string; retryAfter: number | null };
 
 const DISABLED_KEYS = {
-  registries_not_set: 'pull.disabled.policy',
+  registries_not_set: 'pull.disabled.notConfigured',
   registries_empty: 'pull.disabled.policy',
   unavailable: 'pull.disabled.unavailable',
 } as const;
@@ -33,7 +36,7 @@ const DISABLED_KEYS = {
  */
 @Component({
   selector: 'app-image-pull',
-  imports: [MatButton],
+  imports: [MatButton, RouterLink],
   styleUrl: './image-pull.scss',
   template: `
     @if (job(); as job) {
@@ -42,6 +45,9 @@ const DISABLED_KEYS = {
         @if (jobTag(); as tag) { <p class="hint">{{ locale.format('pull.pinned', { tag }) }}</p> }
         <!-- Nur Phase und Ergebnis werden angesagt, nicht jede Byte-Änderung. -->
         <p role="status" class="pull-phase" [class.err]="failed()">{{ statusLine() }}</p>
+        @if (jobNeedsLogin()) {
+          <a class="settings-link" data-settings routerLink="/settings" (click)="leaveDialog()">{{ locale.t('common.openSettings') }}</a>
+        }
         @if (pull.running()) {
           <div class="pull-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" [class.indeterminate]="percent() === null"
             [attr.aria-label]="locale.t('pull.progress.label')" [attr.aria-valuenow]="percent()" [attr.aria-valuetext]="progressText()">
@@ -89,6 +95,9 @@ const DISABLED_KEYS = {
           <p class="hint">{{ locale.t('pull.config.loading') }}</p>
         } @else if (!config()!.enabled) {
           <p class="hint" data-pull-disabled>{{ locale.t(disabledKey()) }}</p>
+          @if (config()!.reason === 'registries_not_set') {
+            <a class="settings-link" data-settings routerLink="/settings" (click)="leaveDialog()">{{ locale.t('common.openSettings') }}</a>
+          }
         } @else {
           @if (check(); as c) {
             @if (c.ok) {
@@ -114,6 +123,9 @@ const DISABLED_KEYS = {
           }
         }
         @if (startError()) { <p class="err" role="alert" data-pull-error>{{ startError() }}</p> }
+        @if (startNeedsLogin()) {
+          <a class="settings-link" data-settings routerLink="/settings" (click)="leaveDialog()">{{ locale.t('common.openSettings') }}</a>
+        }
       </div>
     }
   `,
@@ -126,6 +138,8 @@ export class ImagePull {
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
+  /** Im Dialog (Update) schließt der Link auf die Einstellungen ihn mit: sonst bliebe er darüber liegen. */
+  private readonly dialog = inject(MatDialogRef, { optional: true });
   private readonly units: UnitContext = {
     localeId: inject(LOCALE_ID),
     t: (key) => this.locale.t(key),
@@ -153,6 +167,8 @@ export class ImagePull {
   protected readonly confirmCancel = signal(false);
   protected readonly busy = signal(false);
   protected readonly startError = signal('');
+  protected readonly startNeedsLogin = signal(false);
+  protected readonly jobNeedsLogin = computed(() => needsLogin(this.job()?.status?.code ?? ''));
   /** Hier gestartet: Job-ID und Feldwert beim Start (Zuordnung zur Vorschau). */
   private origin: { jobId: string; ref: string } | null = null;
   private previewed = '';
@@ -273,6 +289,7 @@ export class ImagePull {
     if (this.busy() || !this.check()?.ok) return;
     this.busy.set(true);
     this.startError.set('');
+    this.startNeedsLogin.set(false);
     try {
       const started = await this.pull.start(ref);
       if (this.destroyRef.destroyed) return;
@@ -289,11 +306,16 @@ export class ImagePull {
       }
       const text = pullStartErrorText(this.locale, error);
       this.startError.set(text);
+      this.startNeedsLogin.set(needsLogin(errorCode(error)));
       this.settled.emit({ kind: 'error', text, retryAfter: rateLimitSeconds(error) });
     } finally {
       this.busy.set(false);
       this.confirmStart.set(false);
     }
+  }
+
+  protected leaveDialog(): void {
+    this.dialog?.close();
   }
 
   protected askCancel(): void {
@@ -357,6 +379,11 @@ export function progressText(locale: LocaleService, units: UnitContext, status: 
       : locale.format('pull.progress.layers', { done, total }));
   }
   return parts.join(' · ');
+}
+
+function errorCode(error: unknown): string {
+  const code = error instanceof HttpErrorResponse ? (error.error as Record<string, unknown> | null)?.['error'] : '';
+  return typeof code === 'string' ? code : '';
 }
 
 /** Wartezeit bei `429 rate_limited` (Ganzzahl-Sekunden, höchstens 60, Standard 20), sonst `null`. */
