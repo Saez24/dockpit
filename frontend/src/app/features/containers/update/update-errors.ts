@@ -8,10 +8,11 @@ import { violationMessage } from '../edit/edit-spec.validators';
  * - `retry`: neue Vorschau möglich (Knopf); `conflict`: davor den Ziel-Digest neu lesen
  * - `pull`: neues Image zuerst laden
  * - `upToDate`: nichts zu tun
+ * - `ack`: `apply` kannte nicht jede Warnung; neue Vorschau, dann erneut bestätigen
  * - `uncertain`: Ausgang nach `apply` unklar (nie „nicht ausgeführt“)
  * - `none`: nur Meldung
  */
-export type UpdateErrorAction = 'retry' | 'conflict' | 'pull' | 'upToDate' | 'uncertain' | 'none';
+export type UpdateErrorAction = 'retry' | 'conflict' | 'pull' | 'upToDate' | 'ack' | 'uncertain' | 'none';
 
 export interface UpdateErrorInfo {
   text: string;
@@ -61,6 +62,8 @@ export function updateErrorInfo(
     }
     case 'conflict':
       return info(locale.t('update.error.conflict'), 'conflict');
+    case 'ack_required':
+      return info(locale.t('errors.ack_required'), 'ack');
     case 'rate_limited':
     case 'too_many_confirmations':
       return info(known(`errors.${code}`, 'errors.unknown'), 'retry', { retryAfter: retryAfterSeconds(response) ?? 2 });

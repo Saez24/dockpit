@@ -3,8 +3,8 @@ import { Service, inject } from '@angular/core';
 import { firstValueFrom, map, Observable } from 'rxjs';
 import { NO_ELEVATION_PROMPT } from '../auth/auth.interceptor';
 import { ContainerEditService } from './container-edit.service';
-import { UpdatePreview, UpdatePreviewRequest } from './container-update';
-import { EditApplyRequest, EditApplyResponse, EditJobStatus } from './edit-spec';
+import { UpdateApplyRequest, UpdatePreview, UpdatePreviewRequest } from './container-update';
+import { EditApplyResponse, EditJobStatus } from './edit-spec';
 import { UPDATES_URL } from './update.service';
 import { parseUpdateList } from './updates';
 
@@ -22,9 +22,9 @@ export class ContainerUpdateService {
    * Nie automatisch wiederholen: auch kein Passwort-Dialog mit erneutem Senden (die Nonce gehört
    * zum alten Verwaltungszugriff). Bei `403` braucht es eine neue Vorschau.
    */
-  apply(id: string, confirm: EditApplyRequest): Observable<EditApplyResponse> {
+  apply(id: string, confirm: UpdateApplyRequest): Observable<EditApplyResponse> {
     return this.http.post<EditApplyResponse>(`${this.path(id)}/apply`,
-      { confirmNonce: confirm.confirmNonce, confirmName: confirm.confirmName },
+      { confirmNonce: confirm.confirmNonce, acknowledged: confirm.acknowledged },
       { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) });
   }
 

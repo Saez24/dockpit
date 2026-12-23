@@ -46,6 +46,8 @@ export function stackUpdateErrorInfo(error: unknown, op: 'preview' | 'apply', lo
     case 'conflict':
     case 'stack_revision_conflict':
       return info(locale.t('update.stack.error.conflict'), 'conflict');
+    case 'ack_required':
+      return info(locale.t('errors.ack_required'), 'ack');
     case 'rate_limited':
     case 'too_many_confirmations':
       return info(known(`errors.${code}`, 'errors.unknown'), 'retry', { retryAfter: stackRetrySeconds(response) });

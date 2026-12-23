@@ -85,6 +85,8 @@ export const parseFindings = arr(finding);
 
 const warning = obj({
   code: str, level: str, service: optional(str), key: optional(str), line: optional(num), value: str, new: bool,
+  /** Nur bei `writable_layer`; Pfade bestimmt der Container. */
+  changes: optional(obj({ paths: arr(str), total: num, complete: bool })),
 });
 export type Warning = Infer<typeof warning>;
 

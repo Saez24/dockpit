@@ -2,7 +2,7 @@
  * Update eines Dockpit-Stacks (docs/specs/container-update.md §9, backend/internal/dockeredit/stack_update.go).
  * Die Vorschau ist die der Bereitstellung plus `updates[]` und je ersetztem Dienst `imageChanges`.
  */
-import { ImageChanges } from './container-update';
+import { ImageChanges, LayerChanges } from './container-update';
 import { DRAFT_FOREIGN_AUTHOR, parseStackPreview, StackPreview, StackPreviewService, StackResponseError } from './stack';
 import { UpdateList } from './updates';
 
@@ -28,7 +28,10 @@ export interface StackUpdateInfo {
   sharedTag: { containers: string[]; stacks: string[] };
 }
 
-export interface StackUpdateService extends StackPreviewService { imageChanges?: ImageChanges }
+export interface StackUpdateService extends StackPreviewService {
+  impact?: StackPreviewService['impact'] & { changes?: LayerChanges };
+  imageChanges?: ImageChanges;
+}
 
 export interface StackUpdatePreview extends StackPreview {
   services: StackUpdateService[];
@@ -56,6 +59,12 @@ function isImageChanges(v: unknown): boolean {
     && Object.values(change).every((x) => x === null || typeof x === 'string' || isTexts(x)));
 }
 
+/** Fehlt die Liste, ist nichts zu prüfen; sonst höchstens 50 Pfade, Anzahl und `complete`. */
+function isLayerChanges(v: unknown): boolean {
+  return v === undefined || (isObj(v) && typeof v['complete'] === 'boolean' && Number.isSafeInteger(v['total'])
+    && isTexts(v['paths']) && v['paths'].length <= 50);
+}
+
 function isInfo(v: unknown): v is StackUpdateInfo {
   return isObj(v) && ['ref', 'tagImageId', 'newImageId', 'remoteDigest'].every((k) => typeof v[k] === 'string')
     && isObj(v['sharedTag']) && isTexts(v['sharedTag']['containers']) && isTexts(v['sharedTag']['stacks']);
@@ -67,7 +76,7 @@ export function parseStackUpdatePreview(v: unknown, name: string): StackUpdatePr
   const services = preview.services as StackUpdateService[];
   // Die Fremdautor-Warnung gibt es nur beim Bereitstellen; hier fehlte die Bestätigung dafür.
   if (preview.warnings.includes(DRAFT_FOREIGN_AUTHOR) || !Array.isArray(updates) || updates.length > MAX_STACK_UPDATE_REFS || !updates.every(isInfo)
-    || !services.every((s) => s.imageChanges === undefined || isImageChanges(s.imageChanges))) {
+    || !services.every((s) => (s.imageChanges === undefined || isImageChanges(s.imageChanges)) && isLayerChanges(s.impact?.changes))) {
     throw new StackResponseError();
   }
   return { ...preview, services, updates };

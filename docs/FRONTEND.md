@@ -385,8 +385,11 @@ Backend-Vertrag: `API.md` „Update-Check“ und „Einstellungen“. Die Prüfu
 Backend-Vertrag: `API.md` „Einzelcontainer aktualisieren“.
 
 - **Einstieg:** „Aktualisieren …“ unter dem Status, nur bei `update_available`, mit Recht auf Verwaltungszugriff und nicht für Compose- oder Stack-Container.
-- **Ablauf** (`features/containers/update/update-dialog.ts`, lazy): Vorschau. Bei `image_missing` mit `pullRef` lädt die Pull-Komponente das Image (`image_present` zählt als Erfolg), danach erneut Vorschau. Dann Name eintippen, `apply`, Job-Status.
-- **Optionen:** `keepBackup` ist aus, Wartezeit 30 s. Eine Änderung verlangt eine neue Vorschau. Der Dialog sagt, dass die Sicherung kein Datenbackup ist.
+- **Ablauf** (`features/containers/update/update-dialog.ts`, lazy): Vorschau. Bei `image_missing` mit `pullRef` lädt die Pull-Komponente das Image (`image_present` zählt als Erfolg), danach erneut Vorschau. Ohne Warnung folgt `apply` direkt nach der Vorschau, ohne Klick. Mit Warnungen bestätigt „Trotzdem aktualisieren“. Keine Namenseingabe. Danach Job-Status.
+- **Bestätigung:** `acknowledged` sind die angezeigten Warncodes der Vorschau (auch `diff_unavailable`). Reihenfolge der Anzeige: `rollback_data_compat`, `origin_unverified`, dann der Rest.
+- **Nur per Klick:** Nach `ack_required` holt der Dialog eine neue Vorschau (die Nonce ist verbraucht) und wendet erst auf Klick an, auch ohne Warnung. „Vorschau neu erstellen“ wendet nie ohne Klick an.
+- **Dateiliste** zur Warnung `writable_layer` (`features/containers/update/layer-changes.ts`, aus `impact.changes`): Pfade nur als Text (`shared/safe-text`). Bei `complete: false` steht keine Anzahl.
+- **Optionen:** `keepBackup` ist aus, Wartezeit 30 s. Eine Änderung verlangt eine neue Vorschau. Der Dialog sagt, dass die Sicherung kein Datenbackup ist. Ohne Warnung wird mit diesen Vorgaben angewendet.
 - **Kein Wiederholen von `apply`:** `apply` läuft mit `NO_ELEVATION_PROMPT`. Netzfehler, Status unter 400 oder ab 500 gelten als unklarer Ausgang („Container prüfen“).
 - **Polling:** `403` öffnet keinen Dialog, sondern zeigt „Verwaltungszugriff anfordern“.
 - **Bleibender Hinweis:** `UpdateNotice` hält unklare Ausgänge, offene Jobs, `rollback_failed` und `hints` je Container über Dialog, Ablauf des Verwaltungszugriffs und Seitenwechsel hinweg (nur für denselben Benutzer). Ein Neuladen des Browsers übersteht er nicht.
@@ -397,7 +400,10 @@ Backend-Vertrag: `API.md` „Einzelcontainer aktualisieren“.
 Backend-Vertrag: `API.md` „Stack aktualisieren“.
 
 - **Einstieg:** „Aktualisieren …“ in der Stack-Liste und auf der Stack-Seite, nur wenn `GET /api/docker/updates` für den Stack `update_available` meldet und Verwaltungszugriff möglich ist.
-- **Dialog** (`features/stacks/stack-update/stack-update-dialog.ts`, lazy): Auswahl je Image-Referenz (vorausgewählt), Vorschau, fehlende Images über die Stack-Pull-Kette (nur mit dem erwarteten Digest, ein fehlender Tag wird nicht geladen), Stack-Name eintippen, `apply`. Hinweis, dass ein abweichender Entwurf nicht bereitgestellt wird.
+- **Dialog** (`features/stacks/stack-update/stack-update-dialog.ts`, lazy): Auswahl je Image-Referenz (vorausgewählt), Vorschau, fehlende Images über die Stack-Pull-Kette (nur mit dem erwarteten Digest, ein fehlender Tag wird nicht geladen), `apply`, ohne Namenseingabe. Hinweis, dass ein abweichender Entwurf nicht bereitgestellt wird.
+- **Wann ohne Klick (N-12):** `apply` folgt der Vorschau nur ohne Warnung, bei genau einem Image-Ziel und unverändertem Entwurf. Sonst wartet der Dialog: ohne Warnung auf „Aktualisieren“, mit Warnungen auf „Trotzdem aktualisieren“. So bleiben Auswahl, Sicherung und Wartezeit bedienbar.
+- **Bestätigung:** `acknowledged` sind alle angezeigten Codes, die Vereinigung aus `warnings` und `services[].warnings` (auch `diff_unavailable`). Die Dateiliste zu `writable_layer` steht wie in §17 nur als Text da, bei `complete: false` ohne Anzahl.
+- **Nur per Klick:** Nach `ack_required` neue Vorschau, angewendet wird erst auf Klick. „Vorschau neu erstellen“ wendet nie ohne Klick an.
 - **Vorschau-Dauer:** Die Registry-Abfrage kann bis 90 s dauern. Das Frontend setzt kein eigenes Zeitlimit; ein vorgeschalteter Reverse-Proxy braucht eines über 90 s.
 - **Kein Wiederholen von `apply`:** wie beim Einzelcontainer (`NO_ELEVATION_PROMPT`, unklarer Ausgang „Stack prüfen“).
 - **Fortschritt:** Nach `202` zeigt die Stack-Seite den Job mit `app-stack-job` (Texte je `kind`, Phase `retag`, `hints`). Aus der Liste führt der Dialog dorthin.

@@ -2,13 +2,14 @@ import { Component, computed, inject, input, output } from '@angular/core';
 import { MatButton } from '@angular/material/button';
 import { Warning } from '../../../../core/api/compose';
 import { LocaleService } from '../../../../core/i18n/locale.service';
+import { LayerChangesList } from '../../../containers/update/layer-changes';
 import { SafeText } from '../../../../shared/safe-text/safe-text';
 import { isTruncated, sortWarnings, warningText, warningValue } from './compose-texts';
 
 /** Warnungen: hoch vor normal, neu vor alt; gekürzte Werte werden als gekürzt markiert (B2-5). */
 @Component({
   selector: 'app-compose-warnings',
-  imports: [MatButton, SafeText],
+  imports: [LayerChangesList, MatButton, SafeText],
   styles: `
     :host { display: block; }
     ul { margin: 0; padding: 0; list-style: none; }
@@ -38,7 +39,11 @@ import { isTruncated, sortWarnings, warningText, warningValue } from './compose-
             @if (w.warning.new) { <span class="mark">{{ locale.t('compose.warning.new') }}</span> }
           </p>
           @if (w.where) { <p class="where"><app-safe-text [text]="w.where" /></p> }
-          <pre><app-safe-text [text]="w.value" /></pre>
+          @if (w.warning.changes; as changes) {
+            <app-layer-changes [changes]="changes" />
+          } @else {
+            <pre><app-safe-text [text]="w.value" /></pre>
+          }
           @if (w.cut) {
             <p class="cut" data-truncated>
               {{ locale.t('compose.text.truncated') }}

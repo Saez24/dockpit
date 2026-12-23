@@ -9,6 +9,7 @@ import {
   StackSaveResult, StackSummary, StackValidateResult,
 } from './stack';
 import { parseStackRemovePreview, StackRemovePreview } from './stack-remove';
+import { UpdateApplyRequest } from './container-update';
 import { parseStackUpdatePreview, StackUpdatePreview, StackUpdatePreviewRequest, stackUpdateTargets, StackUpdateTarget } from './stack-update';
 import { UPDATES_URL } from './update.service';
 import { parseUpdateList } from './updates';
@@ -94,8 +95,8 @@ export class StackService {
    * `POST …/{name}/update/apply` → `202 {jobId}`. Nie automatisch wiederholen: auch kein
    * Passwort-Dialog mit erneutem Senden (die Nonce gehört zum alten Verwaltungszugriff).
    */
-  async updateApply(name: string, confirm: StackConfirm): Promise<{ jobId: string }> {
-    const body = { confirmNonce: confirm.confirmNonce, confirmName: confirm.confirmName };
+  async updateApply(name: string, confirm: UpdateApplyRequest): Promise<{ jobId: string }> {
+    const body = { confirmNonce: confirm.confirmNonce, acknowledged: confirm.acknowledged };
     return parseApplyStarted(await firstValueFrom(this.http.post<unknown>(`${this.path(name)}/update/apply`, body,
       { context: new HttpContext().set(NO_ELEVATION_PROMPT, true) })));
   }

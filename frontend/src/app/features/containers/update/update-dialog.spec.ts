@@ -82,10 +82,6 @@ describe('Update-Dialog', () => {
   }
 
   async function confirm(f: ComponentFixture<unknown>) {
-    const input = q<HTMLInputElement>(f, '#ud-name')!;
-    input.value = 'web';
-    input.dispatchEvent(new Event('input'));
-    await settle(f);
     q(f, '[data-action="apply"]')!.click();
     await settle(f);
     return ctrl.expectOne(APPLY_URL);
@@ -100,7 +96,65 @@ describe('Update-Dialog', () => {
     expect(text(f)).toContain('Geändert: PATH');
     expect(text(f)).toContain('kein Datenbackup');
     expect(q<HTMLInputElement>(f, '[data-keep-backup]')!.checked).toBe(false);
-    expect(q(f, '[data-action="apply"]')!.disabled).toBe(true);
+    expect(q(f, '#ud-name')).toBeNull();
+    expect(q(f, '[data-action="apply"]')!.textContent).toContain(de['update.submitAnyway']);
+    ctrl.expectNone(APPLY_URL);
+  });
+
+  it('ohne Warnung wird nach der Vorschau sofort angewendet, ohne Sicherung', async () => {
+    await open(plan({ warnings: [] }));
+    const req = ctrl.expectOne(APPLY_URL);
+    expect(req.request.body).toEqual({ confirmNonce: 'n', acknowledged: [] });
+  });
+
+  it('bestätigt jeden Warncode, auch unbekannte', async () => {
+    const f = await open(plan({ warnings: ['shared_tag', 'writable_layer', 'neu_unbekannt'] }));
+    expect((await confirm(f)).request.body).toEqual(
+      { confirmNonce: 'n', acknowledged: ['shared_tag', 'writable_layer', 'neu_unbekannt'] });
+  });
+
+  it('„Vorschau neu erstellen“ wendet auch ohne Warnung erst per Klick an', async () => {
+    const f = TestBed.createComponent(UpdateDialog);
+    f.detectChanges();
+    ctrl.expectOne(PREVIEW_URL).flush({ error: 'busy' }, { status: 409, statusText: 'Conflict' });
+    await settle(f);
+    q(f, '[data-action="reload"]')!.click();
+    ctrl.expectOne(PREVIEW_URL).flush(plan({ warnings: [] }));
+    await settle(f);
+    ctrl.expectNone(APPLY_URL);
+    expect((await confirm(f)).request.body.acknowledged).toEqual([]);
+  });
+
+  it('rollback_data_compat steht zuerst, origin_unverified direkt dahinter', async () => {
+    const f = await open(plan({ warnings: ['shared_tag', 'origin_unverified', 'rollback_data_compat'] }));
+    const items = [...el(f).querySelectorAll('[data-warnings] > li')].map((li) => li.textContent!.trim());
+    expect(items[0]).toBe(de['update.warning.rollback_data_compat']);
+    expect(items[1]).toBe(de['update.warning.origin_unverified']);
+  });
+
+  it.each([[[]], [['shared_tag']]])('ack_required: neue Vorschau mit %j, angewendet erst per Klick', async (warnings) => {
+    const f = await open();
+    (await confirm(f)).flush({ error: 'ack_required' }, { status: 409, statusText: 'Conflict' });
+    await settle(f);
+    ctrl.expectOne(PREVIEW_URL).flush(plan({ warnings, confirmNonce: 'm' }));
+    await settle(f);
+    ctrl.expectNone(APPLY_URL);
+    expect(q(f, '[data-ack]')!.textContent).toContain(de['errors.ack_required']);
+    expect(q(f, '[data-action="apply"]')!.textContent).toContain(
+      de[warnings.length ? 'update.submitAnyway' : 'update.submit']);
+    expect((await confirm(f)).request.body).toEqual({ confirmNonce: 'm', acknowledged: warnings });
+  });
+
+  it.each([
+    [{ paths: ['/etc/<img src=x>'], total: 3, complete: true }, 'Betroffene Einträge: 3'],
+    [{ paths: [], total: 0, complete: false }, de['update.layer.incomplete']],
+  ])('writable_layer: Dateiliste nur als Text (%j)', async (changes, summary) => {
+    const base = plan({ warnings: ['writable_layer'] });
+    const f = await open({ ...base, impact: { ...base.impact, changes } });
+    expect(q(f, '[data-layer-summary]')!.textContent!.trim()).toBe(summary);
+    expect(q(f, 'img')).toBeNull();
+    expect(q(f, '[data-layer-paths]')?.textContent?.trim()).toBe(changes.paths[0]);
+    expect(!!q(f, '[data-layer-shown]')).toBe(changes.complete);
   });
 
   it('origin_unverified steht als Text unter den Hinweisen', async () => {
@@ -119,7 +173,7 @@ describe('Update-Dialog', () => {
     req.flush(plan());
   });
 
-  it('wendet nach Namenseingabe an und zeigt Ergebnis samt Hinweis', async () => {
+  it('wendet nach „Trotzdem aktualisieren“ an und zeigt Ergebnis samt Hinweis', async () => {
     const f = await open();
     (await confirm(f)).flush({ jobId: JOB }, { status: 202, statusText: 'Accepted' });
     await new Promise((r) => setTimeout(r, 10));
