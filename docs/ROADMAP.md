@@ -235,13 +235,13 @@ Reviews Gregor, Lars, Elena, Kilian, Isabel auf Stand `c49bce9`; umgesetzt auf `
     - `impact.changes` wird im Einzelcontainer-Weg der Oberfläche nicht zur Laufzeit geprüft (`dockpitd` prüft).
     - Test fehlt, dass „Vorschau neu erstellen“ im Einzeldialog nicht automatisch anwendet.
     - Neue deutsche Texte noch nicht von Jelena geprüft.
-  - ✅ R6c (Backend, Branch `feature/updates-takeover-writable-layer`, noch nicht gemergt; Elena: freigegeben): `writable_layer` wird bei `pull` = `always` für alle Container gemessen. Sonst beim ersten Bereitstellen durch Dockpit für alle Container (N-11, N-13), später nur für Container, deren `working_dir` vom Stack-Ordner abweicht (auch beim erneuten Versuch nach einem fehlgeschlagenen `up` der Übernahme). Hinweis für `INSTALL.md` in R11.
+  - ✅ R6c (Backend, PR #111, `main` `855c305`; Elena: freigegeben): `writable_layer` wird bei `pull` = `always` für alle Container gemessen. Sonst beim ersten Bereitstellen durch Dockpit für alle Container (N-11, N-13), später nur für Container, deren `working_dir` vom Stack-Ordner abweicht (auch beim erneuten Versuch nach einem fehlgeschlagenen `up` der Übernahme). Hinweis für `INSTALL.md` in R11.
     - Akzeptiertes Restrisiko: Ein Container aus demselben Ordner, den das erste Bereitstellen unverändert lässt, kann später ohne Warnung neu erstellt werden.
     - `govulncheck` nicht gelaufen (nicht installiert, keine Änderung an Abhängigkeiten).
-  - ⏳ **Nächster Schritt:** R6c mergen, danach R7.
+  - ⏳ **Nächster Schritt:** R7 (Dienst-Update im Compose-Stack). UR-V-5 gemessen (2026-12-23, Werte in Spec §6.3; N-14: Abhängige mitwählen).
   - UR-V-9 (2026-12-23, nur containerd-Store, CE 29.10) gemessen, Werte in Spec §6.2; Grenze 10 000 Einträge bleibt (N-10). Offen: klassischer Store, `docker.io` 26.1, Stack `network`.
   - ⏳ Später, aus Elenas Review R6: (1) Die Layer-Messung alter Stacks läuft unter `st.mu` (`stack_update.go`): außerhalb messen und den Snapshot neu prüfen. (2) `CapLayerPaths` zählt Rohbytes statt der JSON-escapten Länge.
-  - **Release-Sperre (erweitert):** kein Tag `v*` und kein Paket aus `main` auf den Zielserver, bis vorliegen: UR-V-1 bis 4, UR-V-10, UR-V-11, CU-VM-9 (klassischer Store), CU-VM-3, 6, 7, 8 und 10 (Update-Wege), R6/R6b/R6c (für die Oberflächentexte auch R8; R6c noch nicht gemergt), die Korrektur der ausgelieferten Texte „ab Werk aus“ (`INSTALL.md`, `packaging/deb/dockpit-helper.8`, `packaging/build-deb.sh`; R11) und Elenas Abnahme.
+  - **Release-Sperre (erweitert):** kein Tag `v*` und kein Paket aus `main` auf den Zielserver, bis vorliegen: UR-V-1 bis 4, UR-V-10, UR-V-11, CU-VM-9 (klassischer Store), CU-VM-3, 6, 7, 8 und 10 (Update-Wege), R6/R6b/R6c (für die Oberflächentexte auch R8), die Korrektur der ausgelieferten Texte „ab Werk aus“ (`INSTALL.md`, `packaging/deb/dockpit-helper.8`, `packaging/build-deb.sh`; R11) und Elenas Abnahme.
   - ⏳ Offen aus R4: L-2: zwei Fehlalarme bei `origin_unverified` (fail closed).
   - ⏳ Offene Auflagen aus dem Review R5 (Elena):
     - M-1: `docs/INSTALL.md` beschreibt die Update-Prüfung sicherheitsrelevant falsch (ab Werk aus, abschaltbar, Zustimmung, `update-origins.json`, Audit `helper_docker_update_origin_set`). In R11 den ganzen Abschnitt neu schreiben; Release-Sperre bis dahin.
