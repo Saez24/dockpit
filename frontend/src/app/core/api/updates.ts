@@ -18,9 +18,10 @@ export interface ContainerUpdate {
   compose?: boolean;
   /** Kanonische Referenz; `''`, wenn `Config.Image` keine Referenz ist. */
   ref: string;
+  /** `false` bei Swarm und fremden Compose-Projekten: Dockpit aktualisiert sie nie. */
+  managed: boolean;
   status: UpdateStatus;
   code: string;
-  origin: '' | 'pulled' | 'consent';
   hints: string[];
   remoteDigest: string;
   checkedAt?: string;
@@ -28,7 +29,7 @@ export interface ContainerUpdate {
 
 export interface UpdateList {
   enabled: boolean;
-  /** `''`, `not_configured`, `registries_not_set` oder `unavailable`. */
+  /** `''`, `registries_not_set` oder `unavailable`. */
   reason: string;
   running: boolean;
   lastRunAt?: string;
@@ -36,16 +37,14 @@ export interface UpdateList {
   containers: ContainerUpdate[];
 }
 
-/** Höchstens so viele Referenzen je Anfrage (`updates/origins`). */
-export const MAX_ORIGIN_REFS = 32;
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function isEntry(v: unknown): v is ContainerUpdate {
   return isRecord(v)
-    && ['id', 'name', 'stack', 'service', 'ref', 'status', 'code', 'origin', 'remoteDigest'].every((k) => typeof v[k] === 'string')
+    && ['id', 'name', 'stack', 'service', 'ref', 'status', 'code', 'remoteDigest'].every((k) => typeof v[k] === 'string')
     && (UPDATE_STATUSES as readonly string[]).includes(v['status'] as string)
     && Array.isArray(v['hints'])
+    && typeof v['managed'] === 'boolean'
     && (v['compose'] === undefined || typeof v['compose'] === 'boolean');
 }
 
@@ -57,7 +56,7 @@ export function parseUpdateList(v: unknown): UpdateList {
   return v as unknown as UpdateList;
 }
 
-/** Einträge mit verfügbarem Update; bei ausgeschaltetem Check keine. */
+/** Von Dockpit aktualisierbare Einträge mit verfügbarem Update; bei ausgeschaltetem Check keine. */
 export function availableUpdates(list: UpdateList | undefined): ContainerUpdate[] {
-  return list?.enabled ? list.containers.filter((c) => c.status === 'update_available') : [];
+  return list?.enabled ? list.containers.filter((c) => c.managed && c.status === 'update_available') : [];
 }

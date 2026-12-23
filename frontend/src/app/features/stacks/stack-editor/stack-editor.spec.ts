@@ -47,7 +47,7 @@ describe('StackEditor', () => {
       for (const r of http.match('/api/docker/stack-folders')) if (!r.cancelled) r.flush(folders as object);
       // Update-Status bereitgestellter Stacks: sofort beantworten, sonst wird die App nie stabil.
       for (const r of http.match('/api/docker/updates')) {
-        r.flush({ enabled: false, reason: 'not_configured', running: false, containers: [] });
+        r.flush({ enabled: false, reason: 'registries_not_set', running: false, containers: [] });
       }
     }
     await fixture.whenStable();

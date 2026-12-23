@@ -446,6 +446,7 @@ export class StackUpdateDialog {
 
   private warningText(code: string, s: StackUpdateService): string {
     if (code === 'image_user_root') return this.locale.t('update.stack.warning.image_user_root');
+    if (code === 'origin_unverified') return this.locale.t('update.warning.origin_unverified');
     if (code === 'image_new_published_ports') {
       return this.locale.format('update.warning.image_new_published_ports', { ports: s.imageChanges?.exposedPorts?.added?.join(', ') ?? '' });
     }

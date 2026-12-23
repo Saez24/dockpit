@@ -12,6 +12,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { LocaleService } from '../../core/i18n/locale.service';
 import { SafeText } from '../../shared/safe-text/safe-text';
 import { RegistryForm } from './registry-form/registry-form';
+import { UpdateSettings } from './update-settings/update-settings';
 
 type Phase = 'locked' | 'loading' | 'ready' | 'unavailable' | 'loadError';
 
@@ -20,9 +21,9 @@ function errorOf(error: unknown): unknown {
   return error instanceof HttpErrorResponse ? error : (error as { cause?: unknown } | undefined)?.cause;
 }
 
-/** Einstellungen `/settings`: Registry-Anmeldungen (updates-registry-settings.md §9). */
+/** Einstellungen `/settings`: Registry-Anmeldungen und Update-Prüfung (updates-registry-settings.md §9). */
 @Component({
-  imports: [DatePipe, MatButton, RegistryForm, SafeText],
+  imports: [DatePipe, MatButton, RegistryForm, SafeText, UpdateSettings],
   styleUrl: './settings.scss',
   templateUrl: './settings.html',
 })

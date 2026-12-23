@@ -88,7 +88,8 @@ Nur bei `invalid_input` gibt es zusätzlich eine anzeigbare Meldung: `{"error":"
 | `GET /api/docker/networks` | Session | Docker-Netzwerke mit Subnetzen (Auswahl im Bearbeitungsformular) |
 | `GET /api/docker/updates` | Session (verlängert den Verwaltungszugriff nicht) | Update-Check: Status je Container ([Abschnitt](#update-check)) |
 | `POST /api/docker/updates/check` | Verwaltungszugriff | Update-Check: Lauf starten |
-| `POST /api/docker/updates/origins` | Verwaltungszugriff | Update-Check: Prüfung je Referenz erlauben oder zurücknehmen |
+| `GET /api/settings` | Session (verlängert den Verwaltungszugriff nicht) | Einstellungen lesen ([Abschnitt](#einstellungen)) |
+| `PUT /api/settings/updates` | Verwaltungszugriff | Intervall der Update-Prüfung setzen |
 | `POST /api/docker/containers/{id}/update/preview` | Verwaltungszugriff | Update eines Einzelcontainers: Vorschau mit Nonce ([Abschnitt](#einzelcontainer-aktualisieren)) |
 | `POST /api/docker/containers/{id}/update/apply` | Verwaltungszugriff | Update eines Einzelcontainers: Job starten |
 | `POST /api/docker/containers/{id}/start` | Verwaltungszugriff | Container starten |
@@ -1059,7 +1060,7 @@ Dazu `busy` (ein Job läuft), `rate_limited`, `docker_unavailable`, `compose_una
 
 #### Bereitstellen und Job
 
-`deploy` wiederholt die Prüfung, die `confirmNonce` bestätigt hat, und startet den Job nur, wenn sich nichts geändert hat (`409 conflict`, auch bei geänderter Datei). Vom Client kommt kein Modell. Die Nonce gilt genau einmal, auch bei einer Ablehnung. `acknowledged` muss alle Einträge aus `needsAck` enthalten (`warnings`, `takeover`, `foreign_draft`); bei `takeover` ist `confirmName` der getippte Stack-Name. Die Anfrage kann bis zu 60 s dauern. Weitere Fehler wie bei `check`, dazu `503 compose_unavailable` mit `reason: "docker_socket_unusable"`.
+`deploy` wiederholt die Prüfung, die `confirmNonce` bestätigt hat, und startet den Job nur, wenn sich nichts geändert hat (`409 conflict`, auch bei geänderter Datei). Vom Client kommt kein Modell. Die Nonce gilt genau einmal, auch bei einer Ablehnung. `acknowledged` muss alle Einträge aus `needsAck` enthalten (`warnings`, `takeover`, `foreign_draft`, `origin_unverified`); bei `takeover` ist `confirmName` der getippte Stack-Name. Die Anfrage kann bis zu 60 s dauern. Weitere Fehler wie bei `check`, dazu `503 compose_unavailable` mit `reason: "docker_socket_unusable"`.
 
 **Job-Objekt:**
 
@@ -1144,7 +1145,7 @@ Baut das Modell, das bereitgestellt würde, mit `docker-compose config` in einer
   "variables": [{ "name", "required", "hasDefault", "set" }],
   "findings":  [{ "code", "service"?, "key"?, "line"?, "name"?, "path"?, "command"? }],
   "warnings":  [{ "code", "level", "service"?, "key"?, "line"?, "value", "new" }],
-  "needsAck":  ["warnings" | "takeover" | "foreign_draft"],
+  "needsAck":  ["warnings" | "takeover" | "foreign_draft" | "origin_unverified"],
   "plan": {
     "services": [{ "name", "image", "previousImage"?: "sha256:<64 hex>" }],
     "networks": [{ "key", "name", "external", "exists", "driver" }],
@@ -1244,10 +1245,11 @@ Dazu `stack_revision_conflict`, `busy`, `rate_limited` und die Fehler der Tabell
 | `unreviewed_key` | `{path}` |
 | `policy_registry`, `policy_host_network`, `policy_cap_add`, `policy_device` | Image, `host`, Capability bzw. Gerätepfad |
 | `policy_unreadable` | `null` |
+| `origin_unverified` | `{"image"}`: nichts belegt, dass das vorhandene Image aus dieser Registry stammt (nur bei `pull: "always"`, mit Image-Referenz mit Tag; Stufe `high`, immer `new: true`, eigene Angabe in `needsAck`) |
 
 ### Update-Check
 
-Prüft über dockerd, ob es zu den Images der Container neuere gibt (Spezifikation `specs/container-update.md`). Einzelcontainer lassen sich danach [aktualisieren](#einzelcontainer-aktualisieren); für Stacks gibt es das noch nicht.
+Prüft über dockerd, ob es zu den Images der Container neuere gibt (Spezifikation `specs/container-update.md`). Die Prüfung ist immer an, ohne Zustimmung je Image: Die Image-Namen aller geprüften Container gehen an ihre Registry. Einzelcontainer und Stacks lassen sich danach aktualisieren ([Einzelcontainer](#einzelcontainer-aktualisieren), [Stack](#stack-aktualisieren)). Intervall und abgefragte Registries stehen unter [Einstellungen](#einstellungen).
 
 #### `GET /api/docker/updates`
 
@@ -1260,17 +1262,17 @@ Fragt keine Registry an. Antwort:
   "containers": [
     { "id": "<64 hex>", "name": "jellyfin", "stack": "", "service": "",
       "ref": "docker.io/jellyfin/jellyfin:latest", "status": "update_available",
-      "code": "", "origin": "consent", "hints": [], "remoteDigest": "sha256:<64>", "checkedAt": "2026-12-18T03:10:02Z" }
+      "code": "", "managed": true, "hints": [], "remoteDigest": "sha256:<64>", "checkedAt": "2026-12-18T03:10:02Z" }
   ]
 }
 ```
 
-- **Zuerst `enabled` auswerten.** `reason`: `""`, `not_configured` (Policy-Schlüssel `updateCheck` fehlt), `registries_not_set`, `unavailable` (Policy oder Zustand unbrauchbar, Helper-Modul fehlt). Ohne Helper-Modul ist `containers` leer.
+- **Zuerst `enabled` auswerten.** `reason`: `""`, `registries_not_set` (wirksame Registry-Liste leer), `unavailable` (Policy oder Zustand unbrauchbar, Helper-Modul fehlt). Ein fehlender Policy-Schlüssel `updateCheck` schaltet nichts ab. Ohne Helper-Modul ist `containers` leer.
 - `lastRunAt`, `nextRunAt` und `checkedAt` fehlen, wenn es keinen Wert gibt.
 - `compose: true` (sonst fehlt das Feld): Container eines registrierten [Compose-Stacks](#stacks-mit-docker-compose). `stack` und `service` sind gesetzt, aktualisiert wird er über `check` mit `source: "deployed"`, `pull: "always"`, **nicht** über die Routen der bisherigen Stacks. Läuft er mit einer festgehaltenen Image-ID, gilt `ref` die Referenz des bereitgestellten Standes.
-- `status`: `current`, `update_available`, `pinned`, `local`, `not_allowed`, `unsupported_ref`, `unmanaged_compose`, `unknown`, `error`.
-- `code`: `""`, `origin_unconfirmed` (bei `unknown`: die Referenz wird erst nach Zustimmung abgefragt), bei `error`: `image_not_found` (nicht gefunden oder kein Zugriff), `registry_auth_failed` (die Registry hat die gespeicherte Anmeldung abgelehnt), `registry_rate_limited`, `registry_unreachable`, `registry_insecure`, `timeout`, `check_failed`.
-- `origin`: `""`, `pulled` (Dockpit hat das Image selbst geladen), `consent` (Zustimmung).
+- `managed`: `false` bei Swarm-Containern und fremden Compose-Projekten. Dockpit aktualisiert sie nie; die Oberfläche bietet dafür nichts an und zählt sie nicht als verfügbares Update.
+- `status`: `current`, `update_available`, `pinned`, `local`, `not_allowed`, `unsupported_ref`, `unmanaged_compose`, `unknown`, `error`. `unmanaged_compose` liefert die Liste nur noch für Swarm-Container (sie werden nicht geprüft). Fremde Compose-Container tragen ihren echten Status mit `managed: false`.
+- `code`: `""`, bei `error`: `image_not_found` (nicht gefunden oder kein Zugriff), `registry_auth_failed` (die Registry hat die gespeicherte Anmeldung abgelehnt), `registry_rate_limited`, `registry_unreachable`, `registry_insecure`, `timeout`, `check_failed`.
 - `hints`: `tag_moved` (der Tag zeigt lokal auf ein anderes Image), `tag_ignored` (`tag@digest`, der Tag wird nicht verfolgt).
 - `ref` ist die kanonische Referenz (mit Registry); `""`, wenn die Angabe des Containers keine Referenz ist. Höchstens 1024 Container.
 
@@ -1292,27 +1294,54 @@ Ohne Body. Antwort `202 {"running": true}`, auch wenn schon ein Lauf läuft. Dan
 | `429 rate_limited` | Neuer Lauf frühestens 10 min nach dem letzten von Hand gestarteten (Header `Retry-After`: 600) |
 | `500 internal`, `502 helper_unavailable` | wie oben |
 
-#### `POST /api/docker/updates/origins`
+**Audit:** `docker_update_check_start` (Benutzer, Ergebnis). `dockpitd` meldet beim Lauf `accepted`, der Helper `started` oder `already_running`.
+
+---
+
+### Einstellungen
+
+Spezifikation `specs/updates-registry-settings.md` §5.1 und §8.
+
+#### `GET /api/settings`
 
 ```json
-{ "refs": ["docker.io/library/nginx:latest"], "allowed": true }
+{
+  "updateIntervalHours": 24, "source": "default",
+  "registries": [ { "name": "docker.io", "source": "policy" }, { "name": "gitea.example.org", "source": "credential" } ],
+  "enabled": true, "reason": "",
+  "lastRunAt": "2026-12-22T03:10:00Z", "nextRunAt": "2026-12-23T03:40:00Z"
+}
 ```
 
-1 bis 32 verschiedene Referenzen, höchstens 4 KiB, unbekannte Felder sind ein Fehler. Antwort `200 {}`. Es wird alles oder nichts übernommen. `allowed: true` braucht je Referenz einen vorhandenen Container mit `origin_unconfirmed`, `allowed: false` einen vorhandenen Eintrag. Zurücknehmen geht auch bei ausgeschaltetem Check. Der Image-Name geht nach dem Erlauben an die Registry.
+- `updateIntervalHours`: 6 bis 168. Es gilt die Einstellung der Oberfläche, sonst `updateCheck.intervalHours` der Policy, sonst 24.
+- `source`: `ui`, `policy`, `default`.
+- `registries`: die Registries, die die Prüfung abfragen darf (höchstens 32), `source`: `policy` oder `credential` (durch eine Anmeldung freigegeben).
+- `enabled`, `reason` wie bei `GET /api/docker/updates`.
+- `lastRunAt` fehlt vor dem ersten Lauf, `nextRunAt` bei ausgeschalteter Prüfung.
+- Ohne Helper-Modul: `200` mit 24, `default`, leerer Liste und `reason: "unavailable"`.
 
 | Fehler | Bedeutung |
 |---|---|
-| `400 invalid_input` | Body nicht lesbar oder zu groß |
+| `500 internal`, `502 helper_unavailable` | wie bei der Update-Liste |
+
+#### `PUT /api/settings/updates`
+
+```json
+{ "intervalHours": 12 }
+```
+
+Höchstens 1 KiB, unbekannte Felder sind ein Fehler. Erlaubt ist jede ganze Zahl von 6 bis 168; die Oberfläche bietet 6, 12, 24, 48 und 168 an. Antwort `200` wie `GET /api/settings`. Der Zeitgeber wird sofort neu gesetzt; `nextRunAt` der Antwort kann noch den alten Termin zeigen.
+
+| Fehler | Bedeutung |
+|---|---|
+| `400 invalid_input` | Body nicht lesbar, unbekanntes Feld oder zu groß |
 | `415 unsupported_media_type` | Body ist nicht `application/json` |
-| `422 invalid_input` | Anzahl, Dublette oder Vorbedingung verletzt |
+| `422 invalid_input` | Wert außerhalb von 6 bis 168 |
 | `403 elevation_required` | Kein Verwaltungszugriff |
-| `422 update_check_disabled` | `allowed: true` bei ausgeschaltetem Check, oder Zustand unbrauchbar |
-| `409 origin_list_full` | Liste voll (512 Einträge oder 64 KiB). Zurücknehmen kann helfen, reicht aber nicht immer |
-| `503 origin_list_unavailable` | Liste unlesbar, ungültig oder nicht speicherbar; der Administrator muss nachsehen |
-| `503 docker_unavailable` | Docker nicht erreichbar |
+| `422 update_check_disabled` | Prüfung nicht verfügbar |
 | `500 internal`, `502 helper_unavailable` | wie oben |
 
-**Audit:** `docker_update_check_start` und `docker_update_origin_set` (Benutzer, Referenzen, `allowed`, Ergebnis). `dockpitd` meldet beim Lauf `accepted`, der Helper `started` oder `already_running`.
+**Audit:** `docker_settings_update` und im Helper `helper_docker_settings_update` (Benutzer, Ergebnis, `old_interval_hours` und `new_interval_hours`, soweit bekannt).
 
 ---
 
@@ -1335,7 +1364,7 @@ Max. 1 KiB, unbekannte Felder sind ein Fehler:
 | `confirmNonce`, `expiresAt`, `confirmName` | Bestätigung wie beim Bearbeiten |
 | `changes`, `adjustments`, `calls`, `createBody` | wie beim Bearbeiten; `changes` ist leer, `calls` enthält vor dem Anlegen das Setzen des Tags |
 | `impact` | `downtime`, `willStart`, `writableLayerBytes`, `writableLayerLost`, `anonymousVolumesKept`, `anonymousVolumesDetached`, `namedVolumesCreated`, `backupName`, `imageVolumesCreated` |
-| `warnings` | `rollback_data_compat`, `shared_tag`, `tag_points_elsewhere`, `image_user_root`, `image_new_published_ports` und die Warnungen der Bearbeitung |
+| `warnings` | `rollback_data_compat`, `shared_tag`, `tag_points_elsewhere`, `image_user_root`, `image_new_published_ports`, `origin_unverified` (nichts belegt, dass das laufende Image aus dieser Registry stammt) und die Warnungen der Bearbeitung |
 | `update` | `ref`, `oldImageId`, `tagImageId`, `newImageId`, `remoteDigest`, `sharedTag{containers,stacks}`, `imageChanges` |
 
 `imageChanges` enthält nur geänderte Felder: `user{old,new}`, `entrypoint`, `cmd`, `healthcheck` (je `{old[],new[]}`), `exposedPorts`, `volumes` (je `{added[],removed[]}`), `labelKeys`, `envNames` (je `{added[],changed[],removed[]}`, nur Namen).
@@ -1388,7 +1417,7 @@ Antwort `200`: die Stack-Vorschau wie beim Bereitstellen ([Stacks](#stacks)) mit
 
 | Feld | Inhalt |
 |---|---|
-| `services[]` | `action` nur `replace` oder `unchanged`; bei `replace` zusätzlich `imageChanges` wie beim [Einzelcontainer](#einzelcontainer-aktualisieren); Warnungen zusätzlich `image_user_root`, `image_new_published_ports` |
+| `services[]` | `action` nur `replace` oder `unchanged`; bei `replace` zusätzlich `imageChanges` wie beim [Einzelcontainer](#einzelcontainer-aktualisieren); Warnungen zusätzlich `image_user_root`, `image_new_published_ports`, `origin_unverified` |
 | `warnings` | `orphaned_services`, `shared_tag`, `tag_points_elsewhere` |
 | `updates[]` | je verschobenem Tag `ref`, `tagImageId`, `newImageId`, `remoteDigest`, `sharedTag{containers,stacks}` |
 | `networksCreated`, `volumesCreated` | leer (ein Update legt nichts an) |

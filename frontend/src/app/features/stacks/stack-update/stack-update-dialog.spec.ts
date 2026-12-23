@@ -94,7 +94,7 @@ describe('Stack-Update', () => {
 
   it('Ziele: je Referenz einmal, nur update_available des Stacks', () => {
     const entry = { id: 'a', name: 'x', stack: 'media', service: 'web', ref: REF, status: 'update_available' as const,
-      code: '', origin: '' as const, hints: [], remoteDigest: DIGEST };
+      code: '', managed: true, hints: [], remoteDigest: DIGEST };
     const list: UpdateList = { enabled: true, reason: '', running: false, containers: [
       entry, { ...entry, service: 'api' }, { ...entry, stack: 'other' }, { ...entry, status: 'current', ref: 'x' },
     ] };
@@ -115,6 +115,14 @@ describe('Stack-Update', () => {
     expect(close).toHaveBeenCalledWith(expect.objectContaining({ jobId: JOB, plan: expect.objectContaining({ update: true }) }));
     expect(TestBed.inject(StackJobs).kind(JOB)).toBe('update');
     expect(notices()).toContain('noch offen');
+  });
+
+  it('origin_unverified eines Diensts steht als Text unter den Hinweisen', async () => {
+    const f = await open(false);
+    const body = plan();
+    ctrl.expectOne(PREVIEW_URL).flush({ ...body, services: [{ ...body.services[0], warnings: ['origin_unverified'] }] });
+    await settle(f);
+    expect(f.nativeElement.querySelector('[data-warnings]').textContent).toContain(de['update.warning.origin_unverified']);
   });
 
   it('unklarer Ausgang: kein zweites apply, Hinweis bleibt', async () => {

@@ -1,0 +1,19 @@
+@use '../../stacks/compose/shared/compose';
+
+:host {
+  @include compose.fields;
+  display: block;
+}
+@include compose.card;
+h3 {
+  margin: 0;
+  font-size: var(--ed-h3);
+}
+.intro {
+  margin-bottom: var(--space-3);
+}
+.value {
+  margin: 0;
+  padding: calc((var(--ed-ctl) - var(--ed-lh)) / 2) 0 0;
+  list-style: none;
+}

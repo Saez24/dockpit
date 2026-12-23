@@ -162,6 +162,28 @@ describe('ComposeStackPage', () => {
     http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
   });
 
+  it('origin_unverified: Text mit Image, deploy sendet die eigene Bestätigung', async () => {
+    await open(composeDetail());
+    await click('[data-action="deploy"]');
+    await reply(`${BASE}/check`, 'POST', composeCheck({
+      needsAck: ['origin_unverified'],
+      warnings: [{ code: 'origin_unverified', level: 'high', service: 'a', key: 'image',
+        value: '{"image":"ghcr.io/a/b:1"}', new: true }],
+    }));
+    const dialog = await vi.waitFor(() => {
+      const d = document.querySelector('app-compose-check-dialog');
+      expect(d?.querySelector('[data-warning="origin_unverified"] pre')).toBeTruthy();
+      return d!;
+    });
+    expect(dialog.textContent).toContain(de['composeWarnings.origin_unverified']);
+    expect(dialog.querySelector('[data-warning="origin_unverified"] pre')!.textContent!.trim()).toBe('ghcr.io/a/b:1');
+    http.expectNone(`${BASE}/deploy`);
+    await click('app-compose-check-dialog [data-action="deploy"]');
+    const deploy = await reply(`${BASE}/deploy`, 'POST', { jobId: JOB });
+    expect(deploy.request.body.acknowledged).toEqual(['origin_unverified']);
+    http.match((r) => r.url.includes('compose-jobs')).forEach((r) => r.flush(composeJob()));
+  });
+
   it('Übernahme: erst nach Eingabe des Namens', async () => {
     await open(composeDetail());
     await click('[data-action="deploy"]');

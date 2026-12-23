@@ -367,14 +367,16 @@ Verträge: `docs/specs/stack-ui.md` (Design, Isabel), `docs/specs/stack-ui-copy.
   - **`draft_foreign_author`:** eigene Checkbox mit Name und Zeitpunkt zusätzlich zur Namenseingabe; jede neue Vorschau setzt sie zurück. Der Parser verlangt Warnung und Autorenangaben gemeinsam und lehnt die Warnung in der Update-Vorschau ab.
   - **Nie automatisch speichern:** `save` läuft nur über „Speichern“, Strg/Cmd+S und „Erneut versuchen“, und nur bei Änderungen. Sonst würde der Speichernde zum Autor und die Warnung entfiele (Test „B-1“).
 
-## 16. Update-Check (container-update.md §15, Schritt S3)
+## 16. Update-Check (container-update.md §15, updates-registry-settings.md §13 R5)
 
-Backend-Vertrag: `API.md` „Update-Check“. Nur Anzeige, „Jetzt prüfen“ und Zustimmung; Der Dialog für Einzelcontainer steht in Abschnitt 17, der für Stacks folgt mit S8.
+Backend-Vertrag: `API.md` „Update-Check“ und „Einstellungen“. Die Prüfung ist immer an, ohne Zustimmung je Image. Der Dialog für Einzelcontainer steht in Abschnitt 17, der für Stacks in Abschnitt 18.
 
 - **Daten:** `updatesResource` (`core/api/resources.ts`, Antwortprüfung `parseUpdateList` in `core/api/updates.ts`), Schreibzugriffe über `UpdateService`. `injectUpdates()` lädt alle 30 s, während eines Laufs alle 2 s; der letzte gute Stand bleibt bei Fehlern stehen.
-- **Ausgeschaltet (Auslieferungszustand):** `enabled` wird zuerst ausgewertet. Dann nur ein dezenter Hinweis über der Liste, keine Zeile je Container, Spaltenkopf „Version“, keine Zähler.
-- **Liste:** Status als Text unter der Version (nie nur Farbe), Hinweise `tag_moved` und `tag_ignored`. „Jetzt prüfen“ und „Prüfen erlauben …“ nur für Konten mit Recht auf Verwaltungszugriff (O-4); den Passwort-Dialog öffnet der Auth-Interceptor. „Update-Prüfung nicht mehr erlauben …“ steht im Aktionsmenü der Zeile.
-- **Zustimmungsdialog** (`features/containers/update/origins-dialog.ts`, lazy): volle Referenz und Registry, Hinweis auf das Senden des Namens und auf lokal gebaute Images, nichts vorausgewählt, kein „Alle erlauben“, höchstens 32 je Anfrage.
+- **Nicht verfügbar:** `enabled` wird zuerst ausgewertet (`reason`: `registries_not_set`, `unavailable`). Dann nur ein dezenter Hinweis über der Liste, keine Zeile je Container, Spaltenkopf „Version“, keine Zähler.
+- **Liste:** Status als Text unter der Version (nie nur Farbe), Hinweise `tag_moved` und `tag_ignored`. „Jetzt prüfen“ nur für Konten mit Recht auf Verwaltungszugriff; den Passwort-Dialog öffnet der Auth-Interceptor.
+- **Fremde Container** (`managed: false`): Status mit Zusatz „außerhalb von Dockpit verwaltet“, kein „Aktualisieren“, nicht in den Zählern (`availableUpdates`).
+- **Herkunftshinweis** `origin_unverified`: Text in der Vorschau für Einzelcontainer und Stacks sowie im Bereitstellen-Dialog der Compose-Stacks (dort mit Image-Referenz; bestätigt über `needsAck`/`acknowledged`).
+- **Einstellungen** (`features/settings/update-settings/`, `GET /api/settings`, `PUT /api/settings/updates`): Intervall (6, 12, 24, 48, 168 Stunden; ein anderer Wert der Richtlinie steht mit in der Liste), Quelle, letzte und nächste Prüfung, „Jetzt prüfen“, abgefragte Registries (nur Anzeige). Ohne Verwaltungszugriff nur Anzeige.
 - **Zähler:** Container-Kachel des Dashboards und Marke je Stack in der Stack-Liste, jeweils nur bei `update_available`.
 - **Offen:** Sichtprüfung im Browser.
 

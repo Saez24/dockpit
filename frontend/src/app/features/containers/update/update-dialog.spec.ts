@@ -103,6 +103,11 @@ describe('Update-Dialog', () => {
     expect(q(f, '[data-action="apply"]')!.disabled).toBe(true);
   });
 
+  it('origin_unverified steht als Text unter den Hinweisen', async () => {
+    const f = await open({ ...plan(), warnings: ['origin_unverified'] });
+    expect(q(f, '[data-warnings]')!.textContent).toContain(de['update.warning.origin_unverified']);
+  });
+
   it('verlangt nach geänderter Option eine neue Vorschau', async () => {
     const f = await open();
     q(f, '[data-keep-backup]')!.click();
@@ -219,7 +224,7 @@ describe('Update-Dialog', () => {
     q(f, '[data-action="reload"]')!.click();
     const next = `sha256:${'e'.repeat(64)}`;
     ctrl.expectOne('/api/docker/updates').flush({ enabled: true, reason: '', running: false, containers: [{
-      id: ID, name: 'web', stack: '', service: '', ref: 'x', status: 'update_available', code: '', origin: '', hints: [], remoteDigest: next,
+      id: ID, name: 'web', stack: '', service: '', ref: 'x', status: 'update_available', code: '', managed: true, hints: [], remoteDigest: next,
     }] });
     await settle(f);
     expect(ctrl.expectOne(PREVIEW_URL).request.body.remoteDigest).toBe(next);
@@ -237,9 +242,9 @@ describe('Update-Dialog', () => {
 
   it('bietet „Aktualisieren“ nur bei verfügbarem Update ohne Stack', () => {
     const f = TestBed.createComponent(UpdateStatusView);
-    const entry = { id: ID, name: 'web', stack: '', service: '', ref: 'x', status: 'update_available' as const, code: '', origin: '' as const, hints: [], remoteDigest: DIGEST };
+    const entry = { id: ID, name: 'web', stack: '', service: '', ref: 'x', status: 'update_available' as const, code: '', managed: true, hints: [], remoteDigest: DIGEST };
     f.componentRef.setInput('canUpdate', true);
-    for (const [patch, shown] of [[{}, true], [{ status: 'current' as const }, false], [{ stack: 'media' }, false]] as const) {
+    for (const [patch, shown] of [[{}, true], [{ status: 'current' as const }, false], [{ stack: 'media' }, false], [{ managed: false }, false]] as const) {
       f.componentRef.setInput('update', { ...entry, ...patch });
       f.detectChanges();
       expect(!!q(f, '[data-action="update"]')).toBe(shown);
