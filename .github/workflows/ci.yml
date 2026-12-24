@@ -83,7 +83,9 @@ jobs:
 
   package:
     name: Debian package
-    if: github.ref_type == 'tag'
+    # Release nur auf github.com: Gitea liest dieselbe Datei, kann Artefakt und GitHub-Release
+    # aber nicht erzeugen.
+    if: github.ref_type == 'tag' && github.server_url == 'https://github.com'
     needs: [backend, frontend, workflow-security]
     runs-on: ubuntu-24.04
     # Build the cgo PAM helper against Debian 12 libraries.
@@ -139,6 +141,7 @@ jobs:
   release:
     name: Publish GitHub release
     needs: package
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
